@@ -1025,29 +1025,24 @@ struct ClotheslineHangingCard<Content: View>: View {
             }
         }
         .clipShape(shape)
-        .overlay(
-            PanelChromeBorder(
-                role: .card,
-                color: usesNativeGlass && !isHighlighted ? borderColor.opacity(0.32) : borderColor,
-                calibrationColor: isHighlighted ? PanelDesign.accentSecondary : borderColor,
-                lineWidth: borderWidth,
-                corner: corner
-            )
-        )
+        .overlay {
+            if !usesNativeGlass || isHighlighted || edgeColor != nil {
+                PanelChromeBorder(
+                    role: .card,
+                    color: borderColor,
+                    calibrationColor: isHighlighted ? PanelDesign.accentSecondary : borderColor,
+                    lineWidth: borderWidth,
+                    corner: corner
+                )
+            }
+        }
         .background {
-            if usesNativeGlass {
-                NativeLiquidGlassBackground(
-                    shape: shape,
+            if #available(macOS 26.0, *), usesNativeGlass {
+                NativeGlassEffectNSView(
+                    cornerRadius: corner,
                     layer: .card,
-                    tintBase: isHighlighted ? PanelDesign.selectedFill : nil
-                ) {
-                    shape.fill(PanelDesign.cardFill)
-                }
-                .shadow(
-                    color: shadowColor,
-                    radius: shadowRadius,
-                    x: PanelDesign.Clothesline.cardShadowOffset.width,
-                    y: PanelDesign.Clothesline.cardShadowOffset.height
+                    tintBase: isHighlighted ? PanelDesign.selectedFill : nil,
+                    themeRevision: themeRevision
                 )
             } else {
                 shape

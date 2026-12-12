@@ -174,16 +174,16 @@ struct MenuBarDropdownView: View {
         .background(PanelBackdrop(level: .elevated))
         .clipShape(PanelChromeShape(role: .panel, corner: 10))
         .contentShape(PanelChromeShape(role: .panel, corner: 10))
-        .overlay(
-            PanelChromeBorder(
-                role: .panel,
-                color: PanelTheme.usesNativeLiquidGlass && !reduceTransparency
-                    ? PanelDesign.borderSubtle.opacity(0.32)
-                    : PanelDesign.borderSubtle,
-                calibrationColor: PanelDesign.accent,
-                corner: 10
-            )
-        )
+        .overlay {
+            if !(PanelTheme.usesNativeLiquidGlass && !reduceTransparency) {
+                PanelChromeBorder(
+                    role: .panel,
+                    color: PanelDesign.borderSubtle,
+                    calibrationColor: PanelDesign.accent,
+                    corner: 10
+                )
+            }
+        }
         .appColorScheme()
         .background(KeyboardHandlingView(onKeyDown: handleKey))
         .task(id: ActiveLoadKey(isVisible: isPanelVisible, tab: selectedTab, loadKey: currentLoadKey)) {

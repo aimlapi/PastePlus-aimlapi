@@ -97,7 +97,7 @@ struct PanelFilterButton: View {
                 let shape = PanelChromeShape(role: .capsule)
                 if isSelected {
                     NativeLiquidGlassBackground(
-                        shape: shape,
+                        shape: Capsule(),
                         layer: .control,
                         tintBase: PanelDesign.selectedFill,
                         interactive: true
@@ -158,7 +158,7 @@ struct PanelStatusChip: View {
         .frame(height: isCompactToolbar ? 24 : 28)
         .background {
             let shape = PanelChromeShape(role: .capsule)
-            NativeLiquidGlassBackground(shape: shape, layer: .control, tintBase: PanelDesign.bgHighlight) {
+            NativeLiquidGlassBackground(shape: Capsule(), layer: .control, tintBase: PanelDesign.bgHighlight) {
                 shape.fill(PanelDesign.bgHighlight)
             }
         }
@@ -311,11 +311,14 @@ struct PanelFeedbackBanner: View {
         .frame(height: 34)
         .background {
             let shape = PanelChromeShape(role: .card)
-            NativeLiquidGlassBackground(shape: shape, layer: .toolbar) {
+            NativeLiquidGlassBackground(
+                shape: RoundedRectangle(cornerRadius: PanelDesign.cardRadius, style: .continuous),
+                layer: .toolbar
+            ) {
                 shape.fill(PanelDesign.bgElevated)
             }
             .shadow(
-                color: PanelDesign.elevatedShadow,
+                color: PanelTheme.usesNativeLiquidGlass ? .clear : PanelDesign.elevatedShadow,
                 radius: PanelDesign.usesHardShadow ? 0 : 12,
                 x: PanelDesign.usesHardShadow ? 3 : 0,
                 y: PanelDesign.usesHardShadow ? 3 : 4

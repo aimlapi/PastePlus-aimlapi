@@ -1683,6 +1683,8 @@ struct PanelChromeBorder: View {
     let corner: CGFloat?
     let definition: ThemeDefinition
 
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     init(
         role: PanelShapeRole,
         color: Color,
@@ -1712,7 +1714,9 @@ struct PanelChromeBorder: View {
                 )
             }
 
-            if definition.recipe.border == .specular {
+            if definition.recipe.border == .specular,
+               !(PanelTheme.usesNativeLiquidGlass && definition.style == .glass && !reduceTransparency)
+            {
                 let isDarkGlass = definition.appearance == .dark
                 PanelChromeShape(role: role, corner: corner, definition: definition)
                     .inset(by: 0.5)
@@ -1958,16 +1962,20 @@ enum NativeLiquidGlass {
 
     static func nsTintColor(
         for layer: NativeLiquidGlassLayer,
+        base: Color? = nil,
         definition: ThemeDefinition = PanelTheme.current,
         surfaceOpacity: Double = PanelTheme.surfaceOpacity
     ) -> NSColor {
         let isDark = definition.appearance == .dark
-        let (r, g, b) = baseRGB(for: layer, isDark: isDark)
         let alpha = NativeLiquidGlassPolicy.tintAlpha(
             surfaceOpacity: surfaceOpacity,
             isDark: isDark,
             layer: layer
         )
+        if let base, let ns = NSColor(base).usingColorSpace(.sRGB) {
+            return ns.withAlphaComponent(CGFloat(alpha))
+        }
+        let (r, g, b) = baseRGB(for: layer, isDark: isDark)
         return NSColor(srgbRed: r, green: g, blue: b, alpha: CGFloat(alpha))
     }
 
@@ -2049,6 +2057,43 @@ struct NativeLiquidGlassBackground<S: Shape, Fallback: View>: View {
         } else {
             fallback
         }
+    }
+}
+
+/// AppKit `NSGlassEffectView` 的无命中包装：不会拦截点击/拖拽事件，
+/// 且在 SwiftUI 旋转（`.rotationEffect`）、缩放与滚动惯性动画下保持精确边界，
+/// 避免 SwiftUI `.glassEffect` 在旋转态出现 SDF 外扩与双重轮廓。
+@available(macOS 26.0, *)
+final class NonInteractiveGlassEffectView: NSGlassEffectView {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+}
+
+@available(macOS 26.0, *)
+struct NativeGlassEffectNSView: NSViewRepresentable {
+    let cornerRadius: CGFloat
+    let layer: NativeLiquidGlassLayer
+    var tintBase: Color? = nil
+    var themeRevision: UInt = PanelThemeController.shared.revision
+
+    func makeNSView(context: Context) -> NonInteractiveGlassEffectView {
+        let view = NonInteractiveGlassEffectView()
+        configure(view)
+        return view
+    }
+
+    func updateNSView(_ nsView: NonInteractiveGlassEffectView, context: Context) {
+        configure(nsView)
+    }
+
+    private func configure(_ view: NonInteractiveGlassEffectView) {
+        view.appearance = PanelTheme.nsAppearance
+        view.cornerRadius = cornerRadius
+        view.style = NativeLiquidGlassPolicy.prefersClearGlass(surfaceOpacity: PanelTheme.surfaceOpacity)
+            ? .clear
+            : .regular
+        view.tintColor = NativeLiquidGlass.nsTintColor(for: layer, base: tintBase)
     }
 }
 
@@ -2255,20 +2300,45 @@ struct PanelSurfaceFill: View {
         let _ = themeController.revision
         let shape = PanelChromeShape(role: role, corner: corner)
         if #available(macOS 26.0, *), PanelTheme.usesNativeLiquidGlass, !reduceTransparency {
-            let resolvedLayer = nativeLayer ?? (glassLayer == .control ? .control : .card)
-            let glass: Glass = {
-                if isProminentTint {
-                    let base: Glass = .regular.tint(color.opacity(0.84))
-                    return interactiveGlass ? base.interactive() : base
-                }
-                return NativeLiquidGlass.glass(
-                    for: resolvedLayer,
-                    base: color,
-                    interactive: interactiveGlass
+            let resolvedCorner = resolvedCornerRadius
+            if nativeLayer == .toolbar {
+                // 独立悬浮工具条（如晾衣架工具条）使用 AppKit 原生 NSGlassEffectView，单层无外扩。
+                NativeGlassEffectNSView(
+                    cornerRadius: resolvedCorner,
+                    layer: .toolbar,
+                    themeRevision: themeController.revision
                 )
-            }()
-            Color.clear
-                .glassEffect(glass, in: shape)
+            } else if glassLayer == .content && nativeLayer == nil {
+                // 已处于原生液态玻璃面板内部的卡片（标准卡片栏/待办/设置卡片）不再嵌套第二层玻璃，
+                // 避免「玻璃叠玻璃」造成的双重轮廓，改用单层轻透磨砂底面与面板玻璃自然融合。
+                let isDark = PanelDesign.isDark
+                let opacityFactor = NativeLiquidGlassPolicy.normalizedOpacity(PanelTheme.surfaceOpacity)
+                let fillAlpha = isDark
+                    ? (0.28 + 0.44 * opacityFactor)
+                    : (0.42 + 0.42 * opacityFactor)
+                shape
+                    .fill(ViewportBackdropColor.solid(color).opacity(fillAlpha))
+            } else {
+                let resolvedLayer = nativeLayer ?? .control
+                let glass: Glass = {
+                    if isProminentTint {
+                        let base: Glass = .regular.tint(color.opacity(0.84))
+                        return interactiveGlass ? base.interactive() : base
+                    }
+                    return NativeLiquidGlass.glass(
+                        for: resolvedLayer,
+                        base: color,
+                        interactive: interactiveGlass
+                    )
+                }()
+                if role == .capsule {
+                    Color.clear
+                        .glassEffect(glass, in: Capsule())
+                } else {
+                    Color.clear
+                        .glassEffect(glass, in: RoundedRectangle(cornerRadius: resolvedCorner, style: .continuous))
+                }
+            }
         } else {
             ZStack {
                 shape
@@ -2306,6 +2376,16 @@ struct PanelSurfaceFill: View {
                     }
                 }
             }
+        }
+    }
+
+    private var resolvedCornerRadius: CGFloat {
+        if let corner { return corner }
+        let metrics = PanelTheme.current.recipe.metrics
+        switch role {
+        case .panel: return metrics.panelCorner
+        case .card: return metrics.cardCorner
+        case .control, .capsule: return metrics.controlCorner
         }
     }
 }
@@ -2547,13 +2627,15 @@ struct PremiumPanelBackground: ViewModifier {
                     )
             )
             .contentShape(PanelChromeShape(role: .panel))
-            .overlay(
-                PanelChromeBorder(
-                    role: .panel,
-                    color: usesNativeGlass ? PanelDesign.borderSubtle.opacity(0.32) : PanelDesign.borderSubtle,
-                    calibrationColor: PanelDesign.accent
-                )
-            )
+            .overlay {
+                if !usesNativeGlass {
+                    PanelChromeBorder(
+                        role: .panel,
+                        color: PanelDesign.borderSubtle,
+                        calibrationColor: PanelDesign.accent
+                    )
+                }
+            }
     }
 }
 

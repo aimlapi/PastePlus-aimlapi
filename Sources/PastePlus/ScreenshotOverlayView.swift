@@ -112,6 +112,7 @@ private struct ScreenshotSelectingHoverOverlay: View {
                         .background(
                             ScreenshotChromeBackground(
                                 shape: PanelChromeShape(role: .capsule, corner: 5),
+                                isNativeCapsule: true,
                                 opacityMultiplier: 0.92
                             )
                         )
@@ -367,6 +368,7 @@ private struct ScreenshotSelectionChromeView: View {
                     .background(
                         ScreenshotChromeBackground(
                             shape: PanelChromeShape(role: .capsule, corner: 5),
+                            isNativeCapsule: true,
                             opacityMultiplier: 0.92
                         )
                     )
@@ -498,7 +500,7 @@ private struct ScreenshotColorPickHUDView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .background(
-            ScreenshotChromeBackground(shape: PanelChromeShape(role: .panel, corner: 10))
+            ScreenshotChromeBackground(shape: PanelChromeShape(role: .panel, corner: 10), nativeCornerRadius: 10)
                 .shadow(
                     color: ScreenshotToolbarChrome.shadowColor(regularOpacity: 0.35),
                     radius: ScreenshotToolbarChrome.shadowRadius(10),
@@ -2048,7 +2050,7 @@ struct ScreenshotOverlayView: View {
         .padding(.vertical, 8)
         .frame(width: toolbarWidth)
         .background(
-            ScreenshotChromeBackground(shape: PanelChromeShape(role: .panel, corner: 12))
+            ScreenshotChromeBackground(shape: PanelChromeShape(role: .panel, corner: 12), nativeCornerRadius: 12)
                 .shadow(
                     color: ScreenshotToolbarChrome.shadowColor(regularOpacity: 0.45),
                     radius: ScreenshotToolbarChrome.shadowRadius(14),
@@ -2835,7 +2837,7 @@ struct ScreenshotOverlayView: View {
         .padding(12)
         .frame(width: width, height: height, alignment: .topLeading)
         .background(
-            ScreenshotChromeBackground(shape: PanelChromeShape(role: .panel, corner: 12))
+            ScreenshotChromeBackground(shape: PanelChromeShape(role: .panel, corner: 12), nativeCornerRadius: 12)
                 .shadow(
                     color: ScreenshotToolbarChrome.shadowColor(regularOpacity: 0.40),
                     radius: ScreenshotToolbarChrome.shadowRadius(12),
@@ -3487,14 +3489,34 @@ private enum ScreenshotToolbarLayout {
     }
 }
 
-/// 截图/录屏悬浮工具条与 HUD 的统一背景：macOS 26+ 原生液态玻璃下采用系统 `.glassEffect`，
+/// 截图/录屏悬浮工具条与 HUD 的统一背景：macOS 26+ 原生液态玻璃下采用系统 `.glassEffect`（原生基础几何），
 /// 其余形态或低版本系统保持原有填充色。
 struct ScreenshotChromeBackground<S: Shape>: View {
     let shape: S
+    var nativeCornerRadius: CGFloat? = nil
+    var isNativeCapsule: Bool = false
     var opacityMultiplier: Double = 1.0
 
+    @ObservedObject private var themeController = PanelThemeController.shared
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     var body: some View {
-        NativeLiquidGlassBackground(shape: shape, layer: .toolbar) {
+        let _ = themeController.revision
+        if #available(macOS 26.0, *), PanelTheme.usesNativeLiquidGlass, !reduceTransparency {
+            if isNativeCapsule {
+                Color.clear
+                    .glassEffect(NativeLiquidGlass.glass(for: .toolbar), in: Capsule())
+            } else if let radius = nativeCornerRadius {
+                Color.clear
+                    .glassEffect(
+                        NativeLiquidGlass.glass(for: .toolbar),
+                        in: RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    )
+            } else {
+                Color.clear
+                    .glassEffect(NativeLiquidGlass.glass(for: .toolbar), in: shape)
+            }
+        } else {
             shape.fill(ScreenshotToolbarChrome.panelFill.opacity(opacityMultiplier))
         }
     }

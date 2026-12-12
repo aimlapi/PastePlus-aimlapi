@@ -690,16 +690,18 @@ struct ClotheslineHistoryPanelView: View {
                 corner: corner,
                 nativeLayer: .toolbar
             )
-            .overlay(
-                PanelChromeBorder(
-                    role: .panel,
-                    color: usesNativeGlass ? PanelDesign.hairline.opacity(0.32) : PanelDesign.hairline,
-                    calibrationColor: PanelDesign.accent,
-                    corner: corner
-                )
-            )
+            .overlay {
+                if !usesNativeGlass {
+                    PanelChromeBorder(
+                        role: .panel,
+                        color: PanelDesign.hairline,
+                        calibrationColor: PanelDesign.accent,
+                        corner: corner
+                    )
+                }
+            }
             .shadow(
-                color: shadowColor,
+                color: usesNativeGlass ? .clear : shadowColor,
                 radius: shadowRadius,
                 x: shadowX,
                 y: shadowY
