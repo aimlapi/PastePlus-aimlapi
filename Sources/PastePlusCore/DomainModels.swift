@@ -556,6 +556,8 @@ public struct AppSettings: Equatable, Sendable {
     public var themeStyleSurfaceSolidity: [ThemeStyle: Double] = [:]
     /// 每个主题形态的表面不透明度（0.50–1.0；未设置时跟随形态默认，流光玻璃默认 0.78，其余默认 1.0）。
     public var themeStyleSurfaceOpacity: [ThemeStyle: Double] = [:]
+    /// macOS 26+ 下流光玻璃是否优先使用系统原生 Liquid Glass 材质（默认开启；关闭切回经典自绘流光）。
+    public var prefersNativeLiquidGlass: Bool = true
     /// 晾衣架横杆软硬度覆盖值（nil = 跟随当前主题形态默认；0 = 刚性直杆，1 = 最软挂绳）。
     public var clotheslineRailSoftness: Double? = nil
     /// 界面语言（默认跟随系统，可手动切换中英文）。
@@ -737,6 +739,7 @@ public struct AppSettings: Equatable, Sendable {
         themePalettes: [ThemeStyle: ThemeColorSelection] = [:],
         themeStyleSurfaceSolidity: [ThemeStyle: Double] = [:],
         themeStyleSurfaceOpacity: [ThemeStyle: Double] = [:],
+        prefersNativeLiquidGlass: Bool = true,
         clotheslineRailSoftness: Double? = nil,
         language: AppLanguage = .system,
         historyPanelStyle: HistoryPanelStyle = .cards,
@@ -828,6 +831,7 @@ public struct AppSettings: Equatable, Sendable {
             normalizedOpacity[.glass] = ThemeSurfaceOpacity.opacityFromLegacySolidity(legacyGlassSolidity, for: .glass)
         }
         self.themeStyleSurfaceOpacity = normalizedOpacity
+        self.prefersNativeLiquidGlass = prefersNativeLiquidGlass
         self.clotheslineRailSoftness = clotheslineRailSoftness.map { ClotheslineRailSoftness.clamped($0) }
         self.language = language
         self.historyPanelStyle = historyPanelStyle
@@ -924,6 +928,7 @@ public struct AppSettingsChange: Equatable, Sendable {
             || previous.surfaceSolidity != next.surfaceSolidity
             || previous.surfaceOpacity != next.surfaceOpacity
             || previous.themeStyleSurfaceOpacity != next.themeStyleSurfaceOpacity
+            || previous.prefersNativeLiquidGlass != next.prefersNativeLiquidGlass
             || previous.effectiveClotheslineRailSoftness != next.effectiveClotheslineRailSoftness
         historyPanelStyleChanged = previous.historyPanelStyle != next.historyPanelStyle
         panelPlacementChanged =
@@ -1331,6 +1336,74 @@ public enum ThemeSurfaceOpacity {
             return alpha * min(1.0, target + (1.0 - target) * 0.14)
         }
         return alpha * target
+    }
+}
+
+/// macOS 26+ 原生 Liquid Glass 渲染层级，用于按不同容器位置映射着色浓度。
+public enum NativeLiquidGlassLayer: Equatable, Sendable {
+    /// 整窗面板底板（标准卡片栏、待办抽屉、菜单栏下拉、设置与拼图窗口）。
+    case panel
+    /// 悬浮或晾衣架上的卡片与浮层（晾衣架挂卡、删除确认框、检查器浮层、收藏夹气泡）。
+    case card
+    /// 悬浮工具条与提示浮层（晾衣架工具条、截图标注条、录屏 HUD、提示横幅）。
+    case toolbar
+    /// 面板内部的按钮、芯片与输入控件。
+    case control
+}
+
+/// macOS 26+ 流光玻璃原生液态玻璃的纯策略计算，保证表面不透明度滑块（50%–100%）
+/// 依然连续、平滑地控制着色浓度与通透度。
+public enum NativeLiquidGlassPolicy {
+    public static func isActive(
+        style: ThemeStyle,
+        prefersNativeLiquidGlass: Bool,
+        surfaceOpacity: Double,
+        supportsNativeLiquidGlass: Bool
+    ) -> Bool {
+        supportsNativeLiquidGlass
+            && style == .glass
+            && prefersNativeLiquidGlass
+            && ThemeSurfaceOpacity.clampedOpacity(surfaceOpacity) < 0.995
+    }
+
+    public static func normalizedOpacity(_ surfaceOpacity: Double) -> Double {
+        let clamped = ThemeSurfaceOpacity.clampedOpacity(surfaceOpacity)
+        return (clamped - ThemeSurfaceOpacity.minimumOpacity)
+            / (ThemeSurfaceOpacity.maximumOpacity - ThemeSurfaceOpacity.minimumOpacity)
+    }
+
+    public static func tintAlpha(
+        surfaceOpacity: Double,
+        isDark: Bool,
+        layer: NativeLiquidGlassLayer
+    ) -> Double {
+        let t = normalizedOpacity(surfaceOpacity)
+        let curve = 0.55 * t + 0.45 * t * t
+        let (minAlpha, maxAlpha): (Double, Double) = switch (layer, isDark) {
+        case (.panel, false): (0.06, 0.88)
+        case (.panel, true): (0.10, 0.90)
+        case (.card, false): (0.14, 0.92)
+        case (.card, true): (0.18, 0.92)
+        case (.toolbar, false): (0.14, 0.92)
+        case (.toolbar, true): (0.18, 0.92)
+        case (.control, false): (0.10, 0.82)
+        case (.control, true): (0.12, 0.84)
+        }
+        return minAlpha + (maxAlpha - minAlpha) * curve
+    }
+
+    public static func backdropVeilAlpha(
+        surfaceOpacity: Double,
+        isDark: Bool
+    ) -> Double {
+        let t = normalizedOpacity(surfaceOpacity)
+        let highRange = max(0, (t - 0.60) / 0.40)
+        let base = isDark ? 0.04 : 0.03
+        return base + highRange * highRange * (isDark ? 0.62 : 0.60)
+    }
+
+    public static func prefersClearGlass(surfaceOpacity: Double) -> Bool {
+        ThemeSurfaceOpacity.clampedOpacity(surfaceOpacity) < 0.60
     }
 }
 

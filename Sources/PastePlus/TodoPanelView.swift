@@ -172,7 +172,9 @@ struct TodoPanelView: View {
             .frame(width: geometry.size.width, height: geometry.size.height)
         }
         .background {
-            if PanelTheme.isTranslucent && !reduceTransparency {
+            if PanelTheme.usesNativeLiquidGlass && !reduceTransparency {
+                Color.white.opacity(PanelDesign.isDark ? 0.04 : 0.14)
+            } else if PanelTheme.isTranslucent && !reduceTransparency {
                 PanelDesign.bgElevated.opacity(0.32)
             } else {
                 PanelBackdrop(level: .elevated)
@@ -222,7 +224,11 @@ struct TodoPanelView: View {
             .frame(width: geometry.size.width, height: geometry.size.height)
         }
         .frame(height: 42)
-        .background(PanelDesign.bgElevated)
+        .background(
+            PanelTheme.usesNativeLiquidGlass && !reduceTransparency
+                ? Color.white.opacity(PanelDesign.isDark ? 0.03 : 0.10)
+                : PanelDesign.bgElevated
+        )
     }
 
     /// 小屏缩窄分类栏，为筛选按钮和待办内容保留空间。
@@ -243,7 +249,9 @@ struct TodoPanelView: View {
         }
         .frame(minWidth: 188)
         .background {
-            if PanelTheme.isTranslucent && !reduceTransparency {
+            if PanelTheme.usesNativeLiquidGlass && !reduceTransparency {
+                Color(PanelDesign.isDark ? .black : .white).opacity(PanelDesign.isDark ? 0.10 : 0.14)
+            } else if PanelTheme.isTranslucent && !reduceTransparency {
                 PanelDesign.bgSidebar.opacity(0.36)
             } else {
                 PanelBackdrop(level: .sidebar)

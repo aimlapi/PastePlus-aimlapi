@@ -110,8 +110,10 @@ private struct ScreenshotSelectingHoverOverlay: View {
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(
-                            PanelChromeShape(role: .capsule, corner: 5)
-                                .fill(ScreenshotToolbarChrome.panelFill.opacity(0.92))
+                            ScreenshotChromeBackground(
+                                shape: PanelChromeShape(role: .capsule, corner: 5),
+                                opacityMultiplier: 0.92
+                            )
                         )
                         .overlay(
                             PanelChromeBorder(
@@ -363,8 +365,10 @@ private struct ScreenshotSelectionChromeView: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
                     .background(
-                        PanelChromeShape(role: .capsule, corner: 5)
-                            .fill(ScreenshotToolbarChrome.panelFill.opacity(0.92))
+                        ScreenshotChromeBackground(
+                            shape: PanelChromeShape(role: .capsule, corner: 5),
+                            opacityMultiplier: 0.92
+                        )
                     )
                     .overlay(
                         PanelChromeBorder(
@@ -494,8 +498,7 @@ private struct ScreenshotColorPickHUDView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .background(
-            PanelChromeShape(role: .panel, corner: 10)
-                .fill(ScreenshotToolbarChrome.panelFill)
+            ScreenshotChromeBackground(shape: PanelChromeShape(role: .panel, corner: 10))
                 .shadow(
                     color: ScreenshotToolbarChrome.shadowColor(regularOpacity: 0.35),
                     radius: ScreenshotToolbarChrome.shadowRadius(10),
@@ -2045,8 +2048,7 @@ struct ScreenshotOverlayView: View {
         .padding(.vertical, 8)
         .frame(width: toolbarWidth)
         .background(
-            PanelChromeShape(role: .panel, corner: 12)
-                .fill(ScreenshotToolbarChrome.panelFill)
+            ScreenshotChromeBackground(shape: PanelChromeShape(role: .panel, corner: 12))
                 .shadow(
                     color: ScreenshotToolbarChrome.shadowColor(regularOpacity: 0.45),
                     radius: ScreenshotToolbarChrome.shadowRadius(14),
@@ -2833,8 +2835,7 @@ struct ScreenshotOverlayView: View {
         .padding(12)
         .frame(width: width, height: height, alignment: .topLeading)
         .background(
-            PanelChromeShape(role: .panel, corner: 12)
-                .fill(ScreenshotToolbarChrome.panelFill)
+            ScreenshotChromeBackground(shape: PanelChromeShape(role: .panel, corner: 12))
                 .shadow(
                     color: ScreenshotToolbarChrome.shadowColor(regularOpacity: 0.40),
                     radius: ScreenshotToolbarChrome.shadowRadius(12),
@@ -3483,6 +3484,19 @@ private enum ScreenshotToolbarLayout {
             return screenWidth / 2
         }
         return min(max(selectionMidX, minimumCenterX), maximumCenterX)
+    }
+}
+
+/// 截图/录屏悬浮工具条与 HUD 的统一背景：macOS 26+ 原生液态玻璃下采用系统 `.glassEffect`，
+/// 其余形态或低版本系统保持原有填充色。
+struct ScreenshotChromeBackground<S: Shape>: View {
+    let shape: S
+    var opacityMultiplier: Double = 1.0
+
+    var body: some View {
+        NativeLiquidGlassBackground(shape: shape, layer: .toolbar) {
+            shape.fill(ScreenshotToolbarChrome.panelFill.opacity(opacityMultiplier))
+        }
     }
 }
 

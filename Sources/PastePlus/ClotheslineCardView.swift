@@ -988,6 +988,7 @@ struct ClotheslineHangingCard<Content: View>: View {
         let shape = PanelChromeShape(role: .card, corner: corner)
         let isHighlighted = isSelected || checkState == true
         let usesCustomBackdrop = fill == nil && backdrop.isActive && !reduceTransparency
+        let usesNativeGlass = fill == nil && !usesCustomBackdrop && PanelTheme.usesNativeLiquidGlass && !reduceTransparency
         return VStack(spacing: 0) {
             // 夹子压在卡片顶部，内容从夹子下沿开始。
             // 头部自带 10pt 上边距，这里只补足剩余部分。
@@ -1027,37 +1028,56 @@ struct ClotheslineHangingCard<Content: View>: View {
         .overlay(
             PanelChromeBorder(
                 role: .card,
-                color: borderColor,
+                color: usesNativeGlass && !isHighlighted ? borderColor.opacity(0.32) : borderColor,
                 calibrationColor: isHighlighted ? PanelDesign.accentSecondary : borderColor,
                 lineWidth: borderWidth,
                 corner: corner
             )
         )
-        .background(
-            shape
-                .fill(fill ?? PanelDesign.cardFill)
+        .background {
+            if usesNativeGlass {
+                NativeLiquidGlassBackground(
+                    shape: shape,
+                    layer: .card,
+                    tintBase: isHighlighted ? PanelDesign.selectedFill : nil
+                ) {
+                    shape.fill(PanelDesign.cardFill)
+                }
                 .shadow(
                     color: shadowColor,
                     radius: shadowRadius,
                     x: PanelDesign.Clothesline.cardShadowOffset.width,
                     y: PanelDesign.Clothesline.cardShadowOffset.height
                 )
-        )
+            } else {
+                shape
+                    .fill(fill ?? PanelDesign.cardFill)
+                    .shadow(
+                        color: shadowColor,
+                        radius: shadowRadius,
+                        x: PanelDesign.Clothesline.cardShadowOffset.width,
+                        y: PanelDesign.Clothesline.cardShadowOffset.height
+                    )
+            }
+        }
     }
 
     /// 收藏夹卡片后面错开的两张纸。
     private func stackSheets(tint: Color) -> some View {
         let corner = PanelDesign.Clothesline.cardCorner
         let shape = PanelChromeShape(role: .card, corner: corner)
+        let sheetFill: Color = PanelTheme.usesNativeLiquidGlass && !reduceTransparency
+            ? NativeLiquidGlass.tintColor(for: .card)
+            : PanelDesign.cardFill
         return ZStack(alignment: .top) {
             shape
-                .fill(PanelDesign.cardFill)
+                .fill(sheetFill)
                 .overlay(shape.stroke(tint.opacity(0.35), lineWidth: 1))
                 .frame(width: ClotheslineLayout.cardWidth - 14, height: ClotheslineLayout.cardHeight)
                 .offset(x: 7, y: 8)
                 .rotationEffect(.degrees(3), anchor: .top)
             shape
-                .fill(PanelDesign.cardFill)
+                .fill(sheetFill)
                 .overlay(shape.stroke(tint.opacity(0.5), lineWidth: 1))
                 .frame(width: ClotheslineLayout.cardWidth - 6, height: ClotheslineLayout.cardHeight)
                 .offset(x: -4, y: 4)

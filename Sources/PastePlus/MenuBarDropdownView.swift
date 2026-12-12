@@ -15,6 +15,7 @@ struct MenuBarDropdownView: View {
     @ObservedObject private var theme = PanelThemeController.shared
     @ObservedObject private var pinBoard = ScreenshotPinBoard.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.isPanelVisible) private var isPanelVisible
     @State private var selectedTab: HistoryFilter
     /// 各分页标签独立分页，避免受历史面板的筛选或已加载窗口影响。
@@ -176,7 +177,9 @@ struct MenuBarDropdownView: View {
         .overlay(
             PanelChromeBorder(
                 role: .panel,
-                color: PanelDesign.borderSubtle,
+                color: PanelTheme.usesNativeLiquidGlass && !reduceTransparency
+                    ? PanelDesign.borderSubtle.opacity(0.32)
+                    : PanelDesign.borderSubtle,
                 calibrationColor: PanelDesign.accent,
                 corner: 10
             )

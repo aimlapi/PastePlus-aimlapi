@@ -33,12 +33,25 @@ extension SettingsPanelView {
             }
 
             SettingsGroup(title: L("质感与物理", "Surface & Physics")) {
+                if PanelTheme.supportsNativeLiquidGlass && appState.settings.themeStyle == .glass {
+                    SettingsRow(
+                        title: L("系统原生液态玻璃", "Native Liquid Glass"),
+                        detail: L(
+                            "开启后使用 macOS 26+ 原生 Liquid Glass 折射材质；关闭切回经典自绘流光效果。",
+                            "Use native macOS 26+ Liquid Glass refraction; turn off for classic custom glow."
+                        ),
+                        isHighlighted: highlightedTargetID == "native_liquid_glass"
+                    ) {
+                        SettingsToggle(isOn: nativeLiquidGlassBinding)
+                    }
+                    .id("native_liquid_glass")
+
+                    SettingsDivider()
+                }
+
                 SettingsRow(
                     title: L("表面不透明度", "Surface Opacity"),
-                    help: L(
-                        "非晾衣架面板在半透明时自动呈现原生系统毛玻璃，各形态独立记忆。",
-                        "Non-clothesline panels enable native frosted glass when translucent; saved per style."
-                    )
+                    help: surfaceOpacityHelpText
                 ) {
                     SettingsSliderControl(
                         value: surfaceOpacityBinding,
@@ -291,6 +304,32 @@ extension SettingsPanelView {
                 }
             }
         }
+    }
+
+    private var nativeLiquidGlassBinding: Binding<Bool> {
+        Binding(
+            get: { appState.settings.prefersNativeLiquidGlass },
+            set: { next in
+                guard next != appState.settings.prefersNativeLiquidGlass else { return }
+                appState.updateSettings { $0.prefersNativeLiquidGlass = next }
+            }
+        )
+    }
+
+    private var surfaceOpacityHelpText: String {
+        if PanelTheme.supportsNativeLiquidGlass
+            && appState.settings.themeStyle == .glass
+            && appState.settings.prefersNativeLiquidGlass
+        {
+            return L(
+                "控制原生液态玻璃的着色浓度与通透度（100% 时转为实色），各形态独立记忆。",
+                "Controls native Liquid Glass tint density and translucency (100% switches to solid); saved per style."
+            )
+        }
+        return L(
+            "非晾衣架面板在半透明时自动呈现原生系统毛玻璃，各形态独立记忆。",
+            "Non-clothesline panels enable native frosted glass when translucent; saved per style."
+        )
     }
 
     private var surfaceOpacityBinding: Binding<Double> {

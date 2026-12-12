@@ -191,6 +191,8 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
     public var themeStyleSurfaceSolidity: [String: Double]
     /// 每个主题形态的通用表面不透明度（0.50–1.0），键是 `ThemeStyle.rawValue`。
     public var themeStyleSurfaceOpacity: [String: Double]
+    /// macOS 26+ 流光玻璃是否优先使用系统原生液态玻璃材质；旧版本配置缺失时默认开启。
+    public var prefersNativeLiquidGlass: Bool
     /// 晾衣架横杆软硬度覆盖值（nil = 跟随形态默认）。
     public var clotheslineRailSoftness: Double?
     /// 历史面板自定义背景图配置；旧版本缺失时默认关闭。
@@ -263,6 +265,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         case themeSurfaceSolidity
         case themeStyleSurfaceSolidity
         case themeStyleSurfaceOpacity
+        case prefersNativeLiquidGlass
         case clotheslineRailSoftness
         case panelBackdrop
         case soundFeedback
@@ -341,6 +344,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         themeStyleSurfaceOpacity = Dictionary(
             uniqueKeysWithValues: settings.themeStyleSurfaceOpacity.map { ($0.key.rawValue, ThemeSurfaceOpacity.clampedOpacity($0.value)) }
         )
+        prefersNativeLiquidGlass = settings.prefersNativeLiquidGlass
         clotheslineRailSoftness = settings.clotheslineRailSoftness.map { ClotheslineRailSoftness.clamped($0) }
         panelBackdrop = settings.panelBackdrop.clamped()
         soundFeedback = settings.soundFeedback.clamped()
@@ -509,6 +513,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
             }
             themeStyleSurfaceOpacity = migratedOpacity
         }
+        prefersNativeLiquidGlass = (try? container.decodeIfPresent(Bool.self, forKey: .prefersNativeLiquidGlass)) ?? true
         clotheslineRailSoftness = (try? container.decodeIfPresent(Double.self, forKey: .clotheslineRailSoftness))
             .map { ClotheslineRailSoftness.clamped($0) }
         panelBackdrop = (try? container.decodeIfPresent(PanelBackdropSettings.self, forKey: .panelBackdrop))?.clamped() ?? .default
@@ -598,6 +603,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
             themePalettes: decodedPalettes,
             themeStyleSurfaceSolidity: decodedStyleSolidity,
             themeStyleSurfaceOpacity: decodedStyleOpacity,
+            prefersNativeLiquidGlass: prefersNativeLiquidGlass,
             clotheslineRailSoftness: clotheslineRailSoftness,
             language: language,
             historyPanelStyle: historyPanelStyle,

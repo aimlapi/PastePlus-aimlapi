@@ -349,6 +349,8 @@ struct HistoryPanelView: View {
                             reduceTransparency: reduceTransparency
                         )
                     )
+            } else if PanelTheme.usesNativeLiquidGlass && !reduceTransparency {
+                Color.white.opacity(PanelDesign.isDark ? 0.04 : 0.14)
             } else if PanelTheme.isTranslucent && !reduceTransparency {
                 PanelDesign.bgElevated.opacity(0.32)
             } else {

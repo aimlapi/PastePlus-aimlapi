@@ -745,6 +745,8 @@ enum PanelTheme {
     nonisolated(unsafe) private(set) static var surfaceSolidityByStyle: [ThemeStyle: Double] = [:]
     /// 每个主题形态的表面不透明度（0.50–1.0），来自设置。
     nonisolated(unsafe) private(set) static var surfaceOpacityByStyle: [ThemeStyle: Double] = [:]
+    /// macOS 26+ 流光玻璃是否优先使用系统原生液态玻璃材质。
+    nonisolated(unsafe) private(set) static var prefersNativeLiquidGlass: Bool = true
     /// 当前生效的晾衣架横杆软硬度（0 = 刚性，1 = 最软）。
     nonisolated(unsafe) private(set) static var clotheslineRailSoftness: Double = ClotheslineRailSoftness.defaultSoftness(for: .standard)
 
@@ -766,6 +768,24 @@ enum PanelTheme {
         surfaceOpacity < 0.995
     }
 
+    /// 当前运行系统是否具备 macOS 26+ 原生 Liquid Glass API。
+    static var supportsNativeLiquidGlass: Bool {
+        if #available(macOS 26.0, *) {
+            return true
+        }
+        return false
+    }
+
+    /// 当前主题是否应以 macOS 26+ 原生 Liquid Glass 材质渲染。
+    static var usesNativeLiquidGlass: Bool {
+        NativeLiquidGlassPolicy.isActive(
+            style: style,
+            prefersNativeLiquidGlass: prefersNativeLiquidGlass,
+            surfaceOpacity: surfaceOpacity,
+            supportsNativeLiquidGlass: supportsNativeLiquidGlass
+        )
+    }
+
     /// 兼容旧接口：当前主题生效的表面实度增量。
     static var surfaceSolidity: Double {
         ThemeSurfaceOpacity.legacySolidity(fromOpacity: surfaceOpacity, for: style)
@@ -783,6 +803,7 @@ enum PanelTheme {
         colorSelection: ThemeColorSelection,
         surfaceSolidity: [ThemeStyle: Double]? = nil,
         surfaceOpacity: [ThemeStyle: Double]? = nil,
+        prefersNativeLiquidGlass: Bool? = nil,
         clotheslineRailSoftness: Double? = nil,
         systemAppearance: AppAppearance? = nil
     ) {
@@ -798,6 +819,9 @@ enum PanelTheme {
         self.paletteID = resolvedPalette
         self.systemAppearance = resolvedAppearance
         self.clotheslineRailSoftness = resolvedSoftness
+        if let prefersNativeLiquidGlass {
+            self.prefersNativeLiquidGlass = prefersNativeLiquidGlass
+        }
         if let surfaceSolidity { surfaceSolidityByStyle = surfaceSolidity }
         if let surfaceOpacity {
             surfaceOpacityByStyle = surfaceOpacity
@@ -879,6 +903,7 @@ final class PanelThemeController: ObservableObject {
             style: PanelTheme.style,
             colorSelection: PanelTheme.colorSelection,
             surfaceSolidity: nil,
+            prefersNativeLiquidGlass: PanelTheme.prefersNativeLiquidGlass,
             clotheslineRailSoftness: PanelTheme.clotheslineRailSoftness,
             systemAppearance: nextAppearance
         )
@@ -891,6 +916,7 @@ final class PanelThemeController: ObservableObject {
             colorSelection: settings.themeColorSelection,
             surfaceSolidity: settings.themeStyleSurfaceSolidity,
             surfaceOpacity: settings.themeStyleSurfaceOpacity,
+            prefersNativeLiquidGlass: settings.prefersNativeLiquidGlass,
             clotheslineRailSoftness: settings.effectiveClotheslineRailSoftness
         )
     }
@@ -900,6 +926,7 @@ final class PanelThemeController: ObservableObject {
         colorSelection: ThemeColorSelection,
         surfaceSolidity: [ThemeStyle: Double]? = nil,
         surfaceOpacity: [ThemeStyle: Double]? = nil,
+        prefersNativeLiquidGlass: Bool? = nil,
         clotheslineRailSoftness: Double? = nil,
         systemAppearance: AppAppearance? = nil
     ) {
@@ -911,6 +938,7 @@ final class PanelThemeController: ObservableObject {
         )
         let solidityUnchanged = surfaceSolidity == nil || surfaceSolidity == PanelTheme.surfaceSolidityByStyle
         let opacityUnchanged = surfaceOpacity == nil || surfaceOpacity == PanelTheme.surfaceOpacityByStyle
+        let nativeGlassUnchanged = prefersNativeLiquidGlass == nil || prefersNativeLiquidGlass == PanelTheme.prefersNativeLiquidGlass
         let softnessUnchanged = abs(resolvedSoftness - PanelTheme.clotheslineRailSoftness) < 0.0001
         if hasAppliedInitialTheme
             && self.style == style
@@ -918,6 +946,7 @@ final class PanelThemeController: ObservableObject {
             && PanelTheme.colorSelection == normalizedSelection
             && solidityUnchanged
             && opacityUnchanged
+            && nativeGlassUnchanged
             && softnessUnchanged
         {
             return
@@ -928,6 +957,7 @@ final class PanelThemeController: ObservableObject {
             colorSelection: normalizedSelection,
             surfaceSolidity: surfaceSolidity,
             surfaceOpacity: surfaceOpacity,
+            prefersNativeLiquidGlass: prefersNativeLiquidGlass,
             clotheslineRailSoftness: resolvedSoftness,
             systemAppearance: resolvedAppearance
         )
@@ -1810,37 +1840,46 @@ enum PanelBackdropLevel: Equatable {
 struct PanelBackdrop: View {
     let level: PanelBackdropLevel
     let definition: ThemeDefinition
+    let usesNativeGlass: Bool
 
+    @ObservedObject private var themeController = PanelThemeController.shared
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     init(
         level: PanelBackdropLevel,
-        definition: ThemeDefinition = PanelTheme.current
+        definition: ThemeDefinition = PanelTheme.current,
+        usesNativeGlass: Bool = PanelTheme.usesNativeLiquidGlass
     ) {
         self.level = level
         self.definition = definition
+        self.usesNativeGlass = usesNativeGlass
     }
 
     var body: some View {
+        let _ = themeController.revision
         ZStack {
-            reduceTransparency ? ViewportBackdropColor.solid(fillColor) : fillColor
-            switch definition.recipe.backdrop {
-            case .plain:
-                EmptyView()
-            case .draftingGrid:
-                CyberDataGrid(
-                    gridColor: definition.palette.accentSecondary,
-                    signalColor: definition.palette.accent,
-                    opacity: gridOpacity
-                )
-            case .liquidGlass:
-                LiquidGlassBackdrop(level: level, definition: definition)
-            case .pixelGrid:
-                PixelTileGrid(
-                    gridColor: definition.palette.borderSubtle,
-                    markerColor: definition.palette.accentSecondary,
-                    opacity: pixelGridOpacity
-                )
+            if usesNativeGlass && definition.style == .glass && !reduceTransparency {
+                NativeLiquidGlassBackdropVeil(level: level, definition: definition)
+            } else {
+                reduceTransparency ? ViewportBackdropColor.solid(fillColor) : fillColor
+                switch definition.recipe.backdrop {
+                case .plain:
+                    EmptyView()
+                case .draftingGrid:
+                    CyberDataGrid(
+                        gridColor: definition.palette.accentSecondary,
+                        signalColor: definition.palette.accent,
+                        opacity: gridOpacity
+                    )
+                case .liquidGlass:
+                    LiquidGlassBackdrop(level: level, definition: definition)
+                case .pixelGrid:
+                    PixelTileGrid(
+                        gridColor: definition.palette.borderSubtle,
+                        markerColor: definition.palette.accentSecondary,
+                        opacity: pixelGridOpacity
+                    )
+                }
             }
         }
         .allowsHitTesting(false)
@@ -1870,6 +1909,145 @@ struct PanelBackdrop: View {
         case .base: 0.34
         case .elevated: 0.16
         case .sidebar: 0.24
+        }
+    }
+}
+
+/// 原生 Liquid Glass 容器上方的轻柔润色层：极低不透明度保留底层折射与高光，
+/// 仅在顶栏/侧栏或高不透明度段提供温和层次，不覆盖原生玻璃质感。
+private struct NativeLiquidGlassBackdropVeil: View {
+    let level: PanelBackdropLevel
+    let definition: ThemeDefinition
+
+    var body: some View {
+        let isDark = definition.appearance == .dark
+        let veilAlpha = NativeLiquidGlassPolicy.backdropVeilAlpha(
+            surfaceOpacity: PanelTheme.surfaceOpacity,
+            isDark: isDark
+        )
+        let baseSolid = ViewportBackdropColor.solid(
+            level == .sidebar
+                ? definition.palette.bgSidebar
+                : (level == .elevated ? definition.palette.bgElevated : definition.palette.bgBase)
+        )
+        ZStack {
+            baseSolid.opacity(veilAlpha)
+            if level == .sidebar {
+                Color(isDark ? .black : .white).opacity(isDark ? 0.10 : 0.16)
+            } else if level == .elevated {
+                Color.white.opacity(isDark ? 0.04 : 0.14)
+            }
+        }
+    }
+}
+
+/// macOS 26+ 原生 Liquid Glass 统有着色与材质构造器（AppKit `NSGlassEffectView` 与 SwiftUI `.glassEffect` 共用）。
+enum NativeLiquidGlass {
+    private static func baseRGB(for layer: NativeLiquidGlassLayer, isDark: Bool) -> (CGFloat, CGFloat, CGFloat) {
+        switch (layer, isDark) {
+        case (.panel, false): (0xEA / 255.0, 0xF3 / 255.0, 0xFD / 255.0)
+        case (.panel, true): (0x0D / 255.0, 0x15 / 255.0, 0x24 / 255.0)
+        case (.card, false): (0xF6 / 255.0, 0xFA / 255.0, 0xFF / 255.0)
+        case (.card, true): (0x16 / 255.0, 0x22 / 255.0, 0x35 / 255.0)
+        case (.toolbar, false): (0xF4 / 255.0, 0xF9 / 255.0, 0xFF / 255.0)
+        case (.toolbar, true): (0x12 / 255.0, 0x1C / 255.0, 0x2D / 255.0)
+        case (.control, false): (0xFA / 255.0, 0xFC / 255.0, 0xFF / 255.0)
+        case (.control, true): (0x1C / 255.0, 0x2A / 255.0, 0x40 / 255.0)
+        }
+    }
+
+    static func nsTintColor(
+        for layer: NativeLiquidGlassLayer,
+        definition: ThemeDefinition = PanelTheme.current,
+        surfaceOpacity: Double = PanelTheme.surfaceOpacity
+    ) -> NSColor {
+        let isDark = definition.appearance == .dark
+        let (r, g, b) = baseRGB(for: layer, isDark: isDark)
+        let alpha = NativeLiquidGlassPolicy.tintAlpha(
+            surfaceOpacity: surfaceOpacity,
+            isDark: isDark,
+            layer: layer
+        )
+        return NSColor(srgbRed: r, green: g, blue: b, alpha: CGFloat(alpha))
+    }
+
+    static func tintColor(
+        for layer: NativeLiquidGlassLayer,
+        base: Color? = nil,
+        definition: ThemeDefinition = PanelTheme.current,
+        surfaceOpacity: Double = PanelTheme.surfaceOpacity
+    ) -> Color {
+        let isDark = definition.appearance == .dark
+        let alpha = NativeLiquidGlassPolicy.tintAlpha(
+            surfaceOpacity: surfaceOpacity,
+            isDark: isDark,
+            layer: layer
+        )
+        if let base, let ns = NSColor(base).usingColorSpace(.sRGB) {
+            return Color(nsColor: ns.withAlphaComponent(CGFloat(alpha)))
+        }
+        let (r, g, b) = baseRGB(for: layer, isDark: isDark)
+        return Color(red: r, green: g, blue: b, opacity: alpha)
+    }
+
+    @available(macOS 26.0, *)
+    static func glass(
+        for layer: NativeLiquidGlassLayer,
+        base: Color? = nil,
+        interactive: Bool = false,
+        definition: ThemeDefinition = PanelTheme.current,
+        surfaceOpacity: Double = PanelTheme.surfaceOpacity
+    ) -> Glass {
+        let style: Glass = NativeLiquidGlassPolicy.prefersClearGlass(surfaceOpacity: surfaceOpacity)
+            ? .clear
+            : .regular
+        let tinted = style.tint(
+            tintColor(for: layer, base: base, definition: definition, surfaceOpacity: surfaceOpacity)
+        )
+        return interactive ? tinted.interactive() : tinted
+    }
+}
+
+/// 跨版本原生液态玻璃形状背景：macOS 26+ 且流光玻璃启用原生材质时调用 `.glassEffect`，
+/// 其余情况或开启「减弱透明度」时自动回落到常规填充。
+struct NativeLiquidGlassBackground<S: Shape, Fallback: View>: View {
+    let shape: S
+    let layer: NativeLiquidGlassLayer
+    let tintBase: Color?
+    let interactive: Bool
+    let fallback: Fallback
+
+    @ObservedObject private var themeController = PanelThemeController.shared
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    init(
+        shape: S,
+        layer: NativeLiquidGlassLayer,
+        tintBase: Color? = nil,
+        interactive: Bool = false,
+        @ViewBuilder fallback: () -> Fallback
+    ) {
+        self.shape = shape
+        self.layer = layer
+        self.tintBase = tintBase
+        self.interactive = interactive
+        self.fallback = fallback()
+    }
+
+    var body: some View {
+        let _ = themeController.revision
+        if #available(macOS 26.0, *), PanelTheme.usesNativeLiquidGlass, !reduceTransparency {
+            Color.clear
+                .glassEffect(
+                    NativeLiquidGlass.glass(
+                        for: layer,
+                        base: tintBase,
+                        interactive: interactive
+                    ),
+                    in: shape
+                )
+        } else {
+            fallback
         }
     }
 }
@@ -2048,6 +2226,9 @@ struct PanelSurfaceFill: View {
     let color: Color
     let glassLayer: PanelGlassLayer
     let corner: CGFloat?
+    let nativeLayer: NativeLiquidGlassLayer?
+    let interactiveGlass: Bool
+    let isProminentTint: Bool
 
     @ObservedObject private var themeController = PanelThemeController.shared
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -2056,71 +2237,105 @@ struct PanelSurfaceFill: View {
         role: PanelShapeRole,
         color: Color,
         glassLayer: PanelGlassLayer,
-        corner: CGFloat? = nil
+        corner: CGFloat? = nil,
+        nativeLayer: NativeLiquidGlassLayer? = nil,
+        interactiveGlass: Bool = false,
+        isProminentTint: Bool = false
     ) {
         self.role = role
         self.color = color
         self.glassLayer = glassLayer
         self.corner = corner
+        self.nativeLayer = nativeLayer
+        self.interactiveGlass = interactiveGlass
+        self.isProminentTint = isProminentTint
     }
 
     var body: some View {
         let _ = themeController.revision
-        ZStack {
-            PanelChromeShape(role: role, corner: corner)
-                .fill(color)
+        let shape = PanelChromeShape(role: role, corner: corner)
+        if #available(macOS 26.0, *), PanelTheme.usesNativeLiquidGlass, !reduceTransparency {
+            let resolvedLayer = nativeLayer ?? (glassLayer == .control ? .control : .card)
+            let glass: Glass = {
+                if isProminentTint {
+                    let base: Glass = .regular.tint(color.opacity(0.84))
+                    return interactiveGlass ? base.interactive() : base
+                }
+                return NativeLiquidGlass.glass(
+                    for: resolvedLayer,
+                    base: color,
+                    interactive: interactiveGlass
+                )
+            }()
+            Color.clear
+                .glassEffect(glass, in: shape)
+        } else {
+            ZStack {
+                shape
+                    .fill(color)
 
-            if PanelDesign.recipe.buttonChrome == .glass {
-                let isDark = PanelDesign.isDark
-                PanelChromeShape(role: role, corner: corner)
-                    .fill(
-                        Color.white.opacity(
-                            isDark
-                                ? (reduceTransparency ? (glassLayer == .control ? 0.14 : 0.08) : (glassLayer == .control ? 0.10 : 0.05))
-                                : (reduceTransparency ? (glassLayer == .control ? 0.78 : 0.52) : (glassLayer == .control ? 0.50 : 0.22))
-                        )
-                    )
-                if !reduceTransparency {
-                    PanelChromeShape(role: role, corner: corner)
+                if PanelDesign.recipe.buttonChrome == .glass {
+                    let isDark = PanelDesign.isDark
+                    shape
                         .fill(
-                            LinearGradient(
-                                colors: isDark
-                                    ? [
-                                        Color.white.opacity(glassLayer == .control ? 0.12 : 0.07),
-                                        Color.white.opacity(0.01),
-                                        PanelDesign.accentSecondary.opacity(0.08)
-                                    ]
-                                    : [
-                                        Color.white.opacity(glassLayer == .control ? 0.42 : 0.24),
-                                        Color.white.opacity(0.04),
-                                        PanelDesign.accentSecondary.opacity(0.08)
-                                    ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
+                            Color.white.opacity(
+                                isDark
+                                    ? (reduceTransparency ? (glassLayer == .control ? 0.14 : 0.08) : (glassLayer == .control ? 0.10 : 0.05))
+                                    : (reduceTransparency ? (glassLayer == .control ? 0.78 : 0.52) : (glassLayer == .control ? 0.50 : 0.22))
                             )
                         )
+                    if !reduceTransparency {
+                        shape
+                            .fill(
+                                LinearGradient(
+                                    colors: isDark
+                                        ? [
+                                            Color.white.opacity(glassLayer == .control ? 0.12 : 0.07),
+                                            Color.white.opacity(0.01),
+                                            PanelDesign.accentSecondary.opacity(0.08)
+                                        ]
+                                        : [
+                                            Color.white.opacity(glassLayer == .control ? 0.42 : 0.24),
+                                            Color.white.opacity(0.04),
+                                            PanelDesign.accentSecondary.opacity(0.08)
+                                        ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                    }
                 }
             }
         }
     }
 }
 
-// MARK: - Native macOS frosted glass (non-clothesline panels)
+// MARK: - Native macOS frosted & liquid glass (non-clothesline panels)
 
-/// 非晾衣架浮窗面板的 AppKit 原生毛玻璃容器视图。
+/// 浮窗与独立窗口的 AppKit 原生玻璃容器视图。
 ///
-/// 将 `NSVisualEffectView` 作为最底层子视图直接放在 `NSHostingView` 之下，
-/// 从 AppKit 层级确保毛玻璃永远位于 SwiftUI 内容、自定义面板背景图与主题网格下方，
-/// 避免 SwiftUI `NSViewRepresentable` 反向覆盖背景图层。
+/// - macOS 26+ 且流光玻璃启用原生材质时，将 `NSHostingView` 嵌入 `NSGlassEffectView.contentView`，
+///   享受系统级液态折射、镜面边缘与平滑着色；
+/// - 其余半透明场景（经典自绘流光或低版本 macOS 14/15）将 `NSVisualEffectView` 置于最底层。
 final class PanelVibrancyContainerView: NSView {
     private let vibrancyView: PanelVibrancyNSView
+    private var nativeGlassView: NSView?
     private let hostingView: NSView
     private let cornerOverride: CGFloat?
+    /// 为 true 时仅在 macOS 26+ 原生液态玻璃下启用玻璃容器，其余主题保持窗口原有不透明行为（如设置/拼图窗口）。
+    private let nativeGlassOnly: Bool
+    private var hostingConstraints: [NSLayoutConstraint] = []
+    private var isUsingNativeGlass = false
 
-    init(hostingView: NSView, cornerRadiusOverride: CGFloat? = nil) {
+    init(
+        hostingView: NSView,
+        cornerRadiusOverride: CGFloat? = nil,
+        nativeGlassOnly: Bool = false
+    ) {
         self.vibrancyView = PanelVibrancyNSView()
         self.hostingView = hostingView
         self.cornerOverride = cornerRadiusOverride
+        self.nativeGlassOnly = nativeGlassOnly
         super.init(frame: .zero)
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
@@ -2134,16 +2349,18 @@ final class PanelVibrancyContainerView: NSView {
 
         addSubview(vibrancyView)
         addSubview(hostingView)
+        hostingConstraints = [
+            hostingView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            hostingView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            hostingView.topAnchor.constraint(equalTo: topAnchor),
+            hostingView.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ]
         NSLayoutConstraint.activate([
             vibrancyView.leadingAnchor.constraint(equalTo: leadingAnchor),
             vibrancyView.trailingAnchor.constraint(equalTo: trailingAnchor),
             vibrancyView.topAnchor.constraint(equalTo: topAnchor),
             vibrancyView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            hostingView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            hostingView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            hostingView.topAnchor.constraint(equalTo: topAnchor),
-            hostingView.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
+        ] + hostingConstraints)
         applyTheme()
     }
 
@@ -2157,16 +2374,75 @@ final class PanelVibrancyContainerView: NSView {
         let nsAppearance = PanelTheme.nsAppearance
         appearance = nsAppearance
         hostingView.appearance = nsAppearance
-        let shouldShow = !isSuppressed
+
+        let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let shouldUseNativeGlass = !isSuppressed
+            && PanelTheme.usesNativeLiquidGlass
+            && !reduceTransparency
+
+        if #available(macOS 26.0, *), shouldUseNativeGlass {
+            let glassView = ensureNativeGlassView()
+            vibrancyView.isHidden = true
+            glassView.isHidden = false
+            if !isUsingNativeGlass {
+                NSLayoutConstraint.deactivate(hostingConstraints)
+                hostingView.removeFromSuperview()
+                hostingView.translatesAutoresizingMaskIntoConstraints = true
+                hostingView.autoresizingMask = [.width, .height]
+                hostingView.frame = glassView.bounds
+                glassView.contentView = hostingView
+                isUsingNativeGlass = true
+            }
+            glassView.appearance = nsAppearance
+            glassView.cornerRadius = cornerOverride ?? PanelDesign.trayRadius
+            glassView.style = NativeLiquidGlassPolicy.prefersClearGlass(surfaceOpacity: PanelTheme.surfaceOpacity)
+                ? .clear
+                : .regular
+            glassView.tintColor = NativeLiquidGlass.nsTintColor(for: .panel)
+            return
+        }
+
+        if isUsingNativeGlass {
+            if #available(macOS 26.0, *), let glassView = nativeGlassView as? NSGlassEffectView {
+                glassView.contentView = nil
+                glassView.isHidden = true
+            }
+            hostingView.removeFromSuperview()
+            hostingView.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(hostingView)
+            NSLayoutConstraint.activate(hostingConstraints)
+            isUsingNativeGlass = false
+        }
+
+        let shouldShowVibrancy = !nativeGlassOnly
+            && !isSuppressed
             && PanelTheme.isTranslucent
-            && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        vibrancyView.isHidden = !shouldShow
-        guard shouldShow else { return }
+            && !reduceTransparency
+        vibrancyView.isHidden = !shouldShowVibrancy
+        guard shouldShowVibrancy else { return }
         let isDark = PanelDesign.isDark
         vibrancyView.material = isDark ? .hudWindow : .popover
         vibrancyView.appearance = nsAppearance
         vibrancyView.shapeStyle = PanelDesign.recipe.shape
         vibrancyView.cornerRadius = cornerOverride ?? PanelDesign.trayRadius
+    }
+
+    @available(macOS 26.0, *)
+    private func ensureNativeGlassView() -> NSGlassEffectView {
+        if let existing = nativeGlassView as? NSGlassEffectView {
+            return existing
+        }
+        let glassView = NSGlassEffectView()
+        glassView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(glassView)
+        NSLayoutConstraint.activate([
+            glassView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            glassView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            glassView.topAnchor.constraint(equalTo: topAnchor),
+            glassView.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        nativeGlassView = glassView
+        return glassView
     }
 }
 
@@ -2254,15 +2530,17 @@ struct PremiumPanelBackground: ViewModifier {
     /// 切换主题后不会重画，要等悬停之类的内部状态变化才更新。
     @ObservedObject private var themeController = PanelThemeController.shared
     private var themeRevision: UInt { themeController.revision }
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
         let _ = themeRevision
+        let usesNativeGlass = PanelTheme.usesNativeLiquidGlass && !reduceTransparency
         content
             .background(
                 PanelBackdrop(level: .base)
                     .clipShape(PanelChromeShape(role: .panel))
                     .shadow(
-                        color: PanelDesign.trayShadow,
+                        color: usesNativeGlass ? .clear : PanelDesign.trayShadow,
                         radius: PanelDesign.trayShadowRadius,
                         x: PanelDesign.usesHardShadow ? 6 : 0,
                         y: PanelDesign.usesHardShadow ? 6 : 14
@@ -2272,7 +2550,7 @@ struct PremiumPanelBackground: ViewModifier {
             .overlay(
                 PanelChromeBorder(
                     role: .panel,
-                    color: PanelDesign.borderSubtle,
+                    color: usesNativeGlass ? PanelDesign.borderSubtle.opacity(0.32) : PanelDesign.borderSubtle,
                     calibrationColor: PanelDesign.accent
                 )
             )
@@ -2395,7 +2673,9 @@ private struct CapsuleActionButtonBody: View {
                     PanelSurfaceFill(
                         role: .control,
                         color: isProminent ? PanelDesign.accent : PanelDesign.bgHighlight,
-                        glassLayer: .control
+                        glassLayer: .control,
+                        interactiveGlass: true,
+                        isProminentTint: isProminent
                     )
                     if isProminent, PanelDesign.recipe.buttonChrome == .technical {
                         PanelChromeShape(role: .control)
@@ -2506,7 +2786,8 @@ private struct IconOnlyButtonBody: View {
                     color: configuration.isPressed
                         ? PanelDesign.pressedFill
                         : (isHovering ? PanelDesign.bgHover : PanelDesign.bgHighlight),
-                    glassLayer: .control
+                    glassLayer: .control,
+                    interactiveGlass: true
                 )
             )
             .overlay(

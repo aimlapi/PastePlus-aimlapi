@@ -351,8 +351,7 @@ struct ScreenshotToolbarTooltipView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(
-            PanelChromeShape(role: .control, corner: 8)
-                .fill(ScreenshotToolbarChrome.panelFill)
+            ScreenshotChromeBackground(shape: PanelChromeShape(role: .control, corner: 8))
                 .shadow(
                     color: ScreenshotToolbarChrome.shadowColor(regularOpacity: 0.38),
                     radius: ScreenshotToolbarChrome.shadowRadius(10),

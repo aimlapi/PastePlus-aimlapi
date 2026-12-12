@@ -55,6 +55,7 @@ struct PastePlusCoreBehaviorTests {
         try sqliteCollectingUpsertAddsToGroupAndKeepsDuplicates()
         try themeSurfaceSolidityIsPerThemeAndPersists()
         try twoLayerThemeStyleAndPalettePersistenceAndMigration()
+        try nativeLiquidGlassPreferencePersistsAndFollowsOpacityPolicy()
         try clotheslineRailSoftnessDefaultsAndPersistence()
         try panelBackdropSettingsDefaultAndPersistenceRoundTrip()
         panelBackdropCropRectAndScrimCalculations()
@@ -10492,5 +10493,88 @@ extension PastePlusCoreBehaviorTests {
                 maxSelfSnapLayer: 101
             )
         )
+    }
+
+    private static func nativeLiquidGlassPreferencePersistsAndFollowsOpacityPolicy() throws {
+        // Default preference is enabled for macOS 26+ Liquid Glass users.
+        let defaults = AppSettings()
+        expectTrue(defaults.prefersNativeLiquidGlass)
+
+        // Legacy payload missing prefersNativeLiquidGlass decodes as true.
+        let legacyJSON = Data("{\"schemaVersion\":1,\"theme\":\"glassLight\"}".utf8)
+        let decodedLegacy = try JSONDecoder().decode(PersistentSettings.self, from: legacyJSON)
+        expectTrue(decodedLegacy.prefersNativeLiquidGlass)
+        expectTrue(decodedLegacy.domainSettings.prefersNativeLiquidGlass)
+
+        // Explicit false round-trips through PersistentSettings and flags themeChanged.
+        var classic = AppSettings(themeStyle: .glass, prefersNativeLiquidGlass: false)
+        expectFalse(classic.prefersNativeLiquidGlass)
+        let encoded = try JSONEncoder().encode(PersistentSettings(settings: classic))
+        let roundTripped = try JSONDecoder().decode(PersistentSettings.self, from: encoded)
+        expectFalse(roundTripped.prefersNativeLiquidGlass)
+        expectFalse(roundTripped.domainSettings.prefersNativeLiquidGlass)
+
+        let nativeSettings = AppSettings(themeStyle: .glass, prefersNativeLiquidGlass: true)
+        let change = AppSettingsChange(previous: nativeSettings, next: classic)
+        expectTrue(change.themeChanged)
+        classic.prefersNativeLiquidGlass = true
+        expectFalse(AppSettingsChange(previous: nativeSettings, next: classic).themeChanged)
+
+        // Activation policy requires macOS 26+ support, .glass style, preference enabled, and opacity < 100%.
+        expectTrue(
+            NativeLiquidGlassPolicy.isActive(
+                style: .glass,
+                prefersNativeLiquidGlass: true,
+                surfaceOpacity: 0.78,
+                supportsNativeLiquidGlass: true
+            )
+        )
+        expectFalse(
+            NativeLiquidGlassPolicy.isActive(
+                style: .glass,
+                prefersNativeLiquidGlass: false,
+                surfaceOpacity: 0.78,
+                supportsNativeLiquidGlass: true
+            )
+        )
+        expectFalse(
+            NativeLiquidGlassPolicy.isActive(
+                style: .glass,
+                prefersNativeLiquidGlass: true,
+                surfaceOpacity: 0.78,
+                supportsNativeLiquidGlass: false
+            )
+        )
+        expectFalse(
+            NativeLiquidGlassPolicy.isActive(
+                style: .standard,
+                prefersNativeLiquidGlass: true,
+                surfaceOpacity: 0.78,
+                supportsNativeLiquidGlass: true
+            )
+        )
+        expectFalse(
+            NativeLiquidGlassPolicy.isActive(
+                style: .glass,
+                prefersNativeLiquidGlass: true,
+                surfaceOpacity: 1.0,
+                supportsNativeLiquidGlass: true
+            )
+        )
+
+        // Opacity slider monotonically increases tint alpha & switches clear vs regular glass.
+        expectTrue(NativeLiquidGlassPolicy.prefersClearGlass(surfaceOpacity: 0.50))
+        expectFalse(NativeLiquidGlassPolicy.prefersClearGlass(surfaceOpacity: 0.78))
+        for layer in [NativeLiquidGlassLayer.panel, .card, .toolbar, .control] {
+            for isDark in [false, true] {
+                let low = NativeLiquidGlassPolicy.tintAlpha(surfaceOpacity: 0.50, isDark: isDark, layer: layer)
+                let mid = NativeLiquidGlassPolicy.tintAlpha(surfaceOpacity: 0.78, isDark: isDark, layer: layer)
+                let high = NativeLiquidGlassPolicy.tintAlpha(surfaceOpacity: 0.98, isDark: isDark, layer: layer)
+                expectTrue(low > 0 && low < mid && mid < high && high < 1.0)
+            }
+        }
+        let veilLow = NativeLiquidGlassPolicy.backdropVeilAlpha(surfaceOpacity: 0.50, isDark: false)
+        let veilHigh = NativeLiquidGlassPolicy.backdropVeilAlpha(surfaceOpacity: 0.98, isDark: false)
+        expectTrue(veilLow < veilHigh)
     }
 }
