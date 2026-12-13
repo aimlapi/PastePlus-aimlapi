@@ -55,7 +55,7 @@ extension SettingsPanelView {
                 ) {
                     SettingsSliderControl(
                         value: surfaceOpacityBinding,
-                        range: ThemeSurfaceOpacity.minimumOpacity...ThemeSurfaceOpacity.maximumOpacity,
+                        range: surfaceOpacityRange,
                         valueText: "\(Int((appState.settings.surfaceOpacity * 100).rounded()))%",
                         accessibilityLabel: L("表面不透明度", "Surface Opacity"),
                         accessibilityValue: surfaceOpacityDetail,
@@ -316,14 +316,25 @@ extension SettingsPanelView {
         )
     }
 
+    private var surfaceOpacityRange: ClosedRange<Double> {
+        let allowsNativeRange = PanelTheme.supportsNativeLiquidGlass
+            && appState.settings.themeStyle == .glass
+            && appState.settings.prefersNativeLiquidGlass
+        let minOpacity = ThemeSurfaceOpacity.minimumOpacity(
+            for: appState.settings.themeStyle,
+            allowsNativeLiquidGlass: allowsNativeRange
+        )
+        return minOpacity...ThemeSurfaceOpacity.maximumOpacity
+    }
+
     private var surfaceOpacityHelpText: String {
         if PanelTheme.supportsNativeLiquidGlass
             && appState.settings.themeStyle == .glass
             && appState.settings.prefersNativeLiquidGlass
         {
             return L(
-                "控制原生液态玻璃的着色浓度与通透度（100% 时转为实色），各形态独立记忆。",
-                "Controls native Liquid Glass tint density and translucency (100% switches to solid); saved per style."
+                "控制原生液态玻璃的着色浓度与通透度：0% 为纯净极清液态玻璃，100% 转为实色，各形态独立记忆。",
+                "Controls native Liquid Glass tint density: 0% is pure clear glass, 100% is solid; saved per style."
             )
         }
         return L(
@@ -336,7 +347,15 @@ extension SettingsPanelView {
         Binding(
             get: { appState.settings.surfaceOpacity },
             set: { value in
-                let stepped = (ThemeSurfaceOpacity.clampedOpacity(value) * 50).rounded() / 50
+                let allowsNativeRange = PanelTheme.supportsNativeLiquidGlass
+                    && appState.settings.themeStyle == .glass
+                    && appState.settings.prefersNativeLiquidGlass
+                let clamped = ThemeSurfaceOpacity.clampedOpacity(
+                    value,
+                    for: appState.settings.themeStyle,
+                    allowsNativeLiquidGlass: allowsNativeRange
+                )
+                let stepped = (clamped * 50).rounded() / 50
                 guard abs(stepped - appState.settings.surfaceOpacity) >= 0.001 else { return }
                 appState.updateSettings { $0.surfaceOpacity = stepped }
             }

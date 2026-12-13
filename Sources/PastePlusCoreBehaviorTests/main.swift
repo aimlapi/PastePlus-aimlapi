@@ -10562,19 +10562,40 @@ extension PastePlusCoreBehaviorTests {
             )
         )
 
-        // Opacity slider monotonically increases tint alpha & switches clear vs regular glass.
-        expectTrue(NativeLiquidGlassPolicy.prefersClearGlass(surfaceOpacity: 0.50))
+        // Native Liquid Glass allows 0%–100% opacity and persists sub-50% values; turning native OFF clamps to >= 50%.
+        var ultraClear = AppSettings(themeStyle: .glass, prefersNativeLiquidGlass: true)
+        ultraClear.surfaceOpacity = 0.0
+        expectEqual(ultraClear.surfaceOpacity, 0.0)
+        let encodedClear = try JSONEncoder().encode(PersistentSettings(settings: ultraClear))
+        let decodedClear = try JSONDecoder().decode(PersistentSettings.self, from: encodedClear).domainSettings
+        expectEqual(decodedClear.surfaceOpacity, 0.0)
+        var toggledClassic = decodedClear
+        toggledClassic.prefersNativeLiquidGlass = false
+        expectEqual(toggledClassic.surfaceOpacity, ThemeSurfaceOpacity.minimumOpacity)
+
+        // Opacity slider monotonically increases tint alpha, clears tint at 0%, and switches clear vs regular glass.
+        expectTrue(NativeLiquidGlassPolicy.prefersClearGlass(surfaceOpacity: 0.0))
+        expectTrue(NativeLiquidGlassPolicy.prefersClearGlass(surfaceOpacity: 0.20))
+        expectFalse(NativeLiquidGlassPolicy.prefersClearGlass(surfaceOpacity: 0.30))
         expectFalse(NativeLiquidGlassPolicy.prefersClearGlass(surfaceOpacity: 0.78))
         for layer in [NativeLiquidGlassLayer.panel, .card, .toolbar, .control] {
             for isDark in [false, true] {
-                let low = NativeLiquidGlassPolicy.tintAlpha(surfaceOpacity: 0.50, isDark: isDark, layer: layer)
+                let zero = NativeLiquidGlassPolicy.tintAlpha(surfaceOpacity: 0.0, isDark: isDark, layer: layer)
+                let low = NativeLiquidGlassPolicy.tintAlpha(surfaceOpacity: 0.25, isDark: isDark, layer: layer)
                 let mid = NativeLiquidGlassPolicy.tintAlpha(surfaceOpacity: 0.78, isDark: isDark, layer: layer)
                 let high = NativeLiquidGlassPolicy.tintAlpha(surfaceOpacity: 0.98, isDark: isDark, layer: layer)
+                expectEqual(zero, 0.0)
                 expectTrue(low > 0 && low < mid && mid < high && high < 1.0)
             }
         }
-        let veilLow = NativeLiquidGlassPolicy.backdropVeilAlpha(surfaceOpacity: 0.50, isDark: false)
-        let veilHigh = NativeLiquidGlassPolicy.backdropVeilAlpha(surfaceOpacity: 0.98, isDark: false)
-        expectTrue(veilLow < veilHigh)
+        expectEqual(NativeLiquidGlassPolicy.backdropVeilAlpha(surfaceOpacity: 0.0, isDark: false), 0.0)
+        expectEqual(NativeLiquidGlassPolicy.backdropVeilAlpha(surfaceOpacity: 0.78, isDark: false), 0.0)
+        expectTrue(NativeLiquidGlassPolicy.backdropVeilAlpha(surfaceOpacity: 0.98, isDark: false) > 0.3)
+        for isDark in [false, true] {
+            let c0 = NativeLiquidGlassPolicy.innerCardFillAlpha(surfaceOpacity: 0.0, isDark: isDark)
+            let c78 = NativeLiquidGlassPolicy.innerCardFillAlpha(surfaceOpacity: 0.78, isDark: isDark)
+            let c98 = NativeLiquidGlassPolicy.innerCardFillAlpha(surfaceOpacity: 0.98, isDark: isDark)
+            expectTrue(c0 > 0.05 && c0 < c78 && c78 < c98 && c98 < 1.0)
+        }
     }
 }

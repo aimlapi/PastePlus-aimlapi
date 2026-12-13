@@ -1062,7 +1062,7 @@ struct ClotheslineHangingCard<Content: View>: View {
         let corner = PanelDesign.Clothesline.cardCorner
         let shape = PanelChromeShape(role: .card, corner: corner)
         let sheetFill: Color = PanelTheme.usesNativeLiquidGlass && !reduceTransparency
-            ? NativeLiquidGlass.tintColor(for: .card)
+            ? (NativeLiquidGlass.tintColor(for: .card) ?? Color.white.opacity(PanelDesign.isDark ? 0.08 : 0.14))
             : PanelDesign.cardFill
         return ZStack(alignment: .top) {
             shape

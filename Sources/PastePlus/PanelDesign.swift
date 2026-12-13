@@ -755,10 +755,15 @@ enum PanelTheme {
         AppTheme.legacyApproximation(style: style, palette: paletteID)
     }
 
-    /// 当前主题生效的表面不透明度（0.50 = 最通透，1.0 = 完全实色）。
+    /// 当前主题生效的表面不透明度（原生液态玻璃 0.0–1.0，其余形态 0.50–1.0）。
     static var surfaceOpacity: Double {
+        let allowsNativeRange = supportsNativeLiquidGlass && style == .glass && prefersNativeLiquidGlass
         if let override = surfaceOpacityByStyle[style] {
-            return ThemeSurfaceOpacity.clampedOpacity(override)
+            return ThemeSurfaceOpacity.clampedOpacity(
+                override,
+                for: style,
+                allowsNativeLiquidGlass: allowsNativeRange
+            )
         }
         return ThemeSurfaceOpacity.defaultOpacity(for: style)
     }
@@ -1925,21 +1930,25 @@ private struct NativeLiquidGlassBackdropVeil: View {
 
     var body: some View {
         let isDark = definition.appearance == .dark
+        let opacity = PanelTheme.surfaceOpacity
         let veilAlpha = NativeLiquidGlassPolicy.backdropVeilAlpha(
-            surfaceOpacity: PanelTheme.surfaceOpacity,
+            surfaceOpacity: opacity,
             isDark: isDark
         )
+        let separatorScale = 0.20 + 0.80 * NativeLiquidGlassPolicy.normalizedOpacity(opacity)
         let baseSolid = ViewportBackdropColor.solid(
             level == .sidebar
                 ? definition.palette.bgSidebar
                 : (level == .elevated ? definition.palette.bgElevated : definition.palette.bgBase)
         )
         ZStack {
-            baseSolid.opacity(veilAlpha)
+            if veilAlpha > 0.001 {
+                baseSolid.opacity(veilAlpha)
+            }
             if level == .sidebar {
-                Color(isDark ? .black : .white).opacity(isDark ? 0.10 : 0.16)
+                Color(isDark ? .black : .white).opacity((isDark ? 0.09 : 0.14) * separatorScale)
             } else if level == .elevated {
-                Color.white.opacity(isDark ? 0.04 : 0.14)
+                Color.white.opacity((isDark ? 0.035 : 0.10) * separatorScale)
             }
         }
     }
@@ -1965,13 +1974,14 @@ enum NativeLiquidGlass {
         base: Color? = nil,
         definition: ThemeDefinition = PanelTheme.current,
         surfaceOpacity: Double = PanelTheme.surfaceOpacity
-    ) -> NSColor {
+    ) -> NSColor? {
         let isDark = definition.appearance == .dark
         let alpha = NativeLiquidGlassPolicy.tintAlpha(
             surfaceOpacity: surfaceOpacity,
             isDark: isDark,
             layer: layer
         )
+        guard alpha > 0.004 else { return nil }
         if let base, let ns = NSColor(base).usingColorSpace(.sRGB) {
             return ns.withAlphaComponent(CGFloat(alpha))
         }
@@ -1984,13 +1994,14 @@ enum NativeLiquidGlass {
         base: Color? = nil,
         definition: ThemeDefinition = PanelTheme.current,
         surfaceOpacity: Double = PanelTheme.surfaceOpacity
-    ) -> Color {
+    ) -> Color? {
         let isDark = definition.appearance == .dark
         let alpha = NativeLiquidGlassPolicy.tintAlpha(
             surfaceOpacity: surfaceOpacity,
             isDark: isDark,
             layer: layer
         )
+        guard alpha > 0.004 else { return nil }
         if let base, let ns = NSColor(base).usingColorSpace(.sRGB) {
             return Color(nsColor: ns.withAlphaComponent(CGFloat(alpha)))
         }
@@ -2009,9 +2020,12 @@ enum NativeLiquidGlass {
         let style: Glass = NativeLiquidGlassPolicy.prefersClearGlass(surfaceOpacity: surfaceOpacity)
             ? .clear
             : .regular
-        let tinted = style.tint(
-            tintColor(for: layer, base: base, definition: definition, surfaceOpacity: surfaceOpacity)
-        )
+        let tinted: Glass
+        if let tint = tintColor(for: layer, base: base, definition: definition, surfaceOpacity: surfaceOpacity) {
+            tinted = style.tint(tint)
+        } else {
+            tinted = style
+        }
         return interactive ? tinted.interactive() : tinted
     }
 }
@@ -2311,11 +2325,10 @@ struct PanelSurfaceFill: View {
             } else if glassLayer == .content && nativeLayer == nil {
                 // 已处于原生液态玻璃面板内部的卡片（标准卡片栏/待办/设置卡片）不再嵌套第二层玻璃，
                 // 避免「玻璃叠玻璃」造成的双重轮廓，改用单层轻透磨砂底面与面板玻璃自然融合。
-                let isDark = PanelDesign.isDark
-                let opacityFactor = NativeLiquidGlassPolicy.normalizedOpacity(PanelTheme.surfaceOpacity)
-                let fillAlpha = isDark
-                    ? (0.28 + 0.44 * opacityFactor)
-                    : (0.42 + 0.42 * opacityFactor)
+                let fillAlpha = NativeLiquidGlassPolicy.innerCardFillAlpha(
+                    surfaceOpacity: PanelTheme.surfaceOpacity,
+                    isDark: PanelDesign.isDark
+                )
                 shape
                     .fill(ViewportBackdropColor.solid(color).opacity(fillAlpha))
             } else {

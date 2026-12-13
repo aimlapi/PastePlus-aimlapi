@@ -342,7 +342,16 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
             uniqueKeysWithValues: settings.themeStyleSurfaceSolidity.map { ($0.key.rawValue, ThemeSurfaceOpacity.clamped($0.value)) }
         )
         themeStyleSurfaceOpacity = Dictionary(
-            uniqueKeysWithValues: settings.themeStyleSurfaceOpacity.map { ($0.key.rawValue, ThemeSurfaceOpacity.clampedOpacity($0.value)) }
+            uniqueKeysWithValues: settings.themeStyleSurfaceOpacity.map {
+                (
+                    $0.key.rawValue,
+                    ThemeSurfaceOpacity.clampedOpacity(
+                        $0.value,
+                        for: $0.key,
+                        allowsNativeLiquidGlass: $0.key == .glass
+                    )
+                )
+            }
         )
         prefersNativeLiquidGlass = settings.prefersNativeLiquidGlass
         clotheslineRailSoftness = settings.clotheslineRailSoftness.map { ClotheslineRailSoftness.clamped($0) }
@@ -498,7 +507,11 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
             var normalized: [String: Double] = [:]
             for (rawKey, value) in decodedStyleOpacity {
                 guard let style = ThemeStyle(rawValueOrAlias: rawKey) else { continue }
-                normalized[style.rawValue] = ThemeSurfaceOpacity.clampedOpacity(value)
+                normalized[style.rawValue] = ThemeSurfaceOpacity.clampedOpacity(
+                    value,
+                    for: style,
+                    allowsNativeLiquidGlass: style == .glass
+                )
             }
             themeStyleSurfaceOpacity = normalized
         } else {
@@ -555,7 +568,11 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         var decodedStyleOpacity: [ThemeStyle: Double] = [:]
         for (rawKey, value) in themeStyleSurfaceOpacity {
             guard let style = ThemeStyle(rawValueOrAlias: rawKey) else { continue }
-            decodedStyleOpacity[style] = ThemeSurfaceOpacity.clampedOpacity(value)
+            decodedStyleOpacity[style] = ThemeSurfaceOpacity.clampedOpacity(
+                value,
+                for: style,
+                allowsNativeLiquidGlass: style == .glass
+            )
         }
         return AppSettings(
             retentionDays: historyLimits.retentionDays,
