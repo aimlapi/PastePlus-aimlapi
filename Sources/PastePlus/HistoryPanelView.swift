@@ -851,7 +851,10 @@ private struct HistoryCard: View, Equatable {
             )
         )
         .shadow(
-            color: PanelDesign.cardShadow(isSelected: isHighlighted),
+            color: PanelTheme.usesNativeLiquidGlass && !reduceTransparency
+                ? PanelDesign.cardShadow(isSelected: isHighlighted)
+                    .opacity(0.20 + 0.80 * NativeLiquidGlassPolicy.normalizedOpacity(PanelTheme.surfaceOpacity))
+                : PanelDesign.cardShadow(isSelected: isHighlighted),
             radius: PanelDesign.usesHardShadow ? 0 : (isHighlighted ? 10 : 6),
             x: PanelDesign.usesHardShadow ? 3 : 0,
             y: 3

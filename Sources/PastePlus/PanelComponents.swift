@@ -847,6 +847,9 @@ struct SettingsGroup<Content: View>: View {
     var isNew: Bool = false
     private let content: Content
 
+    @ObservedObject private var themeController = PanelThemeController.shared
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     init(
         title: String? = nil,
         help: String? = nil,
@@ -862,6 +865,11 @@ struct SettingsGroup<Content: View>: View {
     }
 
     var body: some View {
+        let _ = themeController.revision
+        let groupFill = NativeLiquidGlass.innerSurfaceFill(
+            for: PanelDesign.settingsGroup,
+            reduceTransparency: reduceTransparency
+        )
         VStack(alignment: .leading, spacing: 8) {
             if let title {
                 SettingsGroupHeader(title: title, help: help, isNew: isNew)
@@ -872,7 +880,7 @@ struct SettingsGroup<Content: View>: View {
             .clipShape(PanelChromeShape(role: .card))
             .background(
                 PanelChromeShape(role: .card)
-                    .fill(PanelDesign.settingsGroup)
+                    .fill(groupFill)
                     .shadow(
                         color: PanelDesign.usesHardShadow ? PanelDesign.cardShadow(isSelected: false) : .clear,
                         radius: 0,

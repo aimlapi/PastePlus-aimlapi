@@ -286,7 +286,12 @@ struct SettingsPanelView: View {
         }
         .padding(.horizontal, 9)
         .frame(height: 29)
-        .background(PanelDesign.fieldFill)
+        .background(
+            NativeLiquidGlass.innerSurfaceFill(
+                for: PanelDesign.fieldFill,
+                reduceTransparency: reduceTransparency
+            )
+        )
         .clipShape(PanelChromeShape(role: .control, corner: 7))
         .overlay(
             PanelChromeBorder(
