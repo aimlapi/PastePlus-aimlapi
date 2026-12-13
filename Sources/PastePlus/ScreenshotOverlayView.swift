@@ -3503,22 +3503,18 @@ struct ScreenshotChromeBackground<S: Shape>: View {
     var body: some View {
         let _ = themeController.revision
         if #available(macOS 26.0, *), PanelTheme.usesNativeLiquidGlass, !reduceTransparency {
-            let glassAlpha = NativeLiquidGlassPolicy.glassViewAlpha(surfaceOpacity: PanelTheme.surfaceOpacity)
             if isNativeCapsule {
                 Color.clear
                     .glassEffect(NativeLiquidGlass.glass(for: .toolbar), in: Capsule())
-                    .opacity(glassAlpha)
             } else if let radius = nativeCornerRadius {
                 Color.clear
                     .glassEffect(
                         NativeLiquidGlass.glass(for: .toolbar),
                         in: RoundedRectangle(cornerRadius: radius, style: .continuous)
                     )
-                    .opacity(glassAlpha)
             } else {
                 Color.clear
                     .glassEffect(NativeLiquidGlass.glass(for: .toolbar), in: shape)
-                    .opacity(glassAlpha)
             }
         } else {
             shape.fill(ScreenshotToolbarChrome.panelFill.opacity(opacityMultiplier))

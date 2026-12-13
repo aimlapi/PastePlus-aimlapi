@@ -2017,9 +2017,7 @@ enum NativeLiquidGlass {
         definition: ThemeDefinition = PanelTheme.current,
         surfaceOpacity: Double = PanelTheme.surfaceOpacity
     ) -> Glass {
-        let style: Glass = NativeLiquidGlassPolicy.prefersClearGlass(surfaceOpacity: surfaceOpacity)
-            ? .clear
-            : .regular
+        let style: Glass = .clear
         let tinted: Glass
         if let tint = tintColor(for: layer, base: base, definition: definition, surfaceOpacity: surfaceOpacity) {
             tinted = style.tint(tint)
@@ -2043,6 +2041,19 @@ enum NativeLiquidGlass {
             isDark: PanelDesign.isDark
         )
         return ViewportBackdropColor.solid(baseColor).opacity(alpha)
+    }
+
+    /// 设置窗口右侧表单区内容底面（左侧保留纯原生液态玻璃侧栏，右侧温和保证表单阅读清晰度）。
+    @MainActor
+    static func settingsDetailFill(reduceTransparency: Bool) -> Color {
+        guard PanelTheme.usesNativeLiquidGlass, !reduceTransparency else {
+            return .clear
+        }
+        let alpha = NativeLiquidGlassPolicy.settingsDetailSurfaceAlpha(
+            surfaceOpacity: PanelTheme.surfaceOpacity,
+            isDark: PanelDesign.isDark
+        )
+        return ViewportBackdropColor.solid(PanelDesign.bgBase).opacity(alpha)
     }
 }
 
@@ -2084,7 +2095,6 @@ struct NativeLiquidGlassBackground<S: Shape, Fallback: View>: View {
                     ),
                     in: shape
                 )
-                .opacity(NativeLiquidGlassPolicy.glassViewAlpha(surfaceOpacity: PanelTheme.surfaceOpacity))
         } else {
             fallback
         }
@@ -2122,11 +2132,8 @@ struct NativeGlassEffectNSView: NSViewRepresentable {
         let opacity = PanelTheme.surfaceOpacity
         view.appearance = PanelTheme.nsAppearance
         view.cornerRadius = cornerRadius
-        view.style = NativeLiquidGlassPolicy.prefersClearGlass(surfaceOpacity: opacity)
-            ? .clear
-            : .regular
+        view.style = .clear
         view.tintColor = NativeLiquidGlass.nsTintColor(for: layer, base: tintBase, surfaceOpacity: opacity)
-        view.alphaValue = CGFloat(NativeLiquidGlassPolicy.glassViewAlpha(surfaceOpacity: opacity))
     }
 }
 
@@ -2352,9 +2359,6 @@ struct PanelSurfaceFill: View {
                     .fill(ViewportBackdropColor.solid(color).opacity(fillAlpha))
             } else {
                 let resolvedLayer = nativeLayer ?? .control
-                let glassAlpha = isProminentTint
-                    ? 1.0
-                    : NativeLiquidGlassPolicy.glassViewAlpha(surfaceOpacity: PanelTheme.surfaceOpacity)
                 let glass: Glass = {
                     if isProminentTint {
                         let base: Glass = .regular.tint(color.opacity(0.84))
@@ -2369,11 +2373,9 @@ struct PanelSurfaceFill: View {
                 if role == .capsule {
                     Color.clear
                         .glassEffect(glass, in: Capsule())
-                        .opacity(glassAlpha)
                 } else {
                     Color.clear
                         .glassEffect(glass, in: RoundedRectangle(cornerRadius: resolvedCorner, style: .continuous))
-                        .opacity(glassAlpha)
                 }
             }
         } else {
@@ -2431,8 +2433,8 @@ struct PanelSurfaceFill: View {
 
 /// 浮窗与独立窗口的 AppKit 原生玻璃容器视图。
 ///
-/// - macOS 26+ 且流光玻璃启用原生材质时，将无命中 `NonInteractiveGlassEffectView` 置于 `NSHostingView` 下方，
-///   享受系统级液态折射与镜面边缘，同时支持独立调节玻璃层 alpha 而不影响文字与图标清晰度；
+/// - macOS 26+ 且流光玻璃启用原生材质时，严格遵循 Apple 官方规范将 `NSHostingView` 嵌入 `NSGlassEffectView.contentView`
+///   （保持 `alphaValue = 1.0` 与统一 `.clear` 材质，吃满系统原生液态折射、边缘高光与前景对比度适配）；
 /// - 其余半透明场景（经典自绘流光或低版本 macOS 14/15）将 `NSVisualEffectView` 置于最底层。
 final class PanelVibrancyContainerView: NSView {
     private let vibrancyView: PanelVibrancyNSView
@@ -2441,6 +2443,8 @@ final class PanelVibrancyContainerView: NSView {
     private let cornerOverride: CGFloat?
     /// 为 true 时仅在 macOS 26+ 原生液态玻璃下启用玻璃容器，其余主题保持窗口原有不透明行为（如设置/拼图窗口）。
     private let nativeGlassOnly: Bool
+    private var hostingConstraints: [NSLayoutConstraint] = []
+    private var isUsingNativeGlass = false
 
     init(
         hostingView: NSView,
@@ -2464,16 +2468,18 @@ final class PanelVibrancyContainerView: NSView {
 
         addSubview(vibrancyView)
         addSubview(hostingView)
+        hostingConstraints = [
+            hostingView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            hostingView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            hostingView.topAnchor.constraint(equalTo: topAnchor),
+            hostingView.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ]
         NSLayoutConstraint.activate([
             vibrancyView.leadingAnchor.constraint(equalTo: leadingAnchor),
             vibrancyView.trailingAnchor.constraint(equalTo: trailingAnchor),
             vibrancyView.topAnchor.constraint(equalTo: topAnchor),
             vibrancyView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            hostingView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            hostingView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            hostingView.topAnchor.constraint(equalTo: topAnchor),
-            hostingView.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
+        ] + hostingConstraints)
         applyTheme()
     }
 
@@ -2498,18 +2504,32 @@ final class PanelVibrancyContainerView: NSView {
             let opacity = PanelTheme.surfaceOpacity
             vibrancyView.isHidden = true
             glassView.isHidden = false
+            if !isUsingNativeGlass {
+                NSLayoutConstraint.deactivate(hostingConstraints)
+                hostingView.removeFromSuperview()
+                hostingView.translatesAutoresizingMaskIntoConstraints = true
+                hostingView.autoresizingMask = [.width, .height]
+                hostingView.frame = glassView.bounds
+                glassView.contentView = hostingView
+                isUsingNativeGlass = true
+            }
             glassView.appearance = nsAppearance
             glassView.cornerRadius = cornerOverride ?? PanelDesign.trayRadius
-            glassView.style = NativeLiquidGlassPolicy.prefersClearGlass(surfaceOpacity: opacity)
-                ? .clear
-                : .regular
+            glassView.style = .clear
             glassView.tintColor = NativeLiquidGlass.nsTintColor(for: .panel, surfaceOpacity: opacity)
-            glassView.alphaValue = CGFloat(NativeLiquidGlassPolicy.glassViewAlpha(surfaceOpacity: opacity))
             return
         }
 
-        if #available(macOS 26.0, *), let glassView = nativeGlassView as? NonInteractiveGlassEffectView {
-            glassView.isHidden = true
+        if isUsingNativeGlass {
+            if #available(macOS 26.0, *), let glassView = nativeGlassView as? NSGlassEffectView {
+                glassView.contentView = nil
+                glassView.isHidden = true
+            }
+            hostingView.removeFromSuperview()
+            hostingView.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(hostingView)
+            NSLayoutConstraint.activate(hostingConstraints)
+            isUsingNativeGlass = false
         }
 
         let shouldShowVibrancy = !nativeGlassOnly
@@ -2526,13 +2546,13 @@ final class PanelVibrancyContainerView: NSView {
     }
 
     @available(macOS 26.0, *)
-    private func ensureNativeGlassView() -> NonInteractiveGlassEffectView {
-        if let existing = nativeGlassView as? NonInteractiveGlassEffectView {
+    private func ensureNativeGlassView() -> NSGlassEffectView {
+        if let existing = nativeGlassView as? NSGlassEffectView {
             return existing
         }
-        let glassView = NonInteractiveGlassEffectView()
+        let glassView = NSGlassEffectView()
         glassView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(glassView, positioned: .below, relativeTo: hostingView)
+        addSubview(glassView)
         NSLayoutConstraint.activate([
             glassView.leadingAnchor.constraint(equalTo: leadingAnchor),
             glassView.trailingAnchor.constraint(equalTo: trailingAnchor),

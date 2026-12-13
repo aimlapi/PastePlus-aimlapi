@@ -101,6 +101,10 @@ struct SettingsPanelView: View {
                 .fill(PanelDesign.hairline)
                 .frame(width: 1)
             detail
+                .background(
+                    NativeLiquidGlass.settingsDetailFill(reduceTransparency: reduceTransparency)
+                        .ignoresSafeArea(.container, edges: .top)
+                )
         }
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 688, minHeight: 460)

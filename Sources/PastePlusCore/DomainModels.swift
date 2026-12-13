@@ -1398,15 +1398,12 @@ public enum NativeLiquidGlassLayer: Equatable, Sendable {
     case control
 }
 
-/// macOS 26+ 流光玻璃原生液态玻璃的纯策略计算，支持 0%–100% 全量程调节：
-/// - 0%–34%：`.clear` 极清液态玻璃，完全无染色（0%–20% `tintColor = nil`），并通过平滑调节玻璃层不透明度弱化 10pt 磨砂模糊，呈现通透水晶质感；
-/// - 35%–78%：苹果原生 `.regular` 标准液态玻璃 + 克制微染色；
-/// - 78%–99%：平滑增强染色浓度并衔接到 100% 实色。
+/// macOS 26+ 流光玻璃原生液态玻璃的纯策略计算（严格遵循 Apple 官方 `NSGlassEffectView` / `.glassEffect` 规范）：
+/// - 全程保持 `alphaValue = 1.0` 与统一 `.clear` 材质，不中途硬切换 `.regular`，杜绝阈值跳变与磨砂断层；
+/// - 0% 为完全无染色（`tintColor = nil`）的原生纯净液态玻璃，0%–99% 仅通过单一平滑曲线递增着色浓度并自然衔接 100% 实色。
 public enum NativeLiquidGlassPolicy {
     public static let minimumOpacity: Double = 0.0
     public static let maximumOpacity: Double = 1.0
-    private static let clearThreshold: Double = 0.35
-    private static let untintedThreshold: Double = 0.20
     private static let defaultAnchor: Double = 0.78
 
     public static func clampedOpacity(_ value: Double) -> Double {
@@ -1430,41 +1427,27 @@ public enum NativeLiquidGlassPolicy {
         clampedOpacity(surfaceOpacity)
     }
 
-    /// 底层原生玻璃视图自身的透明度（不影响文字与图标）：
-    /// macOS `NSGlassEffectView.Style.clear` 仍自带 10pt 模糊，在 0%–35% 区间温和衰减玻璃层 alpha（0.38 → 1.0），
-    /// 让最低档真正通透明澈而非厚重磨砂，同时保留液态边缘折射；35% 以上保持 1.0 全强度原生玻璃。
-    public static func glassViewAlpha(surfaceOpacity: Double) -> Double {
-        let op = clampedOpacity(surfaceOpacity)
-        guard op < clearThreshold else { return 1.0 }
-        let t = op / clearThreshold
-        return 0.38 + (1.0 - 0.38) * t
-    }
-
+    /// 原生玻璃着色不透明度：单一连续曲线从 0%（无染色）平滑推至 99%（接近实色），全程无断层跳变。
     public static func tintAlpha(
         surfaceOpacity: Double,
         isDark: Bool,
         layer: NativeLiquidGlassLayer
     ) -> Double {
         let op = clampedOpacity(surfaceOpacity)
-        if op <= untintedThreshold {
+        if op <= 0.01 {
             return 0.0
         }
-        let (midAlpha, maxAlpha): (Double, Double) = switch (layer, isDark) {
-        case (.panel, false): (0.12, 0.86)
-        case (.panel, true): (0.16, 0.88)
-        case (.card, false): (0.16, 0.90)
-        case (.card, true): (0.20, 0.90)
-        case (.toolbar, false): (0.16, 0.90)
-        case (.toolbar, true): (0.20, 0.90)
-        case (.control, false): (0.10, 0.82)
-        case (.control, true): (0.14, 0.84)
+        let maxAlpha: Double = switch (layer, isDark) {
+        case (.panel, false): 0.86
+        case (.panel, true): 0.88
+        case (.card, false): 0.90
+        case (.card, true): 0.90
+        case (.toolbar, false): 0.90
+        case (.toolbar, true): 0.90
+        case (.control, false): 0.82
+        case (.control, true): 0.84
         }
-        if op <= defaultAnchor {
-            let s = (op - untintedThreshold) / (defaultAnchor - untintedThreshold)
-            return midAlpha * pow(s, 1.4)
-        }
-        let u = (op - defaultAnchor) / (maximumOpacity - defaultAnchor)
-        return midAlpha + (maxAlpha - midAlpha) * pow(u, 1.2)
+        return maxAlpha * pow(op, 1.85)
     }
 
     /// 叠加在原生 `NSGlassEffectView` 底板之上的 SwiftUI 润色层 alpha：
@@ -1476,29 +1459,31 @@ public enum NativeLiquidGlassPolicy {
         let op = clampedOpacity(surfaceOpacity)
         guard op > defaultAnchor else { return 0.0 }
         let u = (op - defaultAnchor) / (maximumOpacity - defaultAnchor)
-        return u * u * (isDark ? 0.65 : 0.62)
+        return u * u * (isDark ? 0.58 : 0.55)
     }
 
-    /// 处于原生液态玻璃面板内部的内容卡片与设置分组单层底色 alpha：
-    /// 0% 时极轻透（4%/6%），78% 默认保持清爽高对比（30%/22%），99% 平滑衔接实色。
+    /// 处于原生液态玻璃面板内部的内容卡片与设置分组单层底色 alpha（单一连续曲线，不嵌套第二层玻璃）。
     public static func innerCardFillAlpha(
         surfaceOpacity: Double,
         isDark: Bool
     ) -> Double {
         let op = clampedOpacity(surfaceOpacity)
-        let (minAlpha, midAlpha, maxAlpha): (Double, Double, Double) = isDark
-            ? (0.06, 0.22, 0.84)
-            : (0.04, 0.30, 0.86)
-        if op <= defaultAnchor {
-            let s = op / defaultAnchor
-            return minAlpha + (midAlpha - minAlpha) * pow(s, 1.25)
-        }
-        let u = (op - defaultAnchor) / (maximumOpacity - defaultAnchor)
-        return midAlpha + (maxAlpha - midAlpha) * u
+        let (minAlpha, maxAlpha): (Double, Double) = isDark
+            ? (0.10, 0.86)
+            : (0.08, 0.86)
+        return minAlpha + (maxAlpha - minAlpha) * pow(op, 2.0)
     }
 
-    public static func prefersClearGlass(surfaceOpacity: Double) -> Bool {
-        clampedOpacity(surfaceOpacity) < clearThreshold
+    /// 设置窗口右侧表单区底面不透明度（参照 macOS 26 系统设置：左侧纯原生液态玻璃侧栏，右侧温和可读的内容底面）。
+    public static func settingsDetailSurfaceAlpha(
+        surfaceOpacity: Double,
+        isDark: Bool
+    ) -> Double {
+        let op = clampedOpacity(surfaceOpacity)
+        let (minAlpha, maxAlpha): (Double, Double) = isDark
+            ? (0.48, 0.94)
+            : (0.42, 0.94)
+        return minAlpha + (maxAlpha - minAlpha) * pow(op, 1.4)
     }
 }
 
