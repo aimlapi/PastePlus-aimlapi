@@ -10575,15 +10575,21 @@ extension PastePlusCoreBehaviorTests {
         toggledClassic.prefersNativeLiquidGlass = false
         expectEqual(toggledClassic.surfaceOpacity, ThemeSurfaceOpacity.minimumOpacity)
 
-        // Opacity slider uses a single continuous untinted-to-tinted curve with no mid-slider threshold jump.
+        // Opacity slider uses a single continuous .clear curve, fades glassViewAlpha at low opacity, and has no threshold jumps.
+        let ga0 = NativeLiquidGlassPolicy.glassViewAlpha(surfaceOpacity: 0.0)
+        let ga20 = NativeLiquidGlassPolicy.glassViewAlpha(surfaceOpacity: 0.20)
+        let ga40 = NativeLiquidGlassPolicy.glassViewAlpha(surfaceOpacity: 0.40)
+        expectTrue(ga0 >= 0.20 && ga0 < 0.25 && ga0 < ga20 && ga20 < ga40 && ga40 == 1.0)
         for layer in [NativeLiquidGlassLayer.panel, .card, .toolbar, .control] {
             for isDark in [false, true] {
                 let zero = NativeLiquidGlassPolicy.tintAlpha(surfaceOpacity: 0.0, isDark: isDark, layer: layer)
-                let low = NativeLiquidGlassPolicy.tintAlpha(surfaceOpacity: 0.25, isDark: isDark, layer: layer)
+                let untinted = NativeLiquidGlassPolicy.tintAlpha(surfaceOpacity: 0.15, isDark: isDark, layer: layer)
+                let low = NativeLiquidGlassPolicy.tintAlpha(surfaceOpacity: 0.30, isDark: isDark, layer: layer)
                 let mid = NativeLiquidGlassPolicy.tintAlpha(surfaceOpacity: 0.55, isDark: isDark, layer: layer)
                 let def = NativeLiquidGlassPolicy.tintAlpha(surfaceOpacity: 0.78, isDark: isDark, layer: layer)
                 let high = NativeLiquidGlassPolicy.tintAlpha(surfaceOpacity: 0.98, isDark: isDark, layer: layer)
                 expectEqual(zero, 0.0)
+                expectEqual(untinted, 0.0)
                 expectTrue(low > 0 && low < mid && mid < def && def < high && high < 1.0)
             }
         }
@@ -10594,12 +10600,7 @@ extension PastePlusCoreBehaviorTests {
             let c0 = NativeLiquidGlassPolicy.innerCardFillAlpha(surfaceOpacity: 0.0, isDark: isDark)
             let c78 = NativeLiquidGlassPolicy.innerCardFillAlpha(surfaceOpacity: 0.78, isDark: isDark)
             let c98 = NativeLiquidGlassPolicy.innerCardFillAlpha(surfaceOpacity: 0.98, isDark: isDark)
-            expectTrue(c0 >= 0.08 && c0 < c78 && c78 < c98 && c98 < 1.0)
-
-            let d0 = NativeLiquidGlassPolicy.settingsDetailSurfaceAlpha(surfaceOpacity: 0.0, isDark: isDark)
-            let d78 = NativeLiquidGlassPolicy.settingsDetailSurfaceAlpha(surfaceOpacity: 0.78, isDark: isDark)
-            let d98 = NativeLiquidGlassPolicy.settingsDetailSurfaceAlpha(surfaceOpacity: 0.98, isDark: isDark)
-            expectTrue(d0 >= 0.40 && d0 < d78 && d78 < d98 && d98 < 1.0)
+            expectTrue(c0 >= 0.015 && c0 <= 0.04 && c0 < c78 && c78 < c98 && c98 < 1.0)
         }
     }
 }
