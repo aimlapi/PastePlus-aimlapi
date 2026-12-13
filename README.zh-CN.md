@@ -52,7 +52,7 @@
 
 | 平台 | 最新版本 | 直接下载 | 包管理器 |
 | --- | --- | --- | --- |
-| **macOS**（14+ Apple Silicon） | `v0.25.0` | [GitHub Releases（.dmg / .tar.xz）](https://github.com/k7airos/PastePlus/releases/latest) · [官网](https://pasteplus.akang.store) | `brew tap k7airos/tap && brew trust k7airos/tap && brew install --cask pasteplus` |
+| **macOS**（14+ Apple Silicon） | `v0.26.0` | [GitHub Releases（.dmg / .tar.xz）](https://github.com/k7airos/PastePlus/releases/latest) · [官网](https://pasteplus.akang.store) | `brew tap k7airos/tap && brew trust k7airos/tap && brew install --cask pasteplus` |
 | **Windows**（10/11 x64） | `v0.19.0` | [GitHub Releases（Setup.exe / Portable.zip）](https://github.com/k7airos/PastePlus/releases) · [官网](https://pasteplus.akang.store) | `winget install k7airos.PastePlus` *（公开同步上线）* |
 
 - **macOS**：官方包使用 Developer ID 签名并通过 Apple 公证。首次启动请按提示授予**辅助功能**（自动粘贴、按键显示）和**屏幕录制**（截图、长截图、录屏）权限。
@@ -60,7 +60,7 @@
 
 ## 核心特性与双端对齐
 
-| 模块 | 核心能力 | macOS（`v0.25.0`） | Windows（`v0.19.0`） |
+| 模块 | 核心能力 | macOS（`v0.26.0`） | Windows（`v0.19.0`） |
 | --- | --- | :---: | :---: |
 | **剪贴板历史** | 文本、链接、颜色、图片、文件（仅存路径不读文件正文）、内容与来源应用模糊搜索 | ✅ | ✅ |
 | **三种面板形态** | 透明底可拖拽**晾衣架**、**标准卡片栏**、指针旁**跟随光标**多标签快选 | ✅ | ✅ |
@@ -71,7 +71,7 @@
 | **钉图与拼图** | 置顶钉图支持缩放、不透明度、鼠标穿透（`⇧⌥⌘P` / `Ctrl+Alt+Shift+P`）、再编辑与重启恢复；10 种布局拼图（1x–3x 导出） | ✅ | ✅ |
 | **待办与二维码** | 本地待办分类/优先级/到期日、二维码生成与识别 | ✅ | ✅ |
 | **快速操作** | 完全自定义「动作（粘贴/钉图/下载）× 来源 × 第 1–5 项 × 全局快捷键」规则，不打开面板即可调用历史或收藏 | ✅ | ✅ |
-| **多主题与三语** | 默认跟随系统（简体中文 / 繁體中文 / English 即时切换）、主题形态 × 配色方案与表面不透明度 | 5 套形态 × 独立配色（跟随系统）、全主题 50%–100% 系统毛玻璃、5 套专属晾衣杆挂件/软硬度与自定义背景图 | 5 套形态 × 独立配色（跟随系统）、全主题 50%–100% 系统毛玻璃、5 套专属晾衣杆挂件/软硬度与自定义背景图 |
+| **多主题与三语** | 默认跟随系统（简体中文 / 繁體中文 / English 即时切换）、主题形态 × 配色方案与表面不透明度 | 5 套形态 × 独立配色（跟随系统）、**macOS 26+ 原生液态玻璃**（`0%–100%` 清透无级调节）与全主题 50%–100% 系统毛玻璃、5 套专属晾衣杆挂件/软硬度与自定义背景图 | 5 套形态 × 独立配色（跟随系统）、全主题 50%–100% 系统毛玻璃、5 套专属晾衣杆挂件/软硬度与自定义背景图 |
 
 ### 默认快捷键
 
