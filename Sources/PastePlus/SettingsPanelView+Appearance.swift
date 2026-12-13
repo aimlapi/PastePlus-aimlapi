@@ -33,16 +33,16 @@ extension SettingsPanelView {
             }
 
             SettingsGroup(title: L("质感与物理", "Surface & Physics")) {
-                if PanelTheme.supportsNativeLiquidGlass && appState.settings.themeStyle == .glass {
+                if appState.settings.themeStyle == .glass {
+                    let supportsNativeGlass = PanelTheme.supportsNativeLiquidGlass
                     SettingsRow(
                         title: L("系统原生液态玻璃", "Native Liquid Glass"),
-                        detail: L(
-                            "开启后使用 macOS 26+ 原生 Liquid Glass 折射材质；关闭切回经典自绘流光效果。",
-                            "Use native macOS 26+ Liquid Glass refraction; turn off for classic custom glow."
-                        ),
+                        detail: nativeLiquidGlassDetail,
+                        isEnabled: supportsNativeGlass,
                         isHighlighted: highlightedTargetID == "native_liquid_glass"
                     ) {
                         SettingsToggle(isOn: nativeLiquidGlassBinding)
+                            .disabled(!supportsNativeGlass)
                     }
                     .id("native_liquid_glass")
 
@@ -56,7 +56,7 @@ extension SettingsPanelView {
                     SettingsSliderControl(
                         value: surfaceOpacityBinding,
                         range: surfaceOpacityRange,
-                        valueText: "\(Int((appState.settings.surfaceOpacity * 100).rounded()))%",
+                        valueText: "\(Int((displayedSurfaceOpacity * 100).rounded()))%",
                         accessibilityLabel: L("表面不透明度", "Surface Opacity"),
                         accessibilityValue: surfaceOpacityDetail,
                         canReset: appState.settings.isCustomSurfaceOpacity,
@@ -306,14 +306,32 @@ extension SettingsPanelView {
         }
     }
 
+    private var nativeLiquidGlassDetail: String {
+        if PanelTheme.supportsNativeLiquidGlass {
+            return L(
+                "开启后使用 macOS 26+ 原生 Liquid Glass 折射材质；关闭切回经典自绘流光效果。",
+                "Use native macOS 26+ Liquid Glass refraction; turn off for classic custom glow."
+            )
+        }
+        return L(
+            "需要 macOS 26 及以上系统支持；当前系统自动使用经典自绘流光效果。",
+            "Requires macOS 26 or later; using classic custom glow on this Mac."
+        )
+    }
+
     private var nativeLiquidGlassBinding: Binding<Bool> {
         Binding(
-            get: { appState.settings.prefersNativeLiquidGlass },
+            get: { PanelTheme.supportsNativeLiquidGlass && appState.settings.prefersNativeLiquidGlass },
             set: { next in
+                guard PanelTheme.supportsNativeLiquidGlass else { return }
                 guard next != appState.settings.prefersNativeLiquidGlass else { return }
                 appState.updateSettings { $0.prefersNativeLiquidGlass = next }
             }
         )
+    }
+
+    private var displayedSurfaceOpacity: Double {
+        appState.settings.effectiveSurfaceOpacity(supportsNativeLiquidGlass: PanelTheme.supportsNativeLiquidGlass)
     }
 
     private var surfaceOpacityRange: ClosedRange<Double> {
@@ -345,7 +363,7 @@ extension SettingsPanelView {
 
     private var surfaceOpacityBinding: Binding<Double> {
         Binding(
-            get: { appState.settings.surfaceOpacity },
+            get: { displayedSurfaceOpacity },
             set: { value in
                 let allowsNativeRange = PanelTheme.supportsNativeLiquidGlass
                     && appState.settings.themeStyle == .glass
@@ -356,14 +374,14 @@ extension SettingsPanelView {
                     allowsNativeLiquidGlass: allowsNativeRange
                 )
                 let stepped = (clamped * 50).rounded() / 50
-                guard abs(stepped - appState.settings.surfaceOpacity) >= 0.001 else { return }
+                guard abs(stepped - displayedSurfaceOpacity) >= 0.001 else { return }
                 appState.updateSettings { $0.surfaceOpacity = stepped }
             }
         )
     }
 
     private var surfaceOpacityDetail: String {
-        let pct = "\(Int((appState.settings.surfaceOpacity * 100).rounded()))%"
+        let pct = "\(Int((displayedSurfaceOpacity * 100).rounded()))%"
         return appState.settings.isCustomSurfaceOpacity
             ? pct
             : L("形态默认（\(pct)）", "Style Default (\(pct))")

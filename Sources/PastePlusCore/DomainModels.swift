@@ -689,6 +689,20 @@ public struct AppSettings: Equatable, Sendable {
         themeStyleSurfaceOpacity[themeStyle] != nil
     }
 
+    /// 按当前运行系统是否支持原生液态玻璃解析实际生效的表面不透明度：
+    /// 在 macOS 14/15（`supportsNativeLiquidGlass == false`）下自动把旧/同步的低透明值夹紧回 ≥50%。
+    public func effectiveSurfaceOpacity(supportsNativeLiquidGlass: Bool) -> Double {
+        let allowsNativeRange = supportsNativeLiquidGlass && themeStyle == .glass && prefersNativeLiquidGlass
+        if let override = themeStyleSurfaceOpacity[themeStyle] {
+            return ThemeSurfaceOpacity.clampedOpacity(
+                override,
+                for: themeStyle,
+                allowsNativeLiquidGlass: allowsNativeRange
+            )
+        }
+        return ThemeSurfaceOpacity.defaultOpacity(for: themeStyle)
+    }
+
     /// 当前生效的晾衣架横杆软硬度（0 = 刚性，1 = 最软）。
     public var effectiveClotheslineRailSoftness: Double {
         if let override = clotheslineRailSoftness {

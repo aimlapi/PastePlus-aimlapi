@@ -10569,6 +10569,8 @@ extension PastePlusCoreBehaviorTests {
         let encodedClear = try JSONEncoder().encode(PersistentSettings(settings: ultraClear))
         let decodedClear = try JSONDecoder().decode(PersistentSettings.self, from: encodedClear).domainSettings
         expectEqual(decodedClear.surfaceOpacity, 0.0)
+        expectEqual(decodedClear.effectiveSurfaceOpacity(supportsNativeLiquidGlass: true), 0.0)
+        expectEqual(decodedClear.effectiveSurfaceOpacity(supportsNativeLiquidGlass: false), ThemeSurfaceOpacity.minimumOpacity)
         var toggledClassic = decodedClear
         toggledClassic.prefersNativeLiquidGlass = false
         expectEqual(toggledClassic.surfaceOpacity, ThemeSurfaceOpacity.minimumOpacity)
