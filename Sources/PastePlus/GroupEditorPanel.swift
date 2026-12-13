@@ -31,6 +31,7 @@ struct GroupEditorForm: View {
     var onCancel: () -> Void
 
     @ObservedObject private var theme = PanelThemeController.shared
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @FocusState private var isNameFocused: Bool
 
     private var canConfirm: Bool {
@@ -83,7 +84,11 @@ struct GroupEditorForm: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(PanelDesign.inspectorFill)
+        .background(
+            PanelTheme.usesNativeLiquidGlass && !reduceTransparency
+                ? Color.clear
+                : PanelDesign.inspectorFill
+        )
         .onAppear {
             // 下一轮再请求焦点，等输入框挂进窗口。
             Task { @MainActor in isNameFocused = true }

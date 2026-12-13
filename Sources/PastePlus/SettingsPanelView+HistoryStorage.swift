@@ -382,7 +382,12 @@ extension SettingsPanelView {
             }
         }
         .padding(16)
-        .background(PanelDesign.settingsGroup)
+        .background(
+            NativeLiquidGlass.innerSurfaceFill(
+                for: PanelDesign.settingsGroup,
+                reduceTransparency: reduceTransparency
+            )
+        )
         .clipShape(PanelChromeShape(role: .card))
         .overlay(
             PanelChromeBorder(

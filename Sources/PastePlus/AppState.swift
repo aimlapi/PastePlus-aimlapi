@@ -725,6 +725,7 @@ final class AppState: ObservableObject {
             || previous.themeColorSelection != next.themeColorSelection
             || previous.themeStyleSurfaceSolidity != next.themeStyleSurfaceSolidity
             || previous.themeStyleSurfaceOpacity != next.themeStyleSurfaceOpacity
+            || previous.prefersNativeLiquidGlass != next.prefersNativeLiquidGlass
             || previous.effectiveClotheslineRailSoftness != next.effectiveClotheslineRailSoftness
         {
             PanelThemeController.shared.apply(settings: next)

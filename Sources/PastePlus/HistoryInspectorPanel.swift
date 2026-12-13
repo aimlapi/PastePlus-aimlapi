@@ -8,6 +8,7 @@ import SwiftUI
 struct HistoryInspectorPanel: View {
     @ObservedObject var model: HistoryPanelViewModel
     @ObservedObject private var theme = PanelThemeController.shared
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         let _ = theme.revision
@@ -74,7 +75,11 @@ struct HistoryInspectorPanel: View {
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        .background(PanelDesign.inspectorFill)
+        .background(
+            PanelTheme.usesNativeLiquidGlass && !reduceTransparency
+                ? Color.clear
+                : PanelDesign.inspectorFill
+        )
         .frame(maxHeight: .infinity, alignment: .top)
     }
 

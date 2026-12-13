@@ -15,6 +15,7 @@ struct MenuBarDropdownView: View {
     @ObservedObject private var theme = PanelThemeController.shared
     @ObservedObject private var pinBoard = ScreenshotPinBoard.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.isPanelVisible) private var isPanelVisible
     @State private var selectedTab: HistoryFilter
     /// 各分页标签独立分页，避免受历史面板的筛选或已加载窗口影响。
@@ -173,14 +174,16 @@ struct MenuBarDropdownView: View {
         .background(PanelBackdrop(level: .elevated))
         .clipShape(PanelChromeShape(role: .panel, corner: 10))
         .contentShape(PanelChromeShape(role: .panel, corner: 10))
-        .overlay(
-            PanelChromeBorder(
-                role: .panel,
-                color: PanelDesign.borderSubtle,
-                calibrationColor: PanelDesign.accent,
-                corner: 10
-            )
-        )
+        .overlay {
+            if !(PanelTheme.usesNativeLiquidGlass && !reduceTransparency) {
+                PanelChromeBorder(
+                    role: .panel,
+                    color: PanelDesign.borderSubtle,
+                    calibrationColor: PanelDesign.accent,
+                    corner: 10
+                )
+            }
+        }
         .appColorScheme()
         .background(KeyboardHandlingView(onKeyDown: handleKey))
         .task(id: ActiveLoadKey(isVisible: isPanelVisible, tab: selectedTab, loadKey: currentLoadKey)) {

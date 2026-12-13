@@ -49,6 +49,7 @@ struct HistoryDeleteConfirmationDialog: View {
 
     @ObservedObject private var theme = PanelThemeController.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private let iconSize: CGFloat = 30
     private let columnSpacing: CGFloat = 12
@@ -121,14 +122,21 @@ struct HistoryDeleteConfirmationDialog: View {
             .padding(.vertical, 10)
         }
         .frame(width: 292)
-        .background(
-            RoundedRectangle(cornerRadius: PanelDesign.radius + 4, style: .continuous)
-                .fill(PanelDesign.bgElevated)
-        )
+        .background {
+            let dialogShape = RoundedRectangle(cornerRadius: PanelDesign.radius + 4, style: .continuous)
+            NativeLiquidGlassBackground(shape: dialogShape, layer: .card) {
+                dialogShape.fill(PanelDesign.bgElevated)
+            }
+        }
         .clipShape(RoundedRectangle(cornerRadius: PanelDesign.radius + 4, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: PanelDesign.radius + 4, style: .continuous)
-                .stroke(PanelDesign.hairline, lineWidth: 1)
+                .stroke(
+                    PanelTheme.usesNativeLiquidGlass && !reduceTransparency
+                        ? PanelDesign.hairline.opacity(0.32)
+                        : PanelDesign.hairline,
+                    lineWidth: 1
+                )
         )
         .shadow(color: PanelDesign.trayShadow, radius: 18, x: 0, y: 8)
         .animation(reduceMotion ? nil : PanelDesign.quickAnimation, value: state)

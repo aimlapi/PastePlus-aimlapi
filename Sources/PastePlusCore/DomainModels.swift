@@ -556,6 +556,8 @@ public struct AppSettings: Equatable, Sendable {
     public var themeStyleSurfaceSolidity: [ThemeStyle: Double] = [:]
     /// 每个主题形态的表面不透明度（0.50–1.0；未设置时跟随形态默认，流光玻璃默认 0.78，其余默认 1.0）。
     public var themeStyleSurfaceOpacity: [ThemeStyle: Double] = [:]
+    /// macOS 26+ 下流光玻璃是否优先使用系统原生 Liquid Glass 材质（默认开启；关闭切回经典自绘流光）。
+    public var prefersNativeLiquidGlass: Bool = true
     /// 晾衣架横杆软硬度覆盖值（nil = 跟随当前主题形态默认；0 = 刚性直杆，1 = 最软挂绳）。
     public var clotheslineRailSoftness: Double? = nil
     /// 界面语言（默认跟随系统，可手动切换中英文）。
@@ -646,16 +648,26 @@ public struct AppSettings: Equatable, Sendable {
         }
     }
 
-    /// 当前主题形态的表面不透明度（0.50 = 最通透，1.0 = 完全实色）。
+    /// 当前主题形态的表面不透明度（原生液态玻璃支持 0%–100%，其余形态 50%–100%）。
     public var surfaceOpacity: Double {
         get {
+            let allowsNativeRange = themeStyle == .glass && prefersNativeLiquidGlass
             if let override = themeStyleSurfaceOpacity[themeStyle] {
-                return ThemeSurfaceOpacity.clampedOpacity(override)
+                return ThemeSurfaceOpacity.clampedOpacity(
+                    override,
+                    for: themeStyle,
+                    allowsNativeLiquidGlass: allowsNativeRange
+                )
             }
             return ThemeSurfaceOpacity.defaultOpacity(for: themeStyle)
         }
         set {
-            let clamped = ThemeSurfaceOpacity.clampedOpacity(newValue)
+            let allowsNativeRange = themeStyle == .glass && prefersNativeLiquidGlass
+            let clamped = ThemeSurfaceOpacity.clampedOpacity(
+                newValue,
+                for: themeStyle,
+                allowsNativeLiquidGlass: allowsNativeRange
+            )
             if abs(clamped - ThemeSurfaceOpacity.defaultOpacity(for: themeStyle)) < 0.001 {
                 themeStyleSurfaceOpacity.removeValue(forKey: themeStyle)
             } else {
@@ -675,6 +687,20 @@ public struct AppSettings: Equatable, Sendable {
     /// 当前主题形态是否自定义了非默认的表面不透明度。
     public var isCustomSurfaceOpacity: Bool {
         themeStyleSurfaceOpacity[themeStyle] != nil
+    }
+
+    /// 按当前运行系统是否支持原生液态玻璃解析实际生效的表面不透明度：
+    /// 在 macOS 14/15（`supportsNativeLiquidGlass == false`）下自动把旧/同步的低透明值夹紧回 ≥50%。
+    public func effectiveSurfaceOpacity(supportsNativeLiquidGlass: Bool) -> Double {
+        let allowsNativeRange = supportsNativeLiquidGlass && themeStyle == .glass && prefersNativeLiquidGlass
+        if let override = themeStyleSurfaceOpacity[themeStyle] {
+            return ThemeSurfaceOpacity.clampedOpacity(
+                override,
+                for: themeStyle,
+                allowsNativeLiquidGlass: allowsNativeRange
+            )
+        }
+        return ThemeSurfaceOpacity.defaultOpacity(for: themeStyle)
     }
 
     /// 当前生效的晾衣架横杆软硬度（0 = 刚性，1 = 最软）。
@@ -737,6 +763,7 @@ public struct AppSettings: Equatable, Sendable {
         themePalettes: [ThemeStyle: ThemeColorSelection] = [:],
         themeStyleSurfaceSolidity: [ThemeStyle: Double] = [:],
         themeStyleSurfaceOpacity: [ThemeStyle: Double] = [:],
+        prefersNativeLiquidGlass: Bool = true,
         clotheslineRailSoftness: Double? = nil,
         language: AppLanguage = .system,
         historyPanelStyle: HistoryPanelStyle = .cards,
@@ -816,7 +843,11 @@ public struct AppSettings: Equatable, Sendable {
         self.themeStyleSurfaceSolidity = clampedSolidity
         var normalizedOpacity: [ThemeStyle: Double] = [:]
         for (styleKey, value) in themeStyleSurfaceOpacity {
-            let clamped = ThemeSurfaceOpacity.clampedOpacity(value)
+            let clamped = ThemeSurfaceOpacity.clampedOpacity(
+                value,
+                for: styleKey,
+                allowsNativeLiquidGlass: styleKey == .glass
+            )
             if abs(clamped - ThemeSurfaceOpacity.defaultOpacity(for: styleKey)) >= 0.001 {
                 normalizedOpacity[styleKey] = clamped
             }
@@ -828,6 +859,7 @@ public struct AppSettings: Equatable, Sendable {
             normalizedOpacity[.glass] = ThemeSurfaceOpacity.opacityFromLegacySolidity(legacyGlassSolidity, for: .glass)
         }
         self.themeStyleSurfaceOpacity = normalizedOpacity
+        self.prefersNativeLiquidGlass = prefersNativeLiquidGlass
         self.clotheslineRailSoftness = clotheslineRailSoftness.map { ClotheslineRailSoftness.clamped($0) }
         self.language = language
         self.historyPanelStyle = historyPanelStyle
@@ -924,6 +956,7 @@ public struct AppSettingsChange: Equatable, Sendable {
             || previous.surfaceSolidity != next.surfaceSolidity
             || previous.surfaceOpacity != next.surfaceOpacity
             || previous.themeStyleSurfaceOpacity != next.themeStyleSurfaceOpacity
+            || previous.prefersNativeLiquidGlass != next.prefersNativeLiquidGlass
             || previous.effectiveClotheslineRailSoftness != next.effectiveClotheslineRailSoftness
         historyPanelStyleChanged = previous.historyPanelStyle != next.historyPanelStyle
         panelPlacementChanged =
@@ -1270,6 +1303,25 @@ public enum ThemeSurfaceOpacity {
         return min(max(value, minimumOpacity), maximumOpacity)
     }
 
+    /// 按主题形态与是否启用原生液态玻璃返回允许的最低不透明度：
+    /// 原生液态玻璃自带系统光学折射与边缘对比度，支持下探到 0% 纯透无染色玻璃；其余形态维持 50% 安全下限。
+    public static func minimumOpacity(for style: ThemeStyle, allowsNativeLiquidGlass: Bool) -> Double {
+        (style == .glass && allowsNativeLiquidGlass)
+            ? NativeLiquidGlassPolicy.minimumOpacity
+            : minimumOpacity
+    }
+
+    /// 按主题形态与原生液态玻璃能力夹紧不透明度。
+    public static func clampedOpacity(
+        _ value: Double,
+        for style: ThemeStyle,
+        allowsNativeLiquidGlass: Bool
+    ) -> Double {
+        guard value.isFinite else { return maximumOpacity }
+        let minValue = minimumOpacity(for: style, allowsNativeLiquidGlass: allowsNativeLiquidGlass)
+        return min(max(value, minValue), maximumOpacity)
+    }
+
     /// 各主题形态的默认不透明度：流光玻璃自带 78% 通透感，其余形态默认 100% 实色。
     public static func defaultOpacity(for style: ThemeStyle) -> Double {
         switch style {
@@ -1331,6 +1383,109 @@ public enum ThemeSurfaceOpacity {
             return alpha * min(1.0, target + (1.0 - target) * 0.14)
         }
         return alpha * target
+    }
+}
+
+/// macOS 26+ 原生 Liquid Glass 渲染层级，用于按不同容器位置映射着色浓度。
+public enum NativeLiquidGlassLayer: Equatable, Sendable {
+    /// 整窗面板底板（标准卡片栏、待办抽屉、菜单栏下拉、设置与拼图窗口）。
+    case panel
+    /// 悬浮或晾衣架上的卡片与浮层（晾衣架挂卡、删除确认框、检查器浮层、收藏夹气泡）。
+    case card
+    /// 悬浮工具条与提示浮层（晾衣架工具条、截图标注条、录屏 HUD、提示横幅）。
+    case toolbar
+    /// 面板内部的按钮、芯片与输入控件。
+    case control
+}
+
+/// macOS 26+ 流光玻璃原生液态玻璃的纯策略计算（高通透连续曲线版）：
+/// - 全程统一使用 `.clear` 材质，不中途切换 `.regular`，彻底消除阈值突变断层；
+/// - 0%–40% 平滑衰减底层玻璃层自身 alpha（`0.22 → 1.0`），压低系统写死的 10pt 模糊，兼顾原生液态折射边缘与清透感；
+/// - 0%–15% 完全无染色（`tintColor = nil`），15%–99% 通过单一连续曲线平滑加浓并自然衔接到 100% 实色。
+public enum NativeLiquidGlassPolicy {
+    public static let minimumOpacity: Double = 0.0
+    public static let maximumOpacity: Double = 1.0
+    private static let fullGlassAlphaThreshold: Double = 0.40
+    private static let untintedThreshold: Double = 0.15
+    private static let defaultAnchor: Double = 0.78
+
+    public static func clampedOpacity(_ value: Double) -> Double {
+        guard value.isFinite else { return maximumOpacity }
+        return min(max(value, minimumOpacity), maximumOpacity)
+    }
+
+    public static func isActive(
+        style: ThemeStyle,
+        prefersNativeLiquidGlass: Bool,
+        surfaceOpacity: Double,
+        supportsNativeLiquidGlass: Bool
+    ) -> Bool {
+        supportsNativeLiquidGlass
+            && style == .glass
+            && prefersNativeLiquidGlass
+            && clampedOpacity(surfaceOpacity) < 0.995
+    }
+
+    public static func normalizedOpacity(_ surfaceOpacity: Double) -> Double {
+        clampedOpacity(surfaceOpacity)
+    }
+
+    /// 底层无命中原生玻璃层自身的不透明度（不影响上层文字、图标与边框清晰度）：
+    /// 0% 下探至 0.22 以弱化系统 10pt 磨砂感，0%–40% 连续平滑升至 1.0。
+    public static func glassViewAlpha(surfaceOpacity: Double) -> Double {
+        let op = clampedOpacity(surfaceOpacity)
+        guard op < fullGlassAlphaThreshold else { return 1.0 }
+        let t = op / fullGlassAlphaThreshold
+        return 0.22 + (1.0 - 0.22) * t
+    }
+
+    /// 原生玻璃着色不透明度：0%–15% 无染色，15%–99% 单一连续幂函数曲线平滑递增，全程无断层跳变。
+    public static func tintAlpha(
+        surfaceOpacity: Double,
+        isDark: Bool,
+        layer: NativeLiquidGlassLayer
+    ) -> Double {
+        let op = clampedOpacity(surfaceOpacity)
+        guard op > untintedThreshold else {
+            return 0.0
+        }
+        let maxAlpha: Double = switch (layer, isDark) {
+        case (.panel, false): 0.86
+        case (.panel, true): 0.88
+        case (.card, false): 0.90
+        case (.card, true): 0.90
+        case (.toolbar, false): 0.90
+        case (.toolbar, true): 0.90
+        case (.control, false): 0.82
+        case (.control, true): 0.84
+        }
+        let s = (op - untintedThreshold) / (maximumOpacity - untintedThreshold)
+        return maxAlpha * pow(s, 1.75)
+    }
+
+    /// 叠加在原生 `NSGlassEffectView` 底板之上的 SwiftUI 润色层 alpha：
+    /// 78% 及以下保持 0，完全不遮挡系统原生折射；仅在 78%–99% 温和抬升以衔接 100% 实色。
+    public static func backdropVeilAlpha(
+        surfaceOpacity: Double,
+        isDark: Bool
+    ) -> Double {
+        let op = clampedOpacity(surfaceOpacity)
+        guard op > defaultAnchor else { return 0.0 }
+        let u = (op - defaultAnchor) / (maximumOpacity - defaultAnchor)
+        return u * u * (isDark ? 0.58 : 0.55)
+    }
+
+    /// 处于原生液态玻璃面板内部的内容卡片与设置分组单层底色 alpha：
+    /// 0% 时近乎全透（2%/3%，仅靠细微边框区分层次），随滑块单一连续曲线平滑升至实色。
+    public static func innerCardFillAlpha(
+        surfaceOpacity: Double,
+        isDark: Bool
+    ) -> Double {
+        let op = clampedOpacity(surfaceOpacity)
+        let (minAlpha, maxAlpha): (Double, Double) = isDark
+            ? (0.03, 0.86)
+            : (0.02, 0.86)
+        return minAlpha + (maxAlpha - minAlpha) * pow(op, 1.9)
     }
 }
 

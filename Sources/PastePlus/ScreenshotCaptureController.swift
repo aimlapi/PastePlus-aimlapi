@@ -1440,7 +1440,7 @@ final class ScreenshotCaptureController: ObservableObject {
             .lineLimit(1)
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
-            .background(Capsule().fill(ScreenshotToolbarChrome.panelFill))
+            .background(ScreenshotChromeBackground(shape: Capsule()))
             .overlay(Capsule().strokeBorder(ScreenshotToolbarChrome.panelStroke, lineWidth: 1))
             .colorScheme(PanelTheme.preferredColorScheme)
             .fixedSize()
@@ -6929,8 +6929,7 @@ struct RecordSessionHUDView: View {
         .background(
             ZStack {
                 RecordHUDWindowDragView()
-                Capsule()
-                    .fill(ScreenshotToolbarChrome.panelFill)
+                ScreenshotChromeBackground(shape: Capsule())
                     .allowsHitTesting(false)
             }
             .clipShape(Capsule())
@@ -7030,7 +7029,7 @@ struct ScrollingCaptureHUDView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(
-            Capsule().fill(ScreenshotToolbarChrome.panelFill)
+            ScreenshotChromeBackground(shape: Capsule())
         )
         .overlay(Capsule().strokeBorder(ScreenshotToolbarChrome.panelStroke, lineWidth: 1))
         .colorScheme(PanelTheme.preferredColorScheme)
@@ -7104,8 +7103,7 @@ struct ScrollingCapturePreviewView: View {
         .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(ScreenshotToolbarChrome.panelFill)
+            ScreenshotChromeBackground(shape: RoundedRectangle(cornerRadius: 12, style: .continuous))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)

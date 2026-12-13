@@ -682,22 +682,26 @@ struct ClotheslineHistoryPanelView: View {
                 )
             )
         } else {
+            let usesNativeGlass = PanelTheme.usesNativeLiquidGlass && !reduceTransparency
             PanelSurfaceFill(
                 role: .panel,
                 color: PanelDesign.bgElevated,
                 glassLayer: .control,
-                corner: corner
+                corner: corner,
+                nativeLayer: .toolbar
             )
-            .overlay(
-                PanelChromeBorder(
-                    role: .panel,
-                    color: PanelDesign.hairline,
-                    calibrationColor: PanelDesign.accent,
-                    corner: corner
-                )
-            )
+            .overlay {
+                if !usesNativeGlass {
+                    PanelChromeBorder(
+                        role: .panel,
+                        color: PanelDesign.hairline,
+                        calibrationColor: PanelDesign.accent,
+                        corner: corner
+                    )
+                }
+            }
             .shadow(
-                color: shadowColor,
+                color: usesNativeGlass ? .clear : shadowColor,
                 radius: shadowRadius,
                 x: shadowX,
                 y: shadowY
@@ -753,11 +757,20 @@ struct ClotheslineHistoryPanelView: View {
     }
 
     private var inspectorLayer: some View {
-        inspectorContent
-            .clipShape(RoundedRectangle(cornerRadius: PanelDesign.radius, style: .continuous))
+        let shape = RoundedRectangle(cornerRadius: PanelDesign.radius, style: .continuous)
+        let usesNativeGlass = PanelTheme.usesNativeLiquidGlass && !reduceTransparency
+        return inspectorContent
+            .background {
+                if usesNativeGlass {
+                    NativeLiquidGlassBackground(shape: shape, layer: .card) {
+                        shape.fill(PanelDesign.inspectorFill)
+                    }
+                }
+            }
+            .clipShape(shape)
             .overlay(
-                RoundedRectangle(cornerRadius: PanelDesign.radius, style: .continuous)
-                    .stroke(PanelDesign.hairline, lineWidth: 1)
+                shape
+                    .stroke(usesNativeGlass ? PanelDesign.hairline.opacity(0.35) : PanelDesign.hairline, lineWidth: 1)
             )
             .shadow(color: PanelDesign.trayShadow, radius: 18, x: 0, y: 8)
             .padding(.top, 6)

@@ -349,6 +349,9 @@ struct HistoryPanelView: View {
                             reduceTransparency: reduceTransparency
                         )
                     )
+            } else if PanelTheme.usesNativeLiquidGlass && !reduceTransparency {
+                let scale = 0.20 + 0.80 * NativeLiquidGlassPolicy.normalizedOpacity(PanelTheme.surfaceOpacity)
+                Color.white.opacity((PanelDesign.isDark ? 0.04 : 0.12) * scale)
             } else if PanelTheme.isTranslucent && !reduceTransparency {
                 PanelDesign.bgElevated.opacity(0.32)
             } else {
@@ -848,7 +851,10 @@ private struct HistoryCard: View, Equatable {
             )
         )
         .shadow(
-            color: PanelDesign.cardShadow(isSelected: isHighlighted),
+            color: PanelTheme.usesNativeLiquidGlass && !reduceTransparency
+                ? PanelDesign.cardShadow(isSelected: isHighlighted)
+                    .opacity(0.20 + 0.80 * NativeLiquidGlassPolicy.normalizedOpacity(PanelTheme.surfaceOpacity))
+                : PanelDesign.cardShadow(isSelected: isHighlighted),
             radius: PanelDesign.usesHardShadow ? 0 : (isHighlighted ? 10 : 6),
             x: PanelDesign.usesHardShadow ? 3 : 0,
             y: 3

@@ -231,8 +231,14 @@ final class FloatingPanelController: NSObject {
             vibrancyContainer = container
             panel.contentView = container
         } else {
-            vibrancyContainer = nil
-            panel.contentView = hosting
+            let container = PanelVibrancyContainerView(
+                hostingView: hosting,
+                cornerRadiusOverride: 0,
+                nativeGlassOnly: true
+            )
+            container.applyTheme(isSuppressed: false)
+            vibrancyContainer = container
+            panel.contentView = container
         }
         guard scrollsHorizontallyWithWheel else { return }
         scrollWheelForwarder = { [weak hosting] event in
@@ -312,8 +318,15 @@ final class FloatingPanelController: NSObject {
             panel.backgroundColor = .clear
             panel.isOpaque = false
         case .settings:
-            panel.backgroundColor = PanelDesign.nsBgBase
-            panel.isOpaque = true
+            let usesNativeGlassWindow = PanelTheme.usesNativeLiquidGlass
+                && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+            if usesNativeGlassWindow {
+                panel.backgroundColor = .clear
+                panel.isOpaque = false
+            } else {
+                panel.backgroundColor = PanelDesign.nsBgBase
+                panel.isOpaque = true
+            }
         }
         // Force AppKit/SwiftUI to composite again after palette swap.
         panel.contentView?.needsLayout = true

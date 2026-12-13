@@ -199,6 +199,8 @@ final class ControlPlaneRouter {
             "themeStyle": .string(appState.settings.themeStyle.rawValue),
             "themePalette": .string(PanelTheme.paletteID.rawValue),
             "themeColorSelection": .string(appState.settings.themeColorSelection.rawValue),
+            "prefersNativeLiquidGlass": .bool(appState.settings.prefersNativeLiquidGlass),
+            "usesNativeLiquidGlass": .bool(PanelTheme.usesNativeLiquidGlass),
             "clotheslineRailSoftness": .double(appState.settings.effectiveClotheslineRailSoftness),
             "language": .string(appState.settings.language.rawValue),
             "historyPanelStyle": .string(appState.settings.historyPanelStyle.rawValue),
@@ -269,6 +271,9 @@ final class ControlPlaneRouter {
                 } else if let opacity = opacityValue.doubleValue {
                     settings.surfaceOpacity = opacity
                 }
+            }
+            if let nativeGlass = params["prefersNativeLiquidGlass"]?.boolValue {
+                settings.prefersNativeLiquidGlass = nativeGlass
             }
             if let softnessValue = params["clotheslineRailSoftness"] {
                 if case .null = softnessValue {

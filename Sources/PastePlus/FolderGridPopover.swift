@@ -67,7 +67,12 @@ struct FolderGridPopover: View {
         .appColorScheme()
         // 气泡底色跟主题走：系统默认材质只认系统外观，深色主题配浅色系统时文字会看不清。
         .presentationBackground {
-            PanelBackdrop(level: .elevated)
+            NativeLiquidGlassBackground(
+                shape: RoundedRectangle(cornerRadius: PanelDesign.radius, style: .continuous),
+                layer: .card
+            ) {
+                PanelBackdrop(level: .elevated)
+            }
         }
     }
 

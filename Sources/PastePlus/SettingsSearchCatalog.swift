@@ -167,6 +167,15 @@ enum SettingsSearchCatalog {
                 keywords: "opacity transparency frosted blur glass 透明度 不透明度 毛玻璃 磨砂 半透明"
             ),
             SettingsSearchEntry(
+                id: "app.native_liquid_glass",
+                section: .appearance,
+                groupTitle: L("质感与物理", "Surface & Physics"),
+                title: L("系统原生液态玻璃（macOS 26+）", "Native Liquid Glass (macOS 26+)"),
+                summary: L("流光玻璃形态下启用 macOS 26+ 原生 Liquid Glass 折射材质，或切回经典自绘流光", "Use native macOS 26+ Liquid Glass refraction in Liquid Glass style, or fall back to classic glow"),
+                keywords: "liquid glass native macos26 tahoe 液态玻璃 原生 玻璃 流光 折射",
+                targetID: "native_liquid_glass"
+            ),
+            SettingsSearchEntry(
                 id: "app.softness",
                 section: .appearance,
                 groupTitle: L("质感与物理", "Surface & Physics"),

@@ -93,11 +93,21 @@ struct PanelFilterButton: View {
             .padding(.horizontal, isCompact ? 7 : 10)
             .frame(height: isCompactToolbar ? 24 : 28)
             .fixedSize(horizontal: true, vertical: false)
-            .background(
-                isSelected
-                    ? PanelDesign.selectedFill
-                    : (isHovering ? PanelDesign.bgHighlight : Color.clear)
-            )
+            .background {
+                let shape = PanelChromeShape(role: .capsule)
+                if isSelected {
+                    NativeLiquidGlassBackground(
+                        shape: Capsule(),
+                        layer: .control,
+                        tintBase: PanelDesign.selectedFill,
+                        interactive: true
+                    ) {
+                        shape.fill(PanelDesign.selectedFill)
+                    }
+                } else if isHovering {
+                    shape.fill(PanelDesign.bgHighlight)
+                }
+            }
             .clipShape(PanelChromeShape(role: .capsule))
             .overlay(
                 PanelChromeBorder(
@@ -146,7 +156,12 @@ struct PanelStatusChip: View {
         .foregroundStyle(PanelDesign.textSecondary)
         .padding(.horizontal, 10)
         .frame(height: isCompactToolbar ? 24 : 28)
-        .background(PanelDesign.bgHighlight)
+        .background {
+            let shape = PanelChromeShape(role: .capsule)
+            NativeLiquidGlassBackground(shape: Capsule(), layer: .control, tintBase: PanelDesign.bgHighlight) {
+                shape.fill(PanelDesign.bgHighlight)
+            }
+        }
         .clipShape(PanelChromeShape(role: .capsule))
         .overlay(
             PanelChromeBorder(
@@ -294,16 +309,21 @@ struct PanelFeedbackBanner: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 34)
-        .background(
-            PanelChromeShape(role: .card)
-                .fill(PanelDesign.bgElevated)
-                .shadow(
-                    color: PanelDesign.elevatedShadow,
-                    radius: PanelDesign.usesHardShadow ? 0 : 12,
-                    x: PanelDesign.usesHardShadow ? 3 : 0,
-                    y: PanelDesign.usesHardShadow ? 3 : 4
-                )
-        )
+        .background {
+            let shape = PanelChromeShape(role: .card)
+            NativeLiquidGlassBackground(
+                shape: RoundedRectangle(cornerRadius: PanelDesign.cardRadius, style: .continuous),
+                layer: .toolbar
+            ) {
+                shape.fill(PanelDesign.bgElevated)
+            }
+            .shadow(
+                color: PanelTheme.usesNativeLiquidGlass ? .clear : PanelDesign.elevatedShadow,
+                radius: PanelDesign.usesHardShadow ? 0 : 12,
+                x: PanelDesign.usesHardShadow ? 3 : 0,
+                y: PanelDesign.usesHardShadow ? 3 : 4
+            )
+        }
         .overlay(
             PanelChromeBorder(
                 role: .card,
@@ -478,7 +498,7 @@ private struct ThemeStyleOptionButton: View {
             .padding(8)
             .frame(maxWidth: .infinity, minHeight: 82, alignment: .leading)
             .background(
-                PanelBackdrop(level: .base, definition: definition)
+                PanelBackdrop(level: .base, definition: definition, usesNativeGlass: false)
                     .clipShape(PanelChromeShape(role: .card, definition: definition))
                     .shadow(
                         color: isBrutal
@@ -827,6 +847,9 @@ struct SettingsGroup<Content: View>: View {
     var isNew: Bool = false
     private let content: Content
 
+    @ObservedObject private var themeController = PanelThemeController.shared
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     init(
         title: String? = nil,
         help: String? = nil,
@@ -842,6 +865,11 @@ struct SettingsGroup<Content: View>: View {
     }
 
     var body: some View {
+        let _ = themeController.revision
+        let groupFill = NativeLiquidGlass.innerSurfaceFill(
+            for: PanelDesign.settingsGroup,
+            reduceTransparency: reduceTransparency
+        )
         VStack(alignment: .leading, spacing: 8) {
             if let title {
                 SettingsGroupHeader(title: title, help: help, isNew: isNew)
@@ -852,7 +880,7 @@ struct SettingsGroup<Content: View>: View {
             .clipShape(PanelChromeShape(role: .card))
             .background(
                 PanelChromeShape(role: .card)
-                    .fill(PanelDesign.settingsGroup)
+                    .fill(groupFill)
                     .shadow(
                         color: PanelDesign.usesHardShadow ? PanelDesign.cardShadow(isSelected: false) : .clear,
                         radius: 0,
