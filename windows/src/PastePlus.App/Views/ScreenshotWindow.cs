@@ -737,6 +737,7 @@ internal sealed partial class ScreenshotWindow
         {
             _region = _selectionMoveOrigin.Moved((point.X - moveStart.X) * Scale, (point.Y - moveStart.Y) * Scale, _frame.Width, _frame.Height);
             BuildScene(); ShowSelection(); PlaceToolbar();
+            SetToolbarDimmed(true);
             UpdateOverlayCursor(point);
         }
         else if (_resizeEdges != 0)
@@ -747,6 +748,7 @@ internal sealed partial class ScreenshotWindow
             var bottom = (_resizeEdges & 8) != 0 ? point.Y * Scale : _resizeOrigin.Y + _resizeOrigin.Height;
             var next = CaptureRegion.FromDrag(left, top, right, bottom, _frame.Width, _frame.Height);
             if (next.IsValid) { var previous = _region; _region = next; _document.Rebase(previous, next); BuildScene(); ShowSelection(); PlaceToolbar(); }
+            SetToolbarDimmed(true);
             UpdateOverlayCursor(point);
         }
         else if (_erasingVector)
@@ -1752,8 +1754,12 @@ internal sealed partial class ScreenshotWindow
         if (_recordPanel is not null) PlaceRecordPanel();
     }
 
-    private void SetToolbarDimmed(bool dimmed)
+    private void SetToolbarDimmed(bool active)
     {
+        var dimmed = active && !_imageMode && _region.IsValid && CaptureToolbarPlacement.ShouldDimDuringInteraction(
+            _toolbarBounds,
+            new CaptureToolbarRect(_region.X / Scale, _region.Y / Scale, _region.Width / Scale, _region.Height / Scale),
+            isInteracting: true);
         if (_toolbarDimmedForInteraction == dimmed) return;
         _toolbarDimmedForInteraction = dimmed;
         _toolbar.Opacity = dimmed ? 0.15 : 1.0;

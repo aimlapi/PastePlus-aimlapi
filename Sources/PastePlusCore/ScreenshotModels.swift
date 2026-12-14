@@ -1705,6 +1705,17 @@ public struct ScreenshotToolbarPlacement: Sendable {
 
         return (insideLeftX, insideY)
     }
+
+    public static func shouldDimDuringInteraction(
+        toolbarFrame: ScreenshotRect,
+        selection: ScreenshotRect,
+        isInteracting: Bool
+    ) -> Bool {
+        guard isInteracting, toolbarFrame.width > 0, toolbarFrame.height > 0 else {
+            return false
+        }
+        return toolbarFrame.standardized.intersection(with: selection.standardized) != nil
+    }
 }
 
 public enum ScreenshotScreenMapping {

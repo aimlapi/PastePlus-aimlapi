@@ -93,5 +93,14 @@ public class CaptureToolbarAndResizeTests
 
         Assert.True(CaptureToolbarPlacement.PreferFlyoutBelow(20, 88, 1080));
         Assert.False(CaptureToolbarPlacement.PreferFlyoutBelow(900, 88, 1080));
+
+        var selection = new CaptureToolbarRect(400, 200, 400, 300);
+        var outsideToolbar = new CaptureToolbarRect(220, 510, 760, 88);
+        var insideToolbar = new CaptureToolbarRect(580, 966, 760, 88);
+        var fullScreenSelection = new CaptureToolbarRect(0, 0, 1920, 1080);
+
+        Assert.False(CaptureToolbarPlacement.ShouldDimDuringInteraction(outsideToolbar, selection, isInteracting: true));
+        Assert.True(CaptureToolbarPlacement.ShouldDimDuringInteraction(insideToolbar, fullScreenSelection, isInteracting: true));
+        Assert.False(CaptureToolbarPlacement.ShouldDimDuringInteraction(insideToolbar, fullScreenSelection, isInteracting: false));
     }
 }

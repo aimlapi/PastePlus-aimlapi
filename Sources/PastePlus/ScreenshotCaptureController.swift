@@ -2738,7 +2738,7 @@ final class ScreenshotCaptureController: ObservableObject {
                 )
                 hoverTarget = .resize(handle)
                 isDraggingMove = true
-                annotationInteractionState.isToolbarDimmedForInteraction = true
+                updateToolbarDimmingForActiveDrag(active: true)
                 applyCursor(for: hoverTarget, dragging: true)
                 return
             }
@@ -2778,7 +2778,7 @@ final class ScreenshotCaptureController: ObservableObject {
                 dragSession = .movingSelection(origin: selection, start: (x, y))
                 hoverTarget = .selection
                 isDraggingMove = true
-                annotationInteractionState.isToolbarDimmedForInteraction = true
+                updateToolbarDimmingForActiveDrag(active: true)
                 applyCursor(for: .selection, dragging: true)
                 return
             }
@@ -2868,9 +2868,7 @@ final class ScreenshotCaptureController: ObservableObject {
 
         case let .drawingAnnotation(start):
             guard let selection else { return }
-            if !annotationInteractionState.isToolbarDimmedForInteraction {
-                annotationInteractionState.isToolbarDimmedForInteraction = true
-            }
+            updateToolbarDimmingForActiveDrag(active: true)
             lastDrawingPoint = location
             var end = (x: x, y: y)
             if annotationTool == .line, NSEvent.modifierFlags.contains(.shift) {
@@ -2908,9 +2906,7 @@ final class ScreenshotCaptureController: ObservableObject {
 
         case .drawingPen:
             guard let selection else { return }
-            if !annotationInteractionState.isToolbarDimmedForInteraction {
-                annotationInteractionState.isToolbarDimmedForInteraction = true
-            }
+            updateToolbarDimmingForActiveDrag(active: true)
             let clamped = (
                 x: min(max(x, selection.minX), selection.maxX),
                 y: min(max(y, selection.minY), selection.maxY)
@@ -2925,9 +2921,7 @@ final class ScreenshotCaptureController: ObservableObject {
 
         case let .drawingHighlighterFreehand(start):
             guard let selection else { return }
-            if !annotationInteractionState.isToolbarDimmedForInteraction {
-                annotationInteractionState.isToolbarDimmedForInteraction = true
-            }
+            updateToolbarDimmingForActiveDrag(active: true)
             lastDrawingPoint = location
             let clamped = (
                 x: min(max(x, selection.minX), selection.maxX),
@@ -2956,9 +2950,7 @@ final class ScreenshotCaptureController: ObservableObject {
 
         case let .erasingVector(snapshotBefore, lastPoint, didMutate):
             guard let selection else { return }
-            if !annotationInteractionState.isToolbarDimmedForInteraction {
-                annotationInteractionState.isToolbarDimmedForInteraction = true
-            }
+            updateToolbarDimmingForActiveDrag(active: true)
             let hitAny = eraseAnnotationsAlongSegment(from: lastPoint, to: (x, y), in: selection)
             dragSession = .erasingVector(
                 snapshotBefore: snapshotBefore,
@@ -2968,9 +2960,7 @@ final class ScreenshotCaptureController: ObservableObject {
 
         case .drawingRestoreMask:
             guard let selection else { return }
-            if !annotationInteractionState.isToolbarDimmedForInteraction {
-                annotationInteractionState.isToolbarDimmedForInteraction = true
-            }
+            updateToolbarDimmingForActiveDrag(active: true)
             let clamped = (
                 x: min(max(x, selection.minX), selection.maxX),
                 y: min(max(y, selection.minY), selection.maxY)
@@ -2990,6 +2980,7 @@ final class ScreenshotCaptureController: ObservableObject {
                 bounds: screenBoundsRect
             )
             isDraggingMove = true
+            updateToolbarDimmingForActiveDrag(active: true)
 
         case let .resizingSelection(origin, originAnnotations, handle):
             let resized = ScreenshotSelectionResize.resize(
@@ -3006,12 +2997,11 @@ final class ScreenshotCaptureController: ObservableObject {
                 to: resized
             )
             isDraggingMove = true
+            updateToolbarDimmingForActiveDrag(active: true)
 
         case let .movingAnnotation(id, origin, start):
             guard let selection else { return }
-            if !annotationInteractionState.isToolbarDimmedForInteraction {
-                annotationInteractionState.isToolbarDimmedForInteraction = true
-            }
+            updateToolbarDimmingForActiveDrag(active: true)
             let dxNorm = (x - start.x) / max(selection.width, 1)
             // Screen Y up; normalized Y is top-left (down positive).
             let dyNorm = -((y - start.y) / max(selection.height, 1))
@@ -5449,6 +5439,28 @@ final class ScreenshotCaptureController: ObservableObject {
         phase == .annotating
             && !annotationInteractionState.isToolbarDimmedForInteraction
             && annotationToolbarFrame.contains(CGPoint(x: x, y: y))
+    }
+
+    private func updateToolbarDimmingForActiveDrag(active: Bool) {
+        let shouldDim: Bool
+        if active, let selection {
+            let toolbarRect = ScreenshotRect(
+                x: Double(annotationToolbarFrame.minX),
+                y: Double(annotationToolbarFrame.minY),
+                width: Double(annotationToolbarFrame.width),
+                height: Double(annotationToolbarFrame.height)
+            )
+            shouldDim = ScreenshotToolbarPlacement.shouldDimDuringInteraction(
+                toolbarFrame: toolbarRect,
+                selection: selection,
+                isInteracting: true
+            )
+        } else {
+            shouldDim = false
+        }
+        if annotationInteractionState.isToolbarDimmedForInteraction != shouldDim {
+            annotationInteractionState.isToolbarDimmedForInteraction = shouldDim
+        }
     }
 
     private func recordUndoCheckpoint() {

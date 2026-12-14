@@ -205,4 +205,10 @@ public static class CaptureToolbarPlacement
         var spaceBelow = Math.Max(0, canvasHeight - (toolbarTop + toolbarHeight));
         return spaceAbove < requiredSpace && spaceBelow > spaceAbove;
     }
+
+    public static bool ShouldDimDuringInteraction(
+        CaptureToolbarRect? toolbarBounds,
+        CaptureToolbarRect selection,
+        bool isInteracting) =>
+        isInteracting && toolbarBounds is { } tb && tb.Intersects(selection);
 }

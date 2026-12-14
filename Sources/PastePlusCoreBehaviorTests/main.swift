@@ -4971,6 +4971,31 @@ struct PastePlusCoreBehaviorTests {
         expectTrue(avoidedBadge.y >= 160)
         expectTrue(avoidedBadge.x < 300)
 
+        let outsideSelection = ScreenshotRect(x: 400, y: 200, width: 400, height: 300)
+        let toolbarBelowRect = ScreenshotRect(x: 230, y: 98, width: 740, height: 92)
+        expectFalse(
+            ScreenshotToolbarPlacement.shouldDimDuringInteraction(
+                toolbarFrame: toolbarBelowRect,
+                selection: outsideSelection,
+                isInteracting: true
+            )
+        )
+        let toolbarInsideRect = ScreenshotRect(x: 350, y: 26, width: 740, height: 92)
+        expectTrue(
+            ScreenshotToolbarPlacement.shouldDimDuringInteraction(
+                toolbarFrame: toolbarInsideRect,
+                selection: fullScreenSelection,
+                isInteracting: true
+            )
+        )
+        expectFalse(
+            ScreenshotToolbarPlacement.shouldDimDuringInteraction(
+                toolbarFrame: toolbarInsideRect,
+                selection: fullScreenSelection,
+                isInteracting: false
+            )
+        )
+
         let mapped = ScreenshotScreenMapping.map(
             ScreenshotRect(x: 360, y: 225, width: 720, height: 450),
             from: ScreenshotRect(x: 0, y: 0, width: 1440, height: 900),
