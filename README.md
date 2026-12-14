@@ -53,14 +53,14 @@
 | Platform | Latest | Direct Download | Package Manager |
 | --- | --- | --- | --- |
 | **macOS** (14+ Apple Silicon) | `v0.26.1` | [GitHub Releases (.dmg / .tar.xz)](https://github.com/k7airos/PastePlus/releases/latest) · [Website](https://pasteplus.akang.store/en) | `brew tap k7airos/tap && brew trust k7airos/tap && brew install --cask pasteplus` |
-| **Windows** (10/11 x64) | `v0.20.0` | [GitHub Releases (Setup.exe / Portable.zip)](https://github.com/k7airos/PastePlus/releases) · [Website](https://pasteplus.akang.store/en) | `winget install k7airos.PastePlus` *(coming at launch)* |
+| **Windows** (10/11 x64) | `v0.20.0` | [GitHub Releases (Setup.exe / Portable.zip)](https://github.com/k7airos/PastePlus/releases) · [Website](https://pasteplus.akang.store/en) | `winget install k7airos.PastePlus` *(PR [#498429](https://github.com/microsoft/winget-pkgs/pull/498429) awaiting review)* |
 
 - **macOS:** Signed with Developer ID and notarized by Apple. On first launch, grant **Accessibility** (direct paste & key overlay) and **Screen Recording** (screenshot, scrolling capture & recording).
 - **Windows:** Self-contained WinUI 3 Native AOT build (no .NET runtime or Electron required). Supports custom program/data directories and portable mode.
 
 ## Why PastePlus?
 
-Most desktop workflows piece together 3–4 separate paid apps (a clipboard manager + a screenshot annotator + an auto-zoom recorder + a pin/collage utility) or ship heavy Electron wrappers. PastePlus unifies them into one lightweight, offline-first native app on both macOS and Windows:
+Most desktop workflows piece together 3–4 separate paid apps—a clipboard manager (**Paste** / **Maccy**), a screenshot & pin utility (**CleanShot X** / **Shottr** / **Snipaste**), and an auto-zoom recorder (**Screen Studio**)—or ship heavy Electron wrappers. PastePlus unifies them into one lightweight, offline-first native app on both macOS and Windows ([compare alternatives](https://pasteplus.akang.store/en/alternatives/cleanshot-x)):
 
 | Capability | PastePlus | Typical Paid / Electron Suites |
 | --- | --- | --- |
@@ -177,32 +177,10 @@ See [windows/README.md](windows/README.md) for Windows AOT publishing and archit
 
 ## Support, Community & Commercial Licensing
 
-PastePlus is developed and maintained independently by **Kairos**. Source code and official GitHub Releases are free under GPLv3 — if it helps your workflow, consider leaving a star, joining the group, or buying me a coffee.
+PastePlus is developed and maintained independently by **Kairos**. Source code and official GitHub Releases are free under GPLv3 — if it helps your workflow, consider leaving a star, joining the discussion, or buying me a coffee.
 
-<div align="center">
-  <table>
-    <thead>
-      <tr>
-        <th align="center" width="360">☕ Sponsor Development</th>
-        <th align="center" width="360">💬 WeChat User Group</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td align="center" valign="top" width="360">
-          <img src="docs/assets/wechat-sponsor-qr.jpg" alt="WeChat Reward QR Code" height="260" /><br />
-          <sub><strong>WeChat Reward Code</strong> · Scan to buy Kairos a coffee</sub><br /><br />
-          <a href="https://ifdian.net/a/k7airos"><img src="https://img.shields.io/badge/Afdian-WeChat%20%2F%20Alipay-946CE6" alt="Sponsor on Afdian (WeChat Pay / Alipay)" /></a>
-        </td>
-        <td align="center" valign="top" width="360">
-          <img src="docs/assets/wechat-group-qr.png" alt="WeChat Group QR Code: PastePlus@早早集市" height="260" /><br />
-          <sub><strong>PastePlus@早早集市</strong> · Feedback · Tips · Updates</sub><br /><br />
-          <a href="https://github.com/k7airos/PastePlus/issues"><img src="https://img.shields.io/badge/QR%20Expired%3F-Open%20an%20Issue-111827" alt="QR Expired? Open an Issue" /></a>
-        </td>
-      </tr>
-    </tbody>
-  </table>
-</div>
+- **Community & Feedback**: Join [GitHub Discussions](https://github.com/k7airos/PastePlus/discussions) for ideas, workflows, and Q&A, or open an issue on [GitHub Issues](https://github.com/k7airos/PastePlus/issues) *(for the Chinese WeChat user group, see [简体中文 README](README.zh-CN.md))*.
+- **Support Development**: <a href="https://ifdian.net/a/k7airos"><img src="https://img.shields.io/badge/Afdian-PayPal%20%2F%20Alipay%20%2F%20WeChat-946CE6" alt="Sponsor on Afdian (PayPal / Alipay / WeChat)" /></a>
 
 > **Commercial Dual Licensing & Custom Native Development:** Need a **commercial license** (to embed or redistribute PastePlus in a closed-source product without GPLv3 obligations) or looking for **custom native macOS (Swift) / Windows (C# WinUI 3)** desktop engineering? Email **`ancient1@agent.qq.com`**.
 
