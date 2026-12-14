@@ -4861,6 +4861,116 @@ struct PastePlusCoreBehaviorTests {
         expectEqual(minimumClamped.maxX, resizeSelection.maxX)
         expectEqual(minimumClamped.maxY, resizeSelection.maxY)
 
+        // Corner priority + flush screen-edge inner tolerance (Issue #15).
+        let cornerPrioritySelection = ScreenshotRect(x: 100, y: 100, width: 200, height: 120)
+        let cornerBounds = ScreenshotRect(x: 0, y: 0, width: 1440, height: 900)
+        expectEqual(
+            ScreenshotSelectionResize.handle(
+                atX: 110,
+                y: 215,
+                in: cornerPrioritySelection,
+                bounds: cornerBounds
+            ),
+            .topLeft
+        )
+        // Non-flush bottom edge misses at 10pt inside (edge tolerance = 8).
+        expectNil(
+            ScreenshotSelectionResize.handle(
+                atX: 200,
+                y: 110,
+                in: cornerPrioritySelection,
+                bounds: cornerBounds
+            )
+        )
+        // Full-screen flush bottom edge hits at 10pt inside (screenEdgeTolerance = 12).
+        let fullScreenSelection = ScreenshotRect(x: 0, y: 0, width: 1440, height: 900)
+        expectEqual(
+            ScreenshotSelectionResize.handle(
+                atX: 720,
+                y: 10,
+                in: fullScreenSelection,
+                bounds: cornerBounds
+            ),
+            .bottom
+        )
+        expectEqual(
+            ScreenshotSelectionResize.handle(
+                atX: 1430,
+                y: 450,
+                in: fullScreenSelection,
+                bounds: cornerBounds
+            ),
+            .right
+        )
+
+        // Smart 3-tier toolbar placement + fitWidth + manual clamp + size badge avoidance.
+        expectEqual(
+            ScreenshotToolbarPlacement.fitWidth(
+                contentWidth: 740,
+                minimumWidth: 720,
+                screenWidth: 1920
+            ),
+            740
+        )
+        let normalBelow = ScreenshotToolbarPlacement.resolve(
+            selection: ScreenshotRect(x: 400, y: 200, width: 400, height: 300),
+            previewPadding: 0,
+            toolbarWidth: 740,
+            toolbarHeight: 92,
+            canvasWidth: 1440,
+            canvasHeight: 900
+        )
+        expectEqual(normalBelow.dock, .below)
+        expectEqual(normalBelow.frame.minY, 510)
+
+        let flipAbove = ScreenshotToolbarPlacement.resolve(
+            selection: ScreenshotRect(x: 400, y: 560, width: 400, height: 300),
+            previewPadding: 0,
+            toolbarWidth: 740,
+            toolbarHeight: 92,
+            canvasWidth: 1440,
+            canvasHeight: 900
+        )
+        expectEqual(flipAbove.dock, .above)
+        expectEqual(flipAbove.frame.maxY, 550)
+
+        let fullScreenInside = ScreenshotToolbarPlacement.resolve(
+            selection: ScreenshotRect(x: 0, y: 0, width: 1440, height: 900),
+            previewPadding: 0,
+            toolbarWidth: 740,
+            toolbarHeight: 92,
+            canvasWidth: 1440,
+            canvasHeight: 900
+        )
+        expectEqual(fullScreenInside.dock, .insideBottom)
+        expectEqual(fullScreenInside.frame.maxY, 900 - ScreenshotToolbarPlacement.bottomEdgeSafeMargin)
+        expectEqual(fullScreenInside.frame.width, 740)
+
+        let manualClamped = ScreenshotToolbarPlacement.resolve(
+            selection: ScreenshotRect(x: 0, y: 0, width: 1440, height: 900),
+            previewPadding: 0,
+            toolbarWidth: 740,
+            toolbarHeight: 92,
+            canvasWidth: 1440,
+            canvasHeight: 900,
+            manualCenter: (x: 50, y: 10)
+        )
+        expectEqual(manualClamped.dock, .manual)
+        expectEqual(manualClamped.frame.minX, ScreenshotToolbarPlacement.screenMargin)
+        expectEqual(manualClamped.frame.minY, ScreenshotToolbarPlacement.screenMargin)
+
+        let avoidedBadge = ScreenshotToolbarPlacement.sizeBadgeCenter(
+            selection: ScreenshotRect(x: 200, y: 160, width: 800, height: 680),
+            previewPadding: 0,
+            badgeWidth: 90,
+            badgeHeight: 22,
+            toolbarFrame: ScreenshotRect(x: 230, y: 58, width: 740, height: 92),
+            canvasWidth: 1440,
+            canvasHeight: 900
+        )
+        expectTrue(avoidedBadge.y >= 160)
+        expectTrue(avoidedBadge.x < 300)
+
         let mapped = ScreenshotScreenMapping.map(
             ScreenshotRect(x: 360, y: 225, width: 720, height: 450),
             from: ScreenshotRect(x: 0, y: 0, width: 1440, height: 900),

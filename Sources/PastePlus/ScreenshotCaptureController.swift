@@ -202,6 +202,7 @@ final class ScreenshotSelectionDragState: ObservableObject {
 final class ScreenshotAnnotationInteractionState: ObservableObject {
     @Published var hoverTarget: ScreenshotCaptureController.HoverTarget = .none
     @Published var draftAnnotation: ScreenshotAnnotation?
+    @Published var isToolbarDimmedForInteraction = false
 }
 
 /// Isolated eyedropper state so 60–120 Hz loupe updates only re-render the color-pick HUD.
@@ -277,6 +278,9 @@ final class ScreenshotCaptureController: ObservableObject {
     @Published private(set) var phase: Phase = .idle
     /// 工具栏实际屏幕区域，避免边缘布局被误判为截图画布。
     var annotationToolbarFrame: CGRect = .zero
+    var annotationToolbarDragHandleFrame: CGRect = .zero
+    @Published var toolbarManualCenter: CGPoint?
+    private(set) var isDraggingToolbar = false
     @Published var annotationTool: ScreenshotAnnotationKind = .rectangle
     /// 用户上次手动选择的工具，随截图样式持久化。双击文字进入编辑等临时切换不算。
     private var rememberedAnnotationTool: ScreenshotAnnotationKind = .rectangle
@@ -605,21 +609,55 @@ final class ScreenshotCaptureController: ObservableObject {
         return NSCursor(image: img, hotSpot: NSPoint(x: mid, y: mid))
     }()
 
-    private static let northwestSoutheastResizeCursor = diagonalResizeCursor(
-        symbolName: "arrow.up.left.and.arrow.down.right"
-    )
-    private static let northeastSouthwestResizeCursor = diagonalResizeCursor(
-        symbolName: "arrow.up.right.and.arrow.down.left"
-    )
+    private static let northwestSoutheastResizeCursor: NSCursor = {
+        if #available(macOS 15.0, *) {
+            return NSCursor.frameResize(position: .topLeft, directions: .all)
+        }
+        return diagonalResizeCursor(symbolName: "arrow.up.left.and.arrow.down.right")
+    }()
+    private static let northeastSouthwestResizeCursor: NSCursor = {
+        if #available(macOS 15.0, *) {
+            return NSCursor.frameResize(position: .topRight, directions: .all)
+        }
+        return diagonalResizeCursor(symbolName: "arrow.up.right.and.arrow.down.left")
+    }()
 
     private static func diagonalResizeCursor(symbolName: String) -> NSCursor {
         guard let symbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: L("调整截图选区", "Resize screenshot selection")) else {
             return .crosshair
         }
-        let image = symbol.withSymbolConfiguration(
-            NSImage.SymbolConfiguration(pointSize: 16, weight: .medium)
-        ) ?? symbol
-        image.size = NSSize(width: 18, height: 18)
+        let extent: CGFloat = 18
+        let canvasSize = NSSize(width: extent, height: extent)
+        let haloConfig = NSImage.SymbolConfiguration(pointSize: 15, weight: .bold)
+            .applying(.init(paletteColors: [NSColor.white.withAlphaComponent(0.95)]))
+        let coreConfig = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+            .applying(.init(paletteColors: [NSColor.black]))
+
+        let image = NSImage(size: canvasSize)
+        image.lockFocus()
+        NSColor.clear.setFill()
+        NSRect(origin: .zero, size: canvasSize).fill()
+        if let halo = symbol.withSymbolConfiguration(haloConfig) {
+            let haloSize = halo.size
+            let haloRect = NSRect(
+                x: (extent - haloSize.width) / 2,
+                y: (extent - haloSize.height) / 2,
+                width: haloSize.width,
+                height: haloSize.height
+            )
+            halo.draw(in: haloRect, from: .zero, operation: .sourceOver, fraction: 1)
+        }
+        if let core = symbol.withSymbolConfiguration(coreConfig) {
+            let coreSize = core.size
+            let coreRect = NSRect(
+                x: (extent - coreSize.width) / 2,
+                y: (extent - coreSize.height) / 2,
+                width: coreSize.width,
+                height: coreSize.height
+            )
+            core.draw(in: coreRect, from: .zero, operation: .sourceOver, fraction: 1)
+        }
+        image.unlockFocus()
         return NSCursor(image: image, hotSpot: NSPoint(x: 9, y: 9))
     }
 
@@ -991,6 +1029,10 @@ final class ScreenshotCaptureController: ObservableObject {
         if hoverTarget != .none {
             hoverTarget = .none
         }
+        annotationInteractionState.isToolbarDimmedForInteraction = false
+        toolbarManualCenter = nil
+        isDraggingToolbar = false
+        annotationToolbarDragHandleFrame = .zero
         isDraggingMove = false
         dragSession = nil
         isPickingColor = false
@@ -1094,6 +1136,8 @@ final class ScreenshotCaptureController: ObservableObject {
         selection = clamped
         draftSelection = nil
         dragSession = nil
+        toolbarManualCenter = nil
+        isDraggingToolbar = false
         commitSelectingRegion(clamped)
     }
 
@@ -1123,6 +1167,8 @@ final class ScreenshotCaptureController: ObservableObject {
         selection = clipped
         draftSelection = nil
         dragSession = nil
+        toolbarManualCenter = nil
+        isDraggingToolbar = false
         commitSelectingRegion(
             clipped,
             pendingOccludedWindowID: lockedOccludedWindowID,
@@ -1545,6 +1591,7 @@ final class ScreenshotCaptureController: ObservableObject {
         draftAnnotation = nil
         textDraft = nil
         isDraggingMove = false
+        annotationInteractionState.isToolbarDimmedForInteraction = false
         if isEditingPin {
             saveEditedPinAndClose()
         } else {
@@ -1758,6 +1805,10 @@ final class ScreenshotCaptureController: ObservableObject {
         textDraft = nil
         hoverTarget = .none
         isDraggingMove = false
+        annotationInteractionState.isToolbarDimmedForInteraction = false
+        toolbarManualCenter = nil
+        isDraggingToolbar = false
+        annotationToolbarDragHandleFrame = .zero
         dragSession = nil
         isPickingColor = false
         pickedPreview = nil
@@ -2543,6 +2594,32 @@ final class ScreenshotCaptureController: ObservableObject {
         persistSessionStyle()
     }
 
+    func setToolbarManualCenter(_ center: CGPoint?) {
+        toolbarManualCenter = center
+    }
+
+    func resetToolbarManualCenter() {
+        toolbarManualCenter = nil
+    }
+
+    func setToolbarDragging(_ dragging: Bool) {
+        if dragging && showRecordPopover {
+            dismissRecordPopover()
+        }
+        guard isDraggingToolbar != dragging else { return }
+        isDraggingToolbar = dragging
+        if dragging {
+            setCursor(.closedHand)
+        } else {
+            let mouse = NSEvent.mouseLocation
+            if annotationToolbarDragHandleFrame.contains(mouse) {
+                setCursor(.openHand)
+            } else {
+                applyCursor(for: hoverTarget, dragging: false)
+            }
+        }
+    }
+
     // MARK: - Pointer handling (screen coordinates)
 
     func pointerMoved(to location: NSPoint) {
@@ -2585,13 +2662,21 @@ final class ScreenshotCaptureController: ObservableObject {
             handleSelectingPointerMove(to: location)
 
         case .annotating:
+            if isDraggingToolbar {
+                setCursor(.closedHand)
+                return
+            }
             guard dragSession == nil else { return }
-            // Keep system pointer over toolbar chrome (approx. band below selection).
+            // Keep system pointer over toolbar chrome; grip handle shows openHand.
             if isPointerOverAnnotationChrome(x: x, y: y) {
                 if hoverTarget != .none {
                     hoverTarget = .none
                 }
-                setCursor(.arrow)
+                if annotationToolbarDragHandleFrame.contains(CGPoint(x: x, y: y)) {
+                    setCursor(.openHand)
+                } else {
+                    setCursor(.arrow)
+                }
                 return
             }
             updateAnnotatingHover(x: x, y: y)
@@ -2626,6 +2711,9 @@ final class ScreenshotCaptureController: ObservableObject {
             hoverTarget = .none
 
         case .annotating:
+            if isDraggingToolbar {
+                return
+            }
             // Clicks on the annotation toolbar / popover are handled by SwiftUI — don't start draws.
             if isPointerOverAnnotationChrome(x: x, y: y) {
                 return
@@ -2636,7 +2724,12 @@ final class ScreenshotCaptureController: ObservableObject {
             selectedAnnotationID = nil
             // Long-image / pin-edit fit rect is fixed (not resizable/movable).
             if !isLongImageSession, !isEditingPin,
-               let handle = ScreenshotSelectionResize.handle(atX: x, y: y, in: selection) {
+               let handle = ScreenshotSelectionResize.handle(
+                   atX: x,
+                   y: y,
+                   in: selection,
+                   bounds: displayBoundsRect(at: location)
+               ) {
                 invalidateOCRCache()
                 dragSession = .resizingSelection(
                     origin: selection,
@@ -2645,6 +2738,7 @@ final class ScreenshotCaptureController: ObservableObject {
                 )
                 hoverTarget = .resize(handle)
                 isDraggingMove = true
+                annotationInteractionState.isToolbarDimmedForInteraction = true
                 applyCursor(for: hoverTarget, dragging: true)
                 return
             }
@@ -2684,6 +2778,7 @@ final class ScreenshotCaptureController: ObservableObject {
                 dragSession = .movingSelection(origin: selection, start: (x, y))
                 hoverTarget = .selection
                 isDraggingMove = true
+                annotationInteractionState.isToolbarDimmedForInteraction = true
                 applyCursor(for: .selection, dragging: true)
                 return
             }
@@ -2773,6 +2868,9 @@ final class ScreenshotCaptureController: ObservableObject {
 
         case let .drawingAnnotation(start):
             guard let selection else { return }
+            if !annotationInteractionState.isToolbarDimmedForInteraction {
+                annotationInteractionState.isToolbarDimmedForInteraction = true
+            }
             lastDrawingPoint = location
             var end = (x: x, y: y)
             if annotationTool == .line, NSEvent.modifierFlags.contains(.shift) {
@@ -2810,6 +2908,9 @@ final class ScreenshotCaptureController: ObservableObject {
 
         case .drawingPen:
             guard let selection else { return }
+            if !annotationInteractionState.isToolbarDimmedForInteraction {
+                annotationInteractionState.isToolbarDimmedForInteraction = true
+            }
             let clamped = (
                 x: min(max(x, selection.minX), selection.maxX),
                 y: min(max(y, selection.minY), selection.maxY)
@@ -2824,6 +2925,9 @@ final class ScreenshotCaptureController: ObservableObject {
 
         case let .drawingHighlighterFreehand(start):
             guard let selection else { return }
+            if !annotationInteractionState.isToolbarDimmedForInteraction {
+                annotationInteractionState.isToolbarDimmedForInteraction = true
+            }
             lastDrawingPoint = location
             let clamped = (
                 x: min(max(x, selection.minX), selection.maxX),
@@ -2852,6 +2956,9 @@ final class ScreenshotCaptureController: ObservableObject {
 
         case let .erasingVector(snapshotBefore, lastPoint, didMutate):
             guard let selection else { return }
+            if !annotationInteractionState.isToolbarDimmedForInteraction {
+                annotationInteractionState.isToolbarDimmedForInteraction = true
+            }
             let hitAny = eraseAnnotationsAlongSegment(from: lastPoint, to: (x, y), in: selection)
             dragSession = .erasingVector(
                 snapshotBefore: snapshotBefore,
@@ -2861,6 +2968,9 @@ final class ScreenshotCaptureController: ObservableObject {
 
         case .drawingRestoreMask:
             guard let selection else { return }
+            if !annotationInteractionState.isToolbarDimmedForInteraction {
+                annotationInteractionState.isToolbarDimmedForInteraction = true
+            }
             let clamped = (
                 x: min(max(x, selection.minX), selection.maxX),
                 y: min(max(y, selection.minY), selection.maxY)
@@ -2899,6 +3009,9 @@ final class ScreenshotCaptureController: ObservableObject {
 
         case let .movingAnnotation(id, origin, start):
             guard let selection else { return }
+            if !annotationInteractionState.isToolbarDimmedForInteraction {
+                annotationInteractionState.isToolbarDimmedForInteraction = true
+            }
             let dxNorm = (x - start.x) / max(selection.width, 1)
             // Screen Y up; normalized Y is top-left (down positive).
             let dyNorm = -((y - start.y) / max(selection.height, 1))
@@ -2922,6 +3035,9 @@ final class ScreenshotCaptureController: ObservableObject {
         let session = dragSession
         dragSession = nil
         isDraggingMove = false
+        if annotationInteractionState.isToolbarDimmedForInteraction {
+            annotationInteractionState.isToolbarDimmedForInteraction = false
+        }
         lastDrawingPoint = nil
 
         switch session {
@@ -3050,6 +3166,18 @@ final class ScreenshotCaptureController: ObservableObject {
 
         if session != nil {
             persistActiveRegionState()
+        }
+
+        if isPointerOverAnnotationChrome(x: x, y: y) {
+            if hoverTarget != .none {
+                hoverTarget = .none
+            }
+            if annotationToolbarDragHandleFrame.contains(CGPoint(x: x, y: y)) {
+                setCursor(.openHand)
+            } else {
+                setCursor(.arrow)
+            }
+            return
         }
 
         updateAnnotatingHover(x: x, y: y)
@@ -3738,6 +3866,10 @@ final class ScreenshotCaptureController: ObservableObject {
         mosaicPreviewImage = nil
         hoverTarget = .none
         isDraggingMove = false
+        annotationInteractionState.isToolbarDimmedForInteraction = false
+        toolbarManualCenter = nil
+        isDraggingToolbar = false
+        annotationToolbarDragHandleFrame = .zero
         dragSession = nil
         scrollStripCount = 0
         scrollEstimatedHeight = 0
@@ -4917,6 +5049,7 @@ final class ScreenshotCaptureController: ObservableObject {
         if hoverTarget != .none {
             hoverTarget = .none
         }
+        annotationInteractionState.isToolbarDimmedForInteraction = false
         isDraggingMove = false
         dragSession = nil
         isPickingColor = false
@@ -5255,6 +5388,10 @@ final class ScreenshotCaptureController: ObservableObject {
         textDraft = nil
         hoverTarget = .none
         isDraggingMove = false
+        annotationInteractionState.isToolbarDimmedForInteraction = false
+        toolbarManualCenter = nil
+        isDraggingToolbar = false
+        annotationToolbarDragHandleFrame = .zero
         dragSession = nil
         isPickingColor = false
         pickedPreview = nil
@@ -5309,7 +5446,9 @@ final class ScreenshotCaptureController: ObservableObject {
 
     /// 使用工具栏实际布局，包含贴近屏幕底部时移入选区的部分。
     private func isPointerOverAnnotationChrome(x: Double, y: Double) -> Bool {
-        phase == .annotating && annotationToolbarFrame.contains(CGPoint(x: x, y: y))
+        phase == .annotating
+            && !annotationInteractionState.isToolbarDimmedForInteraction
+            && annotationToolbarFrame.contains(CGPoint(x: x, y: y))
     }
 
     private func recordUndoCheckpoint() {
@@ -5447,7 +5586,12 @@ final class ScreenshotCaptureController: ObservableObject {
             return
         }
         if !isLongImageSession, !isEditingPin,
-           let handle = ScreenshotSelectionResize.handle(atX: x, y: y, in: selection) {
+           let handle = ScreenshotSelectionResize.handle(
+               atX: x,
+               y: y,
+               in: selection,
+               bounds: displayBoundsRect(at: NSPoint(x: x, y: y))
+           ) {
             hoverTarget = .resize(handle)
             return
         }
@@ -6756,6 +6900,9 @@ final class ScreenshotCaptureController: ObservableObject {
         editingBaseCGImage = nil
         editingBasePreviewImage = nil
         annotationToolbarFrame = .zero
+        annotationToolbarDragHandleFrame = .zero
+        toolbarManualCenter = nil
+        isDraggingToolbar = false
         pendingPostSelectionAction = .none
         activeQuickPreset = nil
         highlighterRawPoints = []
@@ -6785,6 +6932,7 @@ final class ScreenshotCaptureController: ObservableObject {
         if hoverTarget != .none {
             hoverTarget = .none
         }
+        annotationInteractionState.isToolbarDimmedForInteraction = false
         isDraggingMove = false
         annotations = []
         undoStack = []

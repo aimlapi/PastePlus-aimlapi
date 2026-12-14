@@ -298,6 +298,8 @@ private struct ScreenshotSelectionChromeView: View {
     let screenHeight: Double
     let canvas: CGSize
     let style: ScreenshotStyle
+    let toolbarFrame: CGRect?
+    @State private var measuredSizeBadgeSize = CGSize(width: 84, height: 22)
 
     private var activeSelection: ScreenshotRect? {
         switch phase {
@@ -360,6 +362,28 @@ private struct ScreenshotSelectionChromeView: View {
                     }
                 }
 
+                let badgeCenter = ScreenshotToolbarPlacement.sizeBadgeCenter(
+                    selection: ScreenshotRect(
+                        x: Double(local.minX),
+                        y: Double(local.minY),
+                        width: Double(local.width),
+                        height: Double(local.height)
+                    ),
+                    previewPadding: Double(padding),
+                    badgeWidth: Double(measuredSizeBadgeSize.width),
+                    badgeHeight: Double(measuredSizeBadgeSize.height),
+                    toolbarFrame: toolbarFrame.map {
+                        ScreenshotRect(
+                            x: Double($0.minX),
+                            y: Double($0.minY),
+                            width: Double($0.width),
+                            height: Double($0.height)
+                        )
+                    },
+                    canvasWidth: Double(canvas.width),
+                    canvasHeight: Double(canvas.height)
+                )
+
                 Text("\(Int(rect.width.rounded())) × \(Int(rect.height.rounded()))")
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundStyle(ScreenshotToolbarChrome.label)
@@ -382,9 +406,17 @@ private struct ScreenshotSelectionChromeView: View {
                             corner: 5
                         )
                     )
+                    .onGeometryChange(for: CGSize.self) { geometry in
+                        geometry.size
+                    } action: { newSize in
+                        if abs(measuredSizeBadgeSize.width - newSize.width) > 0.5 ||
+                            abs(measuredSizeBadgeSize.height - newSize.height) > 0.5 {
+                            measuredSizeBadgeSize = newSize
+                        }
+                    }
                     .position(
-                        x: local.midX,
-                        y: max(14, local.minY - padding - 16)
+                        x: badgeCenter.x,
+                        y: badgeCenter.y
                     )
             }
             .frame(width: canvas.width, height: canvas.height)
@@ -1458,6 +1490,8 @@ struct ScreenshotOverlayView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var measuredToolsRowWidth: CGFloat = 0
     @State private var measuredOptionsRowWidth: CGFloat = 0
+    @State private var measuredToolbarHeight: CGFloat = 92
+    @State private var toolbarDragStartCenter: CGPoint?
     @StateObject private var tooltipState = ScreenshotToolbarTooltipState()
 
     var body: some View {
@@ -1467,6 +1501,19 @@ struct ScreenshotOverlayView: View {
             let origin = CGPoint(x: displayFrame.minX, y: displayFrame.minY)
             let screenHeight = Double(displayFrame.height)
             let style = controller.exportStyle
+            let activeToolbarLayout: (width: CGFloat, placement: ScreenshotToolbarPlacement.Result)? = {
+                guard controller.phase == .annotating,
+                      let selection = controller.selection,
+                      controller.shouldRenderToolbar(on: displayID) else {
+                    return nil
+                }
+                return toolbarLayout(
+                    in: geo.size,
+                    selection: selection,
+                    origin: origin,
+                    screenHeight: screenHeight
+                )
+            }()
             ZStack(alignment: .topLeading) {
                 if controller.isEditingPin, let selection = controller.selection {
                     Image(nsImage: controller.previewImage(for: displayID) ?? previewImage)
@@ -1522,7 +1569,15 @@ struct ScreenshotOverlayView: View {
                     origin: origin,
                     screenHeight: screenHeight,
                     canvas: geo.size,
-                    style: style
+                    style: style,
+                    toolbarFrame: activeToolbarLayout.map { layout in
+                        CGRect(
+                            x: layout.placement.frame.x,
+                            y: layout.placement.frame.y,
+                            width: layout.placement.frame.width,
+                            height: layout.placement.frame.height
+                        )
+                    }
                 )
 
                 if controller.phase == .annotating, let selection = controller.selection {
@@ -1572,8 +1627,13 @@ struct ScreenshotOverlayView: View {
                             screenHeight: screenHeight
                         )
                     }
-                    if controller.shouldRenderToolbar(on: displayID) {
-                        toolbar(in: geo.size, selection: selection, origin: origin, screenHeight: screenHeight)
+                    if let activeToolbarLayout {
+                        toolbar(
+                            in: geo.size,
+                            layout: activeToolbarLayout,
+                            origin: origin,
+                            screenHeight: screenHeight
+                        )
                         if let tooltipID = tooltipState.presentedID,
                            let buttonFrame = tooltipState.buttonFrames[tooltipID] {
                             ScreenshotToolbarTooltipView(
@@ -1664,6 +1724,8 @@ struct ScreenshotOverlayView: View {
             tooltipState.dismissImmediately()
             measuredToolsRowWidth = 0
             measuredOptionsRowWidth = 0
+            measuredToolbarHeight = 92
+            toolbarDragStartCenter = nil
             controller.hoverState.reset()
         }
     }
@@ -1812,280 +1874,387 @@ struct ScreenshotOverlayView: View {
         return L("复制到剪贴板（回车 / 双击选区）", "Copy to clipboard (Return / Double-click)")
     }
 
-    private func toolbar(
+    private func toolbarLayout(
         in size: CGSize,
         selection: ScreenshotRect,
         origin: CGPoint,
         screenHeight: Double
-    ) -> some View {
+    ) -> (width: CGFloat, placement: ScreenshotToolbarPlacement.Result) {
         let local = ScreenshotOverlayGeometry.localRect(selection, origin: origin, screenHeight: screenHeight)
         let pad = ScreenshotOverlayGeometry.previewPadding(style: controller.exportStyle)
         let baseMinimumWidth: CGFloat = AppLocalization.current == .en ? 780 : ScreenshotToolbarLayout.minimumWidth
-        let effectiveMinimumWidth = max(
-            baseMinimumWidth,
-            measuredToolsRowWidth > 0 ? ceil(measuredToolsRowWidth) + 20 : 0,
-            measuredOptionsRowWidth > 0 ? ceil(measuredOptionsRowWidth) + 20 : 0
+        let gripAllowance: CGFloat = 20
+        let contentWidth = max(
+            measuredToolsRowWidth > 0 ? ceil(measuredToolsRowWidth) + gripAllowance + 20 : 0,
+            measuredOptionsRowWidth > 0 ? ceil(measuredOptionsRowWidth) + gripAllowance + 20 : 0
         )
-        let toolbarWidth = ScreenshotToolbarLayout.width(
-            selectionWidth: local.width,
-            minimumWidth: effectiveMinimumWidth,
-            screenWidth: size.width
-        )
-        let toolbarCenterX = ScreenshotToolbarLayout.centerX(
-            selectionMidX: local.midX,
-            toolbarWidth: toolbarWidth,
-            screenWidth: size.width
-        )
-        // Solid chrome — not vibrancy/material — so labels stay bright over the dim mask.
-        return VStack(spacing: 6) {
-            screenshotPanelHeader(
-                title: controller.isEditingPin ? "PIN // EDIT" : "CAPTURE // ANNOTATE",
-                detail: "\(Int(selection.width.rounded())) × \(Int(selection.height.rounded()))"
+        let toolbarWidth = CGFloat(
+            ScreenshotToolbarPlacement.fitWidth(
+                contentWidth: Double(contentWidth),
+                minimumWidth: Double(baseMinimumWidth),
+                screenWidth: Double(size.width)
             )
+        )
+        let placement = ScreenshotToolbarPlacement.resolve(
+            selection: ScreenshotRect(
+                x: Double(local.minX),
+                y: Double(local.minY),
+                width: Double(local.width),
+                height: Double(local.height)
+            ),
+            previewPadding: Double(pad),
+            toolbarWidth: Double(toolbarWidth),
+            toolbarHeight: Double(measuredToolbarHeight),
+            canvasWidth: Double(size.width),
+            canvasHeight: Double(size.height),
+            manualCenter: controller.toolbarManualCenter.map { (Double($0.x), Double($0.y)) }
+        )
+        return (toolbarWidth, placement)
+    }
 
-            HStack(alignment: .center, spacing: 5) {
-                toolButton(.line, icon: .line, title: L("直线标注", "Line"), tooltipID: .line)
-                toolButton(.pen, icon: .pen, title: L("画笔", "Pen"), tooltipID: .pen)
-                toolButton(.rectangle, icon: .rectangle, title: L("矩形标注", "Rectangle"), tooltipID: .rectangle)
-                toolButton(.ellipse, icon: .ellipse, title: L("椭圆标注", "Ellipse"), tooltipID: .ellipse)
-                toolButton(.arrow, icon: .arrow, title: L("箭头标注", "Arrow"), tooltipID: .arrow)
-                toolButton(.highlighter, icon: .highlighter, title: L("荧光笔", "Highlighter"), tooltipID: .highlighter)
-                toolButton(.mosaic, icon: .mosaic, title: L("马赛克", "Mosaic"), tooltipID: .mosaic)
-                toolButton(.text, icon: .text, title: L("文字", "Text"), tooltipID: .text)
-                toolButton(.stepStamp, icon: .stepStamp, title: L("步骤序号", "Step Stamp"), tooltipID: .stepStamp)
-                toolButton(.eraser, icon: .eraser, title: L("橡皮擦", "Eraser"), tooltipID: .eraser)
-
-                toolbarDivider
-
-                Button {
-                    tooltipState.dismissImmediately()
-                    controller.toggleColorPicker()
-                } label: {
-                    toolbarIcon(.eyedropper, title: L("取色", "Color Picker"))
+    private func toolbarDragGesture(
+        currentCenter: CGPoint,
+        toolbarSize: CGSize,
+        canvasSize: CGSize
+    ) -> some Gesture {
+        DragGesture(minimumDistance: 3, coordinateSpace: .named("screenshotOverlay"))
+            .onChanged { value in
+                if toolbarDragStartCenter == nil {
+                    toolbarDragStartCenter = currentCenter
                 }
-                .buttonStyle(ScreenshotToolButtonStyle(isSelected: controller.isPickingColor))
-                .help(colorPickerHelpText)
-                .screenshotToolbarTooltip(.colorPicker, state: tooltipState)
-
-                toolbarDivider
-
-                Button {
-                    tooltipState.dismissImmediately()
-                    controller.undo()
-                } label: {
-                    toolbarIcon(.undo, title: L("撤销", "Undo"))
-                }
-                .buttonStyle(ScreenshotToolButtonStyle(isSelected: false))
-                .disabled(!controller.canUndo)
-                .opacity(controller.canUndo ? 1 : 0.45)
-                .help(L("撤销（⌘Z）", "Undo (⌘Z)"))
-                .screenshotToolbarTooltip(.undo, state: tooltipState)
-
-                Button {
-                    tooltipState.dismissImmediately()
-                    controller.redo()
-                } label: {
-                    toolbarIcon(.redo, title: L("重做", "Redo"))
-                }
-                .buttonStyle(ScreenshotToolButtonStyle(isSelected: false))
-                .disabled(!controller.canRedo)
-                .opacity(controller.canRedo ? 1 : 0.45)
-                .help(L("取消撤销（⇧⌘Z）", "Redo (⇧⌘Z)"))
-                .screenshotToolbarTooltip(.redo, state: tooltipState)
-
-                Button {
-                    tooltipState.dismissImmediately()
-                    controller.download()
-                } label: {
-                    toolbarIcon(.download, title: L("下载", "Save"))
-                }
-                .buttonStyle(ScreenshotToolButtonStyle(isSelected: false))
-                .help(saveHelpText)
-                .screenshotToolbarTooltip(.save, state: tooltipState)
-
-                Button {
-                    tooltipState.dismissImmediately()
-                    controller.openRecordPopover()
-                } label: {
-                    toolbarIcon(.record, title: L("录屏", "Record"))
-                }
-                .buttonStyle(ScreenshotToolButtonStyle(isSelected: controller.showRecordPopover))
-                .help(recordHelpText)
-                .disabled(controller.isLongImageSession || controller.isEditingPin || controller.isRecordingActive)
-                .opacity((controller.isLongImageSession || controller.isEditingPin || controller.isRecordingActive) ? 0.45 : 1)
-                .screenshotToolbarTooltip(.record, state: tooltipState)
-
-                Button {
-                    tooltipState.dismissImmediately()
-                    controller.beginScrollingCapture()
-                } label: {
-                    toolbarIcon(.longScreenshot, title: L("长截图", "Long Screenshot"))
-                }
-                .buttonStyle(ScreenshotToolButtonStyle(isSelected: false))
-                .help(longScreenshotHelpText)
-                .disabled(controller.isLongImageSession || controller.isEditingPin)
-                .opacity((controller.isLongImageSession || controller.isEditingPin) ? 0.45 : 1)
-                .screenshotToolbarTooltip(.longScreenshot, state: tooltipState)
-
-                Button {
-                    tooltipState.dismissImmediately()
-                    controller.toggleOCR()
-                } label: {
-                    toolbarIcon(.ocr, title: L("OCR 文本", "OCR Text"))
-                }
-                .buttonStyle(ScreenshotToolButtonStyle(isSelected: controller.isOCRPresented))
-                .help(ocrHelpText)
-                .screenshotToolbarTooltip(.ocr, state: tooltipState)
-
-                Button {
-                    tooltipState.dismissImmediately()
-                    controller.triggerDirectTranslate()
-                } label: {
-                    toolbarIcon(.translate, title: L("翻译", "Translate"))
-                }
-                .buttonStyle(ScreenshotToolButtonStyle(isSelected: controller.isTranslateSessionActive))
-                .help(translateHelpText)
-                .disabled(!controller.isTranslationAvailable)
-                .opacity(controller.isTranslationAvailable ? 1 : 0.45)
-                .screenshotToolbarTooltip(.translate, state: tooltipState)
-
-                Button {
-                    tooltipState.dismissImmediately()
-                    controller.pinToScreen()
-                } label: {
-                    toolbarIcon(
-                        .pin,
-                        title: controller.isEditingPin ? L("更新贴图", "Update Pin") : L("贴图", "Pin")
-                    )
-                }
-                .buttonStyle(ScreenshotToolButtonStyle(isSelected: controller.isEditingPin))
-                .help(pinHelpText)
-                .screenshotToolbarTooltip(.pin, state: tooltipState)
-
-                Button {
-                    tooltipState.dismissImmediately()
-                    controller.copyAndClose()
-                } label: {
-                    toolbarIcon(.copy, title: L("复制", "Copy"))
-                }
-                .buttonStyle(ScreenshotToolButtonStyle(isSelected: !controller.isEditingPin))
-                .help(copyHelpText)
-                .screenshotToolbarTooltip(.copy, state: tooltipState)
-
-                Button {
-                    tooltipState.dismissImmediately()
-                    controller.cancel()
-                } label: {
-                    toolbarIcon(.cancel, title: L("取消", "Cancel"))
-                }
-                .buttonStyle(ScreenshotToolButtonStyle(isSelected: false))
-                .help(L("取消（Esc / 右键）", "Cancel (Esc / Right-click)"))
-                .screenshotToolbarTooltip(.cancel, state: tooltipState)
+                tooltipState.dismissImmediately()
+                controller.setToolbarDragging(true)
+                let start = toolbarDragStartCenter ?? currentCenter
+                let clamped = ScreenshotToolbarPlacement.clampCenter(
+                    x: Double(start.x + value.translation.width),
+                    y: Double(start.y + value.translation.height),
+                    toolbarWidth: Double(toolbarSize.width),
+                    toolbarHeight: Double(toolbarSize.height),
+                    canvasWidth: Double(canvasSize.width),
+                    canvasHeight: Double(canvasSize.height)
+                )
+                controller.setToolbarManualCenter(CGPoint(x: clamped.x, y: clamped.y))
             }
-            .fixedSize(horizontal: true, vertical: false)
-            .onGeometryChange(for: CGFloat.self) { geometry in
-                geometry.size.width
-            } action: { width in
-                if abs(measuredToolsRowWidth - width) > 0.5 {
-                    measuredToolsRowWidth = width
-                }
+            .onEnded { _ in
+                toolbarDragStartCenter = nil
+                controller.setToolbarDragging(false)
             }
+    }
 
-            HStack(alignment: .center, spacing: 5) {
-                toolSpecificOptions
-
-                toolbarDivider
-
-                sliderChip(title: L("圆角", "Radius"), icon: .corner) {
-                    ScreenshotCompactSlider(
-                        value: Binding(
-                            get: { controller.liveCornerRadius },
-                            set: { controller.updateSessionCornerRadius($0) }
-                        ),
-                        range: ScreenshotCaptureController.cornerRadiusRange,
-                        width: 42
-                    )
-                }
-
-                sliderChip(title: L("间距", "Pad"), icon: .padding) {
-                    ScreenshotCompactSlider(
-                        value: Binding(
-                            get: { controller.liveContentPadding },
-                            set: { controller.updateSessionContentPadding($0) }
-                        ),
-                        range: ScreenshotCaptureController.contentPaddingRange,
-                        width: 42
-                    )
-                }
-
-                HStack(spacing: 4) {
-                    toolbarChipIcon(.shadow, title: L("阴影", "Shadow"))
-                    Text(L("阴影", "Shadow"))
-                        .font(.system(size: 8, weight: .semibold))
-                        .foregroundStyle(ScreenshotToolbarChrome.label)
-                        .lineLimit(1)
-                    ScreenshotCompactToggle(
-                        isOn: Binding(
-                            get: { controller.liveShadowEnabled },
-                            set: { controller.updateSessionShadowEnabled($0) }
-                        ),
-                        accessibilityTitle: L("阴影", "Shadow")
-                    )
-                }
-                .fixedSize()
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
-                .screenshotChipSurface()
-            }
-            .fixedSize(horizontal: true, vertical: false)
-            .onGeometryChange(for: CGFloat.self) { geometry in
-                geometry.size.width
-            } action: { width in
-                if abs(measuredOptionsRowWidth - width) > 0.5 {
-                    measuredOptionsRowWidth = width
+    private var toolbarDragGrip: some View {
+        VStack(spacing: 3) {
+            ForEach(0..<3, id: \.self) { _ in
+                HStack(spacing: 3) {
+                    Circle().frame(width: 2.5, height: 2.5)
+                    Circle().frame(width: 2.5, height: 2.5)
                 }
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .frame(width: toolbarWidth)
-        .background(
-            ScreenshotChromeBackground(shape: PanelChromeShape(role: .panel, corner: 12), nativeCornerRadius: 12)
-                .shadow(
-                    color: ScreenshotToolbarChrome.shadowColor(regularOpacity: 0.45),
-                    radius: ScreenshotToolbarChrome.shadowRadius(14),
-                    x: ScreenshotToolbarChrome.shadowX(),
-                    y: ScreenshotToolbarChrome.shadowY(6)
+        .foregroundStyle(ScreenshotToolbarChrome.labelMuted.opacity(0.75))
+        .frame(width: 14, height: 52)
+        .contentShape(Rectangle())
+        .help(L("拖动移动工具栏 · 双击复位", "Drag to move toolbar · Double-click to reset"))
+    }
+
+    private func toolbar(
+        in size: CGSize,
+        layout: (width: CGFloat, placement: ScreenshotToolbarPlacement.Result),
+        origin: CGPoint,
+        screenHeight: Double
+    ) -> some View {
+        guard let selection = controller.selection else {
+            return AnyView(EmptyView())
+        }
+        let toolbarWidth = layout.width
+        let placement = layout.placement
+        let currentCenter = CGPoint(x: placement.centerX, y: placement.centerY)
+        let toolbarSize = CGSize(width: toolbarWidth, height: measuredToolbarHeight)
+        let dragGesture = toolbarDragGesture(
+            currentCenter: currentCenter,
+            toolbarSize: toolbarSize,
+            canvasSize: size
+        )
+        // Solid chrome — not vibrancy/material — so labels stay bright over the dim mask.
+        return AnyView(ScreenshotToolbarInteractionChrome(interactionState: controller.annotationInteractionState) {
+            HStack(alignment: .center, spacing: 6) {
+                toolbarDragGrip
+                    .onGeometryChange(for: CGRect.self) { geometry in
+                        geometry.frame(in: .named("screenshotOverlay"))
+                    } action: { frame in
+                        controller.annotationToolbarDragHandleFrame = CGRect(
+                            x: origin.x + frame.minX,
+                            y: origin.y + screenHeight - frame.maxY,
+                            width: frame.width,
+                            height: frame.height
+                        )
+                    }
+                    .gesture(dragGesture)
+                    .onTapGesture(count: 2) {
+                        tooltipState.dismissImmediately()
+                        controller.resetToolbarManualCenter()
+                    }
+
+                VStack(spacing: 6) {
+                    screenshotPanelHeader(
+                        title: controller.isEditingPin ? "PIN // EDIT" : "CAPTURE // ANNOTATE",
+                        detail: "\(Int(selection.width.rounded())) × \(Int(selection.height.rounded()))"
+                    )
+
+                    HStack(alignment: .center, spacing: 5) {
+                        toolButton(.line, icon: .line, title: L("直线标注", "Line"), tooltipID: .line)
+                        toolButton(.pen, icon: .pen, title: L("画笔", "Pen"), tooltipID: .pen)
+                        toolButton(.rectangle, icon: .rectangle, title: L("矩形标注", "Rectangle"), tooltipID: .rectangle)
+                        toolButton(.ellipse, icon: .ellipse, title: L("椭圆标注", "Ellipse"), tooltipID: .ellipse)
+                        toolButton(.arrow, icon: .arrow, title: L("箭头标注", "Arrow"), tooltipID: .arrow)
+                        toolButton(.highlighter, icon: .highlighter, title: L("荧光笔", "Highlighter"), tooltipID: .highlighter)
+                        toolButton(.mosaic, icon: .mosaic, title: L("马赛克", "Mosaic"), tooltipID: .mosaic)
+                        toolButton(.text, icon: .text, title: L("文字", "Text"), tooltipID: .text)
+                        toolButton(.stepStamp, icon: .stepStamp, title: L("步骤序号", "Step Stamp"), tooltipID: .stepStamp)
+                        toolButton(.eraser, icon: .eraser, title: L("橡皮擦", "Eraser"), tooltipID: .eraser)
+
+                        toolbarDivider
+
+                        Button {
+                            tooltipState.dismissImmediately()
+                            controller.toggleColorPicker()
+                        } label: {
+                            toolbarIcon(.eyedropper, title: L("取色", "Color Picker"))
+                        }
+                        .buttonStyle(ScreenshotToolButtonStyle(isSelected: controller.isPickingColor))
+                        .help(colorPickerHelpText)
+                        .screenshotToolbarTooltip(.colorPicker, state: tooltipState)
+
+                        toolbarDivider
+
+                        Button {
+                            tooltipState.dismissImmediately()
+                            controller.undo()
+                        } label: {
+                            toolbarIcon(.undo, title: L("撤销", "Undo"))
+                        }
+                        .buttonStyle(ScreenshotToolButtonStyle(isSelected: false))
+                        .disabled(!controller.canUndo)
+                        .opacity(controller.canUndo ? 1 : 0.45)
+                        .help(L("撤销（⌘Z）", "Undo (⌘Z)"))
+                        .screenshotToolbarTooltip(.undo, state: tooltipState)
+
+                        Button {
+                            tooltipState.dismissImmediately()
+                            controller.redo()
+                        } label: {
+                            toolbarIcon(.redo, title: L("重做", "Redo"))
+                        }
+                        .buttonStyle(ScreenshotToolButtonStyle(isSelected: false))
+                        .disabled(!controller.canRedo)
+                        .opacity(controller.canRedo ? 1 : 0.45)
+                        .help(L("取消撤销（⇧⌘Z）", "Redo (⇧⌘Z)"))
+                        .screenshotToolbarTooltip(.redo, state: tooltipState)
+
+                        Button {
+                            tooltipState.dismissImmediately()
+                            controller.download()
+                        } label: {
+                            toolbarIcon(.download, title: L("下载", "Save"))
+                        }
+                        .buttonStyle(ScreenshotToolButtonStyle(isSelected: false))
+                        .help(saveHelpText)
+                        .screenshotToolbarTooltip(.save, state: tooltipState)
+
+                        Button {
+                            tooltipState.dismissImmediately()
+                            controller.openRecordPopover()
+                        } label: {
+                            toolbarIcon(.record, title: L("录屏", "Record"))
+                        }
+                        .buttonStyle(ScreenshotToolButtonStyle(isSelected: controller.showRecordPopover))
+                        .help(recordHelpText)
+                        .disabled(controller.isLongImageSession || controller.isEditingPin || controller.isRecordingActive)
+                        .opacity((controller.isLongImageSession || controller.isEditingPin || controller.isRecordingActive) ? 0.45 : 1)
+                        .screenshotToolbarTooltip(.record, state: tooltipState)
+
+                        Button {
+                            tooltipState.dismissImmediately()
+                            controller.beginScrollingCapture()
+                        } label: {
+                            toolbarIcon(.longScreenshot, title: L("长截图", "Long Screenshot"))
+                        }
+                        .buttonStyle(ScreenshotToolButtonStyle(isSelected: false))
+                        .help(longScreenshotHelpText)
+                        .disabled(controller.isLongImageSession || controller.isEditingPin)
+                        .opacity((controller.isLongImageSession || controller.isEditingPin) ? 0.45 : 1)
+                        .screenshotToolbarTooltip(.longScreenshot, state: tooltipState)
+
+                        Button {
+                            tooltipState.dismissImmediately()
+                            controller.toggleOCR()
+                        } label: {
+                            toolbarIcon(.ocr, title: L("OCR 文本", "OCR Text"))
+                        }
+                        .buttonStyle(ScreenshotToolButtonStyle(isSelected: controller.isOCRPresented))
+                        .help(ocrHelpText)
+                        .screenshotToolbarTooltip(.ocr, state: tooltipState)
+
+                        Button {
+                            tooltipState.dismissImmediately()
+                            controller.triggerDirectTranslate()
+                        } label: {
+                            toolbarIcon(.translate, title: L("翻译", "Translate"))
+                        }
+                        .buttonStyle(ScreenshotToolButtonStyle(isSelected: controller.isTranslateSessionActive))
+                        .help(translateHelpText)
+                        .disabled(!controller.isTranslationAvailable)
+                        .opacity(controller.isTranslationAvailable ? 1 : 0.45)
+                        .screenshotToolbarTooltip(.translate, state: tooltipState)
+
+                        Button {
+                            tooltipState.dismissImmediately()
+                            controller.pinToScreen()
+                        } label: {
+                            toolbarIcon(
+                                .pin,
+                                title: controller.isEditingPin ? L("更新贴图", "Update Pin") : L("贴图", "Pin")
+                            )
+                        }
+                        .buttonStyle(ScreenshotToolButtonStyle(isSelected: controller.isEditingPin))
+                        .help(pinHelpText)
+                        .screenshotToolbarTooltip(.pin, state: tooltipState)
+
+                        Button {
+                            tooltipState.dismissImmediately()
+                            controller.copyAndClose()
+                        } label: {
+                            toolbarIcon(.copy, title: L("复制", "Copy"))
+                        }
+                        .buttonStyle(ScreenshotToolButtonStyle(isSelected: !controller.isEditingPin))
+                        .help(copyHelpText)
+                        .screenshotToolbarTooltip(.copy, state: tooltipState)
+
+                        Button {
+                            tooltipState.dismissImmediately()
+                            controller.cancel()
+                        } label: {
+                            toolbarIcon(.cancel, title: L("取消", "Cancel"))
+                        }
+                        .buttonStyle(ScreenshotToolButtonStyle(isSelected: false))
+                        .help(L("取消（Esc / 右键）", "Cancel (Esc / Right-click)"))
+                        .screenshotToolbarTooltip(.cancel, state: tooltipState)
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    .onGeometryChange(for: CGFloat.self) { geometry in
+                        geometry.size.width
+                    } action: { width in
+                        if abs(measuredToolsRowWidth - width) > 0.5 {
+                            measuredToolsRowWidth = width
+                        }
+                    }
+
+                    HStack(alignment: .center, spacing: 5) {
+                        toolSpecificOptions
+
+                        toolbarDivider
+
+                        sliderChip(title: L("圆角", "Radius"), icon: .corner) {
+                            ScreenshotCompactSlider(
+                                value: Binding(
+                                    get: { controller.liveCornerRadius },
+                                    set: { controller.updateSessionCornerRadius($0) }
+                                ),
+                                range: ScreenshotCaptureController.cornerRadiusRange,
+                                width: 42
+                            )
+                        }
+
+                        sliderChip(title: L("间距", "Pad"), icon: .padding) {
+                            ScreenshotCompactSlider(
+                                value: Binding(
+                                    get: { controller.liveContentPadding },
+                                    set: { controller.updateSessionContentPadding($0) }
+                                ),
+                                range: ScreenshotCaptureController.contentPaddingRange,
+                                width: 42
+                            )
+                        }
+
+                        HStack(spacing: 4) {
+                            toolbarChipIcon(.shadow, title: L("阴影", "Shadow"))
+                            Text(L("阴影", "Shadow"))
+                                .font(.system(size: 8, weight: .semibold))
+                                .foregroundStyle(ScreenshotToolbarChrome.label)
+                                .lineLimit(1)
+                            ScreenshotCompactToggle(
+                                isOn: Binding(
+                                    get: { controller.liveShadowEnabled },
+                                    set: { controller.updateSessionShadowEnabled($0) }
+                                ),
+                                accessibilityTitle: L("阴影", "Shadow")
+                            )
+                        }
+                        .fixedSize()
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .screenshotChipSurface()
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    .onGeometryChange(for: CGFloat.self) { geometry in
+                        geometry.size.width
+                    } action: { width in
+                        if abs(measuredOptionsRowWidth - width) > 0.5 {
+                            measuredOptionsRowWidth = width
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(width: toolbarWidth)
+            .background(
+                ScreenshotChromeBackground(shape: PanelChromeShape(role: .panel, corner: 12), nativeCornerRadius: 12)
+                    .shadow(
+                        color: ScreenshotToolbarChrome.shadowColor(regularOpacity: 0.45),
+                        radius: ScreenshotToolbarChrome.shadowRadius(14),
+                        x: ScreenshotToolbarChrome.shadowX(),
+                        y: ScreenshotToolbarChrome.shadowY(6)
+                    )
+                    .contentShape(PanelChromeShape(role: .panel, corner: 12))
+                    .gesture(dragGesture)
+                    .onTapGesture(count: 2) {
+                        tooltipState.dismissImmediately()
+                        controller.resetToolbarManualCenter()
+                    }
+            )
+            .overlay(
+                PanelChromeBorder(
+                    role: .panel,
+                    color: ScreenshotToolbarChrome.panelStroke,
+                    calibrationColor: PanelDesign.accent,
+                    corner: 12
                 )
-        )
-        .overlay(
-            PanelChromeBorder(
-                role: .panel,
-                color: ScreenshotToolbarChrome.panelStroke,
-                calibrationColor: PanelDesign.accent,
-                corner: 12
+                .allowsHitTesting(false)
             )
-        )
-        // Isolate from parent vibrancy / dim compositing.
-        .compositingGroup()
-        .onGeometryChange(for: CGRect.self) { geometry in
-            geometry.frame(in: .named("screenshotOverlay"))
-        } action: { frame in
-            tooltipState.updateToolbarFrame(frame)
-            // SwiftUI 左上坐标转为 AppKit 屏幕坐标，供鼠标监听精确排除工具栏。
-            controller.annotationToolbarFrame = CGRect(
-                x: origin.x + frame.minX,
-                y: origin.y + screenHeight - frame.maxY,
-                width: frame.width,
-                height: frame.height
-            )
+            // Isolate from parent vibrancy / dim compositing.
+            .compositingGroup()
+            .onGeometryChange(for: CGRect.self) { geometry in
+                geometry.frame(in: .named("screenshotOverlay"))
+            } action: { frame in
+                if abs(measuredToolbarHeight - frame.height) > 0.5 {
+                    measuredToolbarHeight = frame.height
+                }
+                tooltipState.updateToolbarFrame(frame)
+                // SwiftUI 左上坐标转为 AppKit 屏幕坐标，供鼠标监听精确排除工具栏。
+                controller.annotationToolbarFrame = CGRect(
+                    x: origin.x + frame.minX,
+                    y: origin.y + screenHeight - frame.maxY,
+                    width: frame.width,
+                    height: frame.height
+                )
+            }
         }
         .zIndex(100)
         .colorScheme(PanelTheme.preferredColorScheme)
         .position(
-            x: toolbarCenterX,
-            y: min(max(local.maxY + pad + 48, 52), max(52, size.height - 52))
-        )
+            x: placement.centerX,
+            y: placement.centerY
+        ))
     }
 
     @ViewBuilder
@@ -3461,32 +3630,21 @@ private struct RecordDurationSecondsField: View {
     }
 }
 
+private struct ScreenshotToolbarInteractionChrome<Content: View>: View {
+    @ObservedObject var interactionState: ScreenshotAnnotationInteractionState
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        content()
+            .opacity(interactionState.isToolbarDimmedForInteraction ? 0.15 : 1.0)
+            .allowsHitTesting(!interactionState.isToolbarDimmedForInteraction)
+            .animation(.easeOut(duration: 0.12), value: interactionState.isToolbarDimmedForInteraction)
+    }
+}
+
 private enum ScreenshotToolbarLayout {
     static let minimumWidth: CGFloat = 720
     static let screenMargin: CGFloat = 12
-
-    static func width(
-        selectionWidth: CGFloat,
-        minimumWidth: CGFloat = minimumWidth,
-        screenWidth: CGFloat
-    ) -> CGFloat {
-        let availableWidth = max(1, screenWidth - screenMargin * 2)
-        return min(max(selectionWidth, minimumWidth), availableWidth)
-    }
-
-    static func centerX(
-        selectionMidX: CGFloat,
-        toolbarWidth: CGFloat,
-        screenWidth: CGFloat
-    ) -> CGFloat {
-        let halfWidth = toolbarWidth / 2
-        let minimumCenterX = screenMargin + halfWidth
-        let maximumCenterX = screenWidth - screenMargin - halfWidth
-        guard minimumCenterX <= maximumCenterX else {
-            return screenWidth / 2
-        }
-        return min(max(selectionMidX, minimumCenterX), maximumCenterX)
-    }
 }
 
 /// 截图/录屏悬浮工具条与 HUD 的统一背景：macOS 26+ 原生液态玻璃下采用系统 `.glassEffect`（原生基础几何），

@@ -1400,27 +1400,55 @@ public enum ScreenshotSelectionResize {
         atX x: Double,
         y: Double,
         in rect: ScreenshotRect,
-        tolerance: Double = 8
+        tolerance: Double = 8,
+        bounds: ScreenshotRect? = nil,
+        cornerTolerance: Double = 11,
+        screenEdgeTolerance: Double = 12
     ) -> ScreenshotResizeHandle? {
         let selection = rect.standardized
-        let withinX = x >= selection.minX - tolerance && x <= selection.maxX + tolerance
-        let withinY = y >= selection.minY - tolerance && y <= selection.maxY + tolerance
+        let limit = bounds?.standardized
+
+        let leftTol = (limit != nil && abs(selection.minX - limit!.minX) <= 2) ? screenEdgeTolerance : tolerance
+        let rightTol = (limit != nil && abs(selection.maxX - limit!.maxX) <= 2) ? screenEdgeTolerance : tolerance
+        let bottomTol = (limit != nil && abs(selection.minY - limit!.minY) <= 2) ? screenEdgeTolerance : tolerance
+        let topTol = (limit != nil && abs(selection.maxY - limit!.maxY) <= 2) ? screenEdgeTolerance : tolerance
+
+        // Corners take precedence over edges, using Euclidean distance as tie-breaker on small crops.
+        let corners: [(ScreenshotResizeHandle, Double, Double, Double, Double)] = [
+            (.topLeft, selection.minX, selection.maxY, max(cornerTolerance, leftTol), max(cornerTolerance, topTol)),
+            (.topRight, selection.maxX, selection.maxY, max(cornerTolerance, rightTol), max(cornerTolerance, topTol)),
+            (.bottomLeft, selection.minX, selection.minY, max(cornerTolerance, leftTol), max(cornerTolerance, bottomTol)),
+            (.bottomRight, selection.maxX, selection.minY, max(cornerTolerance, rightTol), max(cornerTolerance, bottomTol)),
+        ]
+        var bestCorner: (handle: ScreenshotResizeHandle, dist: Double)?
+        for (handle, cx, cy, tx, ty) in corners {
+            guard abs(x - cx) <= tx, abs(y - cy) <= ty else { continue }
+            let dist = hypot(x - cx, y - cy)
+            if bestCorner == nil || dist < bestCorner!.dist {
+                bestCorner = (handle, dist)
+            }
+        }
+        if let bestCorner {
+            return bestCorner.handle
+        }
+
+        let withinX = x >= selection.minX - leftTol && x <= selection.maxX + rightTol
+        let withinY = y >= selection.minY - bottomTol && y <= selection.maxY + topTol
         guard withinX, withinY else { return nil }
 
-        let nearLeft = abs(x - selection.minX) <= tolerance
-        let nearRight = abs(x - selection.maxX) <= tolerance
-        let nearBottom = abs(y - selection.minY) <= tolerance
-        let nearTop = abs(y - selection.maxY) <= tolerance
-
-        if nearLeft && nearTop { return .topLeft }
-        if nearRight && nearTop { return .topRight }
-        if nearLeft && nearBottom { return .bottomLeft }
-        if nearRight && nearBottom { return .bottomRight }
-        if nearTop { return .top }
-        if nearBottom { return .bottom }
-        if nearLeft { return .left }
-        if nearRight { return .right }
-        return nil
+        let edges: [(ScreenshotResizeHandle, Double, Double)] = [
+            (.top, abs(y - selection.maxY), topTol),
+            (.bottom, abs(y - selection.minY), bottomTol),
+            (.left, abs(x - selection.minX), leftTol),
+            (.right, abs(x - selection.maxX), rightTol),
+        ]
+        var bestEdge: (handle: ScreenshotResizeHandle, dist: Double)?
+        for (handle, dist, tol) in edges where dist <= tol {
+            if bestEdge == nil || dist < bestEdge!.dist {
+                bestEdge = (handle, dist)
+            }
+        }
+        return bestEdge?.handle
     }
 
     /// Move only the edge(s) represented by `handle`, keeping the opposite edge/corner fixed.
@@ -1465,6 +1493,217 @@ public enum ScreenshotSelectionResize {
             width: maxX - minX,
             height: maxY - minY
         )
+    }
+}
+
+public enum ScreenshotToolbarDock: Equatable, Sendable {
+    case below
+    case above
+    case insideBottom
+    case manual
+}
+
+/// Smart 3-tier placement and manual clamping for the screenshot annotation toolbar
+/// in top-left-origin canvas coordinates (Y increases downward).
+public struct ScreenshotToolbarPlacement: Sendable {
+    public static let screenMargin: Double = 12
+    public static let selectionGap: Double = 10
+    public static let bottomEdgeSafeMargin: Double = 26
+
+    public struct Result: Equatable, Sendable {
+        public let centerX: Double
+        public let centerY: Double
+        public let dock: ScreenshotToolbarDock
+        public let frame: ScreenshotRect
+
+        public init(centerX: Double, centerY: Double, dock: ScreenshotToolbarDock, frame: ScreenshotRect) {
+            self.centerX = centerX
+            self.centerY = centerY
+            self.dock = dock
+            self.frame = frame
+        }
+    }
+
+    public static func fitWidth(
+        contentWidth: Double,
+        minimumWidth: Double,
+        screenWidth: Double,
+        screenMargin: Double = screenMargin
+    ) -> Double {
+        let available = max(1, screenWidth - screenMargin * 2)
+        return min(max(contentWidth, minimumWidth), available)
+    }
+
+    public static func clampCenter(
+        x: Double,
+        y: Double,
+        toolbarWidth: Double,
+        toolbarHeight: Double,
+        canvasWidth: Double,
+        canvasHeight: Double,
+        screenMargin: Double = screenMargin
+    ) -> (x: Double, y: Double) {
+        let halfW = toolbarWidth / 2
+        let minX = screenMargin + halfW
+        let maxX = canvasWidth - screenMargin - halfW
+        let clampedX = minX <= maxX ? min(max(x, minX), maxX) : canvasWidth / 2
+
+        let halfH = toolbarHeight / 2
+        let minY = screenMargin + halfH
+        let maxY = canvasHeight - screenMargin - halfH
+        let clampedY = minY <= maxY ? min(max(y, minY), maxY) : canvasHeight / 2
+
+        return (clampedX, clampedY)
+    }
+
+    public static func resolve(
+        selection: ScreenshotRect,
+        previewPadding: Double,
+        toolbarWidth: Double,
+        toolbarHeight: Double,
+        canvasWidth: Double,
+        canvasHeight: Double,
+        manualCenter: (x: Double, y: Double)? = nil
+    ) -> Result {
+        if let manual = manualCenter {
+            let clamped = clampCenter(
+                x: manual.x,
+                y: manual.y,
+                toolbarWidth: toolbarWidth,
+                toolbarHeight: toolbarHeight,
+                canvasWidth: canvasWidth,
+                canvasHeight: canvasHeight
+            )
+            let frame = ScreenshotRect(
+                x: clamped.x - toolbarWidth / 2,
+                y: clamped.y - toolbarHeight / 2,
+                width: toolbarWidth,
+                height: toolbarHeight
+            )
+            return Result(centerX: clamped.x, centerY: clamped.y, dock: .manual, frame: frame)
+        }
+
+        let sel = selection.standardized
+        let autoX = clampCenter(
+            x: sel.midX,
+            y: 0,
+            toolbarWidth: toolbarWidth,
+            toolbarHeight: toolbarHeight,
+            canvasWidth: canvasWidth,
+            canvasHeight: canvasHeight
+        ).x
+        let outerTop = sel.minY - previewPadding
+        let outerBottom = sel.maxY + previewPadding
+
+        // Tier 1: outside below selection.
+        let belowTop = outerBottom + selectionGap
+        if belowTop + toolbarHeight <= canvasHeight - screenMargin {
+            let cy = clampCenter(
+                x: autoX,
+                y: belowTop + toolbarHeight / 2,
+                toolbarWidth: toolbarWidth,
+                toolbarHeight: toolbarHeight,
+                canvasWidth: canvasWidth,
+                canvasHeight: canvasHeight
+            ).y
+            let frame = ScreenshotRect(
+                x: autoX - toolbarWidth / 2,
+                y: cy - toolbarHeight / 2,
+                width: toolbarWidth,
+                height: toolbarHeight
+            )
+            return Result(centerX: autoX, centerY: cy, dock: .below, frame: frame)
+        }
+
+        // Tier 2: outside above selection.
+        let aboveTop = outerTop - selectionGap - toolbarHeight
+        if aboveTop >= screenMargin {
+            let cy = clampCenter(
+                x: autoX,
+                y: aboveTop + toolbarHeight / 2,
+                toolbarWidth: toolbarWidth,
+                toolbarHeight: toolbarHeight,
+                canvasWidth: canvasWidth,
+                canvasHeight: canvasHeight
+            ).y
+            let frame = ScreenshotRect(
+                x: autoX - toolbarWidth / 2,
+                y: cy - toolbarHeight / 2,
+                width: toolbarWidth,
+                height: toolbarHeight
+            )
+            return Result(centerX: autoX, centerY: cy, dock: .above, frame: frame)
+        }
+
+        // Tier 3: inside bottom with a safe bottom channel so the bottom crop edge & handle stay accessible.
+        let safeBottomLimit = max(screenMargin + toolbarHeight, canvasHeight - bottomEdgeSafeMargin)
+        let targetBottom = min(sel.maxY - bottomEdgeSafeMargin, safeBottomLimit)
+        let rawCenterY = targetBottom - toolbarHeight / 2
+        let clamped = clampCenter(
+            x: autoX,
+            y: rawCenterY,
+            toolbarWidth: toolbarWidth,
+            toolbarHeight: toolbarHeight,
+            canvasWidth: canvasWidth,
+            canvasHeight: canvasHeight
+        )
+        let frame = ScreenshotRect(
+            x: clamped.x - toolbarWidth / 2,
+            y: clamped.y - toolbarHeight / 2,
+            width: toolbarWidth,
+            height: toolbarHeight
+        )
+        return Result(centerX: clamped.x, centerY: clamped.y, dock: .insideBottom, frame: frame)
+    }
+
+    public static func sizeBadgeCenter(
+        selection: ScreenshotRect,
+        previewPadding: Double,
+        badgeWidth: Double,
+        badgeHeight: Double,
+        toolbarFrame: ScreenshotRect?,
+        canvasWidth: Double,
+        canvasHeight: Double
+    ) -> (x: Double, y: Double) {
+        let sel = selection.standardized
+        let minCenterX = badgeWidth / 2 + 8
+        let maxCenterX = max(minCenterX, canvasWidth - badgeWidth / 2 - 8)
+        let minCenterY = badgeHeight / 2 + 8
+        let maxCenterY = max(minCenterY, canvasHeight - badgeHeight / 2 - 8)
+
+        let defaultX = min(max(sel.midX, minCenterX), maxCenterX)
+        let defaultY = max(14, sel.minY - previewPadding - 16)
+
+        guard let toolbarFrame else {
+            return (defaultX, defaultY)
+        }
+
+        func inflated(_ cx: Double, _ cy: Double) -> ScreenshotRect {
+            let pad = 4.0
+            return ScreenshotRect(
+                x: cx - badgeWidth / 2 - pad,
+                y: cy - badgeHeight / 2 - pad,
+                width: badgeWidth + pad * 2,
+                height: badgeHeight + pad * 2
+            )
+        }
+
+        if inflated(defaultX, defaultY).intersection(with: toolbarFrame) == nil {
+            return (defaultX, defaultY)
+        }
+
+        let insideY = min(max(sel.minY + 10 + badgeHeight / 2, minCenterY), maxCenterY)
+        let insideLeftX = min(max(sel.minX + 10 + badgeWidth / 2, minCenterX), maxCenterX)
+        if inflated(insideLeftX, insideY).intersection(with: toolbarFrame) == nil {
+            return (insideLeftX, insideY)
+        }
+
+        let insideRightX = min(max(sel.maxX - 10 - badgeWidth / 2, minCenterX), maxCenterX)
+        if inflated(insideRightX, insideY).intersection(with: toolbarFrame) == nil {
+            return (insideRightX, insideY)
+        }
+
+        return (insideLeftX, insideY)
     }
 }
 
