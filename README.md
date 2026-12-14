@@ -180,7 +180,7 @@ See [windows/README.md](windows/README.md) for Windows AOT publishing and archit
 PastePlus is developed and maintained independently by **Kairos**. Source code and official GitHub Releases are free under GPLv3 — if it helps your workflow, consider leaving a star, joining the discussion, or buying me a coffee.
 
 - **Community & Feedback**: Join [GitHub Discussions](https://github.com/k7airos/PastePlus/discussions) for ideas, workflows, and Q&A, or open an issue on [GitHub Issues](https://github.com/k7airos/PastePlus/issues) *(for the Chinese WeChat user group, see [简体中文 README](README.zh-CN.md))*.
-- **Support Development**: <a href="https://ifdian.net/a/k7airos"><img src="https://img.shields.io/badge/Afdian-PayPal%20%2F%20Alipay%20%2F%20WeChat-946CE6" alt="Sponsor on Afdian (PayPal / Alipay / WeChat)" /></a>
+- **Support Development**: <a href="https://ko-fi.com/k0airos"><img src="https://img.shields.io/badge/Ko--fi-Support%20PastePlus-FF5E5B?logo=ko-fi&logoColor=white" alt="Support PastePlus on Ko-fi" /></a> <a href="https://ifdian.net/a/k7airos"><img src="https://img.shields.io/badge/Afdian-PayPal%20%2F%20Alipay%20%2F%20WeChat-946CE6" alt="Sponsor on Afdian (PayPal / Alipay / WeChat)" /></a>
 
 > **Commercial Dual Licensing & Custom Native Development:** Need a **commercial license** (to embed or redistribute PastePlus in a closed-source product without GPLv3 obligations) or looking for **custom native macOS (Swift) / Windows (C# WinUI 3)** desktop engineering? Email **`ancient1@agent.qq.com`**.
 

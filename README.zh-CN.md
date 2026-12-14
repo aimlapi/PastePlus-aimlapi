@@ -180,7 +180,7 @@ PastePlus 由独立开发者 **Kairos** 长期维护，源码与 GitHub Releases
         <td align="center" valign="top" width="360">
           <img src="docs/assets/wechat-sponsor-qr.jpg" alt="微信赞赏码：给阿康赞赏" height="260" /><br />
           <sub><strong>微信赞赏码</strong> · 扫码请阿康喝杯咖啡</sub><br /><br />
-          <a href="https://ifdian.net/a/k7airos"><img src="https://img.shields.io/badge/%E7%88%B1%E5%8F%91%E7%94%B5-%E5%BE%AE%E4%BF%A1%20%2F%20%E6%94%AF%E4%BB%98%E5%AE%9D-946CE6" alt="爱发电赞助（微信 / 支付宝）" /></a>
+          <a href="https://ifdian.net/a/k7airos"><img src="https://img.shields.io/badge/%E7%88%B1%E5%8F%91%E7%94%B5-%E5%BE%AE%E4%BF%A1%20%2F%20%E6%94%AF%E4%BB%98%E5%AE%9D-946CE6" alt="爱发电赞助（微信 / 支付宝）" /></a> <a href="https://ko-fi.com/k0airos"><img src="https://img.shields.io/badge/Ko--fi-PayPal-FF5E5B?logo=ko-fi&logoColor=white" alt="Ko-fi 赞助（PayPal）" /></a>
         </td>
         <td align="center" valign="top" width="360">
           <img src="docs/assets/wechat-group-qr.png" alt="微信交流群二维码：PastePlus@早早集市" height="260" /><br />
