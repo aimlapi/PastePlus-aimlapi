@@ -1,3 +1,4 @@
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -63,6 +64,8 @@ internal sealed partial class ScreenshotWindow
     private readonly MutableRingGeometry _paddingGeometry = new();
     private Rectangle _paddingOutline = null!;
     private readonly List<Ellipse> _handles = [];
+    private readonly Point[] _handleCenters = new Point[8];
+    private int _activeHoverHandleIndex = -1;
     private bool _handlesShown;
     private Border _sizeLabel = null!;
     private TextBlock _sizeText = null!;
@@ -71,7 +74,7 @@ internal sealed partial class ScreenshotWindow
     private double _sizeLabelPadding;
     private double _mosaicBlock = 12;
 
-    private Border BuildToolbar()
+    private CursorGrid BuildToolbar()
     {
         _chrome = new CaptureChrome(_palette);
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, HorizontalAlignment = HorizontalAlignment.Center };
@@ -141,11 +144,120 @@ internal sealed partial class ScreenshotWindow
         rows.Children.Add(tools);
         rows.Children.Add(_options);
 
-        _toolbarHost = _chrome.Panel(rows, new Thickness(10, 8, 10, 8));
-        var toolbar = new Border { Child = _toolbarHost, Visibility = Visibility.Collapsed };
-        toolbar.PointerPressed += (_, args) => args.Handled = true;
-        toolbar.PointerMoved += (_, args) => args.Handled = true;
-        toolbar.DoubleTapped += (_, args) => args.Handled = true;
+        UIElement panelBody = rows;
+        if (!_imageMode)
+        {
+            var dots = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+            for (var row = 0; row < 3; row++)
+            {
+                var pair = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3 };
+                pair.Children.Add(new Ellipse { Width = 2.5, Height = 2.5, Fill = Palette.Brush(_chrome.LabelMuted) });
+                pair.Children.Add(new Ellipse { Width = 2.5, Height = 2.5, Fill = Palette.Brush(_chrome.LabelMuted) });
+                dots.Children.Add(pair);
+            }
+            var grip = new CursorGrid
+            {
+                Width = 14,
+                Height = 52,
+                Opacity = 0.75,
+                Background = Palette.Brush(Color.FromArgb(0, 0, 0, 0)),
+                Children = { dots },
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            grip.SetCursor(InputSystemCursorShape.SizeAll);
+            ToolTipService.SetToolTip(grip, L("拖动移动工具栏 · 双击复位", "Drag to move toolbar · Double-click to reset"));
+            var container = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center };
+            container.Children.Add(grip);
+            container.Children.Add(rows);
+            panelBody = container;
+        }
+
+        _toolbarHost = _chrome.Panel(panelBody, new Thickness(10, 8, 10, 8));
+        var toolbar = new CursorGrid { Children = { _toolbarHost }, Visibility = Visibility.Collapsed };
+        if (_imageMode)
+        {
+            toolbar.PointerPressed += (_, args) => args.Handled = true;
+            toolbar.PointerMoved += (_, args) => args.Handled = true;
+            toolbar.DoubleTapped += (_, args) => args.Handled = true;
+        }
+        else
+        {
+            toolbar.PointerEntered += (_, _) =>
+            {
+                if (_hoverResizeEdges != 0)
+                {
+                    _hoverResizeEdges = 0;
+                    UpdateHandleHoverVisuals();
+                }
+            };
+            toolbar.PointerPressed += (_, args) =>
+            {
+                var current = args.GetCurrentPoint(_overlay);
+                if (current.Properties.IsLeftButtonPressed)
+                {
+                    _toolbarPointerDown = true;
+                    _toolbarDragging = false;
+                    _toolbarDragStartPointer = current.Position;
+                    var width = toolbar.ActualWidth > 0 ? toolbar.ActualWidth : ToolbarMinimumWidth;
+                    var height = toolbar.ActualHeight > 0 ? toolbar.ActualHeight : 88;
+                    _toolbarDragStartCenter = new Point(Canvas.GetLeft(toolbar) + width / 2, Canvas.GetTop(toolbar) + height / 2);
+                    toolbar.CapturePointer(args.Pointer);
+                }
+                args.Handled = true;
+            };
+            toolbar.PointerMoved += (_, args) =>
+            {
+                if (_toolbarPointerDown)
+                {
+                    var point = args.GetCurrentPoint(_overlay).Position;
+                    var dx = point.X - _toolbarDragStartPointer.X;
+                    var dy = point.Y - _toolbarDragStartPointer.Y;
+                    if (_toolbarDragging || Math.Abs(dx) >= 3 || Math.Abs(dy) >= 3)
+                    {
+                        _toolbarDragging = true;
+                        CloseRecordSettings();
+                        toolbar.SetCursor(InputSystemCursorShape.SizeAll);
+                        var width = toolbar.ActualWidth > 0 ? toolbar.ActualWidth : ToolbarMinimumWidth;
+                        var height = toolbar.ActualHeight > 0 ? toolbar.ActualHeight : 88;
+                        var canvasWidth = _overlay.ActualWidth > 0 ? _overlay.ActualWidth : _frame.Width / Scale;
+                        var canvasHeight = _overlay.ActualHeight > 0 ? _overlay.ActualHeight : _frame.Height / Scale;
+                        var (cx, cy) = CaptureToolbarPlacement.ClampCenter(
+                            _toolbarDragStartCenter.X + dx,
+                            _toolbarDragStartCenter.Y + dy,
+                            width,
+                            height,
+                            canvasWidth,
+                            canvasHeight);
+                        _toolbarManualCenter = new Point(cx, cy);
+                        ApplyToolbarPlacement(cx, cy, width, height);
+                    }
+                }
+                args.Handled = true;
+            };
+            toolbar.PointerReleased += (_, args) =>
+            {
+                if (_toolbarPointerDown)
+                {
+                    _toolbarPointerDown = false;
+                    _toolbarDragging = false;
+                    toolbar.ReleasePointerCapture(args.Pointer);
+                    toolbar.SetCursor(InputSystemCursorShape.Arrow);
+                }
+                args.Handled = true;
+            };
+            toolbar.PointerCaptureLost += (_, _) =>
+            {
+                _toolbarPointerDown = false;
+                _toolbarDragging = false;
+                toolbar.SetCursor(InputSystemCursorShape.Arrow);
+            };
+            toolbar.DoubleTapped += (_, args) =>
+            {
+                _toolbarManualCenter = null;
+                PlaceToolbar();
+                args.Handled = true;
+            };
+        }
         toolbar.SizeChanged += (_, _) => PlaceToolbar();
         return toolbar;
     }
@@ -279,6 +391,7 @@ internal sealed partial class ScreenshotWindow
                 ToolTipService.SetToolTip(target, title);
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(target, title);
                 target.PointerPressed += (_, args) => args.Handled = true;
+                target.DoubleTapped += (_, args) => args.Handled = true;
                 target.Tapped += (_, args) =>
                 {
                     args.Handled = true;
@@ -311,6 +424,7 @@ internal sealed partial class ScreenshotWindow
         ToolTipService.SetToolTip(wheel, L("色盘：自由选择颜色", "Color Wheel: pick any color"));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(wheel, L("色盘", "Color Wheel"));
         wheel.PointerPressed += (_, args) => args.Handled = true;
+        wheel.DoubleTapped += (_, args) => args.Handled = true;
         wheel.Tapped += (_, args) =>
         {
             args.Handled = true;
@@ -361,7 +475,17 @@ internal sealed partial class ScreenshotWindow
         var panel = new StackPanel { Padding = new Thickness(4), RequestedTheme = _palette.ElementTheme };
         ApplySystemControlTheme(panel, _palette);
         panel.Children.Add(picker);
-        var flyout = new Flyout { Content = panel, Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Top };
+        var placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Top;
+        if (_imageMode)
+        {
+            placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Bottom;
+        }
+        else if (_toolbarBounds is { } tb && _overlay.ActualHeight > 0
+            && CaptureToolbarPlacement.PreferFlyoutBelow(tb.Top, tb.Height, _overlay.ActualHeight))
+        {
+            placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Bottom;
+        }
+        var flyout = new Flyout { Content = panel, Placement = placement };
         flyout.Closed += (_, _) =>
         {
             debounce.Dispose(); // 每次打开色盘都新建一个，关掉就退订
@@ -424,6 +548,7 @@ internal sealed partial class ScreenshotWindow
             ToolTipService.SetToolTip(sample, title);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(sample, title);
             sample.PointerPressed += (_, args) => args.Handled = true;
+            sample.DoubleTapped += (_, args) => args.Handled = true;
             sample.Tapped += (_, args) => { args.Handled = true; _lineStyle = style; activeStyle = style; Paint(); };
             samples.Add(sample);
             parts.Add(sample);
@@ -667,15 +792,52 @@ internal sealed partial class ScreenshotWindow
 
     private void PlaceHandle(int index, double x, double y)
     {
-        Canvas.SetLeft(_handles[index], x - 3.5);
-        Canvas.SetTop(_handles[index], y - 3.5);
+        _handleCenters[index] = new Point(x, y);
+        ApplyHandleStyle(index, active: index == _activeHoverHandleIndex);
+    }
+
+    private void UpdateHandleHoverVisuals()
+    {
+        var nextIndex = _locked && !_imageMode ? CaptureResizeHitTest.HandleIndex(_hoverResizeEdges) : -1;
+        if (nextIndex == _activeHoverHandleIndex) return;
+        var previousIndex = _activeHoverHandleIndex;
+        _activeHoverHandleIndex = nextIndex;
+        if (previousIndex >= 0 && previousIndex < _handles.Count) ApplyHandleStyle(previousIndex, active: false);
+        if (nextIndex >= 0 && nextIndex < _handles.Count) ApplyHandleStyle(nextIndex, active: true);
+    }
+
+    private void ApplyHandleStyle(int index, bool active)
+    {
+        var handle = _handles[index];
+        var size = active ? 9.0 : 7.0;
+        var center = _handleCenters[index];
+        handle.Width = size;
+        handle.Height = size;
+        handle.Fill = Palette.Brush(active ? _palette.Accent : Color.FromArgb(255, 255, 255, 255));
+        Canvas.SetLeft(handle, center.X - size / 2);
+        Canvas.SetTop(handle, center.Y - size / 2);
     }
 
     private void PlaceSizeLabel()
     {
         if (_sizeLabel is null || _sizeLabel.Visibility != Visibility.Visible) return;
         var content = _sizeLabelAnchor;
-        Canvas.SetLeft(_sizeLabel, content.X + content.Width / 2 - _sizeLabel.ActualWidth / 2);
-        Canvas.SetTop(_sizeLabel, Math.Max(14, content.Top - _sizeLabelPadding - 16) - _sizeLabel.ActualHeight / 2);
+        var badgeW = _sizeLabel.ActualWidth > 0 ? _sizeLabel.ActualWidth : 84;
+        var badgeH = _sizeLabel.ActualHeight > 0 ? _sizeLabel.ActualHeight : 22;
+        var canvasW = _overlay.ActualWidth > 0 ? _overlay.ActualWidth : _frame.Width / Scale;
+        var canvasH = _overlay.ActualHeight > 0 ? _overlay.ActualHeight : _frame.Height / Scale;
+        var (cx, cy) = CaptureToolbarPlacement.SizeBadgeCenter(
+            content.Left,
+            content.Top,
+            content.Right,
+            content.Bottom,
+            _sizeLabelPadding,
+            badgeW,
+            badgeH,
+            _locked && !_imageMode ? _toolbarBounds : null,
+            canvasW,
+            canvasH);
+        Canvas.SetLeft(_sizeLabel, cx - badgeW / 2);
+        Canvas.SetTop(_sizeLabel, cy - badgeH / 2);
     }
 }

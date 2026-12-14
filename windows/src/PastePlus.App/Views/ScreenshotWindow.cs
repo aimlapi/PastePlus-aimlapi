@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Microsoft.UI;
+using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -80,12 +81,12 @@ internal sealed partial class ScreenshotWindow
     private readonly CaptureDocument _document = new();
     private readonly SettingsService _settings;
     private readonly Grid _root = new();
-    private readonly Canvas _overlay = new();
+    private readonly CursorCanvas _overlay = new();
     private ScrollViewer? _imageScroller;
     private readonly Canvas _scene = new() { IsHitTestVisible = false, Visibility = Visibility.Collapsed };
     private readonly Canvas _annotations = new();
     private readonly Rectangle _selection;
-    private readonly Border _toolbar;
+    private readonly CursorGrid _toolbar;
     private readonly TextBlock _hint;
     private Border? _instructions;
     private UiTimer? _statusTimer;
@@ -136,9 +137,17 @@ internal sealed partial class ScreenshotWindow
     private readonly HashSet<Guid> _erasedIds = [];
     private CapturePoint _eraserLastPoint;
     private int _resizeEdges;
+    private int _hoverResizeEdges;
     private CaptureRegion _resizeOrigin;
     private Point? _selectionMoveStart;
     private CaptureRegion _selectionMoveOrigin;
+    private Point? _toolbarManualCenter;
+    private CaptureToolbarRect? _toolbarBounds;
+    private bool _toolbarPointerDown;
+    private bool _toolbarDragging;
+    private Point _toolbarDragStartPointer;
+    private Point _toolbarDragStartCenter;
+    private bool _toolbarDimmedForInteraction;
     private readonly bool _imageMode;
     private double _imageScale;
     private double _outputRadius;
@@ -314,6 +323,12 @@ internal sealed partial class ScreenshotWindow
         // 多屏：指针移到另一块屏时，这块屏上的悬停框收起，不留在旧位置。
         _overlay.PointerExited += (_, _) =>
         {
+            if (_hoverResizeEdges != 0)
+            {
+                _hoverResizeEdges = 0;
+                UpdateHandleHoverVisuals();
+            }
+            _overlay.SetCursor(InputSystemCursorShape.Arrow);
             if (_imageMode || _closing || _locked || _start is not null || _picking) return;
             ClearHover();
         };
@@ -324,6 +339,13 @@ internal sealed partial class ScreenshotWindow
         });
         _overlay.PointerCaptureLost += (_, _) =>
         {
+            SetToolbarDimmed(false);
+            if (_hoverResizeEdges != 0)
+            {
+                _hoverResizeEdges = 0;
+                UpdateHandleHoverVisuals();
+            }
+            _overlay.SetCursor(InputSystemCursorShape.Arrow);
             if (_start is null && _strokeStart is null && _moving is null && _resizeEdges == 0 && _selectionMoveStart is null && !_erasingVector) return;
             _session?.CancelDrag();
             _sharedSelection = null;
@@ -601,18 +623,36 @@ internal sealed partial class ScreenshotWindow
         {
             _selectionMoveStart = point;
             _selectionMoveOrigin = _region;
+            SetToolbarDimmed(true);
+            UpdateOverlayCursor(point);
             _overlay.CapturePointer(args.Pointer);
             return;
         }
         if (_locked && _tool != CaptureTool.Select)
         {
-            var tolerance = 6 * Scale;
-            var physicalX = point.X * Scale; var physicalY = point.Y * Scale;
-            _resizeEdges = (Math.Abs(physicalX - _region.X) <= tolerance ? 1 : Math.Abs(physicalX - _region.X - _region.Width) <= tolerance ? 2 : 0)
-                | (Math.Abs(physicalY - _region.Y) <= tolerance ? 4 : Math.Abs(physicalY - _region.Y - _region.Height) <= tolerance ? 8 : 0);
-            if (!_imageMode && _resizeEdges != 0 && physicalX >= _region.X - tolerance && physicalX <= _region.X + _region.Width + tolerance && physicalY >= _region.Y - tolerance && physicalY <= _region.Y + _region.Height + tolerance)
+            if (!_imageMode)
             {
-                _resizeOrigin = _region; _overlay.CapturePointer(args.Pointer); return;
+                var screenWidth = _overlay.ActualWidth > 0 ? _overlay.ActualWidth : _frame.Width / Scale;
+                var screenHeight = _overlay.ActualHeight > 0 ? _overlay.ActualHeight : _frame.Height / Scale;
+                _resizeEdges = CaptureResizeHitTest.HitTest(
+                    point.X,
+                    point.Y,
+                    _region.X / Scale,
+                    _region.Y / Scale,
+                    (_region.X + _region.Width) / Scale,
+                    (_region.Y + _region.Height) / Scale,
+                    screenWidth,
+                    screenHeight);
+                if (_resizeEdges != 0)
+                {
+                    _resizeOrigin = _region;
+                    _hoverResizeEdges = _resizeEdges;
+                    UpdateHandleHoverVisuals();
+                    SetToolbarDimmed(true);
+                    UpdateOverlayCursor(point);
+                    _overlay.CapturePointer(args.Pointer);
+                    return;
+                }
             }
             _resizeEdges = 0;
             if (!Contains(point)) return;
@@ -664,6 +704,11 @@ internal sealed partial class ScreenshotWindow
         _document.Clear();
         _selectedId = null;
         _locked = false;
+        _toolbarManualCenter = null;
+        _toolbarBounds = null;
+        _hoverResizeEdges = 0;
+        UpdateHandleHoverVisuals();
+        SetToolbarDimmed(false);
         if (wasLocked)
         {
             HideXrayPreview();
@@ -687,11 +732,12 @@ internal sealed partial class ScreenshotWindow
     {
         if (_saving || _awaitingWindowCapture || _modalDialogOpen) return;
         var point = args.GetCurrentPoint(_overlay).Position;
-        if (_picking) { PreviewColor(point); return; }
+        if (_picking) { PreviewColor(point); UpdateOverlayCursor(point); return; }
         if (_selectionMoveStart is { } moveStart)
         {
             _region = _selectionMoveOrigin.Moved((point.X - moveStart.X) * Scale, (point.Y - moveStart.Y) * Scale, _frame.Width, _frame.Height);
             BuildScene(); ShowSelection(); PlaceToolbar();
+            UpdateOverlayCursor(point);
         }
         else if (_resizeEdges != 0)
         {
@@ -701,9 +747,11 @@ internal sealed partial class ScreenshotWindow
             var bottom = (_resizeEdges & 8) != 0 ? point.Y * Scale : _resizeOrigin.Y + _resizeOrigin.Height;
             var next = CaptureRegion.FromDrag(left, top, right, bottom, _frame.Width, _frame.Height);
             if (next.IsValid) { var previous = _region; _region = next; _document.Rebase(previous, next); BuildScene(); ShowSelection(); PlaceToolbar(); }
+            UpdateOverlayCursor(point);
         }
         else if (_erasingVector)
         {
+            SetToolbarDimmed(true);
             var local = LocalPoint(point);
             SweepVectorEraser(_eraserLastPoint, local);
             _eraserLastPoint = local;
@@ -711,9 +759,11 @@ internal sealed partial class ScreenshotWindow
         }
         else if (_moving is { } moving)
         {
+            SetToolbarDimmed(true);
             var local = LocalPoint(point);
             _movePreview = moving.Moved(local.X - _moveStart.X, local.Y - _moveStart.Y);
             RequestRedraw();
+            UpdateOverlayCursor(point);
         }
         else if (_strokeStart is { } start)
         {
@@ -724,6 +774,7 @@ internal sealed partial class ScreenshotWindow
             }
             else if (_tool == CaptureTool.Highlighter && _highlighterStyle == HighlighterStyle.Freehand)
             {
+                SetToolbarDimmed(true);
                 var shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
                 if (shift)
                 {
@@ -740,17 +791,20 @@ internal sealed partial class ScreenshotWindow
             }
             else if (_tool == CaptureTool.Pen || (_tool == CaptureTool.Eraser && _eraserMode == EraserMode.RestoreMask))
             {
+                SetToolbarDimmed(true);
                 CaptureAnnotation.AppendCoalescedPoint(_penPoints, local, _region.Width, _region.Height, 2.0);
                 _draft = NewAnnotation(start, local);
             }
             else
             {
+                SetToolbarDimmed(true);
                 _draft = NewAnnotation(start, local);
             }
             RequestRedraw();
         }
         else if (_start is { } origin)
         {
+            UpdateOverlayCursor(point);
             if (_session is { HasMultipleMonitors: true } session && _dragStartScreen is { } dragOrigin)
             {
                 var cursor = WindowHelper.CursorPosition();
@@ -768,8 +822,28 @@ internal sealed partial class ScreenshotWindow
                 UpdateSelection(point);
             }
         }
-        else if (!_locked)
+        else if (_locked)
         {
+            if (!_imageMode)
+            {
+                var screenWidth = _overlay.ActualWidth > 0 ? _overlay.ActualWidth : _frame.Width / Scale;
+                var screenHeight = _overlay.ActualHeight > 0 ? _overlay.ActualHeight : _frame.Height / Scale;
+                _hoverResizeEdges = CaptureResizeHitTest.HitTest(
+                    point.X,
+                    point.Y,
+                    _region.X / Scale,
+                    _region.Y / Scale,
+                    (_region.X + _region.Width) / Scale,
+                    (_region.Y + _region.Height) / Scale,
+                    screenWidth,
+                    screenHeight);
+                UpdateHandleHoverVisuals();
+            }
+            UpdateOverlayCursor(point);
+        }
+        else
+        {
+            UpdateOverlayCursor(point);
             // 滚轮锁定层级后，小幅手抖（10 DIP 内、仍在框里）不打断；其余每次移动都同步按缓存出框。
             if (_scrollLevelLocked)
             {
@@ -783,14 +857,31 @@ internal sealed partial class ScreenshotWindow
     private void EndSelection(object sender, PointerRoutedEventArgs args)
     {
         if (_saving || _awaitingWindowCapture || _modalDialogOpen) return;
-        if (_selectionMoveStart is not null) { _selectionMoveStart = null; _overlay.ReleasePointerCapture(args.Pointer); return; }
-        if (_resizeEdges != 0) { _resizeEdges = 0; _overlay.ReleasePointerCapture(args.Pointer); return; }
+        var pointerPos = args.GetCurrentPoint(_overlay).Position;
+        if (_selectionMoveStart is not null)
+        {
+            _selectionMoveStart = null;
+            _overlay.ReleasePointerCapture(args.Pointer);
+            SetToolbarDimmed(false);
+            UpdateOverlayCursor(pointerPos);
+            return;
+        }
+        if (_resizeEdges != 0)
+        {
+            _resizeEdges = 0;
+            _overlay.ReleasePointerCapture(args.Pointer);
+            SetToolbarDimmed(false);
+            UpdateOverlayCursor(pointerPos);
+            return;
+        }
         if (_erasingVector)
         {
-            var local = LocalPoint(args.GetCurrentPoint(_overlay).Position);
+            var local = LocalPoint(pointerPos);
             SweepVectorEraser(_eraserLastPoint, local);
             _erasingVector = false;
             _overlay.ReleasePointerCapture(args.Pointer);
+            SetToolbarDimmed(false);
+            UpdateOverlayCursor(pointerPos);
             if (_erasedIds.Count > 0)
             {
                 _document.DeleteBatch(_erasedIds, _settings.Current.ScreenshotRenumber);
@@ -801,19 +892,21 @@ internal sealed partial class ScreenshotWindow
         }
         if (_moving is { } moving)
         {
-            var local = LocalPoint(args.GetCurrentPoint(_overlay).Position);
+            var local = LocalPoint(pointerPos);
             var moved = moving.Moved(local.X - _moveStart.X, local.Y - _moveStart.Y);
             _document.Replace(moved);
             _moving = null;
             _movePreview = null;
             _overlay.ReleasePointerCapture(args.Pointer);
+            SetToolbarDimmed(false);
+            UpdateOverlayCursor(pointerPos);
             if (moved == moving) PulseSelected();
             else Redraw();
             return;
         }
         if (_strokeStart is { } start)
         {
-            var local = LocalPoint(args.GetCurrentPoint(_overlay).Position);
+            var local = LocalPoint(pointerPos);
             CaptureAnnotation annotation;
             if (_tool == CaptureTool.StepStamp)
             {
@@ -848,6 +941,8 @@ internal sealed partial class ScreenshotWindow
             _strokeStart = null;
             _draft = null;
             _overlay.ReleasePointerCapture(args.Pointer);
+            SetToolbarDimmed(false);
+            UpdateOverlayCursor(pointerPos);
             Redraw();
             return;
         }
@@ -931,6 +1026,11 @@ internal sealed partial class ScreenshotWindow
     private void LockSelection(nint occludedWindow = 0, Task<CapturedWindowFrame?>? pendingWindowTask = null)
     {
         _locked = true;
+        _toolbarManualCenter = null;
+        _toolbarBounds = null;
+        _hoverResizeEdges = 0;
+        UpdateHandleHoverVisuals();
+        SetToolbarDimmed(false);
         _lockedOccludedWindow = occludedWindow;
         CancelElementDetection(global: true);
         StopSnapMorph();
@@ -1609,29 +1709,105 @@ internal sealed partial class ScreenshotWindow
     }
 
     /// <summary>
-    /// 与 mac ScreenshotToolbarLayout 相同：宽度取选区宽和 720 中较大者、不超过屏幕宽减两侧 12，
-    /// 水平居中对齐选区并夹在屏幕内，竖直中心在选区（含边距）下方 48，最低到离屏幕底边 52。
+    /// 与 mac 端 ScreenshotToolbarLayout 同步：按内容自适应宽度，按下方 → 上方 → 内部底侧（保留 26 DIP 底部安全通道）三段式定位，支持手动拖拽与双击复位。
     /// </summary>
     private void PlaceToolbar()
     {
         if (!_locked || _imageMode || _overlay.ActualWidth == 0) return;
         var screenWidth = _overlay.ActualWidth;
         var screenHeight = _overlay.ActualHeight;
+        var maxToolbarWidth = Math.Max(1, screenWidth - ScreenMargin * 2);
+        _toolbar.MinWidth = 0;
+        _toolbar.MaxWidth = maxToolbarWidth;
+        var toolbarWidth = _toolbar.ActualWidth > 0
+            ? Math.Min(_toolbar.ActualWidth, maxToolbarWidth)
+            : CaptureToolbarPlacement.FitWidth(ToolbarMinimumWidth, ToolbarMinimumWidth, screenWidth, ScreenMargin);
+        var toolbarHeight = _toolbar.ActualHeight > 0 ? _toolbar.ActualHeight : 88;
         var left = _region.X / Scale;
-        var width = _region.Width / Scale;
+        var top = _region.Y / Scale;
+        var right = (_region.X + _region.Width) / Scale;
         var bottom = (_region.Y + _region.Height) / Scale;
-        var toolbarWidth = Math.Min(Math.Max(width, ToolbarMinimumWidth), Math.Max(1, screenWidth - ScreenMargin * 2));
-        // mac 的选项字号是 8pt，Windows 最小 10，第二行可能比 720 宽：按内容撑开，居中位置用实际宽度算。
-        _toolbar.MinWidth = toolbarWidth;
-        toolbarWidth = Math.Max(toolbarWidth, _toolbar.ActualWidth);
-        var half = toolbarWidth / 2;
-        var centerX = ScreenMargin + half <= screenWidth - ScreenMargin - half
-            ? Math.Clamp(left + width / 2, ScreenMargin + half, screenWidth - ScreenMargin - half)
-            : screenWidth / 2;
-        var centerY = Math.Min(bottom + PreviewPadding + 48, screenHeight - 52);
-        Canvas.SetLeft(_toolbar, centerX - half);
-        Canvas.SetTop(_toolbar, Math.Max(0, centerY - _toolbar.ActualHeight / 2));
+        var result = CaptureToolbarPlacement.Resolve(
+            left,
+            top,
+            right,
+            bottom,
+            PreviewPadding,
+            toolbarWidth,
+            toolbarHeight,
+            screenWidth,
+            screenHeight,
+            _toolbarManualCenter is { } manual ? (manual.X, manual.Y) : null);
+        ApplyToolbarPlacement(result.CenterX, result.CenterY, toolbarWidth, toolbarHeight);
+    }
+
+    private void ApplyToolbarPlacement(double centerX, double centerY, double width, double height)
+    {
+        var left = Math.Max(0, centerX - width / 2);
+        var top = Math.Max(0, centerY - height / 2);
+        Canvas.SetLeft(_toolbar, left);
+        Canvas.SetTop(_toolbar, top);
+        _toolbarBounds = new CaptureToolbarRect(left, top, width, height);
+        PlaceSizeLabel();
         if (_recordPanel is not null) PlaceRecordPanel();
+    }
+
+    private void SetToolbarDimmed(bool dimmed)
+    {
+        if (_toolbarDimmedForInteraction == dimmed) return;
+        _toolbarDimmedForInteraction = dimmed;
+        _toolbar.Opacity = dimmed ? 0.15 : 1.0;
+        SyncToolbarHitTest();
+    }
+
+    private void SyncToolbarHitTest()
+    {
+        _toolbar.IsHitTestVisible = !_toolbarDimmedForInteraction && !_saving;
+    }
+
+    private void UpdateOverlayCursor(Point point)
+    {
+        if (_picking || !_locked)
+        {
+            _overlay.SetCursor(InputSystemCursorShape.Cross);
+            return;
+        }
+        if (_selectionMoveStart is not null)
+        {
+            _overlay.SetCursor(InputSystemCursorShape.SizeAll);
+            return;
+        }
+        var edges = _resizeEdges != 0 ? _resizeEdges : _hoverResizeEdges;
+        if (!_imageMode && edges != 0)
+        {
+            var shape = edges switch
+            {
+                CaptureResizeHitTest.Left or CaptureResizeHitTest.Right => InputSystemCursorShape.SizeWestEast,
+                CaptureResizeHitTest.Top or CaptureResizeHitTest.Bottom => InputSystemCursorShape.SizeNorthSouth,
+                CaptureResizeHitTest.TopLeft or CaptureResizeHitTest.BottomRight => InputSystemCursorShape.SizeNorthwestSoutheast,
+                CaptureResizeHitTest.TopRight or CaptureResizeHitTest.BottomLeft => InputSystemCursorShape.SizeNortheastSouthwest,
+                _ => InputSystemCursorShape.Arrow,
+            };
+            _overlay.SetCursor(shape);
+            return;
+        }
+        if (_moving is not null || (_tool != CaptureTool.Eraser && Hit(point) is not null))
+        {
+            _overlay.SetCursor(InputSystemCursorShape.SizeAll);
+            return;
+        }
+        if (!_imageMode && Contains(point)
+            && Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Space).HasFlag(CoreVirtualKeyStates.Down))
+        {
+            _overlay.SetCursor(InputSystemCursorShape.SizeAll);
+            return;
+        }
+        if (Contains(point) && _tool is CaptureTool.Eraser or CaptureTool.StepStamp)
+        {
+            _overlay.SetCursor(InputSystemCursorShape.Cross);
+            return;
+        }
+        _overlay.SetCursor(InputSystemCursorShape.Arrow);
     }
 
     private void PlaceInstructions()
@@ -2108,7 +2284,7 @@ internal sealed partial class ScreenshotWindow
         if (!CommitText()) return;
         CloseRecordSettings();
         _saving = true;
-        _toolbar.IsHitTestVisible = false;
+        SyncToolbarHitTest();
         var handedOff = false;
         var notice = _notice;
         try
@@ -2231,7 +2407,7 @@ internal sealed partial class ScreenshotWindow
         {
             _saving = false;
             _modalDialogOpen = false;
-            if (!_closing && !handedOff) _toolbar.IsHitTestVisible = true;
+            if (!_closing && !handedOff) SyncToolbarHitTest();
         }
     }
 

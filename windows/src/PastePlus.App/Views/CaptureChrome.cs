@@ -1,3 +1,4 @@
+using Microsoft.UI.Input;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -427,6 +428,7 @@ internal sealed class ChoiceGroup
                 changed(itemIndex);
             };
             chip.PointerPressed += (_, args) => args.Handled = true;
+            chip.DoubleTapped += (_, args) => args.Handled = true;
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chip, titles[index]);
             _items.Add((chip, text));
             Element.Children.Add(chip);
@@ -594,5 +596,43 @@ internal sealed class MutableRingGeometry
             _lines[3].Point = new Point(rect.Left, rect.Top + r); _arcs[3].Point = new Point(rect.Left + r, rect.Top);
             for (var index = 0; index < 4; index++) _arcs[index].Size = size;
         }
+    }
+}
+
+/// <summary>支持按交互状态动态切换光标的 Canvas（仅形状变化时更新 ProtectedCursor）。</summary>
+internal sealed partial class CursorCanvas : Canvas
+{
+    private readonly Dictionary<InputSystemCursorShape, InputSystemCursor> _cursors = [];
+    private InputSystemCursorShape? _currentShape;
+
+    public void SetCursor(InputSystemCursorShape shape)
+    {
+        if (_currentShape == shape) return;
+        _currentShape = shape;
+        if (!_cursors.TryGetValue(shape, out var cursor))
+        {
+            cursor = InputSystemCursor.Create(shape);
+            _cursors[shape] = cursor;
+        }
+        ProtectedCursor = cursor;
+    }
+}
+
+/// <summary>支持按交互状态动态切换光标的 Grid（Border 为 sealed，无法继承）。</summary>
+internal sealed partial class CursorGrid : Grid
+{
+    private readonly Dictionary<InputSystemCursorShape, InputSystemCursor> _cursors = [];
+    private InputSystemCursorShape? _currentShape;
+
+    public void SetCursor(InputSystemCursorShape shape)
+    {
+        if (_currentShape == shape) return;
+        _currentShape = shape;
+        if (!_cursors.TryGetValue(shape, out var cursor))
+        {
+            cursor = InputSystemCursor.Create(shape);
+            _cursors[shape] = cursor;
+        }
+        ProtectedCursor = cursor;
     }
 }

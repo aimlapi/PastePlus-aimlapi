@@ -246,6 +246,11 @@ internal sealed partial class ScreenshotWindow
         _document.Clear();
         foreach (var annotation in entry.Annotations) _document.Add(annotation);
         _locked = true;
+        _toolbarManualCenter = null;
+        _toolbarBounds = null;
+        _hoverResizeEdges = 0;
+        UpdateHandleHoverVisuals();
+        SetToolbarDimmed(false);
         BuildScene(); ShowSelection();
         _toolbar.Visibility = Visibility.Visible; PlaceToolbar(); SetTool(StartingAnnotationTool());
     }
