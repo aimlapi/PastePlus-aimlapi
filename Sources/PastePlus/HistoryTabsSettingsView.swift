@@ -11,6 +11,7 @@ struct HistoryTabsSettingsView: View {
     var openTodoRowID: String = "open_todo_in_history"
     @ObservedObject private var theme = PanelThemeController.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     @State private var draggedTab: HistoryFilter?
     @State private var showTodosAutoDisabledNotice = false
@@ -169,7 +170,7 @@ struct HistoryTabsSettingsView: View {
                         }
                         .padding(.horizontal, 9)
                         .frame(height: 25)
-                        .background(isDefault ? PanelDesign.selectedFill : PanelDesign.bgElevated.opacity(0.65))
+                        .background(isDefault ? PanelDesign.selectedFill : PanelDesign.segmentedThumbFill)
                         .clipShape(PanelChromeShape(role: .capsule))
                         .overlay(
                             PanelChromeBorder(
@@ -186,7 +187,12 @@ struct HistoryTabsSettingsView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(PanelDesign.bgHighlight)
+        .background(
+            NativeLiquidGlass.recessedWellFill(
+                for: PanelDesign.fieldFill,
+                reduceTransparency: reduceTransparency
+            )
+        )
         .clipShape(PanelChromeShape(role: .card, corner: 10))
         .overlay(
             PanelChromeBorder(

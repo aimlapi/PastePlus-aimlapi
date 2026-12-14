@@ -351,7 +351,9 @@ struct HistoryPanelView: View {
                     )
             } else if PanelTheme.usesNativeLiquidGlass && !reduceTransparency {
                 let scale = 0.20 + 0.80 * NativeLiquidGlassPolicy.normalizedOpacity(PanelTheme.surfaceOpacity)
-                Color.white.opacity((PanelDesign.isDark ? 0.04 : 0.12) * scale)
+                (PanelDesign.isDark
+                    ? Color(red: 0.11, green: 0.13, blue: 0.17).opacity(0.42 * scale)
+                    : Color.white.opacity(0.42 * scale))
             } else if PanelTheme.isTranslucent && !reduceTransparency {
                 PanelDesign.bgElevated.opacity(0.32)
             } else {
@@ -869,31 +871,20 @@ private struct HistoryCard: View, Equatable {
     @ViewBuilder
     private func cardBackground(colorInfo: HistoryRecordColorInfo?) -> some View {
         if let colorInfo {
-            // Solid swatch; slight darken when selected so the accent border still reads.
-            ZStack {
-                colorInfo.fill
-                if isHighlighted {
-                    PanelDesign.accent.opacity(0.12)
-                }
-            }
+            colorInfo.fill
         } else if backdrop.isActive && !reduceTransparency {
-            ZStack {
-                ViewportBackdropColor.solid(PanelDesign.cardFill)
-                    .opacity(
-                        PanelBackdropPolicy.cardBarCardScrimOpacity(
-                            intensity: backdrop.imageIntensity,
-                            isDark: PanelDesign.isDark,
-                            reduceTransparency: reduceTransparency
-                        )
+            ViewportBackdropColor.solid(PanelDesign.cardFill)
+                .opacity(
+                    PanelBackdropPolicy.cardBarCardScrimOpacity(
+                        intensity: backdrop.imageIntensity,
+                        isDark: PanelDesign.isDark,
+                        reduceTransparency: reduceTransparency
                     )
-                if isHighlighted {
-                    PanelDesign.accent.opacity(0.08)
-                }
-            }
+                )
         } else {
             PanelSurfaceFill(
                 role: .card,
-                color: isHighlighted ? PanelDesign.selectedFill : PanelDesign.cardFill,
+                color: PanelDesign.cardFill,
                 glassLayer: .content
             )
         }

@@ -83,13 +83,15 @@ struct ShortcutRecorderView: NSViewRepresentable {
     var allowsUnmodified = false
     var allowsSingleKey = false
 
+    @ObservedObject private var themeController = PanelThemeController.shared
+
     func makeNSView(context: Context) -> RecorderButton {
         let button = RecorderButton()
-        button.bezelStyle = .rounded
         button.hotKey = hotKey
         button.allowsUnmodified = allowsUnmodified
         button.allowsSingleKey = allowsSingleKey
         button.onChange = { hotKey = $0 }
+        button.applyThemeRevision(themeController.revision)
         return button
     }
 
@@ -100,6 +102,7 @@ struct ShortcutRecorderView: NSViewRepresentable {
         if !nsView.isActivelyRecording {
             nsView.hotKey = hotKey
         }
+        nsView.applyThemeRevision(themeController.revision)
     }
 
     final class RecorderButton: NSButton {
@@ -110,29 +113,76 @@ struct ShortcutRecorderView: NSViewRepresentable {
         var allowsUnmodified = false
         var allowsSingleKey = false
         private var isRecording = false
+        private var isHovering = false
+        private var appliedThemeRevision: UInt = .max
+        private var trackingAreaRef: NSTrackingArea?
         var isActivelyRecording: Bool { isRecording }
 
         override init(frame frameRect: NSRect) {
             super.init(frame: frameRect)
-            target = self
-            action = #selector(startRecording)
-            updateTitle()
+            configureButton()
         }
 
         required init?(coder: NSCoder) {
             super.init(coder: coder)
+            configureButton()
+        }
+
+        private func configureButton() {
+            isBordered = false
+            bezelStyle = .rounded
+            focusRingType = .none
+            setButtonType(.momentaryChange)
             target = self
             action = #selector(startRecording)
             updateTitle()
         }
 
+        func applyThemeRevision(_ revision: UInt) {
+            guard appliedThemeRevision != revision else { return }
+            appliedThemeRevision = revision
+            needsDisplay = true
+        }
+
         override var acceptsFirstResponder: Bool { true }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let trackingAreaRef {
+                removeTrackingArea(trackingAreaRef)
+            }
+            let area = NSTrackingArea(
+                rect: bounds,
+                options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                owner: self,
+                userInfo: nil
+            )
+            addTrackingArea(area)
+            trackingAreaRef = area
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            super.mouseEntered(with: event)
+            if !isHovering {
+                isHovering = true
+                needsDisplay = true
+            }
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            super.mouseExited(with: event)
+            if isHovering {
+                isHovering = false
+                needsDisplay = true
+            }
+        }
 
         @objc private func startRecording() {
             isRecording = true
             ShortcutRecordingState.shared.setRecording(true)
             title = L("按下快捷键", "Press Shortcut")
             window?.makeFirstResponder(self)
+            needsDisplay = true
         }
 
         override func keyDown(with event: NSEvent) {
@@ -174,6 +224,103 @@ struct ShortcutRecorderView: NSViewRepresentable {
 
         private func updateTitle() {
             title = hotKey.displayString
+            needsDisplay = true
+        }
+
+        override func draw(_ dirtyRect: NSRect) {
+            let boundsRect = bounds
+            guard boundsRect.width > 2, boundsRect.height > 2 else { return }
+
+            let lineWidth: CGFloat = isRecording ? 1.5 : (PanelDesign.isBrutal ? 1.5 : 1.0)
+            let rect = boundsRect.insetBy(dx: lineWidth * 0.5, dy: lineWidth * 0.5)
+            let shapePath = bezelPath(in: rect)
+
+            let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+            let fillSwiftUI: Color = if isRecording {
+                PanelDesign.selectedFill
+            } else if isHighlighted {
+                PanelDesign.pressedFill
+            } else if isHovering && isEnabled {
+                PanelDesign.bgHover
+            } else {
+                NativeLiquidGlass.recessedWellFill(
+                    for: PanelDesign.fieldFill,
+                    reduceTransparency: reduceTransparency
+                )
+            }
+            let strokeSwiftUI: Color = if isRecording {
+                PanelDesign.accent
+            } else if PanelDesign.isBrutal {
+                PanelDesign.textPrimary
+            } else if isHovering && isEnabled {
+                PanelDesign.border
+            } else {
+                PanelDesign.borderSubtle
+            }
+
+            NSColor(fillSwiftUI).setFill()
+            shapePath.fill()
+
+            shapePath.lineWidth = lineWidth
+            NSColor(strokeSwiftUI).setStroke()
+            shapePath.stroke()
+
+            let labelText = isRecording ? L("按下快捷键", "Press Shortcut") : hotKey.displayString
+            let textSwiftUI: Color = if isRecording {
+                PanelDesign.accent
+            } else if hotKey.isAssigned {
+                PanelDesign.textPrimary
+            } else {
+                PanelDesign.textMuted
+            }
+            let font: NSFont = if PanelDesign.isBrutal {
+                NSFont(name: "Menlo-Bold", size: 11.5) ?? .monospacedSystemFont(ofSize: 11.5, weight: .bold)
+            } else if PanelDesign.isPixel || PanelDesign.recipe.typography == .technical {
+                .monospacedSystemFont(ofSize: 11.5, weight: hotKey.isAssigned || isRecording ? .semibold : .regular)
+            } else {
+                .systemFont(ofSize: 12, weight: hotKey.isAssigned || isRecording ? .semibold : .regular)
+            }
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = .center
+            paragraph.lineBreakMode = .byTruncatingTail
+
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: NSColor(textSwiftUI).withAlphaComponent(isEnabled ? 1.0 : 0.45),
+                .paragraphStyle: paragraph
+            ]
+            let attrString = NSAttributedString(string: labelText, attributes: attrs)
+            let textSize = attrString.size()
+            let textRect = NSRect(
+                x: boundsRect.minX + 8,
+                y: boundsRect.midY - textSize.height * 0.5,
+                width: max(0, boundsRect.width - 16),
+                height: textSize.height
+            )
+            attrString.draw(in: textRect)
+        }
+
+        private func bezelPath(in rect: NSRect) -> NSBezierPath {
+            switch PanelDesign.recipe.shape {
+            case .square:
+                return NSBezierPath(rect: rect)
+            case .chamfered:
+                let cut = min(max(1, PanelDesign.radius * 0.8), min(rect.width, rect.height) * 0.5)
+                let path = NSBezierPath()
+                path.move(to: NSPoint(x: rect.minX + cut, y: rect.minY))
+                path.line(to: NSPoint(x: rect.maxX - cut, y: rect.minY))
+                path.line(to: NSPoint(x: rect.maxX, y: rect.minY + cut))
+                path.line(to: NSPoint(x: rect.maxX, y: rect.maxY - cut))
+                path.line(to: NSPoint(x: rect.maxX - cut, y: rect.maxY))
+                path.line(to: NSPoint(x: rect.minX + cut, y: rect.maxY))
+                path.line(to: NSPoint(x: rect.minX, y: rect.maxY - cut))
+                path.line(to: NSPoint(x: rect.minX, y: rect.minY + cut))
+                path.close()
+                return path
+            case .rounded:
+                let radius = min(max(6, PanelDesign.radius * 0.72), min(rect.width, rect.height) * 0.5)
+                return NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+            }
         }
 
         override func resignFirstResponder() -> Bool {

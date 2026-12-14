@@ -321,12 +321,17 @@ struct MenuBarDropdownView: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 28)
-        .background(PanelDesign.fieldFill)
+        .background(
+            NativeLiquidGlass.recessedWellFill(
+                for: PanelDesign.fieldFill,
+                reduceTransparency: reduceTransparency
+            )
+        )
         .clipShape(PanelChromeShape(role: .capsule))
         .overlay(
             PanelChromeBorder(
                 role: .capsule,
-                color: focusedField == .search ? PanelDesign.accent.opacity(0.75) : PanelDesign.hairline,
+                color: focusedField == .search ? PanelDesign.accent.opacity(0.75) : PanelDesign.borderSubtle,
                 calibrationColor: PanelDesign.accentSecondary
             )
         )
@@ -720,7 +725,7 @@ struct MenuBarDropdownView: View {
             .background(isSelected ? PanelDesign.selectedFill : Color.clear)
             .compactHover(cornerRadius: 7)
             .overlay(alignment: .bottom) {
-                Rectangle().fill(PanelDesign.hairline.opacity(0.6)).frame(height: 1)
+                Rectangle().fill(PanelDesign.divider).frame(height: 1)
             }
         } else {
             textRow(record, isSelected: isSelected)
@@ -870,14 +875,14 @@ struct MenuBarDropdownView: View {
         .padding(.trailing, 6)
         .padding(.vertical, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(isOpen || isSelected ? PanelDesign.selectedFill : PanelDesign.bgHighlight)
+        .background(PanelDesign.bgHighlight)
         .overlay(alignment: .leading) {
             Rectangle().fill(tint).frame(width: 3)
         }
         .clipShape(PanelChromeShape(role: .card, corner: 8))
         .overlay(
             PanelChromeShape(role: .card, corner: 8)
-                .strokeBorder(isOpen || isSelected ? PanelDesign.accent : PanelDesign.hairline, lineWidth: isOpen || isSelected ? 1.5 : 1)
+                .strokeBorder(isOpen || isSelected ? PanelDesign.accent : PanelDesign.hairline, lineWidth: isOpen || isSelected ? 2 : 1)
         )
         .compactHover(cornerRadius: 8)
         .accessibilityElement(children: .combine)
@@ -1329,7 +1334,7 @@ struct MenuBarDropdownView: View {
                                         Label(L("删除", "Delete"), appSymbol: "trash")
                                     }
                                 }
-                                Divider().overlay(PanelDesign.hairline.opacity(0.6))
+                                Divider().overlay(PanelDesign.divider)
                             }
                         }
                     }
@@ -1355,12 +1360,17 @@ struct MenuBarDropdownView: View {
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity)
         .frame(height: 32)
-        .background(PanelDesign.fieldFill)
+        .background(
+            NativeLiquidGlass.recessedWellFill(
+                for: PanelDesign.fieldFill,
+                reduceTransparency: reduceTransparency
+            )
+        )
         .clipShape(PanelChromeShape(role: .capsule))
         .overlay(
             PanelChromeBorder(
                 role: .capsule,
-                color: focusedField == .quickTodo ? PanelDesign.accent.opacity(0.75) : PanelDesign.hairline,
+                color: focusedField == .quickTodo ? PanelDesign.accent.opacity(0.75) : PanelDesign.borderSubtle,
                 calibrationColor: PanelDesign.accentSecondary
             )
         )

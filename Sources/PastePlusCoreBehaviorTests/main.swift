@@ -10594,13 +10594,40 @@ extension PastePlusCoreBehaviorTests {
             }
         }
         expectEqual(NativeLiquidGlassPolicy.backdropVeilAlpha(surfaceOpacity: 0.0, isDark: false), 0.0)
-        expectEqual(NativeLiquidGlassPolicy.backdropVeilAlpha(surfaceOpacity: 0.78, isDark: false), 0.0)
-        expectTrue(NativeLiquidGlassPolicy.backdropVeilAlpha(surfaceOpacity: 0.98, isDark: false) > 0.3)
+        expectEqual(NativeLiquidGlassPolicy.backdropVeilAlpha(surfaceOpacity: 0.15, isDark: false), 0.0)
         for isDark in [false, true] {
+            let v30 = NativeLiquidGlassPolicy.backdropVeilAlpha(surfaceOpacity: 0.30, isDark: isDark)
+            let v78 = NativeLiquidGlassPolicy.backdropVeilAlpha(surfaceOpacity: 0.78, isDark: isDark)
+            let v98 = NativeLiquidGlassPolicy.backdropVeilAlpha(surfaceOpacity: 0.98, isDark: isDark)
+            expectTrue(v30 > 0 && v30 < v78 && v78 > 0.28 && v78 < v98 && v98 < 1.0)
+
+            let s0 = NativeLiquidGlassPolicy.sidebarVeilAlpha(surfaceOpacity: 0.0, isDark: isDark)
+            let s78 = NativeLiquidGlassPolicy.sidebarVeilAlpha(surfaceOpacity: 0.78, isDark: isDark)
+            let s98 = NativeLiquidGlassPolicy.sidebarVeilAlpha(surfaceOpacity: 0.98, isDark: isDark)
+            let canvas0 = NativeLiquidGlassPolicy.contentCanvasAlpha(surfaceOpacity: 0.0, isDark: isDark)
+            let canvas50 = NativeLiquidGlassPolicy.contentCanvasAlpha(surfaceOpacity: 0.50, isDark: isDark)
+            let canvas78 = NativeLiquidGlassPolicy.contentCanvasAlpha(surfaceOpacity: 0.78, isDark: isDark)
+            let canvas98 = NativeLiquidGlassPolicy.contentCanvasAlpha(surfaceOpacity: 0.98, isDark: isDark)
+            expectEqual(s0, 0.0)
+            expectTrue(s78 > 0.20 && s78 < s98)
+            expectTrue(canvas0 < canvas50 && canvas50 < canvas78 && canvas78 >= 0.85 && canvas78 < canvas98)
+            // Split-view invariant: translucent Liquid Glass sidebar stays markedly lighter than grounded content canvas.
+            expectTrue(s78 + 0.45 < canvas78)
+
             let c0 = NativeLiquidGlassPolicy.innerCardFillAlpha(surfaceOpacity: 0.0, isDark: isDark)
             let c78 = NativeLiquidGlassPolicy.innerCardFillAlpha(surfaceOpacity: 0.78, isDark: isDark)
             let c98 = NativeLiquidGlassPolicy.innerCardFillAlpha(surfaceOpacity: 0.98, isDark: isDark)
-            expectTrue(c0 >= 0.015 && c0 <= 0.04 && c0 < c78 && c78 < c98 && c98 < 1.0)
+            expectTrue(c0 >= 0.025 && c0 <= 0.045 && c0 < c78 && c78 >= 0.65 && c78 < c98 && c98 < 1.0)
+
+            let w0 = NativeLiquidGlassPolicy.recessedWellAlpha(surfaceOpacity: 0.0, isDark: isDark)
+            let w78 = NativeLiquidGlassPolicy.recessedWellAlpha(surfaceOpacity: 0.78, isDark: isDark)
+            let w98 = NativeLiquidGlassPolicy.recessedWellAlpha(surfaceOpacity: 0.98, isDark: isDark)
+            expectTrue(w0 > 0 && w0 < w78 && w78 >= 0.55 && w78 < w98 && w98 < 1.0)
+
+            let u0 = NativeLiquidGlassPolicy.controlUnderlayAlpha(surfaceOpacity: 0.0, isDark: isDark)
+            let u78 = NativeLiquidGlassPolicy.controlUnderlayAlpha(surfaceOpacity: 0.78, isDark: isDark)
+            let u98 = NativeLiquidGlassPolicy.controlUnderlayAlpha(surfaceOpacity: 0.98, isDark: isDark)
+            expectTrue(u0 > 0 && u0 < u78 && u78 >= 0.55 && u78 < u98 && u98 < 1.0)
         }
     }
 }

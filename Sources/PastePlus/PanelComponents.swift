@@ -69,6 +69,7 @@ struct PanelFilterButton: View {
     private var themeRevision: UInt { themeController.revision }
     @Environment(\.panelCompactToolbar) private var isCompactToolbar
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var isHovering = false
 
     var body: some View {
@@ -99,10 +100,10 @@ struct PanelFilterButton: View {
                     NativeLiquidGlassBackground(
                         shape: Capsule(),
                         layer: .control,
-                        tintBase: PanelDesign.selectedFill,
+                        tintBase: nil,
                         interactive: true
                     ) {
-                        shape.fill(PanelDesign.selectedFill)
+                        shape.fill(PanelDesign.segmentedThumbFill)
                     }
                 } else if isHovering {
                     shape.fill(PanelDesign.bgHighlight)
@@ -112,8 +113,9 @@ struct PanelFilterButton: View {
             .overlay(
                 PanelChromeBorder(
                     role: .capsule,
-                    color: isSelected ? PanelDesign.accent.opacity(0.54) : Color.clear,
-                    calibrationColor: PanelDesign.accentSecondary
+                    color: isSelected ? PanelDesign.accent.opacity(0.75) : Color.clear,
+                    calibrationColor: PanelDesign.accentSecondary,
+                    lineWidth: isSelected ? 1.5 : 1
                 )
             )
             .contentShape(PanelChromeShape(role: .capsule))
@@ -158,7 +160,7 @@ struct PanelStatusChip: View {
         .frame(height: isCompactToolbar ? 24 : 28)
         .background {
             let shape = PanelChromeShape(role: .capsule)
-            NativeLiquidGlassBackground(shape: Capsule(), layer: .control, tintBase: PanelDesign.bgHighlight) {
+            NativeLiquidGlassBackground(shape: Capsule(), layer: .control, tintBase: nil) {
                 shape.fill(PanelDesign.bgHighlight)
             }
         }
@@ -188,6 +190,7 @@ struct PanelSearchField: View {
     private var themeRevision: UInt { themeController.revision }
     @Environment(\.panelCompactToolbar) private var isCompactToolbar
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         let _ = themeRevision
@@ -221,12 +224,17 @@ struct PanelSearchField: View {
         }
         .padding(.horizontal, 12)
         .frame(width: width, height: isCompactToolbar ? 28 : 32)
-        .background(PanelDesign.fieldFill)
+        .background(
+            NativeLiquidGlass.recessedWellFill(
+                for: PanelDesign.fieldFill,
+                reduceTransparency: reduceTransparency
+            )
+        )
         .clipShape(PanelChromeShape(role: .capsule))
         .overlay(
             PanelChromeBorder(
                 role: .capsule,
-                color: isFocused ? PanelDesign.accent.opacity(0.75) : PanelDesign.hairline,
+                color: isFocused ? PanelDesign.accent.opacity(0.75) : PanelDesign.borderSubtle,
                 calibrationColor: PanelDesign.accentSecondary
             )
         )
@@ -731,9 +739,7 @@ private struct ThemePaletteOptionChip: View {
             .background(
                 PanelSurfaceFill(
                     role: .control,
-                    color: isSelected
-                        ? PanelDesign.selectedFill
-                        : (isHovering ? PanelDesign.bgHover : PanelDesign.bgHighlight),
+                    color: isHovering ? PanelDesign.bgHover : PanelDesign.bgHighlight,
                     glassLayer: .control
                 )
             )
@@ -882,10 +888,14 @@ struct SettingsGroup<Content: View>: View {
                 PanelChromeShape(role: .card)
                     .fill(groupFill)
                     .shadow(
-                        color: PanelDesign.usesHardShadow ? PanelDesign.cardShadow(isSelected: false) : .clear,
-                        radius: 0,
+                        color: PanelDesign.isBrutal
+                            ? .clear
+                            : (PanelDesign.usesHardShadow
+                                ? PanelDesign.cardShadow(isSelected: false)
+                                : Color.black.opacity(PanelDesign.isDark ? 0.16 : 0.04)),
+                        radius: PanelDesign.usesHardShadow ? 0 : 8,
                         x: PanelDesign.usesHardShadow ? 3 : 0,
-                        y: PanelDesign.usesHardShadow ? 3 : 0
+                        y: PanelDesign.usesHardShadow ? 3 : 2
                     )
             )
             .overlay(
@@ -1013,10 +1023,13 @@ struct SettingsRow<Trailing: View>: View {
 }
 
 struct SettingsDivider: View {
+    @ObservedObject private var themeController = PanelThemeController.shared
+
     var body: some View {
+        let _ = themeController.revision
         Rectangle()
-            .fill(PanelDesign.hairline.opacity(0.8))
-            .frame(height: PanelDesign.isBrutal || PanelDesign.usesHardShadow ? 1 : 0.5)
+            .fill(PanelDesign.divider)
+            .frame(height: 1)
             .padding(.horizontal, 16)
     }
 }
@@ -1131,6 +1144,7 @@ struct SettingsMenuChip: View {
     /// 切换主题后不会重画，要等悬停之类的内部状态变化才更新。
     @ObservedObject private var themeController = PanelThemeController.shared
     private var themeRevision: UInt { themeController.revision }
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         let _ = themeRevision
@@ -1138,7 +1152,7 @@ struct SettingsMenuChip: View {
             ForEach(Array(segments.enumerated()), id: \.element.id) { index, segment in
                 if index > 0 {
                     Rectangle()
-                        .fill(PanelDesign.borderSubtle)
+                        .fill(PanelDesign.divider)
                         .frame(width: 1, height: 14)
                 }
                 Menu {
@@ -1170,7 +1184,12 @@ struct SettingsMenuChip: View {
                 .accessibilityLabel("\(segment.label)：\(segment.title)")
             }
         }
-        .background(PanelDesign.fieldFill)
+        .background(
+            NativeLiquidGlass.recessedWellFill(
+                for: PanelDesign.fieldFill,
+                reduceTransparency: reduceTransparency
+            )
+        )
         .clipShape(PanelChromeShape(role: .control))
         .overlay(
             PanelChromeBorder(
@@ -1200,6 +1219,7 @@ struct SettingsSegmentedPicker<Value: Hashable>: View {
     @ObservedObject private var themeController = PanelThemeController.shared
     private var themeRevision: UInt { themeController.revision }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         let _ = themeRevision
@@ -1227,18 +1247,24 @@ struct SettingsSegmentedPicker<Value: Hashable>: View {
                     .background {
                         if isSelected {
                             PanelChromeShape(role: .control, corner: innerCorner)
-                                .fill(PanelDesign.bgElevated)
+                                .fill(PanelDesign.segmentedThumbFill)
                                 .overlay(
                                     PanelChromeBorder(
                                         role: .control,
-                                        color: PanelDesign.accent.opacity(0.38),
+                                        color: PanelDesign.isDark
+                                            ? PanelDesign.accent.opacity(0.36)
+                                            : PanelDesign.border,
                                         calibrationColor: PanelDesign.accentSecondary,
                                         corner: innerCorner
                                     )
                                 )
                                 .shadow(
-                                    color: PanelDesign.cardShadow(isSelected: false),
-                                    radius: PanelDesign.usesHardShadow ? 0 : 2,
+                                    color: PanelDesign.isBrutal
+                                        ? .clear
+                                        : (PanelDesign.usesHardShadow
+                                            ? PanelDesign.cardShadow(isSelected: false)
+                                            : Color.black.opacity(PanelDesign.isDark ? 0.22 : 0.08)),
+                                    radius: PanelDesign.usesHardShadow ? 0 : 2.5,
                                     x: 0,
                                     y: PanelDesign.usesHardShadow ? 2 : 1
                                 )
@@ -1253,7 +1279,12 @@ struct SettingsSegmentedPicker<Value: Hashable>: View {
             }
         }
         .padding(2)
-        .background(PanelDesign.fieldFill)
+        .background(
+            NativeLiquidGlass.recessedWellFill(
+                for: PanelDesign.fieldFill,
+                reduceTransparency: reduceTransparency
+            )
+        )
         .clipShape(PanelChromeShape(role: .control))
         .overlay(
             PanelChromeBorder(
@@ -1273,12 +1304,18 @@ private struct SettingsFieldChrome: ViewModifier {
     var isInvalid = false
 
     @ObservedObject private var themeController = PanelThemeController.shared
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
         let _ = themeController.revision
         return content
             .frame(height: 30)
-            .background(PanelDesign.fieldFill)
+            .background(
+                NativeLiquidGlass.recessedWellFill(
+                    for: PanelDesign.fieldFill,
+                    reduceTransparency: reduceTransparency
+                )
+            )
             .clipShape(PanelChromeShape(role: .control))
             .overlay(
                 PanelChromeBorder(
@@ -1306,13 +1343,17 @@ private struct SettingsStepperButtons: View {
         HStack(spacing: 0) {
             button(systemName: "minus", enabled: canDecrement, action: decrement)
             Rectangle()
-                .fill(PanelDesign.borderSubtle)
+                .fill(PanelDesign.divider)
                 .frame(width: 1, height: 14)
             button(systemName: "plus", enabled: canIncrement, action: increment)
         }
         .frame(height: 24)
-        .background(PanelDesign.bgHover.opacity(0.6))
+        .background(PanelDesign.segmentedThumbFill.opacity(PanelDesign.isDark ? 0.72 : 0.88))
         .clipShape(PanelChromeShape(role: .control, corner: max(0, PanelDesign.radius - 3)))
+        .overlay(
+            PanelChromeShape(role: .control, corner: max(0, PanelDesign.radius - 3))
+                .stroke(PanelDesign.borderSubtle, lineWidth: 0.75)
+        )
     }
 
     private func button(systemName: String, enabled: Bool, action: @escaping () -> Void) -> some View {

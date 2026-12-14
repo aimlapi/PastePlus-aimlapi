@@ -299,8 +299,17 @@ extension SettingsPanelView {
                         .foregroundStyle(PanelDesign.textSecondary)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
-                        .background(PanelDesign.bgHighlight)
+                        .background(
+                            NativeLiquidGlass.recessedWellFill(
+                                for: PanelDesign.fieldFill,
+                                reduceTransparency: reduceTransparency
+                            )
+                        )
                         .clipShape(PanelChromeShape(role: .capsule))
+                        .overlay(
+                            PanelChromeShape(role: .capsule)
+                                .stroke(PanelDesign.borderSubtle, lineWidth: 0.75)
+                        )
                 }
             }
 
@@ -326,7 +335,16 @@ extension SettingsPanelView {
 
                 ZStack(alignment: .leading) {
                     PanelChromeShape(role: .capsule)
-                        .fill(PanelDesign.bgHighlight)
+                        .fill(
+                            NativeLiquidGlass.recessedWellFill(
+                                for: PanelDesign.fieldFill,
+                                reduceTransparency: reduceTransparency
+                            )
+                        )
+                        .overlay(
+                            PanelChromeShape(role: .capsule)
+                                .stroke(PanelDesign.borderSubtle, lineWidth: 0.75)
+                        )
 
                     if totalBytes > 0 {
                         HStack(spacing: segmentSpacing) {
@@ -349,8 +367,8 @@ extension SettingsPanelView {
             .frame(height: 10)
 
             Rectangle()
-                .fill(PanelDesign.hairline.opacity(0.75))
-                .frame(height: 0.5)
+                .fill(PanelDesign.divider)
+                .frame(height: 1)
 
             HStack(spacing: 0) {
                 storageMetricColumn(
@@ -360,8 +378,8 @@ extension SettingsPanelView {
                     budget: diskBudget
                 )
                 Rectangle()
-                    .fill(PanelDesign.hairline.opacity(0.65))
-                    .frame(width: 0.5, height: 24)
+                    .fill(PanelDesign.divider)
+                    .frame(width: 1, height: 24)
                 storageMetricColumn(
                     dotColor: PanelDesign.accentSecondary,
                     label: L("文本", "Text"),
@@ -370,8 +388,8 @@ extension SettingsPanelView {
                 )
                 .padding(.leading, 14)
                 Rectangle()
-                    .fill(PanelDesign.hairline.opacity(0.65))
-                    .frame(width: 0.5, height: 24)
+                    .fill(PanelDesign.divider)
+                    .frame(width: 1, height: 24)
                 storageMetricColumn(
                     dotColor: PanelDesign.textDim,
                     label: L("记录", "Items"),

@@ -381,6 +381,7 @@ struct SettingsSearchResultsView: View {
     let onClear: () -> Void
 
     @ObservedObject private var themeController = PanelThemeController.shared
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         let _ = themeController.revision
@@ -406,7 +407,12 @@ struct SettingsSearchResultsView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 36)
                 .padding(.horizontal, 20)
-                .background(PanelDesign.settingsGroup)
+                .background(
+                    NativeLiquidGlass.innerSurfaceFill(
+                        for: PanelDesign.settingsGroup,
+                        reduceTransparency: reduceTransparency
+                    )
+                )
                 .clipShape(PanelChromeShape(role: .card))
                 .overlay(
                     PanelChromeBorder(

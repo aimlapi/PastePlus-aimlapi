@@ -106,8 +106,10 @@ struct SettingsPanelView: View {
         .frame(minWidth: 688, minHeight: 460)
         .background(
             ZStack {
-                PanelBackdrop(level: .base)
-                    .ignoresSafeArea(.container, edges: .top)
+                if !(PanelTheme.usesNativeLiquidGlass && !reduceTransparency) {
+                    PanelBackdrop(level: .base)
+                        .ignoresSafeArea(.container, edges: .top)
+                }
                 Button("") {
                     isSearchFocused = true
                 }
@@ -277,17 +279,21 @@ struct SettingsPanelView: View {
             } else if !isSearchFocused {
                 Text("⌘F")
                     .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(PanelDesign.textDim)
+                    .foregroundStyle(PanelDesign.textMuted)
                     .padding(.horizontal, 4.5)
                     .padding(.vertical, 1.5)
-                    .background(PanelDesign.bgHighlight.opacity(0.75))
+                    .background(PanelDesign.bgHover.opacity(PanelDesign.isDark ? 0.55 : 0.72))
                     .clipShape(PanelChromeShape(role: .control, corner: 4))
+                    .overlay(
+                        PanelChromeShape(role: .control, corner: 4)
+                            .stroke(PanelDesign.borderSubtle, lineWidth: 0.75)
+                    )
             }
         }
         .padding(.horizontal, 9)
         .frame(height: 29)
         .background(
-            NativeLiquidGlass.innerSurfaceFill(
+            NativeLiquidGlass.recessedWellFill(
                 for: PanelDesign.fieldFill,
                 reduceTransparency: reduceTransparency
             )
@@ -330,6 +336,16 @@ struct SettingsPanelView: View {
             .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
             .background(isSelected ? PanelDesign.selectedFill : Color.clear)
             .clipShape(PanelChromeShape(role: .control, corner: 7))
+            .overlay {
+                if isSelected && PanelTheme.current.style == .glass {
+                    PanelChromeBorder(
+                        role: .control,
+                        color: PanelDesign.accent.opacity(PanelDesign.isDark ? 0.28 : 0.22),
+                        calibrationColor: PanelDesign.accentSecondary,
+                        corner: 7
+                    )
+                }
+            }
             .overlay(alignment: .leading) {
                 if (PanelDesign.isBrutal || PanelTheme.current.style == .cyberpunk) && isSelected {
                     PanelChromeShape(role: .capsule)
@@ -493,6 +509,13 @@ struct SettingsPanelView: View {
                 .padding(.bottom, 28)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
+            .background(
+                NativeLiquidGlass.contentCanvasFill(
+                    for: PanelDesign.settingsBackground,
+                    reduceTransparency: reduceTransparency
+                )
+                .ignoresSafeArea(.container, edges: .top)
+            )
             .onChange(of: pendingScrollTargetID) { _, targetID in
                 guard let targetID else { return }
                 Task { @MainActor in

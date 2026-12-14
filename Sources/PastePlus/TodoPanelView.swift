@@ -174,7 +174,9 @@ struct TodoPanelView: View {
         .background {
             if PanelTheme.usesNativeLiquidGlass && !reduceTransparency {
                 let scale = 0.20 + 0.80 * NativeLiquidGlassPolicy.normalizedOpacity(PanelTheme.surfaceOpacity)
-                Color.white.opacity((PanelDesign.isDark ? 0.04 : 0.12) * scale)
+                (PanelDesign.isDark
+                    ? Color(red: 0.11, green: 0.13, blue: 0.17).opacity(0.42 * scale)
+                    : Color.white.opacity(0.42 * scale))
             } else if PanelTheme.isTranslucent && !reduceTransparency {
                 PanelDesign.bgElevated.opacity(0.32)
             } else {
@@ -227,7 +229,9 @@ struct TodoPanelView: View {
         .frame(height: 42)
         .background(
             PanelTheme.usesNativeLiquidGlass && !reduceTransparency
-                ? Color.white.opacity((PanelDesign.isDark ? 0.03 : 0.09) * (0.20 + 0.80 * NativeLiquidGlassPolicy.normalizedOpacity(PanelTheme.surfaceOpacity)))
+                ? (PanelDesign.isDark
+                    ? Color(red: 0.10, green: 0.12, blue: 0.16).opacity(0.32 * (0.20 + 0.80 * NativeLiquidGlassPolicy.normalizedOpacity(PanelTheme.surfaceOpacity)))
+                    : Color.white.opacity(0.30 * (0.20 + 0.80 * NativeLiquidGlassPolicy.normalizedOpacity(PanelTheme.surfaceOpacity))))
                 : PanelDesign.bgElevated
         )
     }
@@ -251,8 +255,7 @@ struct TodoPanelView: View {
         .frame(minWidth: 188)
         .background {
             if PanelTheme.usesNativeLiquidGlass && !reduceTransparency {
-                let scale = 0.20 + 0.80 * NativeLiquidGlassPolicy.normalizedOpacity(PanelTheme.surfaceOpacity)
-                Color(PanelDesign.isDark ? .black : .white).opacity((PanelDesign.isDark ? 0.09 : 0.12) * scale)
+                PanelBackdrop(level: .sidebar)
             } else if PanelTheme.isTranslucent && !reduceTransparency {
                 PanelDesign.bgSidebar.opacity(0.36)
             } else {

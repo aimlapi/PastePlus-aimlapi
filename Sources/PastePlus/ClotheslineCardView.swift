@@ -1041,7 +1041,7 @@ struct ClotheslineHangingCard<Content: View>: View {
                 NativeGlassEffectNSView(
                     cornerRadius: corner,
                     layer: .card,
-                    tintBase: isHighlighted ? PanelDesign.selectedFill : nil,
+                    tintBase: nil,
                     themeRevision: themeRevision
                 )
             } else {

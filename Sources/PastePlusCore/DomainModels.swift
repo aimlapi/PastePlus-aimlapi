@@ -1398,16 +1398,16 @@ public enum NativeLiquidGlassLayer: Equatable, Sendable {
     case control
 }
 
-/// macOS 26+ 流光玻璃原生液态玻璃的纯策略计算（高通透连续曲线版）：
+/// macOS 26+ 流光玻璃原生液态玻璃的纯策略计算（Apple 分层材质与连续曲线架构）：
 /// - 全程统一使用 `.clear` 材质，不中途切换 `.regular`，彻底消除阈值突变断层；
 /// - 0%–40% 平滑衰减底层玻璃层自身 alpha（`0.22 → 1.0`），压低系统写死的 10pt 模糊，兼顾原生液态折射边缘与清透感；
-/// - 0%–15% 完全无染色（`tintColor = nil`），15%–99% 通过单一连续曲线平滑加浓并自然衔接到 100% 实色。
+/// - 0%–15% 玻璃层保持无染色（`tintColor = nil`），15%–99% 通过单一连续曲线平滑加浓并自然衔接到 100% 实色；
+/// - 严格遵循 macOS 26 原生 App 材质层级：侧栏保留清透液态玻璃折射，主内容画布、浮窗底板、分组卡片、凹陷输入槽与液态玻璃按钮各自拥有独立校准的非纯透衬底，杜绝白底白线与悬空透字。
 public enum NativeLiquidGlassPolicy {
     public static let minimumOpacity: Double = 0.0
     public static let maximumOpacity: Double = 1.0
     private static let fullGlassAlphaThreshold: Double = 0.40
     private static let untintedThreshold: Double = 0.15
-    private static let defaultAnchor: Double = 0.78
 
     public static func clampedOpacity(_ value: Double) -> Double {
         guard value.isFinite else { return maximumOpacity }
@@ -1456,36 +1456,89 @@ public enum NativeLiquidGlassPolicy {
         case (.card, true): 0.90
         case (.toolbar, false): 0.90
         case (.toolbar, true): 0.90
-        case (.control, false): 0.82
-        case (.control, true): 0.84
+        case (.control, false): 0.84
+        case (.control, true): 0.86
         }
         let s = (op - untintedThreshold) / (maximumOpacity - untintedThreshold)
-        return maxAlpha * pow(s, 1.75)
+        return maxAlpha * pow(s, 1.55)
     }
 
-    /// 叠加在原生 `NSGlassEffectView` 底板之上的 SwiftUI 润色层 alpha：
-    /// 78% 及以下保持 0，完全不遮挡系统原生折射；仅在 78%–99% 温和抬升以衔接 100% 实色。
+    /// 叠加在原生 `NSGlassEffectView` 浮窗底板之上的柔雾衬底 alpha（标准卡片栏、待办抽屉、菜单栏下拉）：
+    /// 0%–15% 保持 0 纯透；15%–99% 平滑注入素白冰瓷/曜石柔雾底色，
+    /// 让浮窗内的卡片与液态玻璃胶囊拥有温润衬底而不再悬在纯透明背景上，并在高段自然衔接到 100% 实色。
     public static func backdropVeilAlpha(
         surfaceOpacity: Double,
         isDark: Bool
     ) -> Double {
         let op = clampedOpacity(surfaceOpacity)
-        guard op > defaultAnchor else { return 0.0 }
-        let u = (op - defaultAnchor) / (maximumOpacity - defaultAnchor)
-        return u * u * (isDark ? 0.58 : 0.55)
+        guard op > untintedThreshold else { return 0.0 }
+        let s = (op - untintedThreshold) / (maximumOpacity - untintedThreshold)
+        return (isDark ? 0.64 : 0.62) * pow(s, 1.75)
     }
 
-    /// 处于原生液态玻璃面板内部的内容卡片与设置分组单层底色 alpha：
-    /// 0% 时近乎全透（2%/3%，仅靠细微边框区分层次），随滑块单一连续曲线平滑升至实色。
-    public static func innerCardFillAlpha(
+    /// 独立工作台窗口（设置右侧详情区、拼图画布与检查器）的沉稳内容衬底 alpha：
+    /// 参照 macOS 26 系统设置与原生分栏 App，左侧侧栏保持高通透液态玻璃，主内容区铺设高可读性非纯透素白冰瓷/曜石画布
+    /// （默认 78% 时约 0.88，向下拖至 0% 仍可平滑打开至极清透 0.08/0.10，向上平滑收拢至 100% 实色）。
+    public static func contentCanvasAlpha(
         surfaceOpacity: Double,
         isDark: Bool
     ) -> Double {
         let op = clampedOpacity(surfaceOpacity)
         let (minAlpha, maxAlpha): (Double, Double) = isDark
-            ? (0.03, 0.86)
-            : (0.02, 0.86)
-        return minAlpha + (maxAlpha - minAlpha) * pow(op, 1.9)
+            ? (0.10, 0.98)
+            : (0.08, 0.98)
+        return minAlpha + (maxAlpha - minAlpha) * (1.0 - pow(1.0 - op, 1.45))
+    }
+
+    /// 导航侧栏（设置侧栏、待办分类栏、拼图素材栏）的轻透玻璃润色 alpha：
+    /// 显著低于主内容画布以呈现分栏材质对比，同时为侧栏文字与图标提供稳定的中性冷调/曜石对比度。
+    public static func sidebarVeilAlpha(
+        surfaceOpacity: Double,
+        isDark: Bool
+    ) -> Double {
+        let op = clampedOpacity(surfaceOpacity)
+        guard op > untintedThreshold else { return 0.0 }
+        let s = (op - untintedThreshold) / (maximumOpacity - untintedThreshold)
+        return (isDark ? 0.54 : 0.46) * pow(s, 1.65)
+    }
+
+    /// 处于原生液态玻璃面板内部的内容卡片与设置分组单层底色 alpha：
+    /// 亮色卡片提高纯净白度（66% 即达 ~0.76 纯白、78% 达 ~0.85 纯白），确保卡片本身干净清透绝不泛蓝。
+    public static func innerCardFillAlpha(
+        surfaceOpacity: Double,
+        isDark: Bool
+    ) -> Double {
+        let op = clampedOpacity(surfaceOpacity)
+        let (minAlpha, maxAlpha, exponent): (Double, Double, Double) = isDark
+            ? (0.035, 0.90, 1.25)
+            : (0.035, 0.97, 0.92)
+        return minAlpha + (maxAlpha - minAlpha) * pow(op, exponent)
+    }
+
+    /// 原生液态玻璃容器内凹输入槽、搜索框、分段轨道与进度槽底色 alpha：
+    /// 亮色以极淡冷银微凹槽区分纯白卡片，暗色以深曜石内凹阴影槽区分抬升按钮。
+    public static func recessedWellAlpha(
+        surfaceOpacity: Double,
+        isDark: Bool
+    ) -> Double {
+        let op = clampedOpacity(surfaceOpacity)
+        let (minAlpha, maxAlpha): (Double, Double) = isDark
+            ? (0.16, 0.72)
+            : (0.12, 0.78)
+        return minAlpha + (maxAlpha - minAlpha) * pow(op, 1.15)
+    }
+
+    /// 交互式液态玻璃控件（按钮、图标按钮、配色胶囊、状态芯片）下方的非纯透微着色垫层 alpha：
+    /// 为 `.clear` 折射玻璃提供素雅珠光白/曜石微底色，杜绝亮色玻璃按钮在浅色卡片上消失且绝不发蓝。
+    public static func controlUnderlayAlpha(
+        surfaceOpacity: Double,
+        isDark: Bool
+    ) -> Double {
+        let op = clampedOpacity(surfaceOpacity)
+        let (minAlpha, maxAlpha): (Double, Double) = isDark
+            ? (0.08, 0.76)
+            : (0.08, 0.76)
+        return minAlpha + (maxAlpha - minAlpha) * pow(op, 1.18)
     }
 }
 

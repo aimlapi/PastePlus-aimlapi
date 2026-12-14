@@ -21,6 +21,7 @@ struct CollagePanelView: View {
 
     @ObservedObject private var theme = PanelThemeController.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.isPanelVisible) private var isPanelVisible
 
     @State private var selectedTemplateID = CollageTemplateCatalog.default.id
@@ -113,6 +114,16 @@ struct CollagePanelView: View {
             header
                 .padding(.horizontal, 14)
                 .frame(height: 52)
+                .background {
+                    if PanelTheme.usesNativeLiquidGlass && !reduceTransparency {
+                        let scale = 0.20 + 0.80 * NativeLiquidGlassPolicy.normalizedOpacity(PanelTheme.surfaceOpacity)
+                        (PanelDesign.isDark
+                            ? Color(red: 0.11, green: 0.13, blue: 0.17).opacity(0.45 * scale)
+                            : Color.white.opacity(0.45 * scale))
+                    } else {
+                        PanelBackdrop(level: .elevated)
+                    }
+                }
             Rectangle().fill(PanelDesign.hairline).frame(height: 1)
             // 隐藏时卸载预览与交互监听，编辑状态仍保留在根视图。
             if isPanelVisible {
@@ -318,6 +329,7 @@ struct CollagePanelView: View {
                 Text(L("导出", "Export"))
                     .font(PanelDesign.captionFont)
                     .foregroundStyle(PanelDesign.textMuted)
+                    .fixedSize()
                 CollageScalePicker(selection: $exportScale)
                 Text(exportPixelLabel)
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
@@ -384,8 +396,13 @@ struct CollagePanelView: View {
                 styleScaleFactor: previewFactor
             )
             ZStack {
-                // 工作区背景：点击空白处取消选中格子。
-                PanelDesign.bgBase
+                // 工作区背景：点击空白处取消选中格子；原生液态玻璃下铺设沉稳非纯透画布避免壁纸干扰拼图配色。
+                (PanelTheme.usesNativeLiquidGlass && !reduceTransparency
+                    ? NativeLiquidGlass.contentCanvasFill(
+                        for: PanelDesign.bgBase,
+                        reduceTransparency: reduceTransparency
+                    )
+                    : PanelDesign.bgBase)
                     .contentShape(Rectangle())
                     .onTapGesture { selectedSlotID = nil }
 
@@ -713,7 +730,14 @@ struct CollagePanelView: View {
             }
             .padding(14)
         }
-        .background(PanelDesign.bgSidebar)
+        .background(
+            PanelTheme.usesNativeLiquidGlass && !reduceTransparency
+                ? NativeLiquidGlass.contentCanvasFill(
+                    for: PanelDesign.bgSidebar,
+                    reduceTransparency: reduceTransparency
+                )
+                : PanelDesign.bgSidebar
+        )
     }
 
     @ViewBuilder
@@ -1273,7 +1297,7 @@ private struct CollageSourcePanel: View, Equatable {
                     }
             }
         }
-        .background(PanelDesign.bgSidebar)
+        .background(PanelBackdrop(level: .sidebar))
     }
 }
 
@@ -1395,6 +1419,7 @@ private struct CollagePressButtonStyle: ButtonStyle {
 private struct CollageScalePicker: View {
     @Binding var selection: CollageExportScale
     @ObservedObject private var themeController = PanelThemeController.shared
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         let _ = themeController.revision
@@ -1411,8 +1436,17 @@ private struct CollageScalePicker: View {
                         .background {
                             if isSelected {
                                 PanelChromeShape(role: .control, corner: 5)
-                                    .fill(PanelDesign.bgElevated)
-                                    .shadow(color: .black.opacity(0.08), radius: 1, y: 1)
+                                    .fill(PanelDesign.segmentedThumbFill)
+                                    .overlay(
+                                        PanelChromeShape(role: .control, corner: 5)
+                                            .stroke(
+                                                PanelDesign.isDark
+                                                    ? PanelDesign.accent.opacity(0.36)
+                                                    : PanelDesign.border,
+                                                lineWidth: 0.8
+                                            )
+                                    )
+                                    .shadow(color: .black.opacity(PanelDesign.isDark ? 0.22 : 0.08), radius: 1.5, y: 1)
                             }
                         }
                         .contentShape(Rectangle())
@@ -1423,7 +1457,15 @@ private struct CollageScalePicker: View {
             }
         }
         .padding(2)
-        .background(PanelChromeShape(role: .control, corner: 7).fill(PanelDesign.fieldFill))
+        .background(
+            PanelChromeShape(role: .control, corner: 7)
+                .fill(
+                    NativeLiquidGlass.recessedWellFill(
+                        for: PanelDesign.fieldFill,
+                        reduceTransparency: reduceTransparency
+                    )
+                )
+        )
         .overlay(
             PanelChromeBorder(
                 role: .control,
@@ -1506,9 +1548,17 @@ private struct CollageBarDivider: View {
 private extension View {
     func collageFloatingSurface() -> some View {
         background(
-            PanelChromeShape(role: .control, corner: 10)
-                .fill(PanelDesign.bgElevated)
-                .shadow(color: .black.opacity(0.14), radius: 10, y: 3)
+            ZStack {
+                PanelChromeShape(role: .control, corner: 10)
+                    .fill(PanelDesign.bgElevated)
+                NativeLiquidGlassBackground(
+                    shape: RoundedRectangle(cornerRadius: 10, style: .continuous),
+                    layer: .toolbar
+                ) {
+                    EmptyView()
+                }
+            }
+            .shadow(color: .black.opacity(0.14), radius: 10, y: 3)
         )
         .overlay(
             PanelChromeBorder(
@@ -1667,13 +1717,14 @@ private struct CollagePresetChip: View {
             .frame(maxWidth: .infinity)
             .background(
                 PanelChromeShape(role: .control, corner: 8)
-                    .fill(isSelected ? PanelDesign.selectedFill : (isHovering ? PanelDesign.bgHighlight : Color.clear))
+                    .fill(isHovering ? PanelDesign.bgHighlight : Color.clear)
             )
             .overlay(
                 PanelChromeBorder(
                     role: .control,
-                    color: isSelected ? PanelDesign.accent.opacity(0.6) : PanelDesign.borderSubtle,
+                    color: isSelected ? PanelDesign.accent : PanelDesign.borderSubtle,
                     calibrationColor: PanelDesign.accentSecondary,
+                    lineWidth: isSelected ? 2 : 1,
                     corner: 8
                 )
             )
@@ -1766,13 +1817,14 @@ private struct CollageTemplateTile: View {
             .frame(maxWidth: .infinity)
             .background(
                 PanelChromeShape(role: .control, corner: 8)
-                    .fill(isSelected ? PanelDesign.selectedFill : (isHovering ? PanelDesign.bgHighlight : Color.clear))
+                    .fill(isHovering ? PanelDesign.bgHighlight : Color.clear)
             )
             .overlay(
                 PanelChromeBorder(
                     role: .control,
-                    color: isSelected ? PanelDesign.accent.opacity(0.6) : Color.clear,
+                    color: isSelected ? PanelDesign.accent : Color.clear,
                     calibrationColor: PanelDesign.accentSecondary,
+                    lineWidth: isSelected ? 2 : 1,
                     corner: 8
                 )
             )

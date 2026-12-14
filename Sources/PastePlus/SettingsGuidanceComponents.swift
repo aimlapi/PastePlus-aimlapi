@@ -4,6 +4,7 @@ import SwiftUI
 /// 新功能角标：紧凑克制的主题强调色胶囊。
 struct SettingsNewBadge: View {
     @ObservedObject private var themeController = PanelThemeController.shared
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         let _ = themeController.revision
@@ -36,6 +37,7 @@ struct SettingsAdvancedSection<Content: View>: View {
 
     @ObservedObject private var themeController = PanelThemeController.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var isHovering = false
 
     var body: some View {
@@ -72,7 +74,12 @@ struct SettingsAdvancedSection<Content: View>: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(isHovering ? PanelDesign.bgHighlight : PanelDesign.settingsGroup.opacity(0.7))
+                .background(
+                    NativeLiquidGlass.innerSurfaceFill(
+                        for: isHovering ? PanelDesign.bgHover : PanelDesign.settingsGroup,
+                        reduceTransparency: reduceTransparency
+                    )
+                )
                 .clipShape(PanelChromeShape(role: .card))
                 .overlay(
                     PanelChromeBorder(
@@ -178,6 +185,7 @@ struct SettingsQuickStartCard: View {
     let onDismiss: () -> Void
 
     @ObservedObject private var themeController = PanelThemeController.shared
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         let _ = themeController.revision
@@ -226,7 +234,12 @@ struct SettingsQuickStartCard: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(PanelDesign.settingsGroup)
+        .background(
+            NativeLiquidGlass.innerSurfaceFill(
+                for: PanelDesign.settingsGroup,
+                reduceTransparency: reduceTransparency
+            )
+        )
         .clipShape(PanelChromeShape(role: .card))
         .overlay(
             PanelChromeBorder(
@@ -253,8 +266,17 @@ struct SettingsQuickStartCard: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(PanelDesign.bgHighlight.opacity(0.7))
+        .background(
+            NativeLiquidGlass.recessedWellFill(
+                for: PanelDesign.fieldFill,
+                reduceTransparency: reduceTransparency
+            )
+        )
         .clipShape(PanelChromeShape(role: .control))
+        .overlay(
+            PanelChromeShape(role: .control)
+                .stroke(PanelDesign.borderSubtle, lineWidth: 0.75)
+        )
     }
 
     private func permissionPill(title: String, granted: Bool, action: @escaping () -> Void) -> some View {
@@ -290,6 +312,7 @@ struct SettingsUpdateMicroBanner: View {
     let onDismiss: () -> Void
 
     @ObservedObject private var themeController = PanelThemeController.shared
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         let _ = themeController.revision

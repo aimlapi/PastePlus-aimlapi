@@ -460,17 +460,17 @@ enum ThemeCatalog {
         nameEn: "Frosted Ice",
         appearance: .light,
         palette: ThemePalette(
-            bgBase: Color(hex: 0xEAF3FD),
-            bgElevated: Color.white.opacity(0.58),
-            bgHighlight: Color.white.opacity(0.42),
-            bgHover: Color.white.opacity(0.68),
-            bgSidebar: Color(hex: 0xEDF6FF, opacity: 0.62),
-            textPrimary: Color(hex: 0x102033),
-            textSecondary: Color(hex: 0x34475D),
-            textMuted: Color(hex: 0x64778D),
-            textDim: Color(hex: 0x8A9AAF),
-            border: Color.white.opacity(0.82),
-            borderSubtle: Color.white.opacity(0.62),
+            bgBase: Color(hex: 0xF7F8FA),
+            bgElevated: Color.white.opacity(0.90),
+            bgHighlight: Color(hex: 0xF0F2F5, opacity: 0.74),
+            bgHover: Color(hex: 0xE7EAF0, opacity: 0.84),
+            bgSidebar: Color(hex: 0xF2F4F7, opacity: 0.72),
+            textPrimary: Color(hex: 0x111A26),
+            textSecondary: Color(hex: 0x344152),
+            textMuted: Color(hex: 0x647182),
+            textDim: Color(hex: 0x8B96A6),
+            border: Color(hex: 0x1D2430, opacity: 0.12),
+            borderSubtle: Color(hex: 0x1D2430, opacity: 0.08),
             accent: Color(hex: 0x0A84FF),
             accentSecondary: Color(hex: 0x6E5CF6),
             accentForeground: Color.white,
@@ -481,12 +481,12 @@ enum ThemeCatalog {
             kindLink: Color(hex: 0x6750C9),
             kindImage: Color(hex: 0x148072),
             qrTint: Color(hex: 0x735ACB),
-            trayShadowOpacity: 0.15,
+            trayShadowOpacity: 0.14,
             trayShadowRadius: 26,
-            cardShadowSelectedOpacity: 0.13,
-            cardShadowNormalOpacity: 0.055,
-            elevatedShadowOpacity: 0.13,
-            nsBgBase: NSColor(srgbRed: 0xEA / 255, green: 0xF3 / 255, blue: 0xFD / 255, alpha: 1)
+            cardShadowSelectedOpacity: 0.12,
+            cardShadowNormalOpacity: 0.05,
+            elevatedShadowOpacity: 0.12,
+            nsBgBase: NSColor(srgbRed: 0xF7 / 255, green: 0xF8 / 255, blue: 0xFA / 255, alpha: 1)
         )
     )
 
@@ -497,17 +497,17 @@ enum ThemeCatalog {
         nameEn: "Obsidian Glass",
         appearance: .dark,
         palette: ThemePalette(
-            bgBase: Color(hex: 0x0D1420),
-            bgElevated: Color(hex: 0x182336, opacity: 0.62),
-            bgHighlight: Color(hex: 0x223047, opacity: 0.48),
-            bgHover: Color(hex: 0x2B3D59, opacity: 0.72),
-            bgSidebar: Color(hex: 0x101929, opacity: 0.66),
-            textPrimary: Color(hex: 0xEEF5FF),
-            textSecondary: Color(hex: 0xC1D1E6),
-            textMuted: Color(hex: 0x8498B3),
-            textDim: Color(hex: 0x5B6F8A),
-            border: Color.white.opacity(0.24),
-            borderSubtle: Color.white.opacity(0.14),
+            bgBase: Color(hex: 0x0F1218),
+            bgElevated: Color(hex: 0x1A1F29, opacity: 0.78),
+            bgHighlight: Color(hex: 0x252C38, opacity: 0.68),
+            bgHover: Color(hex: 0x303948, opacity: 0.80),
+            bgSidebar: Color(hex: 0x0B0E13, opacity: 0.72),
+            textPrimary: Color(hex: 0xEEF3FA),
+            textSecondary: Color(hex: 0xC3CCD9),
+            textMuted: Color(hex: 0x8893A4),
+            textDim: Color(hex: 0x5E6878),
+            border: Color(hex: 0xDCE8FF, opacity: 0.14),
+            borderSubtle: Color(hex: 0xDCE8FF, opacity: 0.095),
             accent: Color(hex: 0x38A3FF),
             accentSecondary: Color(hex: 0x8F7BFF),
             accentForeground: Color.white,
@@ -523,7 +523,7 @@ enum ThemeCatalog {
             cardShadowSelectedOpacity: 0.24,
             cardShadowNormalOpacity: 0.12,
             elevatedShadowOpacity: 0.34,
-            nsBgBase: NSColor(srgbRed: 0x0D / 255, green: 0x14 / 255, blue: 0x20 / 255, alpha: 1)
+            nsBgBase: NSColor(srgbRed: 0x0F / 255, green: 0x12 / 255, blue: 0x18 / 255, alpha: 1)
         )
     )
 
@@ -1169,7 +1169,7 @@ enum PanelDesign {
             case .glassTube:
                 return isDark
                     ? [Color.white.opacity(0.24), bgElevated, Color.black.opacity(0.32)]
-                    : [Color.white.opacity(0.88), bgElevated, border.opacity(0.55)]
+                    : [Color.white.opacity(0.94), bgElevated, Color(hex: 0xDDE2EA, opacity: 0.65)]
             case .cyberTrack:
                 return [bgHover, bgElevated, bgBase]
             case .pixelChain:
@@ -1212,7 +1212,7 @@ enum PanelDesign {
         static var rodBottomCrease: Color {
             switch railStyle {
             case .brushedMetal: Color.black.opacity(0.28)
-            case .glassTube: isDark ? Color.black.opacity(0.40) : border.opacity(0.45)
+            case .glassTube: isDark ? Color.black.opacity(0.40) : Color(hex: 0x1D2430, opacity: 0.16)
             case .cyberTrack: border.opacity(0.75)
             case .pixelChain: border
             case .brutalBeam: textPrimary
@@ -1247,7 +1247,7 @@ enum PanelDesign {
             case .glassTube:
                 return isDark
                     ? [Color.white.opacity(0.38), bgElevated]
-                    : [Color.white.opacity(0.96), border]
+                    : [Color.white.opacity(0.96), Color(hex: 0xE2E6ED, opacity: 0.90)]
             case .cyberTrack:
                 return [bgHover, bgBase]
             case .pixelChain:
@@ -1344,17 +1344,49 @@ enum PanelDesign {
     static var border: Color { PanelTheme.current.palette.border }
     static var borderSubtle: Color { PanelTheme.current.palette.borderSubtle }
     static var hairline: Color { border }
+    /// 组内行分割线与卡片内部细分隔线：避免 0.5pt 亚像素虚化或浅色玻璃白底白线。
+    static var divider: Color {
+        if isBrutal || usesHardShadow {
+            return hairline
+        }
+        if PanelTheme.current.style == .glass {
+            return isDark
+                ? Color(hex: 0xDCE8FF, opacity: 0.095)
+                : Color(hex: 0x1D2430, opacity: 0.085)
+        }
+        return hairline.opacity(0.72)
+    }
     static var accentSoft: Color {
         if usesHardShadow { return bgHighlight }
         if isBrutal { return accent.opacity(isDark ? 0.18 : 0.14) }
+        if PanelTheme.current.style == .glass { return accent.opacity(isDark ? 0.16 : 0.10) }
         return accent.opacity(0.14)
     }
     static var pressedFill: Color {
         if usesHardShadow { return bgHover }
         if isBrutal { return accent.opacity(isDark ? 0.28 : 0.22) }
+        if PanelTheme.current.style == .glass && !isDark { return accent.opacity(0.15) }
         return accent.opacity(0.20)
     }
     static var selectedFill: Color { accentSoft }
+    /// 内容卡片被选中时的底色：保持卡片洁白通透（仅极淡一丝微光），依靠高亮边框表达选中，避免整张卡片发蓝。
+    static var selectedCardFill: Color {
+        if PanelTheme.current.style == .glass {
+            return isDark
+                ? Color(hex: 0x1F3250, opacity: 0.80)
+                : Color(hex: 0xFCFEFF, opacity: 0.95)
+        }
+        return selectedFill
+    }
+    /// 分段选择器中被选中的抬升滑块底色：在暗色主题与流光玻璃凹槽轨道上始终高于轨道亮度。
+    static var segmentedThumbFill: Color {
+        if PanelTheme.current.style == .glass {
+            return isDark
+                ? Color(hex: 0x323B4B, opacity: 0.94)
+                : Color.white.opacity(0.96)
+        }
+        return isDark ? bgHover : bgElevated
+    }
     static var technicalAccentGradient: LinearGradient {
         LinearGradient(
             stops: [
@@ -1402,7 +1434,13 @@ enum PanelDesign {
     static var trayChrome: Color { bgHighlight }
     static var cardFill: Color { bgElevated }
     static var subtleFill: Color { bgHighlight }
-    static var fieldFill: Color { bgHighlight }
+    /// 输入框、搜索框、分段选择器底轨与进度槽：暗色流光玻璃采用深曜石内凹槽，亮色采用冰蓝微凹槽。
+    static var fieldFill: Color {
+        if PanelTheme.current.style == .glass && isDark {
+            return Color(hex: 0x080A0F, opacity: 0.52)
+        }
+        return bgHighlight
+    }
     static var controlFill: Color { bgHighlight }
     static var inspectorFill: Color { bgElevated }
     static var settingsBackground: Color { bgBase }
@@ -1448,7 +1486,7 @@ enum PanelDesign {
     static let spacingL: CGFloat = 16
     static let spacingXL: CGFloat = 24
     static var selectionBorderWidth: CGFloat {
-        isBrutal || isPixel ? 2 : 1.5
+        2
     }
     static var accentBarWidth: CGFloat {
         isBrutal ? 6 : (isPixel ? 4 : 3)
@@ -1719,32 +1757,57 @@ struct PanelChromeBorder: View {
                 )
             }
 
-            if definition.recipe.border == .specular,
-               !(PanelTheme.usesNativeLiquidGlass && definition.style == .glass && !reduceTransparency)
-            {
+            if definition.recipe.border == .specular {
                 let isDarkGlass = definition.appearance == .dark
-                PanelChromeShape(role: role, corner: corner, definition: definition)
-                    .inset(by: 0.5)
-                    .stroke(
-                        LinearGradient(
-                            stops: isDarkGlass
-                                ? [
-                                    .init(color: Color.white.opacity(0.34), location: 0),
-                                    .init(color: Color.white.opacity(0.10), location: 0.38),
-                                    .init(color: definition.palette.accent.opacity(0.22), location: 0.68),
-                                    .init(color: definition.palette.accentSecondary.opacity(0.28), location: 1)
-                                ]
-                                : [
-                                    .init(color: Color.white.opacity(0.95), location: 0),
-                                    .init(color: Color.white.opacity(0.34), location: 0.38),
-                                    .init(color: definition.palette.accent.opacity(0.18), location: 0.68),
-                                    .init(color: definition.palette.accentSecondary.opacity(0.30), location: 1)
-                                ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: max(1, lineWidth)
-                    )
+                let isNativeGlassActive = PanelTheme.usesNativeLiquidGlass
+                    && definition.style == .glass
+                    && !reduceTransparency
+                if !isNativeGlassActive {
+                    PanelChromeShape(role: role, corner: corner, definition: definition)
+                        .inset(by: 0.75)
+                        .stroke(
+                            LinearGradient(
+                                stops: isDarkGlass
+                                    ? [
+                                        .init(color: Color.white.opacity(0.26), location: 0),
+                                        .init(color: Color.white.opacity(0.06), location: 0.38),
+                                        .init(color: definition.palette.accent.opacity(0.16), location: 0.70),
+                                        .init(color: definition.palette.accentSecondary.opacity(0.20), location: 1)
+                                    ]
+                                    : [
+                                        .init(color: Color.white.opacity(0.86), location: 0),
+                                        .init(color: Color.white.opacity(0.28), location: 0.40),
+                                        .init(color: definition.palette.accent.opacity(0.10), location: 0.72),
+                                        .init(color: definition.palette.accentSecondary.opacity(0.14), location: 1)
+                                    ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: max(0.8, lineWidth * 0.85)
+                        )
+                } else if role == .card {
+                    // 原生液态玻璃容器内部的单层分组卡片补一缕极细顶沿内高光，外沿由冷墨色/月光色 hairline 收边。
+                    PanelChromeShape(role: role, corner: corner, definition: definition)
+                        .inset(by: 1.0)
+                        .stroke(
+                            LinearGradient(
+                                stops: isDarkGlass
+                                    ? [
+                                        .init(color: Color.white.opacity(0.11), location: 0),
+                                        .init(color: Color.white.opacity(0.02), location: 0.42),
+                                        .init(color: Color.clear, location: 1)
+                                    ]
+                                    : [
+                                        .init(color: Color.white.opacity(0.68), location: 0),
+                                        .init(color: Color.white.opacity(0.16), location: 0.42),
+                                        .init(color: Color.clear, location: 1)
+                                    ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 0.85
+                        )
+                }
             }
 
             if definition.recipe.border == .pixelBevel {
@@ -1922,8 +1985,9 @@ struct PanelBackdrop: View {
     }
 }
 
-/// 原生 Liquid Glass 容器上方的轻柔润色层：极低不透明度保留底层折射与高光，
-/// 仅在顶栏/侧栏或高不透明度段提供温和层次，不覆盖原生玻璃质感。
+/// 原生 Liquid Glass 容器上方的分层柔雾衬底：
+/// - 侧栏（`.sidebar`）保持轻透折射并带温和冷雾/曜石染色，突显分栏层次；
+/// - 浮窗底板（`.base` / `.elevated`）提供温润非纯透冰瓷/曜石柔雾衬底，托住上方卡片与液态玻璃胶囊。
 private struct NativeLiquidGlassBackdropVeil: View {
     let level: PanelBackdropLevel
     let definition: ThemeDefinition
@@ -1931,11 +1995,10 @@ private struct NativeLiquidGlassBackdropVeil: View {
     var body: some View {
         let isDark = definition.appearance == .dark
         let opacity = PanelTheme.surfaceOpacity
-        let veilAlpha = NativeLiquidGlassPolicy.backdropVeilAlpha(
-            surfaceOpacity: opacity,
-            isDark: isDark
-        )
         let separatorScale = NativeLiquidGlassPolicy.normalizedOpacity(opacity)
+        let veilAlpha = level == .sidebar
+            ? NativeLiquidGlassPolicy.sidebarVeilAlpha(surfaceOpacity: opacity, isDark: isDark)
+            : NativeLiquidGlassPolicy.backdropVeilAlpha(surfaceOpacity: opacity, isDark: isDark)
         let baseSolid = ViewportBackdropColor.solid(
             level == .sidebar
                 ? definition.palette.bgSidebar
@@ -1946,9 +2009,11 @@ private struct NativeLiquidGlassBackdropVeil: View {
                 baseSolid.opacity(veilAlpha)
             }
             if level == .sidebar {
-                Color(isDark ? .black : .white).opacity((isDark ? 0.08 : 0.10) * (0.08 + 0.92 * separatorScale))
+                Color(isDark ? .black : .white)
+                    .opacity((isDark ? 0.10 : 0.06) * (0.12 + 0.88 * separatorScale))
             } else if level == .elevated {
-                Color.white.opacity((isDark ? 0.03 : 0.08) * (0.08 + 0.92 * separatorScale))
+                Color.white
+                    .opacity((isDark ? 0.035 : 0.10) * (0.12 + 0.88 * separatorScale))
             }
         }
     }
@@ -1956,17 +2021,42 @@ private struct NativeLiquidGlassBackdropVeil: View {
 
 /// macOS 26+ 原生 Liquid Glass 统有着色与材质构造器（AppKit `NSGlassEffectView` 与 SwiftUI `.glassEffect` 共用）。
 enum NativeLiquidGlass {
+    /// 原生 `NSGlassEffectView` / `Glass.tint` 底层基础染色：
+    /// macOS 26 玻璃着色器只要检测到 `R < G < B`（非零蓝色饱和度），就会提取色相并成倍放大成明显蓝色玻璃。
+    /// 因此亮色「冰蓝流光」所有层级的玻璃着色器基底必须使用 **100% 无色差纯白 `(1, 1, 1)`（饱和度 = 0）**，
+    /// 让玻璃本身保持苹果原生的纯净白水晶磨砂质感，蓝色仅由高对比度边框与强调控件点缀。
     private static func baseRGB(for layer: NativeLiquidGlassLayer, isDark: Bool) -> (CGFloat, CGFloat, CGFloat) {
         switch (layer, isDark) {
-        case (.panel, false): (0xEA / 255.0, 0xF3 / 255.0, 0xFD / 255.0)
-        case (.panel, true): (0x0D / 255.0, 0x15 / 255.0, 0x24 / 255.0)
-        case (.card, false): (0xF6 / 255.0, 0xFA / 255.0, 0xFF / 255.0)
-        case (.card, true): (0x16 / 255.0, 0x22 / 255.0, 0x35 / 255.0)
-        case (.toolbar, false): (0xF4 / 255.0, 0xF9 / 255.0, 0xFF / 255.0)
-        case (.toolbar, true): (0x12 / 255.0, 0x1C / 255.0, 0x2D / 255.0)
-        case (.control, false): (0xFA / 255.0, 0xFC / 255.0, 0xFF / 255.0)
-        case (.control, true): (0x1C / 255.0, 0x2A / 255.0, 0x40 / 255.0)
+        case (_, false): (1.0, 1.0, 1.0)
+        case (.panel, true): (0x10 / 255.0, 0x13 / 255.0, 0x19 / 255.0)
+        case (.card, true): (0x1A / 255.0, 0x1F / 255.0, 0x28 / 255.0)
+        case (.toolbar, true): (0x15 / 255.0, 0x19 / 255.0, 0x21 / 255.0)
+        case (.control, true): (0x24 / 255.0, 0x2A / 255.0, 0x35 / 255.0)
         }
+    }
+
+    /// 将低 alpha 强调色薄雾（如 `selectedFill` / `pressedFill`）温和叠合到当前明暗基底 RGB，
+    /// 亮色下克制混合比例，只留淡淡一缕冰蓝微光，绝不染蓝整个控件或卡片。
+    private static func resolvedTintRGB(
+        from base: Color?,
+        fallbackLayer: NativeLiquidGlassLayer,
+        isDark: Bool
+    ) -> (CGFloat, CGFloat, CGFloat) {
+        let (fr, fg, fb) = baseRGB(for: fallbackLayer, isDark: isDark)
+        guard let base, let ns = NSColor(base).usingColorSpace(.sRGB) else {
+            return (fr, fg, fb)
+        }
+        let a = ns.alphaComponent
+        if a < 0.45 {
+            let scale: CGFloat = isDark ? 1.05 : 0.72
+            let mix = max(0, min(1, a * scale))
+            return (
+                fr * (1 - mix) + ns.redComponent * mix,
+                fg * (1 - mix) + ns.greenComponent * mix,
+                fb * (1 - mix) + ns.blueComponent * mix
+            )
+        }
+        return (ns.redComponent, ns.greenComponent, ns.blueComponent)
     }
 
     static func nsTintColor(
@@ -1982,10 +2072,7 @@ enum NativeLiquidGlass {
             layer: layer
         )
         guard alpha > 0.004 else { return nil }
-        if let base, let ns = NSColor(base).usingColorSpace(.sRGB) {
-            return ns.withAlphaComponent(CGFloat(alpha))
-        }
-        let (r, g, b) = baseRGB(for: layer, isDark: isDark)
+        let (r, g, b) = resolvedTintRGB(from: base, fallbackLayer: layer, isDark: isDark)
         return NSColor(srgbRed: r, green: g, blue: b, alpha: CGFloat(alpha))
     }
 
@@ -2002,10 +2089,7 @@ enum NativeLiquidGlass {
             layer: layer
         )
         guard alpha > 0.004 else { return nil }
-        if let base, let ns = NSColor(base).usingColorSpace(.sRGB) {
-            return Color(nsColor: ns.withAlphaComponent(CGFloat(alpha)))
-        }
-        let (r, g, b) = baseRGB(for: layer, isDark: isDark)
+        let (r, g, b) = resolvedTintRGB(from: base, fallbackLayer: layer, isDark: isDark)
         return Color(red: r, green: g, blue: b, opacity: alpha)
     }
 
@@ -2027,7 +2111,24 @@ enum NativeLiquidGlass {
         return interactive ? tinted.interactive() : tinted
     }
 
-    /// 位于原生液态玻璃窗口内部的卡片/设置分组/输入框的自适应单层底色。
+    /// 独立分栏工作台（设置右侧详情区、拼图画布区）的沉稳内容衬底：
+    /// 非原生液态玻璃下返回 `.clear`（交由底层常规 `PanelBackdrop` 绘制），原生液态玻璃下铺设非纯透冰瓷/曜石画布。
+    @MainActor
+    static func contentCanvasFill(
+        for baseColor: Color,
+        reduceTransparency: Bool
+    ) -> Color {
+        guard PanelTheme.usesNativeLiquidGlass, !reduceTransparency else {
+            return .clear
+        }
+        let alpha = NativeLiquidGlassPolicy.contentCanvasAlpha(
+            surfaceOpacity: PanelTheme.surfaceOpacity,
+            isDark: PanelDesign.isDark
+        )
+        return ViewportBackdropColor.solid(baseColor).opacity(alpha)
+    }
+
+    /// 位于原生液态玻璃窗口内部的卡片/设置分组的自适应单层抬升底色。
     @MainActor
     static func innerSurfaceFill(
         for baseColor: Color,
@@ -2036,11 +2137,48 @@ enum NativeLiquidGlass {
         guard PanelTheme.usesNativeLiquidGlass, !reduceTransparency else {
             return baseColor
         }
+        let isDark = PanelDesign.isDark
         let alpha = NativeLiquidGlassPolicy.innerCardFillAlpha(
             surfaceOpacity: PanelTheme.surfaceOpacity,
-            isDark: PanelDesign.isDark
+            isDark: isDark
         )
+        let (r, g, b) = resolvedTintRGB(from: baseColor, fallbackLayer: .card, isDark: isDark)
+        return Color(red: r, green: g, blue: b, opacity: alpha)
+    }
+
+    /// 位于原生液态玻璃窗口内部的搜索框、数字输入槽、分段底轨与进度条轨道的自适应内凹底色。
+    @MainActor
+    static func recessedWellFill(
+        for baseColor: Color,
+        reduceTransparency: Bool
+    ) -> Color {
+        guard PanelTheme.usesNativeLiquidGlass, !reduceTransparency else {
+            return baseColor
+        }
+        let isDark = PanelDesign.isDark
+        let alpha = NativeLiquidGlassPolicy.recessedWellAlpha(
+            surfaceOpacity: PanelTheme.surfaceOpacity,
+            isDark: isDark
+        )
+        if isDark {
+            return Color(hex: 0x080A0F, opacity: alpha)
+        }
         return ViewportBackdropColor.solid(baseColor).opacity(alpha)
+    }
+
+    /// 交互式液态玻璃控件（按钮、图标按钮、胶囊芯片）下方的非纯透珠光/曜石垫层。
+    @MainActor
+    static func controlUnderlayFill(
+        for baseColor: Color,
+        isDark: Bool = PanelDesign.isDark,
+        surfaceOpacity: Double = PanelTheme.surfaceOpacity
+    ) -> Color {
+        let alpha = NativeLiquidGlassPolicy.controlUnderlayAlpha(
+            surfaceOpacity: surfaceOpacity,
+            isDark: isDark
+        )
+        let (r, g, b) = resolvedTintRGB(from: baseColor, fallbackLayer: .control, isDark: isDark)
+        return Color(red: r, green: g, blue: b, opacity: alpha)
     }
 }
 
@@ -2073,16 +2211,39 @@ struct NativeLiquidGlassBackground<S: Shape, Fallback: View>: View {
     var body: some View {
         let _ = themeController.revision
         if #available(macOS 26.0, *), PanelTheme.usesNativeLiquidGlass, !reduceTransparency {
-            Color.clear
-                .glassEffect(
-                    NativeLiquidGlass.glass(
-                        for: layer,
-                        base: tintBase,
-                        interactive: interactive
-                    ),
-                    in: shape
-                )
-                .opacity(NativeLiquidGlassPolicy.glassViewAlpha(surfaceOpacity: PanelTheme.surfaceOpacity))
+            let glassTintBase: Color? = {
+                if !PanelDesign.isDark,
+                   let tintBase,
+                   let ns = NSColor(tintBase).usingColorSpace(.sRGB),
+                   ns.alphaComponent >= 0.45
+                {
+                    return nil
+                }
+                return tintBase
+            }()
+            ZStack {
+                if layer == .control {
+                    shape.fill(NativeLiquidGlass.controlUnderlayFill(for: tintBase ?? PanelDesign.controlFill))
+                } else if layer == .toolbar {
+                    let veilAlpha = NativeLiquidGlassPolicy.backdropVeilAlpha(
+                        surfaceOpacity: PanelTheme.surfaceOpacity,
+                        isDark: PanelDesign.isDark
+                    )
+                    if veilAlpha > 0.001 {
+                        shape.fill(ViewportBackdropColor.solid(PanelDesign.bgElevated).opacity(veilAlpha))
+                    }
+                }
+                Color.clear
+                    .glassEffect(
+                        NativeLiquidGlass.glass(
+                            for: layer,
+                            base: glassTintBase,
+                            interactive: interactive
+                        ),
+                        in: shape
+                    )
+                    .opacity(NativeLiquidGlassPolicy.glassViewAlpha(surfaceOpacity: PanelTheme.surfaceOpacity))
+            }
         } else {
             fallback
         }
@@ -2152,10 +2313,10 @@ private struct LiquidGlassBackdrop: View {
                                 Color.white.opacity(0.02)
                             ]
                             : [
-                                Color.white.opacity(0.34),
-                                definition.palette.accent.opacity(0.08),
-                                definition.palette.accentSecondary.opacity(0.10),
-                                Color.white.opacity(0.28)
+                                Color.white.opacity(0.55),
+                                definition.palette.accent.opacity(0.035),
+                                definition.palette.accentSecondary.opacity(0.04),
+                                Color.white.opacity(0.45)
                             ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
@@ -2163,22 +2324,22 @@ private struct LiquidGlassBackdrop: View {
 
                     RadialGradient(
                         colors: [
-                            definition.palette.accent.opacity(isDark ? 0.16 : 0.20),
+                            definition.palette.accent.opacity(isDark ? 0.16 : 0.06),
                             definition.palette.accent.opacity(0)
                         ],
                         center: UnitPoint(x: 0.24, y: 0.28),
                         startRadius: 0,
-                        endRadius: max(160, proxy.size.width * 0.42)
+                        endRadius: max(36, proxy.size.width * 0.44)
                     )
 
                     RadialGradient(
                         colors: [
-                            definition.palette.accentSecondary.opacity(isDark ? 0.15 : 0.18),
+                            definition.palette.accentSecondary.opacity(isDark ? 0.15 : 0.05),
                             definition.palette.accentSecondary.opacity(0)
                         ],
                         center: UnitPoint(x: 0.78, y: 0.74),
                         startRadius: 0,
-                        endRadius: max(140, proxy.size.width * 0.36)
+                        endRadius: max(32, proxy.size.width * 0.38)
                     )
                 }
             } else {
@@ -2331,21 +2492,26 @@ struct PanelSurfaceFill: View {
         if #available(macOS 26.0, *), PanelTheme.usesNativeLiquidGlass, !reduceTransparency {
             let resolvedCorner = resolvedCornerRadius
             if nativeLayer == .toolbar {
-                // 独立悬浮工具条（如晾衣架工具条）使用 AppKit 原生 NSGlassEffectView，单层无外扩。
-                NativeGlassEffectNSView(
-                    cornerRadius: resolvedCorner,
-                    layer: .toolbar,
-                    themeRevision: themeController.revision
-                )
-            } else if glassLayer == .content && nativeLayer == nil {
-                // 已处于原生液态玻璃面板内部的卡片（标准卡片栏/待办/设置卡片）不再嵌套第二层玻璃，
-                // 避免「玻璃叠玻璃」造成的双重轮廓，改用单层轻透磨砂底面与面板玻璃自然融合。
-                let fillAlpha = NativeLiquidGlassPolicy.innerCardFillAlpha(
+                // 独立悬浮工具条（如晾衣架工具条）使用 AppKit 原生 NSGlassEffectView + 纯白/曜石柔雾垫层，单层无外扩且不透蓝。
+                let veilAlpha = NativeLiquidGlassPolicy.backdropVeilAlpha(
                     surfaceOpacity: PanelTheme.surfaceOpacity,
                     isDark: PanelDesign.isDark
                 )
+                ZStack {
+                    NativeGlassEffectNSView(
+                        cornerRadius: resolvedCorner,
+                        layer: .toolbar,
+                        themeRevision: themeController.revision
+                    )
+                    if veilAlpha > 0.001 {
+                        shape.fill(ViewportBackdropColor.solid(PanelDesign.bgElevated).opacity(veilAlpha))
+                    }
+                }
+            } else if glassLayer == .content && nativeLayer == nil {
+                // 已处于原生液态玻璃面板内部的卡片（标准卡片栏/待办/设置卡片）不再嵌套第二层玻璃，
+                // 避免「玻璃叠玻璃」造成的双重轮廓，改用单层轻透磨砂底面与面板玻璃自然融合。
                 shape
-                    .fill(ViewportBackdropColor.solid(color).opacity(fillAlpha))
+                    .fill(NativeLiquidGlass.innerSurfaceFill(for: color, reduceTransparency: reduceTransparency))
             } else {
                 let resolvedLayer = nativeLayer ?? .control
                 let glassAlpha = isProminentTint
@@ -2353,23 +2519,38 @@ struct PanelSurfaceFill: View {
                     : NativeLiquidGlassPolicy.glassViewAlpha(surfaceOpacity: PanelTheme.surfaceOpacity)
                 let glass: Glass = {
                     if isProminentTint {
-                        let base: Glass = .regular.tint(color.opacity(0.84))
+                        let base: Glass = .regular.tint(color.opacity(0.88))
                         return interactiveGlass ? base.interactive() : base
                     }
+                    // 亮色下底层已有 controlUnderlayFill 微垫层，不再向玻璃着色器重复叠加蓝色度，仅对低 alpha 选中态保留淡淡微光。
+                    let glassTintBase: Color? = {
+                        if !PanelDesign.isDark,
+                           let ns = NSColor(color).usingColorSpace(.sRGB),
+                           ns.alphaComponent >= 0.45
+                        {
+                            return nil
+                        }
+                        return color
+                    }()
                     return NativeLiquidGlass.glass(
                         for: resolvedLayer,
-                        base: color,
+                        base: glassTintBase,
                         interactive: interactiveGlass
                     )
                 }()
-                if role == .capsule {
-                    Color.clear
-                        .glassEffect(glass, in: Capsule())
-                        .opacity(glassAlpha)
-                } else {
-                    Color.clear
-                        .glassEffect(glass, in: RoundedRectangle(cornerRadius: resolvedCorner, style: .continuous))
-                        .opacity(glassAlpha)
+                ZStack {
+                    if !isProminentTint {
+                        shape.fill(NativeLiquidGlass.controlUnderlayFill(for: color))
+                    }
+                    if role == .capsule {
+                        Color.clear
+                            .glassEffect(glass, in: Capsule())
+                            .opacity(glassAlpha)
+                    } else {
+                        Color.clear
+                            .glassEffect(glass, in: RoundedRectangle(cornerRadius: resolvedCorner, style: .continuous))
+                            .opacity(glassAlpha)
+                    }
                 }
             }
         } else {
@@ -2379,28 +2560,29 @@ struct PanelSurfaceFill: View {
 
                 if PanelDesign.recipe.buttonChrome == .glass {
                     let isDark = PanelDesign.isDark
-                    shape
-                        .fill(
-                            Color.white.opacity(
-                                isDark
-                                    ? (reduceTransparency ? (glassLayer == .control ? 0.14 : 0.08) : (glassLayer == .control ? 0.10 : 0.05))
-                                    : (reduceTransparency ? (glassLayer == .control ? 0.78 : 0.52) : (glassLayer == .control ? 0.50 : 0.22))
+                    if reduceTransparency {
+                        shape
+                            .fill(
+                                Color.white.opacity(
+                                    isDark
+                                        ? (glassLayer == .control ? 0.10 : 0.05)
+                                        : (glassLayer == .control ? 0.24 : 0.42)
+                                )
                             )
-                        )
-                    if !reduceTransparency {
+                    } else {
                         shape
                             .fill(
                                 LinearGradient(
                                     colors: isDark
                                         ? [
-                                            Color.white.opacity(glassLayer == .control ? 0.12 : 0.07),
+                                            Color.white.opacity(glassLayer == .control ? 0.11 : 0.06),
                                             Color.white.opacity(0.01),
-                                            PanelDesign.accentSecondary.opacity(0.08)
+                                            PanelDesign.accentSecondary.opacity(0.07)
                                         ]
                                         : [
-                                            Color.white.opacity(glassLayer == .control ? 0.42 : 0.24),
-                                            Color.white.opacity(0.04),
-                                            PanelDesign.accentSecondary.opacity(0.08)
+                                            Color.white.opacity(glassLayer == .control ? 0.32 : 0.20),
+                                            Color.white.opacity(0.03),
+                                            PanelDesign.accentSecondary.opacity(0.05)
                                         ],
                                     startPoint: .topLeading,
                                     endPoint: .bottomTrailing
@@ -2493,12 +2675,15 @@ final class PanelVibrancyContainerView: NSView {
         if #available(macOS 26.0, *), shouldUseNativeGlass {
             let glassView = ensureNativeGlassView()
             let opacity = PanelTheme.surfaceOpacity
+            // 独立分栏窗口（如设置/拼图，`nativeGlassOnly == true`）主内容区自带沉稳画布衬底，
+            // 底层玻璃减淡染色以让左侧液态玻璃导航栏更通透灵动。
+            let effectiveGlassOpacity = nativeGlassOnly ? opacity * 0.68 : opacity
             vibrancyView.isHidden = true
             glassView.isHidden = false
             glassView.appearance = nsAppearance
             glassView.cornerRadius = cornerOverride ?? PanelDesign.trayRadius
             glassView.style = .clear
-            glassView.tintColor = NativeLiquidGlass.nsTintColor(for: .panel, surfaceOpacity: opacity)
+            glassView.tintColor = NativeLiquidGlass.nsTintColor(for: .panel, surfaceOpacity: effectiveGlassOpacity)
             glassView.alphaValue = CGFloat(NativeLiquidGlassPolicy.glassViewAlpha(surfaceOpacity: opacity))
             return
         }
@@ -2704,7 +2889,7 @@ struct PasteCardSurface: ViewModifier {
             .background(
                 PanelSurfaceFill(
                     role: .card,
-                    color: isSelected ? PanelDesign.selectedFill : PanelDesign.cardFill,
+                    color: PanelDesign.cardFill,
                     glassLayer: .content
                 )
                 .clipShape(PanelChromeShape(role: .card))

@@ -3503,22 +3503,32 @@ struct ScreenshotChromeBackground<S: Shape>: View {
     var body: some View {
         let _ = themeController.revision
         if #available(macOS 26.0, *), PanelTheme.usesNativeLiquidGlass, !reduceTransparency {
-            let glassAlpha = NativeLiquidGlassPolicy.glassViewAlpha(surfaceOpacity: PanelTheme.surfaceOpacity)
-            if isNativeCapsule {
-                Color.clear
-                    .glassEffect(NativeLiquidGlass.glass(for: .toolbar), in: Capsule())
-                    .opacity(glassAlpha)
-            } else if let radius = nativeCornerRadius {
-                Color.clear
-                    .glassEffect(
-                        NativeLiquidGlass.glass(for: .toolbar),
-                        in: RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    )
-                    .opacity(glassAlpha)
-            } else {
-                Color.clear
-                    .glassEffect(NativeLiquidGlass.glass(for: .toolbar), in: shape)
-                    .opacity(glassAlpha)
+            let opacity = PanelTheme.surfaceOpacity
+            let glassAlpha = NativeLiquidGlassPolicy.glassViewAlpha(surfaceOpacity: opacity)
+            let veilAlpha = NativeLiquidGlassPolicy.backdropVeilAlpha(
+                surfaceOpacity: opacity,
+                isDark: PanelDesign.isDark
+            ) * opacityMultiplier
+            ZStack {
+                if veilAlpha > 0.001 {
+                    shape.fill(ViewportBackdropColor.solid(PanelDesign.bgElevated).opacity(veilAlpha))
+                }
+                if isNativeCapsule {
+                    Color.clear
+                        .glassEffect(NativeLiquidGlass.glass(for: .toolbar), in: Capsule())
+                        .opacity(glassAlpha)
+                } else if let radius = nativeCornerRadius {
+                    Color.clear
+                        .glassEffect(
+                            NativeLiquidGlass.glass(for: .toolbar),
+                            in: RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        )
+                        .opacity(glassAlpha)
+                } else {
+                    Color.clear
+                        .glassEffect(NativeLiquidGlass.glass(for: .toolbar), in: shape)
+                        .opacity(glassAlpha)
+                }
             }
         } else {
             shape.fill(ScreenshotToolbarChrome.panelFill.opacity(opacityMultiplier))
@@ -3547,10 +3557,10 @@ enum ScreenshotToolbarChrome {
             return PanelDesign.bgSidebar.opacity(0.98)
         }
         if isGlass {
-            let baseColor: Color = isLight ? Color.white : Color(red: 0.10, green: 0.14, blue: 0.22)
+            let baseColor: Color = isLight ? Color(red: 0.94, green: 0.97, blue: 1.0) : Color(red: 0.09, green: 0.14, blue: 0.22)
             return baseColor.opacity(
                 ThemeSurfaceOpacity.effectiveAlpha(
-                    baseAlpha: 0.78,
+                    baseAlpha: 0.84,
                     surfaceOpacity: PanelTheme.surfaceOpacity,
                     style: .glass
                 )
@@ -3572,9 +3582,9 @@ enum ScreenshotToolbarChrome {
             return PanelDesign.accentSecondary.opacity(0.64)
         }
         if isLight {
-            return isGlass ? Color.black.opacity(0.08) : PanelDesign.border.opacity(0.85)
+            return PanelDesign.border
         }
-        return Color.white.opacity(0.14)
+        return PanelDesign.isDark && isGlass ? PanelDesign.border : Color.white.opacity(0.14)
     }
     static var chipFill: Color {
         if isPixel || isBrutal {
@@ -3584,7 +3594,7 @@ enum ScreenshotToolbarChrome {
             return PanelDesign.bgHighlight.opacity(0.90)
         }
         if isLight {
-            return isGlass ? Color.white.opacity(0.50) : PanelDesign.bgHighlight
+            return PanelDesign.bgHighlight
         }
         return Color.white.opacity(0.10)
     }
@@ -3602,7 +3612,7 @@ enum ScreenshotToolbarChrome {
             return PanelDesign.bgHighlight.opacity(0.96)
         }
         if isLight {
-            return isGlass ? Color.white.opacity(0.52) : PanelDesign.bgHighlight
+            return PanelDesign.bgHighlight
         }
         return Color.white.opacity(0.12)
     }
@@ -3611,7 +3621,7 @@ enum ScreenshotToolbarChrome {
             return PanelDesign.bgHover
         }
         if isLight {
-            return isGlass ? Color.white.opacity(0.74) : PanelDesign.bgHover
+            return PanelDesign.bgHover
         }
         return Color.white.opacity(0.20)
     }
