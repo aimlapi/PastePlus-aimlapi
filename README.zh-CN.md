@@ -52,7 +52,7 @@
 
 | 平台 | 最新版本 | 直接下载 | 包管理器 |
 | --- | --- | --- | --- |
-| **macOS**（14+ Apple Silicon） | `v0.26.0` | [GitHub Releases（.dmg / .tar.xz）](https://github.com/k7airos/PastePlus/releases/latest) · [官网](https://pasteplus.akang.store) | `brew tap k7airos/tap && brew trust k7airos/tap && brew install --cask pasteplus` |
+| **macOS**（14+ Apple Silicon） | `v0.26.1` | [GitHub Releases（.dmg / .tar.xz）](https://github.com/k7airos/PastePlus/releases/latest) · [官网](https://pasteplus.akang.store) | `brew tap k7airos/tap && brew trust k7airos/tap && brew install --cask pasteplus` |
 | **Windows**（10/11 x64） | `v0.20.0` | [GitHub Releases（Setup.exe / Portable.zip）](https://github.com/k7airos/PastePlus/releases) · [官网](https://pasteplus.akang.store) | `winget install k7airos.PastePlus` *（公开同步上线）* |
 
 - **macOS**：官方包使用 Developer ID 签名并通过 Apple 公证。首次启动请按提示授予**辅助功能**（自动粘贴、按键显示）和**屏幕录制**（截图、长截图、录屏）权限。
@@ -60,7 +60,7 @@
 
 ## 核心特性与双端对齐
 
-| 模块 | 核心能力 | macOS（`v0.26.0`） | Windows（`v0.20.0`） |
+| 模块 | 核心能力 | macOS（`v0.26.1`） | Windows（`v0.20.0`） |
 | --- | --- | :---: | :---: |
 | **剪贴板历史** | 文本、链接、颜色、图片、文件（仅存路径不读文件正文）、内容与来源应用模糊搜索 | ✅ | ✅ |
 | **三种面板形态** | 透明底可拖拽**晾衣架**、**标准卡片栏**、指针旁**跟随光标**多标签快选 | ✅ | ✅ |
