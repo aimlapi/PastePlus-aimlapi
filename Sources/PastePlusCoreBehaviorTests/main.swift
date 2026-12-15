@@ -227,6 +227,7 @@ struct PastePlusCoreBehaviorTests {
         wave1TextTransformsAndPasteQueue()
         try await wave2AgentEcosystemAndWireProtocol()
         try wave3BackdropPrivacyStructuredOcrAndTranslation()
+        wave4LongImagePagePlanner()
         #if PASTEPLUS_DEBUG_TOOLS
         launchOptionsParsingAndSafetyGuards()
         debugDataDirectoryPolicyProtectsProductionData()
@@ -11215,5 +11216,69 @@ extension PastePlusCoreBehaviorTests {
         expectFalse(cleanCode.contains("10"))
         expectTrue(cleanCode.hasPrefix("func greet() {"))
         expectTrue(cleanCode.contains("\n  return 42\n}") || cleanCode.contains("\n    return 42\n}"))
+    }
+
+    private static func wave4LongImagePagePlanner() {
+        // 1. Short image within single-page threshold stays intact as 1 slice
+        let shortSlices = LongImagePagePlanner.planPages(
+            imageWidth: 900,
+            imageHeight: 1300,
+            rowEnergies: [Double](repeating: 0.4, count: 1300),
+            aspect: .threeByFour
+        )
+        expectEqual(shortSlices, [LongImagePageSlice(index: 0, startY: 0, height: 1300)])
+
+        // 2. Synthetic long image with alternating text bands (high energy) and whitespace gaps (0 energy)
+        let width = 600
+        let height = 2400
+        let targetH = LongImagePageAspectRatio.threeByFour.heightForWidth(width) // 800
+        expectEqual(targetH, 800)
+
+        var rowEnergies = [Double](repeating: 0.85, count: height)
+        // Whitespace valleys placed deliberately slightly off nominal cuts (760..790 and 1510..1545)
+        for y in 760...790 { rowEnergies[y] = 0.0 }
+        for y in 1510...1545 { rowEnergies[y] = 0.0 }
+
+        let planned = LongImagePagePlanner.planPages(
+            imageWidth: width,
+            imageHeight: height,
+            rowEnergies: rowEnergies,
+            aspect: .threeByFour
+        )
+        expectTrue(planned.count >= 3, "expected at least 3 pages for 2400px tall image at 600px width")
+        expectEqual(planned.first?.startY, 0)
+        expectEqual(planned.last?.endY, height)
+        for idx in 1..<planned.count {
+            expectEqual(planned[idx].startY, planned[idx - 1].endY)
+        }
+        // Every cut boundary (except 0 and height) should land inside one of the zero-energy valleys
+        expectTrue((760...790).contains(planned[0].endY), "first cut \(planned[0].endY) should snap into whitespace valley 760..790")
+        expectTrue((1510...1545).contains(planned[1].endY), "second cut \(planned[1].endY) should snap into whitespace valley 1510..1545")
+
+        // 3. Pixel buffer energy profile distinguishes alternating stripes from flat background
+        let testW = 32
+        let testH = 120
+        let bytesPerRow = testW * 4
+        var rgba = [UInt8](repeating: 255, count: testH * bytesPerRow)
+        for y in 20..<40 {
+            for x in 0..<testW where (x + y) % 2 == 0 {
+                let idx = y * bytesPerRow + x * 4
+                rgba[idx] = 20
+                rgba[idx + 1] = 20
+                rgba[idx + 2] = 20
+            }
+        }
+        let energies = rgba.withUnsafeBufferPointer { buf in
+            LongImagePagePlanner.computeRowEnergyProfile(
+                pixels: buf,
+                width: testW,
+                height: testH,
+                bytesPerRow: bytesPerRow
+            )
+        }
+        expectEqual(energies.count, testH)
+        expectTrue(energies[30] > 0.5, "high-contrast text-like band should yield high row energy")
+        expectEqual(energies[5], 0.0, "flat whitespace row should have zero energy")
+        expectEqual(energies[80], 0.0, "flat whitespace row below band should have zero energy")
     }
 }

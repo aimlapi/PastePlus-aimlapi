@@ -16,11 +16,36 @@ internal static class TextResultDialog
 
     /// <param name="recognizeAsync">异步执行文字识别；弹窗先立即显示加载态，识别完成后自动填入结果。</param>
     /// <param name="copyText">复制并记入历史（HistoryService.CopyTextAsync），与 mac 复制识别文字一致。</param>
-    public static async Task ShowAsync(
+    public static Task ShowAsync(
         XamlRoot root,
         nint ownerHwnd,
         Action activateOwner,
         Func<CancellationToken, Task<string>> recognizeAsync,
+        SettingsService settings,
+        Func<string, Task> copyText,
+        bool autoTranslate = false) =>
+        ShowAsync(
+            root,
+            ownerHwnd,
+            activateOwner,
+            async cancel =>
+            {
+                var text = await recognizeAsync(cancel);
+                IReadOnlyList<StructuredOcrBlock> blocks = string.IsNullOrWhiteSpace(text)
+                    ? []
+                    : [new StructuredOcrBlock(text, 0, 0, 1, 1)];
+                return (text, blocks);
+            },
+            settings,
+            copyText,
+            autoTranslate);
+
+    /// <summary>支持带空间坐标的结构化文字识别结果（Markdown 表格 / TSV / 去行号代码）。</summary>
+    public static async Task ShowAsync(
+        XamlRoot root,
+        nint ownerHwnd,
+        Action activateOwner,
+        Func<CancellationToken, Task<(string Text, IReadOnlyList<StructuredOcrBlock> Blocks)>> recognizeAsync,
         SettingsService settings,
         Func<string, Task> copyText,
         bool autoTranslate = false)
@@ -30,6 +55,7 @@ internal static class TextResultDialog
         {
             var palette = Palette.For(settings.Current);
             var originalText = "";
+            IReadOnlyList<StructuredOcrBlock> recognizedBlocks = [];
             var recognizing = true;
             var statusOverridden = false;
             var panel = new StackPanel { Spacing = 10, MinWidth = 420 };
@@ -89,6 +115,35 @@ internal static class TextResultDialog
             actionBar.Children.Add(restoreOriginal);
             actionBar.Children.Add(saveText);
             actionBar.Children.Add(toggleConfig);
+
+            var copyMarkdownTable = new Button
+            {
+                Content = PanelControls.SingleLineContent(L("复制 Markdown 表格", "Markdown Table")),
+                VerticalAlignment = VerticalAlignment.Center,
+                IsEnabled = false,
+            };
+            ToolTipService.SetToolTip(copyMarkdownTable, L("按列聚簇并复制为 Markdown 表格", "Format recognized blocks as a Markdown table and copy"));
+
+            var copyTsvTable = new Button
+            {
+                Content = PanelControls.SingleLineContent(L("复制 TSV", "TSV")),
+                VerticalAlignment = VerticalAlignment.Center,
+                IsEnabled = false,
+            };
+            ToolTipService.SetToolTip(copyTsvTable, L("按列聚簇并复制为制表符分隔文本（可直接粘贴到 Excel）", "Format recognized blocks as TSV for Excel/Sheets"));
+
+            var copyCleanCode = new Button
+            {
+                Content = PanelControls.SingleLineContent(L("去行号代码", "Clean Code")),
+                VerticalAlignment = VerticalAlignment.Center,
+                IsEnabled = false,
+            };
+            ToolTipService.SetToolTip(copyCleanCode, L("自动剥离代码左侧行号并保留缩进后复制", "Strip line numbers while preserving indentation and copy"));
+
+            var structuredBar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            structuredBar.Children.Add(copyMarkdownTable);
+            structuredBar.Children.Add(copyTsvTable);
+            structuredBar.Children.Add(copyCleanCode);
 
             var endpoint = new TextBox
             {
@@ -282,8 +337,69 @@ internal static class TextResultDialog
 
             translate.Click += async (_, _) => await RunTranslationAsync();
 
+            IReadOnlyList<StructuredOcrBlock> EffectiveBlocks()
+            {
+                if (recognizedBlocks.Count > 0 && string.Equals(editor.Text, originalText, StringComparison.Ordinal))
+                    return recognizedBlocks;
+                var lines = editor.Text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+                var result = new List<StructuredOcrBlock>(lines.Length);
+                double step = 1.0 / Math.Max(1, lines.Length);
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    if (!string.IsNullOrWhiteSpace(lines[i]))
+                        result.Add(new StructuredOcrBlock(lines[i], 0, i * step, 1, step));
+                }
+                return result;
+            }
+
+            copyMarkdownTable.Click += async (_, _) =>
+            {
+                try
+                {
+                    var formatted = StructuredOcrFormatter.FormatTable(EffectiveBlocks(), StructuredTableFormat.Markdown);
+                    if (string.IsNullOrWhiteSpace(formatted)) return;
+                    await copyText(formatted);
+                    if (!closed) { statusOverridden = true; status.Text = L("已复制 Markdown 表格", "Copied Markdown table"); }
+                }
+                catch (Exception error)
+                {
+                    if (!closed) status.Text = L("复制失败：", "Copy failed: ") + error.Message;
+                }
+            };
+
+            copyTsvTable.Click += async (_, _) =>
+            {
+                try
+                {
+                    var formatted = StructuredOcrFormatter.FormatTable(EffectiveBlocks(), StructuredTableFormat.Tsv);
+                    if (string.IsNullOrWhiteSpace(formatted)) return;
+                    await copyText(formatted);
+                    if (!closed) { statusOverridden = true; status.Text = L("已复制 TSV 表格", "Copied TSV"); }
+                }
+                catch (Exception error)
+                {
+                    if (!closed) status.Text = L("复制失败：", "Copy failed: ") + error.Message;
+                }
+            };
+
+            copyCleanCode.Click += async (_, _) =>
+            {
+                try
+                {
+                    var formatted = StructuredOcrFormatter.FormatCode(EffectiveBlocks());
+                    if (string.IsNullOrWhiteSpace(formatted)) return;
+                    await copyText(formatted);
+                    if (!closed) { statusOverridden = true; status.Text = L("已复制去行号代码", "Copied clean code"); }
+                }
+                catch (Exception error)
+                {
+                    if (!closed) status.Text = L("复制失败：", "Copy failed: ") + error.Message;
+                }
+            };
+
             panel.Children.Add(editor);
             panel.Children.Add(actionBar);
+            panel.Children.Add(structuredBar);
             panel.Children.Add(configPanel);
             panel.Children.Add(statusRow);
 
@@ -308,16 +424,27 @@ internal static class TextResultDialog
                 var recognitionSucceeded = false;
                 try
                 {
-                    var recognized = await recognizeAsync(cancelToken);
+                    var detailed = await recognizeAsync(cancelToken);
+                    var recognized = detailed.Text;
                     if (closed) return;
                     recognitionSucceeded = true;
                     originalText = recognized;
+                    recognizedBlocks = detailed.Blocks;
                     editor.Text = recognized;
                     if (!statusOverridden)
                     {
-                        status.Text = string.IsNullOrWhiteSpace(recognized)
-                            ? L("未识别到文字，可手动输入或关闭后重新框选。", "No text recognized. You can type manually or close and select again.")
-                            : "";
+                        if (string.IsNullOrWhiteSpace(recognized))
+                        {
+                            status.Text = L("未识别到文字，可手动输入或关闭后重新框选。", "No text recognized. You can type manually or close and select again.");
+                        }
+                        else if (StructuredOcrFormatter.LooksLikeTable(recognizedBlocks))
+                        {
+                            status.Text = L("检测到表格结构，可直接复制为 Markdown 表格或 TSV。", "Table layout detected — copy directly as Markdown table or TSV.");
+                        }
+                        else
+                        {
+                            status.Text = "";
+                        }
                     }
                 }
                 catch (OperationCanceledException) when (closed || cancelToken.IsCancellationRequested)
@@ -342,6 +469,9 @@ internal static class TextResultDialog
                         dialog.IsPrimaryButtonEnabled = true;
                         translate.IsEnabled = true;
                         saveText.IsEnabled = true;
+                        copyMarkdownTable.IsEnabled = true;
+                        copyTsvTable.IsEnabled = true;
+                        copyCleanCode.IsEnabled = true;
                     }
                 }
 

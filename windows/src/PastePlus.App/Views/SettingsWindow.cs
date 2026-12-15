@@ -1573,7 +1573,9 @@ public sealed partial class SettingsWindow : Window
             todoRoutingHint,
             Row(L("拼图", "Collage"), null, Box(HotKeySlot.Collage)),
             Row(L("切换贴图穿透", "Toggle Pin Click-Through"), null, Box(HotKeySlot.PinClickThroughToggle),
-                help: L("切换所有已打开贴图的鼠标点击穿透状态（默认 Ctrl+Alt+Shift+P）。", "Toggle mouse click-through for all open pins (default Ctrl+Alt+Shift+P).")));
+                help: L("切换所有已打开贴图的鼠标点击穿透状态（默认 Ctrl+Alt+Shift+P）。", "Toggle mouse click-through for all open pins (default Ctrl+Alt+Shift+P).")),
+            Row(L("顺序粘贴下一项", "Paste Next in Queue"), null, Box(HotKeySlot.PasteQueueNext),
+                help: L("从历史多选创建的粘贴队列里弹出下一项并粘贴到当前应用。", "Pop and paste the next item from an active sequential paste queue.")));
         RegisterSearchTarget("global_shortcuts", globalShortcutsGroup);
         page.Children.Add(globalShortcutsGroup);
         if (current.ScreenshotQuickPresets.Count > 0)
@@ -1612,6 +1614,7 @@ public sealed partial class SettingsWindow : Window
             || current.TodoHotKey != defaults.TodoHotKey
             || current.CollageHotKey != defaults.CollageHotKey
             || current.PinClickThroughToggleHotKey != defaults.PinClickThroughToggleHotKey
+            || current.PasteQueueNextHotKey != defaults.PasteQueueNextHotKey
             || current.PinHotKey != defaults.PinHotKey
             || current.FavoriteHotKey != defaults.FavoriteHotKey
             || current.CopyHotKey != defaults.CopyHotKey
@@ -1731,6 +1734,7 @@ public sealed partial class SettingsWindow : Window
                             TodoHotKey = defaults.TodoHotKey,
                             CollageHotKey = defaults.CollageHotKey,
                             PinClickThroughToggleHotKey = defaults.PinClickThroughToggleHotKey,
+                            PasteQueueNextHotKey = defaults.PasteQueueNextHotKey,
                             PinHotKey = defaults.PinHotKey,
                             FavoriteHotKey = defaults.FavoriteHotKey,
                             CopyHotKey = defaults.CopyHotKey,

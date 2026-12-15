@@ -16,6 +16,7 @@ using PastePlus.Core.Search;
 using PastePlus.Core.Services;
 using PastePlus.Core.Settings;
 using PastePlus.Core.Storage;
+using PastePlus.Native.Clipboard;
 using PastePlus.Native.Shell;
 using PastePlus.Native.Windowing;
 using Windows.Foundation;
@@ -60,6 +61,10 @@ public sealed partial class HistoryWindow : Window
     private readonly Func<string, Task> _writeText;
     private readonly Func<HistoryTab?>? _lastHistoryTab;
     private readonly CollectionExportService? _collectionExport;
+    private readonly WindowsClipboard? _clipboard;
+    private readonly Action<IReadOnlyList<ClipboardRecord>, PasteQueueOrder>? _enqueuePasteQueue;
+    private readonly Func<Task>? _pasteNextFromQueue;
+    private readonly Func<bool>? _hasActivePasteQueue;
     private readonly EventHandler _foregroundChanged;
     private bool _trackingTarget;
     private readonly Grid _root = new();
@@ -119,7 +124,11 @@ public sealed partial class HistoryWindow : Window
         Func<string, Task> writeText,
         HistoryPanelStyle style,
         Func<HistoryTab?>? lastHistoryTab = null,
-        CollectionExportService? collectionExport = null)
+        CollectionExportService? collectionExport = null,
+        WindowsClipboard? clipboard = null,
+        Action<IReadOnlyList<ClipboardRecord>, PasteQueueOrder>? enqueuePasteQueue = null,
+        Func<Task>? pasteNextFromQueue = null,
+        Func<bool>? hasActivePasteQueue = null)
     {
         _history = history;
         _settings = settings;
@@ -130,6 +139,10 @@ public sealed partial class HistoryWindow : Window
         _writeText = writeText;
         _lastHistoryTab = lastHistoryTab;
         _collectionExport = collectionExport;
+        _clipboard = clipboard;
+        _enqueuePasteQueue = enqueuePasteQueue;
+        _pasteNextFromQueue = pasteNextFromQueue;
+        _hasActivePasteQueue = hasActivePasteQueue;
         Style = style;
         _clothesline = style == HistoryPanelStyle.Clothesline;
         _selectedTab = _settings.Current.HistoryTabs.ResolveTab(_lastHistoryTab?.Invoke());
@@ -1661,10 +1674,41 @@ public sealed partial class HistoryWindow : Window
         items.Add(MenuItem(L("钉到屏幕", "Pin to Screen") + Shortcut(_settings.Current.PinHotKey), Icons.Pin, () => PinRecord(record)));
         if (record.Kind is ClipboardKind.Text or ClipboardKind.Link)
         {
+            var transforms = ClipboardTextTransforms.AvailableTransforms(record);
+            if (transforms.Count > 0)
+            {
+                var transformSub = new MenuFlyoutSubItem { Text = L("文本处理", "Text Actions"), Icon = new FontIcon { Glyph = Icons.Edit } };
+                foreach (var kind in transforms)
+                {
+                    var capturedKind = kind;
+                    transformSub.Items.Add(MenuItem(ClipboardTextTransforms.Title(capturedKind), Icons.Copy, () => ApplyTextTransformAsync(record, capturedKind)));
+                }
+                items.Add(transformSub);
+            }
             items.Add(MenuItem(L("转为待办", "Convert to Todo"), Icons.Check, () => TodoRequested?.Invoke(this, record)));
             items.Add(MenuItem(L("生成二维码", "Generate QR Code"), Icons.Link, () => QrRequested?.Invoke(this, record)));
         }
-        if (record.Kind == ClipboardKind.Image) items.Add(MenuItem(L("加入拼图", "Add to Collage"), Icons.Image, () => CollageRequested?.Invoke(this, record)));
+        if (record.Kind == ClipboardKind.Image)
+        {
+            items.Add(MenuItem(L("复制图中文字", "Copy Text from Image"), Icons.Ocr, () => CopyImageOcrTextAsync(record)));
+            items.Add(MenuItem(L("加入拼图", "Add to Collage"), Icons.Image, () => CollageRequested?.Invoke(this, record)));
+        }
+        if (_clipboard is not null && record.Kind is ClipboardKind.Text or ClipboardKind.Link or ClipboardKind.Image or ClipboardKind.File)
+        {
+            var agents = AgentOutboundService.EnabledAgents(_settings.Current);
+            if (agents.Count > 0)
+            {
+                var sendAiSub = new MenuFlyoutSubItem { Text = L("发送到 AI", "Send to AI"), Icon = new FontIcon { Glyph = Icons.Export } };
+                foreach (var agent in agents.Take(10))
+                {
+                    var capturedAgent = agent;
+                    sendAiSub.Items.Add(MenuItem(capturedAgent.DisplayName, Icons.Paste, () => SendRecordToAgentAsync(record, capturedAgent)));
+                }
+                sendAiSub.Items.Add(new MenuFlyoutSeparator());
+                sendAiSub.Items.Add(MenuItem(L("复制 CLI 引用 (@path)", "Copy CLI Reference (@path)"), Icons.Copy, () => CopyRecordCliReferenceAsync(record)));
+                items.Add(sendAiSub);
+            }
+        }
         if (record.Kind == ClipboardKind.Link && Uri.TryCreate(record.UrlString, UriKind.Absolute, out var link) && link.Scheme is "http" or "https")
             items.Add(MenuItem(L("打开链接", "Open Link"), Icons.Globe, async () => await Windows.System.Launcher.LaunchUriAsync(link)));
         items.Add(new MenuFlyoutSeparator());

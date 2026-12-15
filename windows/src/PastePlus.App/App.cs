@@ -40,6 +40,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
     private const int PinClickThroughHotKeyId = 6;
     private const int RecordHotKeyId = 7;
     private const int TranslateHotKeyId = 8;
+    private const int PasteQueueNextHotKeyId = 9;
     private const int QuickActionHotKeyBaseId = 100;
     private const int QuickPresetHotKeyBaseId = 10000;
     private static readonly TimeSpan LastHistoryTabSaveDelay = TimeSpan.FromMilliseconds(750);
@@ -95,6 +96,8 @@ public sealed partial class App : Application, IXamlMetadataProvider
     private PinBoardManager _pinBoard = null!;
     private PanelBackdropImageStore _backdropStore = null!;
     private SoundFeedbackService _soundFeedback = null!;
+    private BackgroundImageOcrIndexer _ocrIndexer = null!;
+    private readonly PasteQueueState _pasteQueue = new();
     private int _activeRecordingCount;
     private MultiMonitorCaptureSession? _captureSession;
     private readonly ScreenshotCaptureFlightState _captureFlight = new();
@@ -173,9 +176,16 @@ public sealed partial class App : Application, IXamlMetadataProvider
         _clipboard = clipboard;
         _pasteTarget = new PasteTarget();
         _history = new HistoryService(_store, images, _settings, clipboard, new ProcessInfo(), _pasteTarget);
-        _history.RecordCaptured += (_, _) => _soundFeedback.Play(SoundFeedbackEvent.CopyCaptured);
+        _history.RecordCaptured += (_, record) =>
+        {
+            _soundFeedback.Play(SoundFeedbackEvent.CopyCaptured);
+            if (record.Kind == ClipboardKind.Image)
+                _ocrIndexer?.Trigger(TimeSpan.FromMilliseconds(350));
+        };
         _history.PasteCompleted += (_, _) => _soundFeedback.Play(SoundFeedbackEvent.PasteCompleted);
         _history.Start();
+        _ocrIndexer = Track(new BackgroundImageOcrIndexer(_store, _history, _settings));
+        _ocrIndexer.Trigger(TimeSpan.FromSeconds(1.5));
         StartMaintenance();
 
         // 前台窗口切换由系统通知，不再定时轮询：托盘面板、晾衣架要知道“最近一个外部应用”是谁。
@@ -210,6 +220,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
                 else if (id == CollageHotKeyId) OpenCollage();
                 else if (id == TodoHotKeyId) HandleTodoHotKey();
                 else if (id == PinClickThroughHotKeyId) TogglePinClickThroughFromHotKey();
+                else if (id == PasteQueueNextHotKeyId) await PasteNextFromQueueAsync();
                 else if (id is >= QuickActionHotKeyBaseId and < QuickPresetHotKeyBaseId && id - QuickActionHotKeyBaseId < _settings.Current.QuickActions.Count)
                     await RunQuickActionAsync(_settings.Current.QuickActions[id - QuickActionHotKeyBaseId]);
                 else if (id >= QuickPresetHotKeyBaseId && id - QuickPresetHotKeyBaseId < _settings.Current.ScreenshotQuickPresets.Count)
@@ -233,7 +244,8 @@ public sealed partial class App : Application, IXamlMetadataProvider
             () => _pinBoard.DisableAllClickThrough(),
             () => _pinBoard.HasRecentlyClosedPin,
             ReopenClosedPinAsync,
-            _collectionExport);
+            _collectionExport,
+            _clipboard);
         _pinBoard.StateChanged += (_, _) => _trayWindow.RefreshPinControls();
         _trayWindow.TabChanged += (_, tab) => OnHistoryTabChanged(tab);
         _trayWindow.SettingsRequested += (_, _) => OpenSettings();
@@ -288,7 +300,11 @@ public sealed partial class App : Application, IXamlMetadataProvider
             text => { _clipboard.WriteText(text); return Task.CompletedTask; },
             _settings.Current.HistoryPanelStyle,
             () => _lastHistoryTab,
-            _collectionExport);
+            _collectionExport,
+            _clipboard,
+            EnqueuePasteQueue,
+            PasteNextFromQueueAsync,
+            () => _pasteQueue.IsActive);
         _historyWindow.TabChanged += (_, tab) => OnHistoryTabChanged(tab);
         _historyWindow.UtilitiesRequested += (_, qr) => OpenUtilities(qr);
         _historyWindow.Notice += (_, message) => _notifier.Show("PastePlus", message);
@@ -493,6 +509,17 @@ public sealed partial class App : Application, IXamlMetadataProvider
             if (!_hotKeys.Register(PinClickThroughHotKeyId, currentPinCt))
                 _notifier.Show(L("快捷键冲突", "Shortcut Conflict"), L($"{currentPinCt} 已被占用，请在设置中更换贴图穿透快捷键。", $"{currentPinCt} is already in use. Change the pin click-through shortcut in Settings."));
         }
+        var currentQueueNext = settings.PasteQueueNextHotKey;
+        var previousQueueNext = previous?.PasteQueueNextHotKey ?? HotKey.Unset;
+        if (previous is null || currentQueueNext != previousQueueNext)
+        {
+            if (!_hotKeys.Register(PasteQueueNextHotKeyId, currentQueueNext))
+                _notifier.Show(L("快捷键冲突", "Shortcut Conflict"), L($"{currentQueueNext} 已被占用，请在设置中更换顺序粘贴快捷键。", $"{currentQueueNext} is already in use. Change the paste queue shortcut in Settings."));
+        }
+        if (previous is not null && !previous.IndexClipboardImagesWithOcr && settings.IndexClipboardImagesWithOcr)
+        {
+            _ocrIndexer?.Trigger(TimeSpan.FromMilliseconds(200));
+        }
         if (previous is null || !QuickActionsHotKeysEqual(previous.QuickActions, settings.QuickActions))
         {
             foreach (var id in _quickActionIds) _hotKeys.Unregister(id);
@@ -620,8 +647,9 @@ public sealed partial class App : Application, IXamlMetadataProvider
             else if (binding.Action == QuickAction.SendToPreferredAgent)
             {
                 _historyWindow.HideForQuickAction();
-                if (await _history.PasteAsync(record, target) == PastePlus.Core.Platform.PasteOutcome.CopiedOnly)
-                    _notifier.Show("PastePlus", L("已复制到剪贴板，请在目标 AI 窗口中粘贴。", "Copied to clipboard. Paste in the target AI window."));
+                var agent = AgentOutboundService.ResolvePreferredAgent(_settings.Current);
+                var notice = await AgentOutboundService.SendToAgentAsync(record, agent, _history, _clipboard, _pasteTarget);
+                _notifier.Show("PastePlus", notice);
             }
             else
             {
@@ -1050,7 +1078,43 @@ public sealed partial class App : Application, IXamlMetadataProvider
 
     private PinWindowServices CreatePinServices() =>
         new(_history, _settings, _clipboard.WriteImageAsync, AddPngToCollageAsync, message => _notifier.Show("PastePlus", message),
-            EditPinAnnotationsAsync, () => _pinBoard.HasRecentlyClosedPin, ReopenClosedPinAsync);
+            EditPinAnnotationsAsync, () => _pinBoard.HasRecentlyClosedPin, ReopenClosedPinAsync, _clipboard, _pasteTarget);
+
+    private void EnqueuePasteQueue(IReadOnlyList<ClipboardRecord> records, PasteQueueOrder order)
+    {
+        if (records.Count == 0) return;
+        _pasteQueue.Enqueue(records, order);
+        string modeLabel = order == PasteQueueOrder.Fifo ? L("正序", "FIFO") : L("倒序", "LIFO");
+        var key = _settings.Current.PasteQueueNextHotKey;
+        string hint = key.IsAssigned
+            ? L($"按 {key} 依次粘贴", $"Press {key} to paste next")
+            : L("可在「设置 › 快捷键」绑定“顺序粘贴下一项”", "Assign \"Paste Next in Queue\" in Settings › Shortcuts");
+        int queuedCount = _pasteQueue.RemainingCount;
+        _notifier.Show("PastePlus", L($"已创建 {modeLabel} 粘贴队列（共 {queuedCount} 项）。{hint}。", $"Queued {queuedCount} items ({modeLabel}). {hint}."));
+    }
+
+    private async Task PasteNextFromQueueAsync()
+    {
+        var next = _pasteQueue.Advance();
+        if (next is null)
+        {
+            _notifier.Show("PastePlus", L("顺序粘贴队列已为空。", "The paste queue is empty."));
+            return;
+        }
+        var target = _lastExternalTarget;
+        var outcome = await _history.PasteAsync(next, target);
+        int remaining = _pasteQueue.RemainingCount;
+        if (outcome == PastePlus.Core.Platform.PasteOutcome.CopiedOnly)
+        {
+            _notifier.Show("PastePlus", remaining > 0
+                ? L($"已复制排队项（剩余 {remaining} 项），请手动粘贴。", $"Copied queued item ({remaining} remaining). Paste manually.")
+                : L("已复制最后一项排队内容，请手动粘贴。", "Copied the final queued item. Paste manually."));
+        }
+        else if (remaining == 0)
+        {
+            _notifier.Show("PastePlus", L("队列中的全部内容已粘贴完成。", "Finished pasting all items in the queue."));
+        }
+    }
 
     private void TogglePinClickThroughFromHotKey()
     {

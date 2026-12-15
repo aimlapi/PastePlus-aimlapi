@@ -92,7 +92,10 @@ public static class OcrService
             : OcrEngineKind.System;
     }
 
-    public static async Task<string> RecognizeAsync(byte[] png)
+    public static async Task<string> RecognizeAsync(byte[] png) =>
+        (await RecognizeDetailedAsync(png).ConfigureAwait(false)).Text;
+
+    public static async Task<(string Text, IReadOnlyList<StructuredOcrBlock> Blocks)> RecognizeDetailedAsync(byte[] png)
     {
         var settings = _settings?.Current;
         if (settings is { OcrEnginePreference: OcrEngineKind.PpOcrV6 } && IsSupportedArchitecture)
@@ -105,8 +108,12 @@ public static class OcrService
                 {
                     Log.Info($"离线识别：{OcrPackLayout.Label(variant)}");
                     var decoded = await PixelImages.DecodeAsync(png).ConfigureAwait(false);
-                    if (decoded.Width <= 0 || decoded.Height <= 0) return "";
-                    return await Task.Run(() => RecognizeOfflineDecoded(decoded.Pixels, decoded.Width, decoded.Height, variant)).ConfigureAwait(false);
+                    if (decoded.Width <= 0 || decoded.Height <= 0) return ("", []);
+                    var offlineText = await Task.Run(() => RecognizeOfflineDecoded(decoded.Pixels, decoded.Width, decoded.Height, variant)).ConfigureAwait(false);
+                    IReadOnlyList<StructuredOcrBlock> offlineBlocks = string.IsNullOrWhiteSpace(offlineText)
+                        ? []
+                        : [new StructuredOcrBlock(offlineText, 0, 0, 1, 1)];
+                    return (offlineText, offlineBlocks);
                 }
                 catch (Exception error)
                 {
@@ -118,7 +125,7 @@ public static class OcrService
                 Log.Info("离线识别组件未安装，改用系统 OCR");
             }
         }
-        return await PixelImages.RecognizeAsync(png).ConfigureAwait(false);
+        return await PixelImages.RecognizeDetailedAsync(png).ConfigureAwait(false);
     }
 
     private static string RecognizeOfflineDecoded(byte[] bgra, int width, int height, OcrModelVariant variant)

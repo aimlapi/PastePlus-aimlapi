@@ -14,6 +14,7 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using PastePlus.App.Services;
 using PastePlus.Core.Diagnostics;
 using PastePlus.Core.Models;
+using PastePlus.Core.Platform;
 using PastePlus.Core.Presentation;
 using PastePlus.Core.Records;
 using PastePlus.Core.Services;
@@ -38,7 +39,9 @@ internal sealed record PinWindowServices(
     Action<string> Notice,
     Func<PinWindow, Task>? RequestEdit = null,
     Func<bool>? CanReopenClosedPin = null,
-    Func<Task>? ReopenClosedPin = null);
+    Func<Task>? ReopenClosedPin = null,
+    WindowsClipboard? Clipboard = null,
+    IPasteTarget? PasteTarget = null);
 
 /// <summary>
 /// 独立置顶钉图，支持拖动、滚轮缩放、双击原始尺寸及动态右键菜单（复制、下载、另存、OCR、收藏、收藏夹、删除）。
@@ -1175,6 +1178,22 @@ internal sealed class PinWindow : Window
         {
             menu.Items.Add(MenuItem(L("打开链接", "Open Link"), Icons.Globe, async () => await Launcher.LaunchUriAsync(link)));
         }
+        if (_services.Clipboard is not null && _services.PasteTarget is not null)
+        {
+            var agents = AgentOutboundService.EnabledAgents(_services.Settings.Current);
+            if (agents.Count > 0)
+            {
+                var sendAiSub = new MenuFlyoutSubItem { Text = L("发送到 AI", "Send to AI"), Icon = new FontIcon { Glyph = Icons.Export } };
+                foreach (var agent in agents.Take(10))
+                {
+                    var capturedAgent = agent;
+                    sendAiSub.Items.Add(MenuItem(capturedAgent.DisplayName, Icons.Paste, () => SendPinToAgentAsync(liveRecord, capturedAgent)));
+                }
+                sendAiSub.Items.Add(new MenuFlyoutSeparator());
+                sendAiSub.Items.Add(MenuItem(L("复制 CLI 引用 (@path)", "Copy CLI Reference (@path)"), Icons.Copy, () => CopyPinCliReferenceAsync(liveRecord)));
+                menu.Items.Add(sendAiSub);
+            }
+        }
 
         // Group 2 — 历史管理（仅在仍关联有效历史记录时显示）
         if (liveRecord is not null)
@@ -1313,6 +1332,63 @@ internal sealed class PinWindow : Window
         {
             Log.Error("查询钉图关联历史记录失败", error);
             return null;
+        }
+    }
+
+    private async Task SendPinToAgentAsync(ClipboardRecord? liveRecord, AgentDescriptor agent)
+    {
+        if (_working || _closed || _services.Clipboard is null || _services.PasteTarget is null) return;
+        _working = true;
+        try
+        {
+            string notice;
+            if (liveRecord is not null && !_usesRenderedPngForExport)
+            {
+                notice = await AgentOutboundService.SendToAgentAsync(liveRecord, agent, _services.History, _services.Clipboard, _services.PasteTarget);
+            }
+            else
+            {
+                var png = await EnsurePngAsync();
+                notice = await AgentOutboundService.SendPngToAgentAsync(png, agent, _services.CopyPng, _services.Clipboard, _services.PasteTarget);
+            }
+            _services.Notice(notice);
+        }
+        catch (Exception error)
+        {
+            Log.Error("钉图发送到 AI 失败", error);
+            _services.Notice(L($"发送到 {agent.DisplayName} 失败：{error.Message}", $"Failed to send to {agent.DisplayName}: {error.Message}"));
+        }
+        finally
+        {
+            _working = false;
+        }
+    }
+
+    private async Task CopyPinCliReferenceAsync(ClipboardRecord? liveRecord)
+    {
+        if (_working || _closed || _services.Clipboard is null) return;
+        _working = true;
+        try
+        {
+            if (liveRecord is not null && !_usesRenderedPngForExport)
+            {
+                await AgentOutboundService.CopyCliPathReferenceAsync(liveRecord, _services.History, _services.Clipboard);
+            }
+            else
+            {
+                var png = await EnsurePngAsync();
+                await AgentOutboundService.CopyCliPathReferenceFromPngAsync(png, _services.Clipboard);
+            }
+            _services.Notice(L("已复制 CLI 引用 (@path)", "Copied CLI reference (@path)"));
+        }
+        catch (Exception error)
+        {
+            Log.Error("钉图复制 CLI 引用失败", error);
+            _services.Notice(L($"复制 CLI 引用失败：{error.Message}", $"Failed to copy CLI reference: {error.Message}"));
+        }
+        finally
+        {
+            _working = false;
         }
     }
 

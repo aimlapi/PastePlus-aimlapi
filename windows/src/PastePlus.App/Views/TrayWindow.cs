@@ -18,6 +18,7 @@ using PastePlus.Core.Search;
 using PastePlus.Core.Services;
 using PastePlus.Core.Settings;
 using PastePlus.Core.Storage;
+using PastePlus.Native.Clipboard;
 using PastePlus.Native.Shell;
 using PastePlus.Native.Windowing;
 using Windows.Foundation;
@@ -54,6 +55,7 @@ internal sealed class TrayWindow : Window
     private readonly Func<bool>? _hasRecentlyClosedPin;
     private readonly Func<Task>? _reopenClosedPin;
     private readonly CollectionExportService? _collectionExport;
+    private readonly WindowsClipboard? _clipboard;
     private readonly Grid _root = new();
     private readonly Debouncer _searchDelay;
     private readonly UiTimer _bannerTimer;
@@ -110,7 +112,7 @@ internal sealed class TrayWindow : Window
     private DateTimeOffset _openedAt;
     private readonly EventHandler _changed;
 
-    public TrayWindow(HistoryService history, SettingsService settings, IPasteTarget pasteTarget, HistoryStore store, Func<byte[], Task> copyImage, Func<HistoryTab?>? lastHistoryTab = null, Func<bool>? hasClickThroughPins = null, Action? disableAllClickThrough = null, Func<bool>? hasRecentlyClosedPin = null, Func<Task>? reopenClosedPin = null, CollectionExportService? collectionExport = null)
+    public TrayWindow(HistoryService history, SettingsService settings, IPasteTarget pasteTarget, HistoryStore store, Func<byte[], Task> copyImage, Func<HistoryTab?>? lastHistoryTab = null, Func<bool>? hasClickThroughPins = null, Action? disableAllClickThrough = null, Func<bool>? hasRecentlyClosedPin = null, Func<Task>? reopenClosedPin = null, CollectionExportService? collectionExport = null, WindowsClipboard? clipboard = null)
     {
         _history = history;
         _settings = settings;
@@ -122,6 +124,7 @@ internal sealed class TrayWindow : Window
         _hasRecentlyClosedPin = hasRecentlyClosedPin;
         _reopenClosedPin = reopenClosedPin;
         _collectionExport = collectionExport;
+        _clipboard = clipboard;
         _tab = _settings.Current.HistoryTabs.ResolveTab(_lastHistoryTab?.Invoke());
         Content = _root;
         Title = L("PastePlus 托盘", "PastePlus Tray");
@@ -1053,10 +1056,41 @@ internal sealed class TrayWindow : Window
         items.Add(MenuItem(L("钉到屏幕", "Pin to Screen"), Icons.Pin, () => HandOff(PinRequested, record)));
         if (record.Kind is ClipboardKind.Text or ClipboardKind.Link)
         {
+            var transforms = ClipboardTextTransforms.AvailableTransforms(record);
+            if (transforms.Count > 0)
+            {
+                var transformSub = new MenuFlyoutSubItem { Text = L("文本处理", "Text Actions"), Icon = new FontIcon { Glyph = Icons.Edit } };
+                foreach (var kind in transforms)
+                {
+                    var capturedKind = kind;
+                    transformSub.Items.Add(MenuItem(ClipboardTextTransforms.Title(capturedKind), Icons.Copy, () => ApplyTextTransformAsync(record, capturedKind)));
+                }
+                items.Add(transformSub);
+            }
             items.Add(MenuItem(L("转为待办", "Convert to Todo"), Icons.Check, () => HandOff(TodoRequested, record)));
             items.Add(MenuItem(L("生成二维码", "Generate QR Code"), Icons.Link, () => HandOff(QrRequested, record)));
         }
-        if (record.Kind == ClipboardKind.Image) items.Add(MenuItem(L("加入拼图", "Add to Collage"), Icons.Image, () => HandOff(CollageRequested, record)));
+        if (record.Kind == ClipboardKind.Image)
+        {
+            items.Add(MenuItem(L("复制图中文字", "Copy Text from Image"), Icons.Ocr, () => CopyImageOcrTextAsync(record)));
+            items.Add(MenuItem(L("加入拼图", "Add to Collage"), Icons.Image, () => HandOff(CollageRequested, record)));
+        }
+        if (_clipboard is not null && record.Kind is ClipboardKind.Text or ClipboardKind.Link or ClipboardKind.Image or ClipboardKind.File)
+        {
+            var agents = AgentOutboundService.EnabledAgents(_settings.Current);
+            if (agents.Count > 0)
+            {
+                var sendAiSub = new MenuFlyoutSubItem { Text = L("发送到 AI", "Send to AI"), Icon = new FontIcon { Glyph = Icons.Export } };
+                foreach (var agent in agents.Take(10))
+                {
+                    var capturedAgent = agent;
+                    sendAiSub.Items.Add(MenuItem(capturedAgent.DisplayName, Icons.Paste, () => SendRecordToAgentAsync(record, capturedAgent)));
+                }
+                sendAiSub.Items.Add(new MenuFlyoutSeparator());
+                sendAiSub.Items.Add(MenuItem(L("复制 CLI 引用 (@path)", "Copy CLI Reference (@path)"), Icons.Copy, () => CopyRecordCliReferenceAsync(record)));
+                items.Add(sendAiSub);
+            }
+        }
         if (record.Kind == ClipboardKind.Link && Uri.TryCreate(record.UrlString, UriKind.Absolute, out var link) && link.Scheme is "http" or "https")
             items.Add(MenuItem(L("打开链接", "Open Link"), Icons.Globe, async () => { Hide(); await Launcher.LaunchUriAsync(link); }));
         items.Add(new MenuFlyoutSeparator());
@@ -1091,6 +1125,90 @@ internal sealed class TrayWindow : Window
         var item = MenuItem(L("删除", "Delete"), Icons.Delete, action);
         item.Foreground = Palette.Brush(_palette.Danger);
         return item;
+    }
+
+    private async Task CopyImageOcrTextAsync(ClipboardRecord record)
+    {
+        if (_destroying) return;
+        try
+        {
+            string text = record.OcrText?.Trim() ?? "";
+            if (text.Length == 0)
+            {
+                var path = _history.ImageFilePath(record);
+                if (path is null || !File.Exists(path))
+                {
+                    if (!_destroying) ShowBanner(L("图片文件已不存在", "Image file no longer exists"), Icons.Warning, _palette.Danger);
+                    return;
+                }
+                var bytes = await File.ReadAllBytesAsync(path);
+                text = (await OcrService.RecognizeAsync(bytes)).Trim();
+                await Task.Run(() => _store.UpdateImageOcrText(record.Id, text, DateTimeOffset.UtcNow));
+            }
+            if (_destroying) return;
+            if (text.Length == 0)
+            {
+                ShowBanner(L("未识别到图片文字", "No text recognized in image"), Icons.Info, _palette.TextSecondary);
+                return;
+            }
+            await _history.CopyTextAsync(text);
+            if (!_destroying) ShowBanner(L("已复制图中文字", "Copied text from image"), Icons.Ocr, _palette.Success);
+        }
+        catch (Exception error)
+        {
+            Log.Error("托盘复制图中文字失败", error);
+            if (!_destroying) ShowBanner(L($"识别失败：{error.Message}", $"OCR failed: {error.Message}"), Icons.Warning, _palette.Danger);
+        }
+    }
+
+    private async Task ApplyTextTransformAsync(ClipboardRecord record, ClipboardTextTransformKind kind)
+    {
+        if (_destroying) return;
+        try
+        {
+            var source = ClipboardTextTransforms.SourceText(record);
+            if (source is null || ClipboardTextTransforms.Apply(kind, source) is not { } result)
+                return;
+
+            await _history.CopyTextAsync(result.Output);
+            if (!_destroying) ShowBanner(result.Summary, Icons.Copy, _palette.Success);
+        }
+        catch (Exception error)
+        {
+            Log.Error("托盘文本处理失败", error);
+            if (!_destroying) ShowBanner(L($"文本处理失败：{error.Message}", $"Text action failed: {error.Message}"), Icons.Warning, _palette.Danger);
+        }
+    }
+
+    private async Task SendRecordToAgentAsync(ClipboardRecord record, AgentDescriptor agent)
+    {
+        if (_destroying || _clipboard is null) return;
+        try
+        {
+            Hide();
+            var notice = await AgentOutboundService.SendToAgentAsync(record, agent, _history, _clipboard, _pasteTarget);
+            if (!_destroying) Notice?.Invoke(this, notice);
+        }
+        catch (Exception error)
+        {
+            Log.Error("托盘发送到 AI 失败", error);
+            if (!_destroying) Notice?.Invoke(this, L($"发送到 {agent.DisplayName} 失败：{error.Message}", $"Failed to send to {agent.DisplayName}: {error.Message}"));
+        }
+    }
+
+    private async Task CopyRecordCliReferenceAsync(ClipboardRecord record)
+    {
+        if (_destroying || _clipboard is null) return;
+        try
+        {
+            await AgentOutboundService.CopyCliPathReferenceAsync(record, _history, _clipboard);
+            if (!_destroying) ShowBanner(L("已复制 CLI 引用 (@path)", "Copied CLI reference (@path)"), Icons.Copy, _palette.Success);
+        }
+        catch (Exception error)
+        {
+            Log.Error("托盘复制 CLI 引用失败", error);
+            if (!_destroying) ShowBanner(L($"复制 CLI 引用失败：{error.Message}", $"Failed to copy CLI reference: {error.Message}"), Icons.Warning, _palette.Danger);
+        }
     }
 
     private async Task PasteAsync(ClipboardRecord record)

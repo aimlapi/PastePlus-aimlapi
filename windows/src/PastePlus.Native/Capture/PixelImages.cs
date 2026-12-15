@@ -63,7 +63,10 @@ public static class PixelImages
         return (provider.DetachPixelData(), (int)decoder.PixelWidth, (int)decoder.PixelHeight);
     }
 
-    public static async Task<string> RecognizeAsync(byte[] png)
+    public static async Task<string> RecognizeAsync(byte[] png) =>
+        (await RecognizeDetailedAsync(png).ConfigureAwait(false)).Text;
+
+    public static async Task<(string Text, IReadOnlyList<PastePlus.Core.Services.StructuredOcrBlock> Blocks)> RecognizeDetailedAsync(byte[] png)
     {
         var engine = OcrEngine.TryCreateFromUserProfileLanguages() ?? throw new InvalidOperationException(L("请在 Windows 设置 → 时间和语言中安装对应语言的 OCR 组件。", "Install the OCR language pack in Windows Settings › Time & Language."));
         var decoded = await DecodeAsync(png);
@@ -74,8 +77,27 @@ public static class PixelImages
         writer.WriteBytes(decoded.Pixels);
         bitmap.CopyFromBuffer(writer.DetachBuffer());
         var result = await engine.RecognizeAsync(bitmap);
-        var lines = new List<string>();
-        for (var index = 0; index < result.Lines.Count; index++) lines.Add(result.Lines[index].Text);
-        return string.Join(Environment.NewLine, lines);
+        var lines = new List<string>(result.Lines.Count);
+        var blocks = new List<PastePlus.Core.Services.StructuredOcrBlock>();
+        double imgW = Math.Max(1, decoded.Width);
+        double imgH = Math.Max(1, decoded.Height);
+        for (var index = 0; index < result.Lines.Count; index++)
+        {
+            var line = result.Lines[index];
+            lines.Add(line.Text);
+            for (var wordIndex = 0; wordIndex < line.Words.Count; wordIndex++)
+            {
+                var word = line.Words[wordIndex];
+                if (string.IsNullOrWhiteSpace(word.Text)) continue;
+                var r = word.BoundingRect;
+                blocks.Add(new PastePlus.Core.Services.StructuredOcrBlock(
+                    word.Text,
+                    Math.Clamp(r.X / imgW, 0, 1),
+                    Math.Clamp(r.Y / imgH, 0, 1),
+                    Math.Clamp(r.Width / imgW, 0, 1),
+                    Math.Clamp(r.Height / imgH, 0, 1)));
+            }
+        }
+        return (string.Join(Environment.NewLine, lines), blocks);
     }
 }

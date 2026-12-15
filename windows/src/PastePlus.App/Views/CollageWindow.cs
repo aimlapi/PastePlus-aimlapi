@@ -29,7 +29,7 @@ namespace PastePlus.App.Views;
 /// 中间画布，选中格子后滚轮缩放、拖动调整位置，格子之间可拖动交换；右栏是版式、风格、颜色和背景图。
 /// 风格数值按 1x 导出（高 1080）的像素记，预览按比例缩小。
 /// </summary>
-internal sealed class CollageWindow : Window
+internal sealed partial class CollageWindow : Window
 {
     private const double PreviewHeight = 600;
     private const long MaxImageFileBytes = 50L * 1024 * 1024;
@@ -254,6 +254,7 @@ internal sealed class CollageWindow : Window
         _scaleChoices.Root.VerticalAlignment = VerticalAlignment.Center;
         right.Children.Add(_scaleChoices.Root);
         right.Children.Add(_pixels);
+        right.Children.Add(CommandButton(L("长图切页…", "Long Pager…"), Icons.Grid, L("将长截图按空白行智能切分为多张图片导出", "Split a long image into multiple pages at whitespace gaps"), prominent: false, OpenLongPagerDialogAsync));
         right.Children.Add(CommandButton(L("复制", "Copy"), Icons.Copy, L("复制拼图到剪贴板（Ctrl+C）", "Copy collage to clipboard (Ctrl+C)"), prominent: false, () => ExportAsync(save: false)));
         right.Children.Add(CommandButton(L("导出图片", "Export Image"), Icons.Download, L("保存拼图图片（Ctrl+S）", "Save collage image (Ctrl+S)"), prominent: true, () => ExportAsync(save: true)));
         Grid.SetColumn(right, 3);

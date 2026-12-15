@@ -214,4 +214,179 @@ enum CollageRenderer {
             alpha: color.a
         )
     }
+
+    // MARK: - Smart Long-Image Pager
+
+    struct LongImagePagerAnalysis: Equatable, Sendable {
+        let path: String
+        let pixelWidth: Int
+        let pixelHeight: Int
+        let aspect: LongImagePageAspectRatio
+        let slices: [LongImagePageSlice]
+    }
+
+    static func analyzeLongImagePages(
+        at path: String,
+        aspect: LongImagePageAspectRatio
+    ) -> LongImagePagerAnalysis? {
+        let url = URL(fileURLWithPath: path)
+        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions as CFDictionary),
+              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, sourceOptions as CFDictionary) else {
+            return nil
+        }
+
+        let pixelWidth = max(1, cgImage.width)
+        let pixelHeight = max(1, cgImage.height)
+        let analysisWidth = min(pixelWidth, 256)
+        let analysisHeight = min(pixelHeight, 16_384)
+        let bytesPerRow = analysisWidth * 4
+        var buffer = [UInt8](repeating: 255, count: analysisHeight * bytesPerRow)
+
+        let rendered: Bool = autoreleasepool {
+            guard let context = buffer.withUnsafeMutableBytes({ raw -> CGContext? in
+                CGContext(
+                    data: raw.baseAddress,
+                    width: analysisWidth,
+                    height: analysisHeight,
+                    bitsPerComponent: 8,
+                    bytesPerRow: bytesPerRow,
+                    space: sRGBColorSpace,
+                    bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+                )
+            }) else {
+                return false
+            }
+            context.setFillColor(NSColor.white.cgColor)
+            context.fill(CGRect(x: 0, y: 0, width: analysisWidth, height: analysisHeight))
+            context.interpolationQuality = .medium
+            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: analysisWidth, height: analysisHeight))
+            return true
+        }
+        guard rendered else {
+            return nil
+        }
+
+        let rowEnergies = buffer.withUnsafeBufferPointer { ptr in
+            LongImagePagePlanner.computeRowEnergyProfile(
+                pixels: ptr,
+                width: analysisWidth,
+                height: analysisHeight,
+                bytesPerRow: bytesPerRow
+            )
+        }
+
+        let finalSlices: [LongImagePageSlice]
+        if analysisHeight == pixelHeight {
+            finalSlices = LongImagePagePlanner.planPages(
+                imageWidth: pixelWidth,
+                imageHeight: pixelHeight,
+                rowEnergies: rowEnergies,
+                aspect: aspect
+            )
+        } else {
+            let scaleY = Double(analysisHeight) / Double(pixelHeight)
+            let effectiveWidth = max(1, Int((Double(pixelWidth) * scaleY).rounded()))
+            let sampledSlices = LongImagePagePlanner.planPages(
+                imageWidth: effectiveWidth,
+                imageHeight: analysisHeight,
+                rowEnergies: rowEnergies,
+                aspect: aspect
+            )
+            var remapped: [LongImagePageSlice] = []
+            var previousEnd = 0
+            for (index, slice) in sampledSlices.enumerated() {
+                let startY = index == 0 ? 0 : previousEnd
+                let endY = index == sampledSlices.count - 1
+                    ? pixelHeight
+                    : min(pixelHeight, max(startY + 1, Int((Double(slice.endY) / scaleY).rounded())))
+                remapped.append(LongImagePageSlice(index: index, startY: startY, height: endY - startY))
+                previousEnd = endY
+            }
+            finalSlices = remapped
+        }
+
+        return LongImagePagerAnalysis(
+            path: path,
+            pixelWidth: pixelWidth,
+            pixelHeight: pixelHeight,
+            aspect: aspect,
+            slices: finalSlices
+        )
+    }
+
+    static func exportLongImageSlices(
+        at path: String,
+        slices: [LongImagePageSlice],
+        format: ImageExportFormat,
+        onlyIndex: Int? = nil
+    ) -> [(slice: LongImagePageSlice, data: Data)]? {
+        guard !slices.isEmpty else {
+            return nil
+        }
+        let url = URL(fileURLWithPath: path)
+        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions as CFDictionary),
+              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, sourceOptions as CFDictionary) else {
+            return nil
+        }
+
+        let targetSlices: [LongImagePageSlice]
+        if let onlyIndex {
+            guard let matched = slices.first(where: { $0.index == onlyIndex }) else {
+                return nil
+            }
+            targetSlices = [matched]
+        } else {
+            targetSlices = slices
+        }
+
+        var results: [(slice: LongImagePageSlice, data: Data)] = []
+        results.reserveCapacity(targetSlices.count)
+
+        for slice in targetSlices {
+            let clampedStart = min(max(slice.startY, 0), max(0, cgImage.height - 1))
+            let clampedHeight = min(max(slice.height, 1), cgImage.height - clampedStart)
+            let cropRect = CGRect(x: 0, y: clampedStart, width: cgImage.width, height: clampedHeight)
+            guard let cropped = cgImage.cropping(to: cropRect) else {
+                return nil
+            }
+
+            let outputImage: CGImage
+            if format == .jpeg && ImageExportEncoder.hasAlpha(cropped) {
+                guard let opaque = flattenOntoWhite(cropped) else {
+                    return nil
+                }
+                outputImage = opaque
+            } else {
+                outputImage = cropped
+            }
+
+            guard let data = ImageExportEncoder.encode(outputImage, format: format) else {
+                return nil
+            }
+            results.append((slice: slice, data: data))
+        }
+
+        return results
+    }
+
+    private static func flattenOntoWhite(_ image: CGImage) -> CGImage? {
+        guard let context = CGContext(
+            data: nil,
+            width: image.width,
+            height: image.height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: sRGBColorSpace,
+            bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue
+        ) else {
+            return nil
+        }
+        let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        context.setFillColor(NSColor.white.cgColor)
+        context.fill(rect)
+        context.draw(image, in: rect)
+        return context.makeImage()
+    }
 }

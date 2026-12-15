@@ -466,12 +466,12 @@ internal sealed partial class ScreenshotWindow
                 {
                     var png = await frame.PngAsync(region);
                     cancel.ThrowIfCancellationRequested();
-                    if (_closing) return "";
-                    var text = await OcrService.RecognizeAsync(png);
+                    if (_closing) return ("", []);
+                    var detailed = await OcrService.RecognizeDetailedAsync(png);
                     cancel.ThrowIfCancellationRequested();
                     // 排查用：截图区域与识别结果的行数不对时，一眼能看出是裁小了还是 OCR 只出了一行。
-                    Log.Info($"识别文字：裁剪 {region.Width}×{region.Height}，得到 {text.Length} 字符 / {text.Split('\n').Length} 行");
-                    return text;
+                    Log.Info($"识别文字：裁剪 {region.Width}×{region.Height}，得到 {detailed.Text.Length} 字符 / {detailed.Text.Split('\n').Length} 行（{detailed.Blocks.Count} 词块）");
+                    return detailed;
                 },
                 _settings,
                 _copyText,
