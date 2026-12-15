@@ -175,7 +175,7 @@
     - **库版本不升**：`ocr_text` / `ocr_indexed_at` 是可空新增列，`HistoryStore.SchemaVersion` 回到 2，每次打开按需补列；能读开发版写过的 3 并写回 2，4 及以上仍拒绝打开。原先升到 3 后，旧版本（含已发布的 `windows-v0.20.1`）会报「数据库版本更新」打不开历史。
     - **默认关闭**：`IndexClipboardImagesWithOcr` 默认 `false`（与 mac 一致），用户开启后才在后台识别。Windows 目前只有存储层与 Core 代码，App 里还没有接 OCR 索引、文本处理和顺序粘贴入口。
     - **与 mac 同步的小修**：`PasteQueueState.ToggleOrder` 只反转未贴部分，进度保持（不再从 1 重数）；`ClipboardTextTransforms.AvailableTransforms` 对超过 64 KB 的文本不提供处理（右键菜单要逐项试跑）。
-    - **验证状态**：macOS 上 `bash windows/scripts/check-on-mac.sh` 通过（`PastePlus.Tests` **794/794**，新增库版本回读测试、`%2B` 链接清理用例并改了默认值断言；解决方案与 `PastePlus.MediaChecks` 0 错误、0 代码告警）；Windows x64 打包待 CI。
+    - **验证状态**：macOS 上 `bash windows/scripts/check-on-mac.sh` 通过（`PastePlus.Tests` **794/794**，新增库版本回读测试、`%2B` 链接清理用例并改了默认值断言；解决方案与 `PastePlus.MediaChecks` 0 错误、0 代码告警）；Windows x64 打包与 CI 冒烟测试通过（`gh workflow run windows-x64-package.yml --ref fix/wave1-review-issues`，run `49450421216`，提交 `c9523d8`，产物在该 run 的 Artifacts）。
 
 界面规格（字号、间距、圆角、配色、动效、交互、文案和取舍原则）整理在 [DESIGN.md](DESIGN.md)，数值来自 mac Swift 源码；
 两者不一致时以 mac 源码为准并修正 DESIGN.md。文末有 Swift ↔ C# 文件对照。
