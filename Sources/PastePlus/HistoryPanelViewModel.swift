@@ -484,6 +484,43 @@ final class HistoryPanelViewModel: ObservableObject {
         return ClipboardCoordinator.shared.writePNG(data, policy: .ignore)
     }
 
+    // MARK: - Image OCR & Text Transforms
+
+    func copyImageOCRText(_ record: ClipboardRecord) {
+        guard let text = record.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty else {
+            return
+        }
+        if ClipboardCoordinator.shared.writeString(text, policy: .ignore) {
+            showFeedback(.copiedImageOCRText)
+        }
+    }
+
+    func applyTextTransform(
+        _ kind: ClipboardTextTransformKind,
+        to record: ClipboardRecord,
+        pasteAfter: Bool
+    ) {
+        guard let source = ClipboardTextTransforms.sourceText(for: record),
+              let result = ClipboardTextTransforms.apply(kind, to: source) else {
+            return
+        }
+        if pasteAfter {
+            let synthetic = ClipboardRecord(
+                id: UUID(),
+                kind: .text,
+                preview: String(result.output.prefix(120)),
+                text: result.output,
+                contentHash: "transformed-\(UUID().uuidString)",
+                createdAt: Date()
+            )
+            isDismissingAfterPaste = true
+            onPasteDerived(synthetic)
+        } else if ClipboardCoordinator.shared.writeString(result.output, policy: .ignore) {
+            showFeedback(.textTransformed(result.summary))
+        }
+    }
+
     // MARK: - Record mutations
 
     /// 收藏状态以持久化结果为准，失败沿用面板内反馈；取消收藏会立即移出所有收藏夹。

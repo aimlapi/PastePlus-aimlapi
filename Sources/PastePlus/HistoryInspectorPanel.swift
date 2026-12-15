@@ -18,11 +18,15 @@ struct HistoryInspectorPanel: View {
                     Picker(L("转换类型", "Convert Type"), selection: inspectorBinding) {
                         Label(L("待办", "Todo"), appSymbol: "checklist").tag(HistoryInspectorMode.todo)
                         Label(L("二维码", "QR"), appSymbol: "qrcode").tag(HistoryInspectorMode.qrCode)
+                        if let ocrText = model.selectedRecord?.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines),
+                           !ocrText.isEmpty {
+                            Label(L("图中文字", "Image OCR"), appSymbol: "text.viewfinder").tag(HistoryInspectorMode.imageOCR)
+                        }
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
                     .controlSize(.small)
-                    .frame(width: 132)
+                    .frame(minWidth: 132, maxWidth: 220)
 
                     if model.inspectorMode == .todo {
                         Text(L("优先级", "Priority"))
@@ -51,6 +55,16 @@ struct HistoryInspectorPanel: View {
                         }
                         .buttonStyle(CapsuleActionButtonStyle(isProminent: true))
                         .disabled(!model.canCreateTodo)
+                    } else if model.inspectorMode == .imageOCR {
+                        Button {
+                            if let record = model.selectedRecord {
+                                model.copyImageOCRText(record)
+                            }
+                        } label: {
+                            Label(L("复制文字", "Copy Text"), appSymbol: "doc.on.doc")
+                        }
+                        .buttonStyle(CapsuleActionButtonStyle(isProminent: true))
+                        .disabled((model.selectedRecord?.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) ?? true)
                     } else {
                         Button {
                             model.generateQRCodeFromSelection()
@@ -68,6 +82,8 @@ struct HistoryInspectorPanel: View {
 
                 if model.inspectorMode == .todo {
                     todoForm
+                } else if model.inspectorMode == .imageOCR {
+                    imageOCRForm
                 } else {
                     qrCodeForm
                 }
@@ -155,6 +171,32 @@ struct HistoryInspectorPanel: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(PanelDesign.danger)
             }
+        }
+        .padding(10)
+        .pasteCardSurface()
+    }
+
+    private var imageOCRForm: some View {
+        let recognized = model.selectedRecord?.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return VStack(alignment: .leading, spacing: PanelDesign.spacingXS) {
+            Text(L("离线识别出的图片文字", "Offline Recognized Image Text"))
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(PanelDesign.mutedInk)
+            ScrollView(.vertical, showsIndicators: true) {
+                Text(recognized.isEmpty ? L("未检测到可识别文字", "No recognizable text found") : recognized)
+                    .font(.system(size: 12))
+                    .foregroundStyle(recognized.isEmpty ? PanelDesign.textMuted : PanelDesign.textPrimary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .padding(6)
+            }
+            .frame(height: 88)
+            .background(PanelDesign.fieldFill)
+            .clipShape(RoundedRectangle(cornerRadius: PanelDesign.cardRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: PanelDesign.cardRadius, style: .continuous)
+                    .stroke(PanelDesign.hairline, lineWidth: 1)
+            )
         }
         .padding(10)
         .pasteCardSurface()

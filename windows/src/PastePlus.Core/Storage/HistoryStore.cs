@@ -18,7 +18,7 @@ namespace PastePlus.Core.Storage;
 /// </remarks>
 public sealed partial class HistoryStore : IDisposable
 {
-    public const int SchemaVersion = 2;
+    public const int SchemaVersion = 3;
     private const int BackupEveryChanges = 500;
     private const int SqliteChunkSize = 500;
     private static readonly TimeSpan BackupInterval = TimeSpan.FromDays(1);
@@ -26,7 +26,7 @@ public sealed partial class HistoryStore : IDisposable
 
     private const string RecordColumns =
         "id, kind, preview, text, url_string, image_path, source_name, source_bundle, " +
-        "content_hash, created_at, last_used_at, favorited_at";
+        "content_hash, created_at, last_used_at, favorited_at, ocr_text, ocr_indexed_at";
 
     private const string NotGroupedCondition =
         "NOT EXISTS (SELECT 1 FROM clipboard_group_members m WHERE m.record_id = clipboard_records.id)";
@@ -130,6 +130,11 @@ public sealed partial class HistoryStore : IDisposable
         InTransaction(() =>
         {
             CreateSchema();
+            if (version > 0 && version < 3)
+            {
+                EnsureRecordColumn("ocr_text", "TEXT");
+                EnsureRecordColumn("ocr_indexed_at", "REAL");
+            }
             Execute($"PRAGMA user_version = {SchemaVersion}");
             Execute("INSERT OR IGNORE INTO metadata(key, value) VALUES('platform', 'windows')");
             Execute("INSERT OR IGNORE INTO metadata(key, value) VALUES('created_by_version', $v)",
@@ -143,7 +148,7 @@ public sealed partial class HistoryStore : IDisposable
     {
         Execute("CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
         Execute("CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id = 1), payload BLOB NOT NULL, updated_at REAL NOT NULL)");
-        Execute("CREATE TABLE IF NOT EXISTS clipboard_records (id TEXT PRIMARY KEY, kind TEXT NOT NULL, preview TEXT NOT NULL, text TEXT, url_string TEXT, image_path TEXT, source_name TEXT, source_bundle TEXT, content_hash TEXT NOT NULL, created_at REAL NOT NULL, last_used_at REAL, text_bytes INTEGER NOT NULL DEFAULT 0, image_bytes INTEGER NOT NULL DEFAULT 0, search_text TEXT NOT NULL DEFAULT '', favorited_at REAL)");
+        Execute("CREATE TABLE IF NOT EXISTS clipboard_records (id TEXT PRIMARY KEY, kind TEXT NOT NULL, preview TEXT NOT NULL, text TEXT, url_string TEXT, image_path TEXT, source_name TEXT, source_bundle TEXT, content_hash TEXT NOT NULL, created_at REAL NOT NULL, last_used_at REAL, text_bytes INTEGER NOT NULL DEFAULT 0, image_bytes INTEGER NOT NULL DEFAULT 0, search_text TEXT NOT NULL DEFAULT '', favorited_at REAL, ocr_text TEXT, ocr_indexed_at REAL)");
         Execute("CREATE INDEX IF NOT EXISTS clipboard_favorite_idx ON clipboard_records(favorited_at DESC, id DESC) WHERE favorited_at IS NOT NULL");
         Execute("CREATE INDEX IF NOT EXISTS clipboard_created_idx ON clipboard_records(created_at DESC, id DESC)");
         Execute("CREATE INDEX IF NOT EXISTS clipboard_kind_created_idx ON clipboard_records(kind, created_at DESC, id DESC)");
@@ -216,6 +221,8 @@ public sealed partial class HistoryStore : IDisposable
                 ImagePath = record.ImagePath ?? existing?.ImagePath,
                 LastUsedAt = record.LastUsedAt ?? existing?.LastUsedAt,
                 FavoritedAt = existing?.FavoritedAt ?? record.FavoritedAt,
+                OcrText = record.OcrText ?? existing?.OcrText,
+                OcrIndexedAt = record.OcrIndexedAt ?? existing?.OcrIndexedAt,
             };
             var textBytes = Encoding.UTF8.GetByteCount(incoming.Text ?? "");
             if (textBytes > limits.MaximumTextItemBytes) throw new ArgumentException("文本超过单条上限");
@@ -282,6 +289,43 @@ public sealed partial class HistoryStore : IDisposable
             {
                 Execute("UPDATE clipboard_records SET created_at = $at, last_used_at = $at WHERE id = $id",
                     ("$at", UnixTime.ToSeconds(at)), ("$id", Key(id)));
+                RecordChange();
+            });
+            AfterWrite(null);
+        }
+    }
+
+    public IReadOnlyList<ClipboardRecord> FetchUnindexedImages(int limit)
+    {
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            return ReadRecords(
+                $"SELECT {RecordColumns} FROM clipboard_records " +
+                "WHERE kind = 'image' AND ocr_indexed_at IS NULL AND image_path IS NOT NULL " +
+                "ORDER BY created_at DESC, id DESC LIMIT $limit",
+                [("$limit", Math.Max(1, limit))]);
+        }
+    }
+
+    public void UpdateImageOcrText(Guid id, string? ocrText, DateTimeOffset indexedAt)
+    {
+        var trimmed = ocrText?.Trim();
+        var storedOcr = string.IsNullOrEmpty(trimmed) ? "" : trimmed;
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            InTransaction(() =>
+            {
+                var existing = FindByIdUnlocked(id);
+                if (existing is null) return;
+                var updated = existing with { OcrText = storedOcr, OcrIndexedAt = indexedAt };
+                Execute(
+                    "UPDATE clipboard_records SET ocr_text = $ocr, ocr_indexed_at = $indexedAt, search_text = $search WHERE id = $id",
+                    ("$ocr", storedOcr),
+                    ("$indexedAt", UnixTime.ToSeconds(indexedAt)),
+                    ("$search", BuildSearchText(updated)),
+                    ("$id", Key(id)));
                 RecordChange();
             });
             AfterWrite(null);
@@ -697,18 +741,41 @@ public sealed partial class HistoryStore : IDisposable
         MaybeBackup();
     }
 
+    private void EnsureRecordColumn(string columnName, string definition)
+    {
+        using var command = Command("PRAGMA table_info(clipboard_records)");
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            if (string.Equals(reader.GetString(1), columnName, StringComparison.OrdinalIgnoreCase))
+                return;
+        }
+        Execute($"ALTER TABLE clipboard_records ADD COLUMN {columnName} {definition}");
+    }
+
+    private static string BuildSearchText(ClipboardRecord record)
+    {
+        var primary = record.Text ?? record.UrlString ?? record.Preview;
+        if (!string.IsNullOrEmpty(record.OcrText))
+        {
+            primary = primary + "\n" + record.OcrText;
+        }
+        return SearchText.Normalize(primary);
+    }
+
     private void InsertOrReplace(ClipboardRecord record, long textBytes, long imageBytes)
     {
         Execute(
             "INSERT INTO clipboard_records(id, kind, preview, text, url_string, image_path, source_name, source_bundle, " +
-            "content_hash, created_at, last_used_at, text_bytes, image_bytes, search_text, favorited_at) " +
+            "content_hash, created_at, last_used_at, text_bytes, image_bytes, search_text, favorited_at, ocr_text, ocr_indexed_at) " +
             "VALUES($id, $kind, $preview, $text, $url, $image, $sourceName, $sourceBundle, " +
-            "$hash, $created, $lastUsed, $textBytes, $imageBytes, $search, $favorited) " +
+            "$hash, $created, $lastUsed, $textBytes, $imageBytes, $search, $favorited, $ocrText, $ocrIndexedAt) " +
             "ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, preview = excluded.preview, text = excluded.text, " +
             "url_string = excluded.url_string, image_path = excluded.image_path, source_name = excluded.source_name, " +
             "source_bundle = excluded.source_bundle, content_hash = excluded.content_hash, created_at = excluded.created_at, " +
             "last_used_at = excluded.last_used_at, text_bytes = excluded.text_bytes, image_bytes = excluded.image_bytes, " +
-            "search_text = excluded.search_text, favorited_at = excluded.favorited_at",
+            "search_text = excluded.search_text, favorited_at = excluded.favorited_at, " +
+            "ocr_text = excluded.ocr_text, ocr_indexed_at = excluded.ocr_indexed_at",
             ("$id", Key(record.Id)),
             ("$kind", record.Kind.ToStorage()),
             ("$preview", record.Preview),
@@ -722,8 +789,10 @@ public sealed partial class HistoryStore : IDisposable
             ("$lastUsed", record.LastUsedAt is { } used ? UnixTime.ToSeconds(used) : null),
             ("$textBytes", textBytes),
             ("$imageBytes", imageBytes),
-            ("$search", SearchText.Normalize(record.Text ?? record.UrlString ?? record.Preview)),
-            ("$favorited", record.FavoritedAt is { } fav ? UnixTime.ToSeconds(fav) : null));
+            ("$search", BuildSearchText(record)),
+            ("$favorited", record.FavoritedAt is { } fav ? UnixTime.ToSeconds(fav) : null),
+            ("$ocrText", record.OcrText),
+            ("$ocrIndexedAt", record.OcrIndexedAt is { } indexed ? UnixTime.ToSeconds(indexed) : null));
     }
 
     private ClipboardRecord? FindByIdUnlocked(Guid id) =>
@@ -763,6 +832,8 @@ public sealed partial class HistoryStore : IDisposable
             CreatedAt = UnixTime.FromSeconds(reader.GetDouble(offset + 9)),
             LastUsedAt = Time(10),
             FavoritedAt = Time(11),
+            OcrText = Text(12),
+            OcrIndexedAt = Time(13),
         };
     }
 

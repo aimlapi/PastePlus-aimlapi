@@ -86,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         applyLanguageSetting()
 
         clipboardCoordinator.configure(appState: appState)
+        PasteQueueController.shared.configure(appState: appState, externalApplicationTracker: externalApplicationTracker)
         ScreenshotPinBoard.shared.configure(appState: appState)
         ScreenshotPinBoard.shared.onEditPinRequested = { [weak self] pinID, payload, pinFrame, screen in
             self?.screenshotController.startPinEdit(
@@ -129,7 +130,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 onRecordScreenshot: { [weak self] in self?.startScreenshot(postSelectionAction: .record) },
                 onQuickAction: { [weak self] binding in self?.performQuickAction(binding) },
                 onScreenshotPreset: { [weak self] preset in self?.startScreenshot(preset: preset) },
-                onPinClickThroughToggle: { ScreenshotPinBoard.shared.toggleAllClickThrough() }
+                onPinClickThroughToggle: { ScreenshotPinBoard.shared.toggleAllClickThrough() },
+                onPasteQueueNext: { PasteQueueController.shared.pasteNext() }
             )
             hotKeyManager?.onRegistrationFailure = { [weak self] message in
                 self?.appState.hotKeyMessage = message

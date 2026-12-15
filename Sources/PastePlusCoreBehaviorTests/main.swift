@@ -222,6 +222,8 @@ struct PastePlusCoreBehaviorTests {
         pickedColorSamplingHandles24BitRGBAndOutOfBoundsLoupe()
         try occludedWindowSettingAndSpatialIndexZOrderOcclusion()
         screenRecordConcurrencyAllowsScreenshotAndExcludesRecordChrome()
+        try wave1SqliteOcrIndexAndSettingsRoundTrip()
+        wave1TextTransformsAndPasteQueue()
         #if PASTEPLUS_DEBUG_TOOLS
         launchOptionsParsingAndSafetyGuards()
         debugDataDirectoryPolicyProtectsProductionData()
@@ -10860,5 +10862,146 @@ extension PastePlusCoreBehaviorTests {
             let u98 = NativeLiquidGlassPolicy.controlUnderlayAlpha(surfaceOpacity: 0.98, isDark: isDark)
             expectTrue(u0 > 0 && u0 < u78 && u78 >= 0.55 && u78 < u98 && u98 < 1.0)
         }
+    }
+
+    private static func wave1SqliteOcrIndexAndSettingsRoundTrip() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PastePlusWave1Tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let imagesDir = tempDir.appendingPathComponent("Images", isDirectory: true)
+        try FileManager.default.createDirectory(at: imagesDir, withIntermediateDirectories: true)
+        let dbURL = tempDir.appendingPathComponent("legacy-v2.sqlite3")
+
+        // Create a schema v2 database directly via SQLite3 C API to verify clean v2 -> v3 upgrade.
+        var rawDB: OpaquePointer?
+        expectEqual(sqlite3_open(dbURL.path, &rawDB), SQLITE_OK)
+        let setupSQL = """
+        PRAGMA user_version = 2;
+        CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK(id = 1), payload BLOB NOT NULL, updated_at REAL NOT NULL);
+        CREATE TABLE clipboard_records (
+            id TEXT PRIMARY KEY, kind TEXT NOT NULL, preview TEXT NOT NULL, text TEXT, url_string TEXT,
+            image_path TEXT, source_name TEXT, source_bundle TEXT, content_hash TEXT NOT NULL,
+            created_at REAL NOT NULL, last_used_at REAL, text_bytes INTEGER NOT NULL DEFAULT 0,
+            image_bytes INTEGER NOT NULL DEFAULT 0, search_text TEXT NOT NULL DEFAULT '', favorited_at REAL
+        );
+        CREATE TABLE todos (id TEXT PRIMARY KEY, title TEXT NOT NULL, detail TEXT NOT NULL, is_completed INTEGER NOT NULL, category_path TEXT NOT NULL, external_link TEXT, priority TEXT NOT NULL, due_date REAL, source_record_id TEXT, created_at REAL NOT NULL);
+        CREATE TABLE qr_codes (id TEXT PRIMARY KEY, content TEXT NOT NULL, image_path TEXT NOT NULL, source_record_id TEXT, created_at REAL NOT NULL);
+        CREATE TABLE clipboard_groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, color_index INTEGER NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL);
+        CREATE TABLE clipboard_group_members (group_id TEXT NOT NULL REFERENCES clipboard_groups(id) ON DELETE CASCADE, record_id TEXT NOT NULL REFERENCES clipboard_records(id) ON DELETE CASCADE, added_at REAL NOT NULL, PRIMARY KEY (group_id, record_id));
+        """
+        expectEqual(sqlite3_exec(rawDB, setupSQL, nil, nil, nil), SQLITE_OK)
+        sqlite3_close(rawDB)
+
+        let store = SQLiteDatabaseStore(databaseURL: dbURL, imageDirectory: imagesDir)
+        try store.open()
+        defer { store.close() }
+
+        let png = try QRCodeImageGenerator.pngData(for: "ocr-test-seed")
+        let imageFile = imagesDir.appendingPathComponent("img1.png")
+        try png.write(to: imageFile)
+
+        let now = Date()
+        let imageRecord = ClipboardRecord(
+            kind: .image,
+            preview: "Screenshot 100x100",
+            imagePath: imageFile.path,
+            contentHash: "hash-img-1",
+            createdAt: now
+        )
+        _ = try store.upsertRecordReturningResult(imageRecord, limits: .default)
+        let unindexed = try store.fetchUnindexedImageRecords(limit: 10)
+        expectEqual(unindexed.count, 1)
+        expectEqual(unindexed.first?.id, imageRecord.id)
+
+        let indexedAt = now.addingTimeInterval(60)
+        try store.updateImageOCRText(id: imageRecord.id, ocrText: "Deployment Token Error 503", indexedAt: indexedAt)
+        expectEqual(try store.fetchUnindexedImageRecords(limit: 10).count, 0)
+
+        let loaded = try store.fetchRecord(id: imageRecord.id)
+        expectEqual(loaded?.ocrText, "Deployment Token Error 503")
+
+        // Image OCR text must be searchable without inflating textBytes budget.
+        let searchPage = try store.fetchHistoryPage(HistoryQuery(query: "Error 503"))
+        expectEqual(searchPage.records.map(\.id), [imageRecord.id])
+        let usage = try store.fetchUsage()
+        expectEqual(usage.textBytes, 0)
+
+        // FuzzySearch in-memory parity for JSON fallback.
+        let memHit = FuzzySearch.filter([loaded!], query: "Token")
+        expectEqual(memHit.map(\.id), [imageRecord.id])
+
+        // Re-upserting duplicate image preserves existing OCR index when incoming is nil.
+        let duplicate = ClipboardRecord(
+            kind: .image,
+            preview: "Screenshot 100x100",
+            imagePath: imageFile.path,
+            contentHash: "hash-img-1",
+            createdAt: now.addingTimeInterval(120)
+        )
+        let dedupResult = try store.upsertRecordReturningResult(duplicate, limits: .default)
+        expectEqual(dedupResult.record.id, imageRecord.id)
+        expectEqual(dedupResult.record.ocrText, "Deployment Token Error 503")
+
+        // Settings round-trip preserves schemaVersion = 1 and safe legacy defaults.
+        let legacyJSON = Data(#"{"schemaVersion":1}"#.utf8)
+        let decodedLegacy = try JSONDecoder().decode(PersistentSettings.self, from: legacyJSON).domainSettings
+        expectTrue(decodedLegacy.indexClipboardImagesWithOCR)
+        expectEqual(decodedLegacy.pasteQueueNextHotKey, .unset)
+
+        var custom = AppSettings()
+        custom.indexClipboardImagesWithOCR = false
+        custom.pasteQueueNextHotKey = HotKey(keyCode: 9, modifierFlags: 0x0018_0000)
+        let encoded = try JSONEncoder().encode(PersistentSettings(settings: custom))
+        let roundTripped = try JSONDecoder().decode(PersistentSettings.self, from: encoded)
+        expectEqual(roundTripped.schemaVersion, 1)
+        expectFalse(roundTripped.domainSettings.indexClipboardImagesWithOCR)
+        expectEqual(roundTripped.domainSettings.pasteQueueNextHotKey, custom.pasteQueueNextHotKey)
+        expectTrue(AppSettingsChange(previous: AppSettings(), next: custom).hotKeysChanged)
+    }
+
+    private static func wave1TextTransformsAndPasteQueue() {
+        let dirtyURL = "https://example.com/post?id=42&utm_source=x&fbclid=abc123&spm=1.2#sec"
+        let cleaned = ClipboardTextTransforms.apply(.cleanTrackingURL, to: dirtyURL)
+        expectEqual(cleaned?.output, "https://example.com/post?id=42#sec")
+
+        let secretInput = "Authorization: Bearer abcdef123456\napi_key=sk-proj1234567890abcdef"
+        let redacted = ClipboardTextTransforms.apply(.redactSecrets, to: secretInput)
+        expectTrue(redacted?.output.contains("<REDACTED>") == true)
+        expectFalse(redacted?.output.contains("abcdef123456") == true)
+        expectFalse(redacted?.output.contains("sk-proj1234567890abcdef") == true)
+
+        let tsOut = ClipboardTextTransforms.apply(.convertTimestamp, to: "1700000000")
+        expectTrue(tsOut?.output.contains("2023-11-14T22:13:20Z") == true)
+        let isoOut = ClipboardTextTransforms.apply(.convertTimestamp, to: "2023-11-14T22:13:20Z")
+        expectEqual(isoOut?.output, "1700000000")
+
+        let compactJSON = #"{"b":1,"a":[2,3]}"#
+        let pretty = ClipboardTextTransforms.apply(.formatJSON, to: compactJSON)
+        expectTrue(pretty?.output.contains("\n") == true)
+        let minified = ClipboardTextTransforms.apply(.minifyJSON, to: pretty?.output ?? "")
+        expectEqual(minified?.output, #"{"a":[2,3],"b":1}"#)
+
+        let wrapped = "第一行被截断\n第二行继续\n\nNew paragraph\nhere."
+        let joined = ClipboardTextTransforms.apply(.joinLines, to: wrapped)
+        expectEqual(joined?.output, "第一行被截断第二行继续\n\nNew paragraph here.")
+
+        let r1 = ClipboardRecord.fixture(kind: .text, preview: "one", text: "one", createdAt: Date(timeIntervalSince1970: 1))
+        let r2 = ClipboardRecord.fixture(kind: .text, preview: "two", text: "two", createdAt: Date(timeIntervalSince1970: 2))
+        let r3 = ClipboardRecord.fixture(kind: .text, preview: "three", text: "three", createdAt: Date(timeIntervalSince1970: 3))
+        var queue = PasteQueueState()
+        queue.enqueue([r1, r2, r3], order: .fifo)
+        expectTrue(queue.isActive)
+        expectEqual(queue.currentRecord?.id, r1.id)
+        expectEqual(queue.advance()?.id, r1.id)
+        expectEqual(queue.remainingCount, 2)
+        queue.toggleOrder()
+        expectEqual(queue.order, .lifo)
+        expectEqual(queue.currentRecord?.id, r3.id)
+        expectEqual(queue.advance()?.id, r3.id)
+        expectEqual(queue.advance()?.id, r2.id)
+        expectFalse(queue.isActive)
     }
 }

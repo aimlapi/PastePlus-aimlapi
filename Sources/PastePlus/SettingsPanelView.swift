@@ -38,6 +38,7 @@ struct SettingsPanelView: View {
     @State var previousScreenshotRegionHotKey: HotKey = .previousScreenshotRegionDefault
     @State var nextScreenshotRegionHotKey: HotKey = .nextScreenshotRegionDefault
     @State var pinClickThroughToggleHotKey: HotKey = .pinClickThroughToggleDefault
+    @State var pasteQueueNextHotKey: HotKey = .unset
 
     @State var selectedSection: SettingsSection = .general
     @State var accessibilityGranted = AXIsProcessTrusted()

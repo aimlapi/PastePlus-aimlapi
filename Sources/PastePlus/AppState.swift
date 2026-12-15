@@ -72,6 +72,7 @@ final class AppState: ObservableObject {
     private let databasePersistence = DatabasePersistenceCoordinator(
         databaseURL: AppPaths.databaseURL
     )
+    private lazy var imageOCRIndexer = ClipboardImageOCRIndexer(persistence: databasePersistence)
     let screenshotSnapshotStore = ScreenshotSnapshotStore(
         directory: AppPaths.screenshotSnapshotsDirectory
     )
@@ -168,6 +169,8 @@ final class AppState: ObservableObject {
         // safe for the JSON fallback, where the complete record set is loaded.
         scheduleManagedStorageMaintenance(removeOrphans: !databasePersistence.isUsingSQLite)
         scheduleHistoryMaintenance()
+        imageOCRIndexer.configure(appState: self)
+        imageOCRIndexer.scheduleBackfillIfEnabled()
         Task {
             await refreshGroups()
         }
@@ -212,6 +215,7 @@ final class AppState: ObservableObject {
     }
 
     func closePersistence() {
+        imageOCRIndexer.stop()
         historyMaintenanceTask?.cancel()
         historyMaintenanceTask = nil
         databasePersistence.forceClose()
@@ -252,8 +256,26 @@ final class AppState: ObservableObject {
             // files no longer referenced by the committed database.
             scheduleManagedStorageOrphanCleanup()
         }
+        if let persisted = upsertResult.persistedRecord, persisted.kind == .image, persisted.ocrIndexedAt == nil {
+            imageOCRIndexer.enqueue(record: persisted)
+        }
         finishRecordInsert()
         return upsertResult.persistedRecord
+    }
+
+    func applyIndexedImageOCR(id: UUID, ocrText: String, indexedAt: Date) {
+        let normalizedText = ocrText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let storedText = normalizedText.isEmpty ? "" : normalizedText
+        if let index = records.firstIndex(where: { $0.id == id }) {
+            records[index].ocrText = storedText
+            records[index].ocrIndexedAt = indexedAt
+        }
+        historyRevision &+= 1
+        if !activeHistoryQuery.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            Task { @MainActor [weak self] in
+                await self?.refreshHistoryPage()
+            }
+        }
     }
 
     /// 按主键读取完整数据库中的单条记录（不受历史面板分页或筛选影响）。
@@ -740,6 +762,9 @@ final class AppState: ObservableObject {
         if previous.soundFeedback != next.soundFeedback {
             SoundFeedbackManager.shared.updateSettings(next.soundFeedback)
         }
+        if previous.indexClipboardImagesWithOCR != next.indexClipboardImagesWithOCR {
+            imageOCRIndexer.setEnabled(next.indexClipboardImagesWithOCR)
+        }
         settings = next
         scheduleSettingsSave()
         onSettingsChanged?(AppSettingsChange(previous: previous, next: settings), settings)
@@ -845,6 +870,7 @@ final class AppState: ObservableObject {
         settings.screenshotQuickPresets = set.screenshotQuickPresets
         settings.favoriteHotKey = set.favorite
         settings.pinClickThroughToggleHotKey = set.pinClickThroughToggle
+        settings.pasteQueueNextHotKey = set.pasteQueueNext
     }
 
     /// 快捷键及规则整体应用，注册或保存失败都恢复原配置。

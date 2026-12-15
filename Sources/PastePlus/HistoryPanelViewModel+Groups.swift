@@ -134,7 +134,7 @@ extension HistoryPanelViewModel {
                     appState.stopCollecting()
                 }
                 inspectorMode = nil
-            case .todo, .qrCode:
+            case .todo, .qrCode, .imageOCR:
                 return
             }
         }
@@ -195,6 +195,18 @@ extension HistoryPanelViewModel {
             ) { [weak self] in
                 self?.exportGroup(group)
             },
+            .submenu(
+                L("加入顺序粘贴队列", "Start Paste Queue"),
+                symbol: "list.number",
+                [
+                    .action(L("正序（先入先贴）", "FIFO (In Order)")) { [weak self] in
+                        self?.startPasteQueueFromGroup(group, order: .fifo)
+                    },
+                    .action(L("倒序（后入先贴）", "LIFO (Reverse Order)")) { [weak self] in
+                        self?.startPasteQueueFromGroup(group, order: .lifo)
+                    }
+                ]
+            ),
             .separator,
             .action(L("删除收藏夹", "Delete Collection"), symbol: "trash", isDestructive: true) { [weak self] in
                 self?.deleteGroup(group)
@@ -222,6 +234,37 @@ extension HistoryPanelViewModel {
                 self.showFeedback(.groupExportFailed(name, reason))
             }
         }
+    }
+
+    func startPasteQueueFromGroup(_ group: ClipboardGroup, order: PasteQueueOrder) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let members = await self.appState.groupMembers(groupID: group.id)
+            guard !members.isEmpty else { return }
+            PasteQueueController.shared.startQueue(records: members, order: order)
+            self.showFeedback(.pasteQueueStarted(count: members.count, order: order))
+            self.onClose()
+        }
+    }
+
+    func startPasteQueueFromMultiSelection(order: PasteQueueOrder) {
+        let records = multiSelection.compactMap { multiSelectedRecords[$0] }
+        guard !records.isEmpty else { return }
+        PasteQueueController.shared.startQueue(records: records, order: order)
+        exitMultiSelect()
+        showFeedback(.pasteQueueStarted(count: records.count, order: order))
+        onClose()
+    }
+
+    func pasteQueueMenuEntriesFromMultiSelection() -> [HistoryMenuEntry] {
+        [
+            .action(L("正序粘贴（先选先贴）", "FIFO (Selection Order)"), symbol: "arrow.down.to.line") { [weak self] in
+                self?.startPasteQueueFromMultiSelection(order: .fifo)
+            },
+            .action(L("倒序粘贴（后选先贴）", "LIFO (Reverse Order)"), symbol: "arrow.up.to.line") { [weak self] in
+                self?.startPasteQueueFromMultiSelection(order: .lifo)
+            }
+        ]
     }
 
     func toggleCollecting(_ group: ClipboardGroup) {

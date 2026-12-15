@@ -144,6 +144,8 @@ public static class SettingsCodec
             HistoryTabs = DecodeHistoryTabs(root["historyTabs"] as JsonObject),
             OpenTodoInHistoryPanel = ReadBool(root, "openTodoInHistoryPanel") ?? defaults.OpenTodoInHistoryPanel,
             LastHistoryTab = DecodeHistoryTab(ReadString(root, "lastHistoryTab")),
+            IndexClipboardImagesWithOcr = ReadBool(root, "indexClipboardImagesWithOCR") ?? defaults.IndexClipboardImagesWithOcr,
+            PasteQueueNextHotKey = DecodeHotKey(root["pasteQueueNextHotKey"] as JsonObject) ?? defaults.PasteQueueNextHotKey,
             TodoPanelOnLeft = ReadString(root, "todoPanelPlacement") == "left",
             QuickActions = DecodeQuickActions(root["quickActions"] as JsonArray),
             Guidance = DecodeGuidance(root["settingsGuidance"] as JsonObject),
@@ -253,6 +255,8 @@ public static class SettingsCodec
             root["lastHistoryTab"] = lastHistoryTab.RawValue();
         else
             root.Remove("lastHistoryTab");
+        root["indexClipboardImagesWithOCR"] = settings.IndexClipboardImagesWithOcr;
+        root["pasteQueueNextHotKey"] = EncodeHotKey(settings.PasteQueueNextHotKey);
         root["todoPanelPlacement"] = settings.TodoPanelOnLeft ? "left" : "right";
         root.Remove("showHistoryInspector");
         root["quickActions"] = new JsonArray(settings.QuickActions.Select(binding => (JsonNode)new JsonObject

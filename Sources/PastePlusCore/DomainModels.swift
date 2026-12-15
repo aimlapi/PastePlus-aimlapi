@@ -54,6 +54,10 @@ public struct ClipboardRecord: Identifiable, Equatable, Sendable {
     public var lastUsedAt: Date?
     /// 收藏时间独立于最近使用时间，空值表示未收藏。
     public var favoritedAt: Date?
+    /// 图片记录的后台离线 OCR 文本（独立于 `text`，不计入文本容量预算）。
+    public var ocrText: String?
+    /// 最近一次尝试图片 OCR 索引的时间（空值表示尚未建立索引；非空且 `ocrText` 为空表示已扫描无文字）。
+    public var ocrIndexedAt: Date?
 
     public var isFavorite: Bool { favoritedAt != nil }
 
@@ -69,7 +73,9 @@ public struct ClipboardRecord: Identifiable, Equatable, Sendable {
         contentHash: String,
         createdAt: Date,
         lastUsedAt: Date? = nil,
-        favoritedAt: Date? = nil
+        favoritedAt: Date? = nil,
+        ocrText: String? = nil,
+        ocrIndexedAt: Date? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -83,6 +89,8 @@ public struct ClipboardRecord: Identifiable, Equatable, Sendable {
         self.createdAt = createdAt
         self.lastUsedAt = lastUsedAt
         self.favoritedAt = favoritedAt
+        self.ocrText = ocrText
+        self.ocrIndexedAt = ocrIndexedAt
     }
 
     public static func fixture(
@@ -97,7 +105,9 @@ public struct ClipboardRecord: Identifiable, Equatable, Sendable {
         contentHash: String? = nil,
         createdAt: Date,
         lastUsedAt: Date? = nil,
-        favoritedAt: Date? = nil
+        favoritedAt: Date? = nil,
+        ocrText: String? = nil,
+        ocrIndexedAt: Date? = nil
     ) -> ClipboardRecord {
         ClipboardRecord(
             id: id,
@@ -111,7 +121,9 @@ public struct ClipboardRecord: Identifiable, Equatable, Sendable {
             contentHash: contentHash ?? "\(kind.rawValue):\(preview):\(text ?? ""):\(urlString ?? ""):\(imagePath ?? "")",
             createdAt: createdAt,
             lastUsedAt: lastUsedAt,
-            favoritedAt: favoritedAt
+            favoritedAt: favoritedAt,
+            ocrText: ocrText,
+            ocrIndexedAt: ocrIndexedAt
         )
     }
 }
@@ -580,6 +592,10 @@ public struct AppSettings: Equatable, Sendable {
     public var lastHistoryTab: HistoryFilter? = nil
     /// 跨端同步的设置引导状态（新手卡、版本微横幅、角标已读）。
     public var settingsGuidance: SettingsGuidance = SettingsGuidance()
+    /// 剪贴板图片后台离线 OCR 索引开关（默认开启）。
+    public var indexClipboardImagesWithOCR: Bool = true
+    /// 顺序粘贴队列粘贴下一条的全局快捷键（默认未分配）。
+    public var pasteQueueNextHotKey: HotKey = .unset
 
     /// 当前主题形态下的配色选择。
     public var themeColorSelection: ThemeColorSelection {
@@ -775,6 +791,8 @@ public struct AppSettings: Equatable, Sendable {
         openTodoInHistoryPanel: Bool = false,
         lastHistoryTab: HistoryFilter? = nil,
         settingsGuidance: SettingsGuidance = SettingsGuidance(),
+        indexClipboardImagesWithOCR: Bool = true,
+        pasteQueueNextHotKey: HotKey = .unset,
         appearance: AppAppearance? = nil
     ) {
         self.historyLimits = historyLimits ?? ClipboardHistoryLimits(
@@ -871,6 +889,8 @@ public struct AppSettings: Equatable, Sendable {
         self.openTodoInHistoryPanel = openTodoInHistoryPanel
         self.lastHistoryTab = lastHistoryTab
         self.settingsGuidance = settingsGuidance
+        self.indexClipboardImagesWithOCR = indexClipboardImagesWithOCR
+        self.pasteQueueNextHotKey = pasteQueueNextHotKey
         normalizeHistoryTabs()
     }
 
@@ -940,6 +960,7 @@ public struct AppSettingsChange: Equatable, Sendable {
             || previous.recordScreenshotHotKey != next.recordScreenshotHotKey
             || previous.screenshotQuickPresets != next.screenshotQuickPresets
             || previous.pinClickThroughToggleHotKey != next.pinClickThroughToggleHotKey
+            || previous.pasteQueueNextHotKey != next.pasteQueueNextHotKey
             || previous.pinHotKey != next.pinHotKey
             || previous.copyHotKey != next.copyHotKey
             || previous.screenshotSaveHotKey != next.screenshotSaveHotKey
@@ -2043,6 +2064,7 @@ public enum HotKeySlot: Equatable, Sendable {
     case screenshotRecord
     case screenshotColorPicker
     case pinClickThroughToggle
+    case pasteQueueNext
 
     /// Screenshot is never stolen by another slot.
     public var isProtected: Bool { self == .screenshot }
@@ -2051,7 +2073,7 @@ public enum HotKeySlot: Equatable, Sendable {
         switch self {
         case .history, .todo, .collage, .screenshot, .ocrScreenshot,
              .translateScreenshot, .recordScreenshot,
-             .quickAction, .screenshotQuickPreset, .pinClickThroughToggle:
+             .quickAction, .screenshotQuickPreset, .pinClickThroughToggle, .pasteQueueNext:
             .global
         case .pin, .favorite:
             .inPanel
@@ -2085,6 +2107,7 @@ public enum HotKeySlot: Equatable, Sendable {
         case .screenshotRecord: L("区域录屏", "Record Region")
         case .screenshotColorPicker: L("取色器", "Color Picker")
         case .pinClickThroughToggle: L("切换贴图穿透", "Toggle Pin Click-Through")
+        case .pasteQueueNext: L("顺序粘贴下一条", "Paste Next in Queue")
         }
     }
 }
@@ -2113,6 +2136,7 @@ public struct HotKeyAssignmentSet: Equatable, Sendable {
     public var screenshotRecord: HotKey
     public var screenshotColorPicker: HotKey
     public var pinClickThroughToggle: HotKey
+    public var pasteQueueNext: HotKey
 
     public init(
         history: HotKey,
@@ -2135,7 +2159,8 @@ public struct HotKeyAssignmentSet: Equatable, Sendable {
         screenshotTranslate: HotKey = .screenshotTranslateDefault,
         screenshotRecord: HotKey = .screenshotRecordDefault,
         screenshotColorPicker: HotKey = .screenshotColorPickerDefault,
-        pinClickThroughToggle: HotKey = .pinClickThroughToggleDefault
+        pinClickThroughToggle: HotKey = .pinClickThroughToggleDefault,
+        pasteQueueNext: HotKey = .unset
     ) {
         self.history = history
         self.todo = todo
@@ -2158,6 +2183,7 @@ public struct HotKeyAssignmentSet: Equatable, Sendable {
         self.screenshotRecord = screenshotRecord
         self.screenshotColorPicker = screenshotColorPicker
         self.pinClickThroughToggle = pinClickThroughToggle
+        self.pasteQueueNext = pasteQueueNext
     }
 
     public static func from(settings: AppSettings) -> HotKeyAssignmentSet {
@@ -2182,7 +2208,8 @@ public struct HotKeyAssignmentSet: Equatable, Sendable {
             screenshotTranslate: settings.screenshotTranslateHotKey,
             screenshotRecord: settings.screenshotRecordHotKey,
             screenshotColorPicker: settings.screenshotColorPickerHotKey,
-            pinClickThroughToggle: settings.pinClickThroughToggleHotKey
+            pinClickThroughToggle: settings.pinClickThroughToggleHotKey,
+            pasteQueueNext: settings.pasteQueueNextHotKey
         )
     }
 
@@ -2197,6 +2224,7 @@ public struct HotKeyAssignmentSet: Equatable, Sendable {
             .screenshotSave, .screenshotLongCapture, .screenshotOCR,
             .screenshotRecord, .screenshotColorPicker,
             .pinClickThroughToggle,
+            .pasteQueueNext,
             .screenshotTranslate
         ]
     }
@@ -2226,6 +2254,7 @@ public struct HotKeyAssignmentSet: Equatable, Sendable {
         case .screenshotRecord: return screenshotRecord
         case .screenshotColorPicker: return screenshotColorPicker
         case .pinClickThroughToggle: return pinClickThroughToggle
+        case .pasteQueueNext: return pasteQueueNext
         }
     }
 
@@ -2258,6 +2287,7 @@ public struct HotKeyAssignmentSet: Equatable, Sendable {
         case .screenshotRecord: screenshotRecord = hotKey
         case .screenshotColorPicker: screenshotColorPicker = hotKey
         case .pinClickThroughToggle: pinClickThroughToggle = hotKey
+        case .pasteQueueNext: pasteQueueNext = hotKey
         }
     }
 

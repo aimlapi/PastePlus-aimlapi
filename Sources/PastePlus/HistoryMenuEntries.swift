@@ -126,6 +126,31 @@ extension HistoryPanelViewModel {
         if let urlString = record.urlString, let url = URL(string: urlString) {
             entries.append(.action(L("打开链接", "Open Link"), symbol: "arrow.up.right") { NSWorkspace.shared.open(url) })
         }
+        if record.kind == .image,
+           let ocrText = record.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !ocrText.isEmpty {
+            entries.append(.action(L("复制图中文字", "Copy Text from Image"), symbol: "text.viewfinder") { [weak self] in
+                self?.copyImageOCRText(record)
+            })
+            entries.append(.action(L("查看图中文字", "View Text from Image"), symbol: "doc.text.magnifyingglass") { [weak self] in
+                self?.selectForAction(item)
+                self?.openInspector(.imageOCR)
+            })
+        }
+        let availableTransforms = ClipboardTextTransforms.availableTransforms(for: record)
+        if !availableTransforms.isEmpty {
+            let transformEntries: [HistoryMenuEntry] = availableTransforms.map { kind in
+                .submenu(kind.title, symbol: kind.symbolName, [
+                    .action(L("复制结果", "Copy Result"), symbol: "doc.on.doc") { [weak self] in
+                        self?.applyTextTransform(kind, to: record, pasteAfter: false)
+                    },
+                    .action(L("直接粘贴", "Paste Result"), symbol: "doc.on.clipboard") { [weak self] in
+                        self?.applyTextTransform(kind, to: record, pasteAfter: true)
+                    }
+                ])
+            }
+            entries.append(.submenu(L("文本处理", "Text Actions"), symbol: "wand.and.stars", transformEntries))
+        }
         entries.append(.separator)
         if let groupID, let group = appState.group(id: groupID) {
             entries.append(.action(L("移出「\(group.name)」", "Remove from \"\(group.name)\""), symbol: "minus.square") { [weak self] in

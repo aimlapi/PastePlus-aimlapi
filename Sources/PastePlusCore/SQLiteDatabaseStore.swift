@@ -62,7 +62,17 @@ public struct SQLiteMigrationReport: Equatable, Sendable {
 /// DatabasePersistenceCoordinator; the wrapper itself remains unchecked-sendable so it can be
 /// moved to that serial executor without leaking sqlite3 pointers across actors.
 public final class SQLiteDatabaseStore: @unchecked Sendable {
-    public static let schemaVersion = 2
+    public static let schemaVersion = 3
+
+    private static let recordColumns =
+        "id, kind, preview, text, url_string, image_path, source_name, source_bundle, "
+        + "content_hash, created_at, last_used_at, text_bytes, image_bytes, search_text, "
+        + "favorited_at, ocr_text, ocr_indexed_at"
+
+    private static let joinedRecordColumns =
+        "r.id, r.kind, r.preview, r.text, r.url_string, r.image_path, r.source_name, r.source_bundle, "
+        + "r.content_hash, r.created_at, r.last_used_at, r.text_bytes, r.image_bytes, r.search_text, "
+        + "r.favorited_at, r.ocr_text, r.ocr_indexed_at"
 
     public let databaseURL: URL
     private let imageDirectory: URL?
@@ -131,6 +141,10 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
                     try execute("ALTER TABLE clipboard_records ADD COLUMN favorited_at REAL")
                 }
                 try createSchema()
+                if version > 0 && version < 3 {
+                    try ensureRecordColumn(named: "ocr_text", definition: "TEXT")
+                    try ensureRecordColumn(named: "ocr_indexed_at", definition: "REAL")
+                }
                 try execute("PRAGMA user_version = \(Self.schemaVersion)")
             }
             try secureDatabaseArtifacts()
@@ -237,8 +251,7 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
         let pageWhereClause = pageConditions.joined(separator: " AND ")
         let offset = query.cursor == nil ? query.offset : 0
         var rows = try fetchRecordRows(
-            "SELECT id, kind, preview, text, url_string, image_path, source_name, source_bundle, "
-                + "content_hash, created_at, last_used_at, text_bytes, image_bytes, search_text, favorited_at "
+            "SELECT \(Self.recordColumns) "
                 + "FROM clipboard_records WHERE \(pageWhereClause) "
                 + "ORDER BY \(sortColumn) DESC, id DESC LIMIT ? OFFSET ?",
             bindings: pageBindings + [.int(query.limit + 1), .int(offset)]
@@ -315,8 +328,7 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
         } else {
             let placeholders = Array(repeating: "?", count: pageIDs.count).joined(separator: ",")
             let fetched = try fetchRecordRows(
-                "SELECT id, kind, preview, text, url_string, image_path, source_name, source_bundle, "
-                    + "content_hash, created_at, last_used_at, text_bytes, image_bytes, search_text, favorited_at "
+                "SELECT \(Self.recordColumns) "
                     + "FROM clipboard_records WHERE id IN (\(placeholders))",
                 bindings: pageIDs.map(SQLiteBinding.text)
             )
@@ -413,6 +425,8 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
         if incoming.imagePath == nil { incoming.imagePath = existing?.imagePath }
         if incoming.lastUsedAt == nil { incoming.lastUsedAt = existing?.lastUsedAt }
         if let existing { incoming.favoritedAt = existing.favoritedAt }
+        if incoming.ocrText == nil { incoming.ocrText = existing?.ocrText }
+        if incoming.ocrIndexedAt == nil { incoming.ocrIndexedAt = existing?.ocrIndexedAt }
         try validateIncomingRecord(incoming, limits: limits)
         var cleanupPlan: CleanupPlan?
         try transaction {
@@ -445,10 +459,45 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
     public func fetchRecord(id: UUID) throws -> ClipboardRecord? {
         try requireOpen()
         let rows = try fetchRecordRows(
-            "SELECT id,kind,preview,text,url_string,image_path,source_name,source_bundle,content_hash,created_at,last_used_at,text_bytes,image_bytes,search_text,favorited_at FROM clipboard_records WHERE id = ? LIMIT 1",
+            "SELECT \(Self.recordColumns) FROM clipboard_records WHERE id = ? LIMIT 1",
             bindings: [.text(id.uuidString)]
         )
         return rows.first?.record
+    }
+
+    /// 读取尚未进行离线 OCR 索引的图片记录（最新优先）。
+    public func fetchUnindexedImageRecords(limit: Int) throws -> [ClipboardRecord] {
+        try requireOpen()
+        return try fetchRecordRows(
+            "SELECT \(Self.recordColumns) FROM clipboard_records "
+                + "WHERE kind = 'image' AND ocr_indexed_at IS NULL AND image_path IS NOT NULL "
+                + "ORDER BY created_at DESC, id DESC LIMIT ?",
+            bindings: [.int(max(1, limit))]
+        ).map(\.record)
+    }
+
+    /// 写入图片离线 OCR 识别文本并刷新 `search_text`，不改变 `text_bytes` 文本预算统计。
+    public func updateImageOCRText(id: UUID, ocrText: String?, indexedAt: Date = Date()) throws {
+        try requireOpen()
+        let trimmed = ocrText?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let storedOCR = (trimmed?.isEmpty == false) ? trimmed : ""
+        try transaction {
+            guard var record = try fetchRecord(id: id) else { return }
+            record.ocrText = storedOCR
+            record.ocrIndexedAt = indexedAt
+            let searchText = searchText(for: record)
+            try execute(
+                "UPDATE clipboard_records SET ocr_text = ?, ocr_indexed_at = ?, search_text = ? WHERE id = ?",
+                bindings: [
+                    .optionalText(storedOCR),
+                    .double(indexedAt.timeIntervalSince1970),
+                    .text(searchText),
+                    .text(id.uuidString)
+                ]
+            )
+            try recordChange()
+        }
+        try maybeBackup()
     }
 
     public func updateLastUsed(id: UUID, date: Date) throws {
@@ -580,7 +629,7 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
         var previewsByGroupID: [UUID: [ClipboardRecord]] = [:]
         try forEachRow(
             "SELECT m.group_id, r.id, r.kind, r.preview, r.text, r.url_string, r.image_path, r.source_name, r.source_bundle, "
-                + "r.content_hash, r.created_at, r.last_used_at, r.favorited_at "
+                + "r.content_hash, r.created_at, r.last_used_at, r.favorited_at, r.ocr_text, r.ocr_indexed_at "
                 + "FROM (SELECT group_id, record_id, added_at, "
                 + "ROW_NUMBER() OVER (PARTITION BY group_id ORDER BY added_at DESC, record_id DESC) AS rn "
                 + "FROM clipboard_group_members) m "
@@ -605,7 +654,9 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
                 contentHash: row.text(at: 9),
                 createdAt: row.date(at: 10),
                 lastUsedAt: row.optionalDate(at: 11),
-                favoritedAt: row.optionalDate(at: 12)
+                favoritedAt: row.optionalDate(at: 12),
+                ocrText: row.optionalText(at: 13),
+                ocrIndexedAt: row.optionalDate(at: 14)
             )
             previewsByGroupID[groupID, default: []].append(record)
         }
@@ -622,8 +673,7 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
     public func fetchGroupMembers(groupID: UUID, limit: Int) throws -> [ClipboardRecord] {
         try requireOpen()
         return try fetchRecordRows(
-            "SELECT r.id, r.kind, r.preview, r.text, r.url_string, r.image_path, r.source_name, r.source_bundle, "
-                + "r.content_hash, r.created_at, r.last_used_at, r.text_bytes, r.image_bytes, r.search_text, r.favorited_at "
+            "SELECT \(Self.joinedRecordColumns) "
                 + "FROM clipboard_group_members m JOIN clipboard_records r ON r.id = m.record_id "
                 + "WHERE m.group_id = ? ORDER BY m.added_at DESC, r.id DESC LIMIT ?",
             bindings: [.text(groupID.uuidString), .int(max(1, limit))]
@@ -634,8 +684,7 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
     public func fetchAllGroupMembers(groupID: UUID) throws -> [ClipboardRecord] {
         try requireOpen()
         return try fetchRecordRows(
-            "SELECT r.id, r.kind, r.preview, r.text, r.url_string, r.image_path, r.source_name, r.source_bundle, "
-                + "r.content_hash, r.created_at, r.last_used_at, r.text_bytes, r.image_bytes, r.search_text, r.favorited_at "
+            "SELECT \(Self.joinedRecordColumns) "
                 + "FROM clipboard_group_members m JOIN clipboard_records r ON r.id = m.record_id "
                 + "WHERE m.group_id = ? ORDER BY m.added_at DESC, r.id DESC",
             bindings: [.text(groupID.uuidString)]
@@ -1060,7 +1109,7 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
     private func createSchema() throws {
         try execute("CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         try execute("CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id = 1), payload BLOB NOT NULL, updated_at REAL NOT NULL)")
-        try execute("CREATE TABLE IF NOT EXISTS clipboard_records (id TEXT PRIMARY KEY, kind TEXT NOT NULL, preview TEXT NOT NULL, text TEXT, url_string TEXT, image_path TEXT, source_name TEXT, source_bundle TEXT, content_hash TEXT NOT NULL, created_at REAL NOT NULL, last_used_at REAL, text_bytes INTEGER NOT NULL DEFAULT 0, image_bytes INTEGER NOT NULL DEFAULT 0, search_text TEXT NOT NULL DEFAULT '', favorited_at REAL)")
+        try execute("CREATE TABLE IF NOT EXISTS clipboard_records (id TEXT PRIMARY KEY, kind TEXT NOT NULL, preview TEXT NOT NULL, text TEXT, url_string TEXT, image_path TEXT, source_name TEXT, source_bundle TEXT, content_hash TEXT NOT NULL, created_at REAL NOT NULL, last_used_at REAL, text_bytes INTEGER NOT NULL DEFAULT 0, image_bytes INTEGER NOT NULL DEFAULT 0, search_text TEXT NOT NULL DEFAULT '', favorited_at REAL, ocr_text TEXT, ocr_indexed_at REAL)")
         try execute("CREATE INDEX IF NOT EXISTS clipboard_favorite_idx ON clipboard_records(favorited_at DESC, id DESC) WHERE favorited_at IS NOT NULL")
         try execute("CREATE INDEX IF NOT EXISTS clipboard_created_idx ON clipboard_records(created_at DESC, id DESC)")
         try execute("CREATE INDEX IF NOT EXISTS clipboard_kind_created_idx ON clipboard_records(kind, created_at DESC, id DESC)")
@@ -1078,6 +1127,20 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
         }
     }
 
+    private func ensureRecordColumn(named column: String, definition: String) throws {
+        let existing = try queryRows("PRAGMA table_info(clipboard_records)") { $0.text(at: 1) }
+        guard !existing.contains(column) else { return }
+        try execute("ALTER TABLE clipboard_records ADD COLUMN \(column) \(definition)")
+    }
+
+    private func searchText(for record: ClipboardRecord) -> String {
+        let base = record.text ?? record.urlString ?? record.preview
+        if let ocrText = record.ocrText, !ocrText.isEmpty {
+            return normalizeSearch(base + "\n" + ocrText)
+        }
+        return normalizeSearch(base)
+    }
+
     private func insertOrReplaceRecord(_ record: ClipboardRecord) throws {
         var storedRecord = record
         if let path = record.imagePath {
@@ -1085,13 +1148,11 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
         }
         let textBytes = Int64(storedRecord.text?.utf8.count ?? 0)
         let imageBytes = storedRecord.imagePath.flatMap { fileSize(path: $0, under: imageDirectory) } ?? 0
-        let searchText = normalizeSearch(
-            storedRecord.text ?? storedRecord.urlString ?? storedRecord.preview
-        )
+        let computedSearchText = searchText(for: storedRecord)
         try execute(
-            "INSERT INTO clipboard_records(id,kind,preview,text,url_string,image_path,source_name,source_bundle,content_hash,created_at,last_used_at,text_bytes,image_bytes,search_text,favorited_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
-                + "ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,preview=excluded.preview,text=excluded.text,url_string=excluded.url_string,image_path=excluded.image_path,source_name=excluded.source_name,source_bundle=excluded.source_bundle,content_hash=excluded.content_hash,created_at=excluded.created_at,last_used_at=excluded.last_used_at,text_bytes=excluded.text_bytes,image_bytes=excluded.image_bytes,search_text=excluded.search_text,favorited_at=excluded.favorited_at",
-            bindings: recordBindings(storedRecord, textBytes: textBytes, imageBytes: imageBytes, searchText: searchText)
+            "INSERT INTO clipboard_records(\(Self.recordColumns)) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                + "ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,preview=excluded.preview,text=excluded.text,url_string=excluded.url_string,image_path=excluded.image_path,source_name=excluded.source_name,source_bundle=excluded.source_bundle,content_hash=excluded.content_hash,created_at=excluded.created_at,last_used_at=excluded.last_used_at,text_bytes=excluded.text_bytes,image_bytes=excluded.image_bytes,search_text=excluded.search_text,favorited_at=excluded.favorited_at,ocr_text=excluded.ocr_text,ocr_indexed_at=excluded.ocr_indexed_at",
+            bindings: recordBindings(storedRecord, textBytes: textBytes, imageBytes: imageBytes, searchText: computedSearchText)
         )
     }
 
@@ -1222,9 +1283,7 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
 
     private func migrationDigestFromSQLite() throws -> String {
         let records = try fetchRecordRows(
-            "SELECT id, kind, preview, text, url_string, image_path, source_name, source_bundle, "
-                + "content_hash, created_at, last_used_at, text_bytes, image_bytes, search_text, favorited_at "
-                + "FROM clipboard_records",
+            "SELECT \(Self.recordColumns) FROM clipboard_records",
             bindings: []
         ).map { PersistentClipboardRecord(record: $0.record) }
         let todos = try fetchTodos().map(PersistentTodoItem.init(todo:))
@@ -1259,13 +1318,13 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
     private func fetchRecordRows(_ sql: String, bindings: [SQLiteBinding]) throws -> [RecordRow] {
         try queryRows(sql, bindings: bindings) { row in
             guard let id = UUID(uuidString: row.text(at: 0)), let kind = ClipboardKind(rawValue: row.text(at: 1)) else { throw SQLiteDatabaseError.invalidRow("record") }
-            let record = ClipboardRecord(id: id, kind: kind, preview: row.text(at: 2), text: row.optionalText(at: 3), urlString: row.optionalText(at: 4), imagePath: row.optionalText(at: 5), sourceApplicationName: row.optionalText(at: 6), sourceApplicationBundleIdentifier: row.optionalText(at: 7), contentHash: row.text(at: 8), createdAt: row.date(at: 9), lastUsedAt: row.optionalDate(at: 10), favoritedAt: row.optionalDate(at: 14))
+            let record = ClipboardRecord(id: id, kind: kind, preview: row.text(at: 2), text: row.optionalText(at: 3), urlString: row.optionalText(at: 4), imagePath: row.optionalText(at: 5), sourceApplicationName: row.optionalText(at: 6), sourceApplicationBundleIdentifier: row.optionalText(at: 7), contentHash: row.text(at: 8), createdAt: row.date(at: 9), lastUsedAt: row.optionalDate(at: 10), favoritedAt: row.optionalDate(at: 14), ocrText: row.optionalText(at: 15), ocrIndexedAt: row.optionalDate(at: 16))
             return RecordRow(record: record, searchText: row.text(at: 13))
         }
     }
 
     private func fetchRecordByHash(_ hash: String) throws -> ClipboardRecord? {
-        let rows = try fetchRecordRows("SELECT id,kind,preview,text,url_string,image_path,source_name,source_bundle,content_hash,created_at,last_used_at,text_bytes,image_bytes,search_text,favorited_at FROM clipboard_records WHERE content_hash = ? ORDER BY created_at DESC, id DESC LIMIT 1", bindings: [.text(hash)])
+        let rows = try fetchRecordRows("SELECT \(Self.recordColumns) FROM clipboard_records WHERE content_hash = ? ORDER BY created_at DESC, id DESC LIMIT 1", bindings: [.text(hash)])
         return rows.first?.record
     }
 
@@ -1461,7 +1520,7 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
     }
 
     private func recordBindings(_ record: ClipboardRecord, textBytes: Int64, imageBytes: Int64, searchText: String) -> [SQLiteBinding] {
-        [.text(record.id.uuidString), .text(record.kind.rawValue), .text(record.preview), .optionalText(record.text), .optionalText(record.urlString), .optionalText(record.imagePath), .optionalText(record.sourceApplicationName), .optionalText(record.sourceApplicationBundleIdentifier), .text(record.contentHash), .double(record.createdAt.timeIntervalSince1970), .optionalDouble(record.lastUsedAt?.timeIntervalSince1970), .int64(textBytes), .int64(imageBytes), .text(searchText), .optionalDouble(record.favoritedAt?.timeIntervalSince1970)]
+        [.text(record.id.uuidString), .text(record.kind.rawValue), .text(record.preview), .optionalText(record.text), .optionalText(record.urlString), .optionalText(record.imagePath), .optionalText(record.sourceApplicationName), .optionalText(record.sourceApplicationBundleIdentifier), .text(record.contentHash), .double(record.createdAt.timeIntervalSince1970), .optionalDouble(record.lastUsedAt?.timeIntervalSince1970), .int64(textBytes), .int64(imageBytes), .text(searchText), .optionalDouble(record.favoritedAt?.timeIntervalSince1970), .optionalText(record.ocrText), .optionalDouble(record.ocrIndexedAt?.timeIntervalSince1970)]
     }
 
     private func fileSize(path: String, under root: URL? = nil) -> Int64 {

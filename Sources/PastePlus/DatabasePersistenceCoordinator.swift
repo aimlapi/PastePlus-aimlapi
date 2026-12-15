@@ -328,6 +328,52 @@ final class DatabasePersistenceCoordinator: @unchecked Sendable {
         }
     }
 
+    func fetchUnindexedImageRecords(limit: Int) async throws -> [ClipboardRecord] {
+        try await onQueue { [self] in
+            guard let backend else { return [] }
+            switch backend {
+            case let .sqlite(store):
+                return try store.fetchUnindexedImageRecords(limit: limit).map(resolveSQLiteRecordPaths)
+            case let .json(store):
+                let database = try currentJSON(store)
+                let candidates: [ClipboardRecord] = database.records.compactMap { persistent in
+                    let domain = persistent.domainRecord
+                    guard domain.kind == .image, domain.ocrIndexedAt == nil, domain.imagePath != nil else {
+                        return nil
+                    }
+                    return domain
+                }
+                let sorted = candidates.sorted { $0.createdAt > $1.createdAt }
+                return sorted.prefix(max(1, limit)).map { record in
+                    var resolved = record
+                    if let path = record.imagePath {
+                        resolved.imagePath = resolveStoredPath(path, under: AppPaths.imagesDirectory)
+                    }
+                    return resolved
+                }
+            }
+        }
+    }
+
+    func updateImageOCRText(id: UUID, ocrText: String?, indexedAt: Date) async throws {
+        try await onQueue { [self] in
+            guard let backend else { throw SQLiteDatabaseError.openFailed(L("持久化尚未初始化", "Persistence is not initialized")) }
+            switch backend {
+            case let .sqlite(store):
+                try store.updateImageOCRText(id: id, ocrText: ocrText, indexedAt: indexedAt)
+            case let .json(store):
+                var database = try currentJSON(store)
+                guard let index = database.records.firstIndex(where: { $0.id == id }) else { return }
+                let trimmed = ocrText?.trimmingCharacters(in: .whitespacesAndNewlines)
+                database.records[index].ocrText = (trimmed?.isEmpty == false) ? trimmed : ""
+                database.records[index].ocrIndexedAt = indexedAt
+                try store.save(database)
+                jsonDatabaseCache = database
+                jsonRevision &+= 1
+            }
+        }
+    }
+
     /// 在串行持久化队列中更新收藏，不读取面板的局部记录集。
     func setFavorite(id: UUID, date: Date?) async throws {
         try await onQueue { [self] in

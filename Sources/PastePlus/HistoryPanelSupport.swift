@@ -6,6 +6,7 @@ import SwiftUI
 enum HistoryInspectorMode: Hashable {
     case todo
     case qrCode
+    case imageOCR
     /// 新建收藏夹。
     case newGroup
     /// 改收藏夹的名称和颜色。
@@ -14,7 +15,7 @@ enum HistoryInspectorMode: Hashable {
     var isGroupEditor: Bool {
         switch self {
         case .newGroup, .editGroup: true
-        case .todo, .qrCode: false
+        case .todo, .qrCode, .imageOCR: false
         }
     }
 }
@@ -107,6 +108,9 @@ enum HistoryFeedback: Equatable {
     case dragCancelled
     /// 降级粘贴需要辅助功能权限。
     case dragNeedsPermission
+    case copiedImageOCRText
+    case textTransformed(String)
+    case pasteQueueStarted(count: Int, order: PasteQueueOrder)
 
     var message: String {
         switch self {
@@ -142,6 +146,10 @@ enum HistoryFeedback: Equatable {
         case .dragCopiedToClipboardOnly: L("已复制到剪贴板", "Copied to clipboard")
         case .dragCancelled: L("已取消拖放", "Drag cancelled")
         case .dragNeedsPermission: L("需要辅助功能权限才能粘贴到其他应用", "Accessibility permission is required to paste into other apps")
+        case .copiedImageOCRText: L("已复制图中文字", "Copied text from image")
+        case .textTransformed(let summary): summary
+        case .pasteQueueStarted(let count, let order):
+            L("已加入\(order.shortLabel)顺序粘贴队列（\(count) 条）", "Started \(order.shortLabel) paste queue (\(count) items)")
         }
     }
 
@@ -161,6 +169,9 @@ enum HistoryFeedback: Equatable {
         case .dragCopiedToClipboardOnly: "doc.on.clipboard"
         case .dragCancelled: "xmark.circle"
         case .dragNeedsPermission: "lock.shield"
+        case .copiedImageOCRText: "text.viewfinder"
+        case .textTransformed: "wand.and.stars"
+        case .pasteQueueStarted: "list.number"
         }
     }
 
@@ -174,6 +185,8 @@ enum HistoryFeedback: Equatable {
         case .dragAcceptedNatively, .dragPastedToTarget: PanelDesign.accent
         case .dragCopiedToClipboardOnly, .dragCancelled: PanelDesign.textMuted
         case .dragNeedsPermission: PanelDesign.warning
+        case .copiedImageOCRText, .textTransformed: PanelDesign.success
+        case .pasteQueueStarted: PanelDesign.accent
         }
     }
 }

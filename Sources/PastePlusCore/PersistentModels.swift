@@ -18,6 +18,8 @@ public struct PersistentClipboardRecord: Codable, Equatable, Sendable {
     public var lastUsedAt: Date?
     /// 旧数据缺少此字段时默认未收藏。
     public var favoritedAt: Date?
+    public var ocrText: String?
+    public var ocrIndexedAt: Date?
 
     public init(record: ClipboardRecord) {
         id = record.id
@@ -32,6 +34,8 @@ public struct PersistentClipboardRecord: Codable, Equatable, Sendable {
         createdAt = record.createdAt
         lastUsedAt = record.lastUsedAt
         favoritedAt = record.favoritedAt
+        ocrText = record.ocrText
+        ocrIndexedAt = record.ocrIndexedAt
     }
 
     public var domainRecord: ClipboardRecord {
@@ -47,7 +51,9 @@ public struct PersistentClipboardRecord: Codable, Equatable, Sendable {
             contentHash: contentHash,
             createdAt: createdAt,
             lastUsedAt: lastUsedAt,
-            favoritedAt: favoritedAt
+            favoritedAt: favoritedAt,
+            ocrText: ocrText,
+            ocrIndexedAt: ocrIndexedAt
         )
     }
 }
@@ -209,6 +215,10 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
     public var settingsGuidance: SettingsGuidance
     /// 非持久化标记：记录本次解码的 JSON 是否实际包含 `settingsGuidance` 字段。
     public var hasPersistedSettingsGuidance: Bool
+    /// 剪贴板图片后台离线 OCR 索引开关；旧版本缺失时默认开启。
+    public var indexClipboardImagesWithOCR: Bool
+    /// 顺序粘贴队列粘贴下一条的全局快捷键；旧版本缺失时默认未分配。
+    public var pasteQueueNextHotKey: HotKey
     /// Retained for rollback compatibility with builds that predate named themes.
     public var appearance: AppAppearance
 
@@ -273,6 +283,8 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         case openTodoInHistoryPanel
         case lastHistoryTab
         case settingsGuidance
+        case indexClipboardImagesWithOCR
+        case pasteQueueNextHotKey
         case appearance
     }
 
@@ -363,6 +375,8 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         lastHistoryTab = settings.lastHistoryTab
         settingsGuidance = settings.settingsGuidance
         hasPersistedSettingsGuidance = true
+        indexClipboardImagesWithOCR = settings.indexClipboardImagesWithOCR
+        pasteQueueNextHotKey = settings.pasteQueueNextHotKey
         appearance = settings.theme.appearance
     }
 
@@ -543,6 +557,8 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
             settingsGuidance = SettingsGuidance()
             hasPersistedSettingsGuidance = false
         }
+        indexClipboardImagesWithOCR = (try? container.decodeIfPresent(Bool.self, forKey: .indexClipboardImagesWithOCR)) ?? true
+        pasteQueueNextHotKey = (try? container.decodeIfPresent(HotKey.self, forKey: .pasteQueueNextHotKey)) ?? .unset
         appearance = theme.appearance
     }
 
@@ -631,7 +647,9 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
             historyTabs: historyTabs,
             openTodoInHistoryPanel: openTodoInHistoryPanel,
             lastHistoryTab: lastHistoryTab,
-            settingsGuidance: settingsGuidance
+            settingsGuidance: settingsGuidance,
+            indexClipboardImagesWithOCR: indexClipboardImagesWithOCR,
+            pasteQueueNextHotKey: pasteQueueNextHotKey
         )
     }
 }
