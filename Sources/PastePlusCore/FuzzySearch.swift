@@ -40,6 +40,13 @@ public enum FuzzySearch {
                     return true
                 }
             }
+            if let ocrText = record.ocrText, !ocrText.isEmpty {
+                let normalized = normalize(ocrText)
+                if matches(normalizedQuery, in: normalized) {
+                    normalizedValues[record.id] = normalized
+                    return true
+                }
+            }
             return false
         }
         // 按完整、连续、模糊命中分组，同组保留传入的时间顺序。

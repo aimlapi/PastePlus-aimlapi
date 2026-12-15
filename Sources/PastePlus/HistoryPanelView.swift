@@ -394,6 +394,14 @@ struct HistoryPanelView: View {
             .disabled(model.multiSelection.isEmpty)
 
             Button {
+                HistoryMenuPopup.show(model.pasteQueueMenuEntriesFromMultiSelection())
+            } label: {
+                Label(L("顺序粘贴", "Paste Queue"), appSymbol: "list.number")
+            }
+            .buttonStyle(CapsuleActionButtonStyle())
+            .disabled(model.multiSelection.isEmpty)
+
+            Button {
                 model.favoriteMultiSelection()
             } label: {
                 Label(model.multiSelectionFavoritesAll ? L("收藏", "Favorite") : L("取消收藏", "Unfavorite"), appSymbol: model.multiSelectionFavoritesAll ? "star" : "star.slash")

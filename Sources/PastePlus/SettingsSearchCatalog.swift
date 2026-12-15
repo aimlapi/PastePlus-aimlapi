@@ -220,6 +220,14 @@ enum SettingsSearchCatalog {
                 keywords: "pin click through 贴图 钉图 鼠标穿透 穿透"
             ),
             SettingsSearchEntry(
+                id: "key.paste_queue_next",
+                section: .shortcuts,
+                groupTitle: L("全局快捷键", "Global Shortcuts"),
+                title: L("顺序粘贴下一条快捷键", "Paste Next in Queue Shortcut"),
+                summary: L("顺序粘贴队列激活时，直接粘贴下一条并推进队列", "Paste the next queued item and advance when Paste Queue is active"),
+                keywords: "paste queue fifo lifo next 顺序粘贴 队列 下一条"
+            ),
+            SettingsSearchEntry(
                 id: "key.in_panel",
                 section: .shortcuts,
                 groupTitle: L("高级设置", "Advanced"),
@@ -246,6 +254,15 @@ enum SettingsSearchCatalog {
                 title: L("历史保留时间与记录条数上限", "Retention Period & Max History Items"),
                 summary: L("设置 7 天 / 30 天 / 90 天 / 永久保留及最大记录条数", "Keep items for 7d, 30d, 90d, Forever, or custom limits"),
                 keywords: "retention days limit count 保留 天数 条数 容量 上限"
+            ),
+            SettingsSearchEntry(
+                id: "his.image_ocr_index",
+                section: .history,
+                groupTitle: L("保留与容量", "Retention & Capacity"),
+                title: L("图片离线文字索引（OCR 搜索）", "Offline Image OCR Indexing"),
+                summary: L("后台离线识别剪贴板图片中的文字，支持按图内文字搜索与复制", "Recognizes text in copied images offline for search and copying"),
+                keywords: "ocr image search index 识图 图片搜索 离线 索引",
+                targetID: "history_image_ocr_index"
             ),
             SettingsSearchEntry(
                 id: "his.clear",

@@ -82,6 +82,25 @@ extension SettingsPanelView {
                         unit: L("条", "items"),
                         range: ClipboardHistoryLimits.minimumRecordCount...ClipboardHistoryLimits.maximumRecordCount
                     )
+
+                    SettingsDivider()
+
+                    SettingsRow(
+                        title: L("图片离线文字索引", "Offline Image OCR Index"),
+                        detail: L("自动在后台识别复制图片内的文字，便于搜索与复制", "Automatically indexes copied images offline so text inside images is searchable"),
+                        isHighlighted: highlightedTargetID == "history_image_ocr_index"
+                    ) {
+                        Toggle("", isOn: Binding(
+                            get: { appState.settings.indexClipboardImagesWithOCR },
+                            set: { enabled in
+                                appState.updateSettings { $0.indexClipboardImagesWithOCR = enabled }
+                            }
+                        ))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                    }
+                    .id("history_image_ocr_index")
                 }
             }
 

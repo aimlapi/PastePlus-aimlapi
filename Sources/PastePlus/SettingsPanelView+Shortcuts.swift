@@ -98,6 +98,16 @@ extension SettingsPanelView {
                     ShortcutRecorderView(hotKey: assignmentBinding(for: .pinClickThroughToggle))
                         .frame(width: 170, height: 28)
                 }
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title: L("顺序粘贴下一条", "Paste Next in Queue"),
+                    detail: L("顺序粘贴队列激活时，直接粘贴下一条并前进", "Pastes the next item and advances when Paste Queue is active")
+                ) {
+                    ShortcutRecorderView(hotKey: assignmentBinding(for: .pasteQueueNext))
+                        .frame(width: 170, height: 28)
+                }
             }
 
             SettingsAdvancedSection(
@@ -438,6 +448,7 @@ extension SettingsPanelView {
         if s.quickActions != defaults.quickActions { count += 1 }
         if s.screenshotQuickPresets != defaults.screenshotQuickPresets { count += 1 }
         if s.pinClickThroughToggleHotKey != defaults.pinClickThroughToggleHotKey { count += 1 }
+        if s.pasteQueueNextHotKey != defaults.pasteQueueNextHotKey { count += 1 }
         return count
     }
 
@@ -562,6 +573,7 @@ extension SettingsPanelView {
             || previousScreenshotRegionHotKey != appState.settings.previousScreenshotRegionHotKey
             || nextScreenshotRegionHotKey != appState.settings.nextScreenshotRegionHotKey
             || pinClickThroughToggleHotKey != appState.settings.pinClickThroughToggleHotKey
+            || pasteQueueNextHotKey != appState.settings.pasteQueueNextHotKey
     }
 
     var draftAssignmentSet: HotKeyAssignmentSet {
@@ -586,7 +598,8 @@ extension SettingsPanelView {
             screenshotTranslate: screenshotTranslateHotKey,
             screenshotRecord: screenshotRecordHotKey,
             screenshotColorPicker: screenshotColorPickerHotKey,
-            pinClickThroughToggle: pinClickThroughToggleHotKey
+            pinClickThroughToggle: pinClickThroughToggleHotKey,
+            pasteQueueNext: pasteQueueNextHotKey
         )
     }
 
@@ -652,5 +665,6 @@ extension SettingsPanelView {
         screenshotRecordHotKey = set.screenshotRecord
         screenshotColorPickerHotKey = set.screenshotColorPicker
         pinClickThroughToggleHotKey = set.pinClickThroughToggle
+        pasteQueueNextHotKey = set.pasteQueueNext
     }
 }

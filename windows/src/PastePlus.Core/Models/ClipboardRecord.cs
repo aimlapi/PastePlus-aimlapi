@@ -49,6 +49,10 @@ public sealed record ClipboardRecord
     public required DateTimeOffset CreatedAt { get; init; }
     public DateTimeOffset? LastUsedAt { get; init; }
     public DateTimeOffset? FavoritedAt { get; init; }
+    /// <summary>图片记录的后台离线 OCR 文本（独立于 Text，不计入文本容量预算）。</summary>
+    public string? OcrText { get; init; }
+    /// <summary>最近一次尝试图片 OCR 索引的时间。</summary>
+    public DateTimeOffset? OcrIndexedAt { get; init; }
 
     public bool IsFavorite => FavoritedAt is not null;
     public string[] FilePaths => Kind == ClipboardKind.File ? (Text ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries) : [];
