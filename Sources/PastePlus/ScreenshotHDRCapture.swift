@@ -4,13 +4,16 @@ import CoreVideo
 import PastePlusCore
 import ScreenCaptureKit
 
-/// Off-MainActor HDR/EDR display capture and perceptual sRGB tone mapping.
+/// Off-MainActor HDR/EDR display capture and perceptual tone mapping of real HDR highlights.
 enum ScreenshotHDRCapture {
     private static let hdrCaptureTimeoutNanoseconds: UInt64 = 1_500_000_000
-    private static let extendedLinearSRGB: CGColorSpace? = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
-    private static let standardSRGB: CGColorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    /// Linear Display P3 keeps wide-gamut SDR colours of Apple displays inside `[0, 1]`, so only real HDR
+    /// highlights exceed SDR white; in linear sRGB a saturated P3 red alone already reads 1.22.
+    private static let extendedLinearDisplayP3: CGColorSpace? = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
+    /// Display P3 shares the sRGB transfer curve that `HdrToneMapper` encodes with.
+    private static let displayP3: CGColorSpace? = CGColorSpace(name: CGColorSpace.displayP3)
     private static let sharedCIContext: CIContext = {
-        if let working = extendedLinearSRGB {
+        if let working = extendedLinearDisplayP3 {
             return CIContext(options: [
                 .workingColorSpace: working,
                 .cacheIntermediates: false
@@ -241,8 +244,11 @@ enum ScreenshotHDRCapture {
         }
     }
 
-    /// Captures an active EDR/HDR display using floating-point ScreenCaptureKit and tone-maps to 8-bit sRGB off MainActor.
-    /// Returns `nil` if the display is SDR, HDR tone mapping is disabled, or floating-point capture is unavailable.
+    /// Captures an active EDR/HDR display using floating-point ScreenCaptureKit and tone-maps its HDR highlights
+    /// to 8-bit Display P3 off MainActor. EDR headroom alone does not mean HDR content: MacBook displays report it
+    /// whenever brightness is below maximum. Returns `nil` if the display is SDR, HDR tone mapping is disabled,
+    /// floating-point capture is unavailable, or the frame holds no HDR highlights worth compressing; callers
+    /// then keep the exact 8-bit SDR capture so SDR white stays 255.
     static func captureAndToneMapHDR(
         input: ScreenCaptureInput,
         display: SCDisplay? = nil,
@@ -291,7 +297,7 @@ enum ScreenshotHDRCapture {
             config.height = pixels.height
             config.showsCursor = false
             config.pixelFormat = kCVPixelFormatType_64RGBAHalf
-            if let extendedLinear = extendedLinearSRGB, let name = extendedLinear.name {
+            if let extendedLinear = extendedLinearDisplayP3, let name = extendedLinear.name {
                 config.colorSpaceName = name
             }
             config.captureResolution = .best
@@ -336,66 +342,72 @@ enum ScreenshotHDRCapture {
         }
 
         let toneStart = CFAbsoluteTimeGetCurrent()
-        let mapped = await Task.detached(priority: .userInitiated) {
+        let outcome = await Task.detached(priority: .userInitiated) {
             autoreleasepool {
-                toneMapToSRGBDetailed(payload.image)
+                toneMapHighlights(payload.image)
             }
         }.value
         let toneMs = Int((CFAbsoluteTimeGetCurrent() - toneStart) * 1000)
 
-        guard !Task.isCancelled, let mapped else {
+        guard !Task.isCancelled, let outcome else {
             return nil
         }
-        DiagnosticLogger.info(
-            .screenshot,
-            "capture hdr size=\(mapped.image.width)x\(mapped.image.height) maxEDR=\(String(format: "%.2f", input.maximumEDR)) lookup=\(payload.lookupMs)ms sck=\(payload.sckMs)ms toneMap=\(toneMs)ms path=\(mapped.path)"
-        )
-        return mapped.image
+        let maxEDR = String(format: "%.2f", input.maximumEDR)
+        switch outcome {
+        case let .sdrOnly(highlightPixels, path):
+            DiagnosticLogger.info(
+                .screenshot,
+                "capture hdr skipped=noHighlights highlights=\(highlightPixels) maxEDR=\(maxEDR) lookup=\(payload.lookupMs)ms sck=\(payload.sckMs)ms scan=\(toneMs)ms path=\(path)"
+            )
+            return nil
+        case let .mapped(image, highlightPixels, path):
+            DiagnosticLogger.info(
+                .screenshot,
+                "capture hdr size=\(image.width)x\(image.height) maxEDR=\(maxEDR) highlights=\(highlightPixels) lookup=\(payload.lookupMs)ms sck=\(payload.sckMs)ms toneMap=\(toneMs)ms path=\(path)"
+            )
+            return image
+        }
     }
 
-    /// Tone-maps a high-bit-depth or extended-range `CGImage` into an 8-bit sRGB `CGImage` with sRGB ICC profile.
-    static func toneMapToSRGB(
-        _ image: CGImage,
-        sdrHeadroomScale: Double = HdrToneMapper.defaultSdrHeadroomScale
-    ) -> CGImage? {
-        toneMapToSRGBDetailed(image, sdrHeadroomScale: sdrHeadroomScale)?.image
+    private enum ToneMapOutcome {
+        /// Nothing above SDR white worth compressing; the exact 8-bit capture is better.
+        case sdrOnly(highlightPixels: Int, path: String)
+        case mapped(CGImage, highlightPixels: Int, path: String)
     }
 
-    private static func toneMapToSRGBDetailed(
+    private static func toneMapHighlights(
         _ image: CGImage,
         sdrHeadroomScale: Double = HdrToneMapper.defaultSdrHeadroomScale
-    ) -> (image: CGImage, path: String)? {
+    ) -> ToneMapOutcome? {
         let width = image.width
         let height = image.height
-        guard width > 0, height > 0 else { return nil }
+        guard width > 0, height > 0, let extendedLinear = extendedLinearDisplayP3 else { return nil }
 
-        // Fast direct path: already 16-bit float RGBA in linear extended sRGB.
+        // Fast direct path: already 16-bit float RGBA in linear extended Display P3.
         let isFloat16 = image.bitsPerComponent == 16
             && image.bitsPerPixel == 64
             && image.bitmapInfo.contains(.floatComponents)
         if isFloat16,
            let space = image.colorSpace,
-           space.name == CGColorSpace.extendedLinearSRGB,
+           space.name == CGColorSpace.extendedLinearDisplayP3,
            let cfData = image.dataProvider?.data,
            let srcPtr = CFDataGetBytePtr(cfData) {
             let srcLength = CFDataGetLength(cfData)
             let srcBuffer = UnsafeRawBufferPointer(start: srcPtr, count: srcLength)
-            if let mapped = makeSRGBImageFromRGBA16F(
+            if let outcome = toneMapRGBA16F(
                 source: srcBuffer,
                 sourceBytesPerRow: image.bytesPerRow,
                 width: width,
                 height: height,
-                sdrHeadroomScale: sdrHeadroomScale
+                sdrHeadroomScale: sdrHeadroomScale,
+                path: "direct"
             ) {
-                return (mapped, "direct")
+                return outcome
             }
         }
 
-        // General path for >8-bit or extended/PQ/HLG/DisplayP3 HDR CGImages:
-        // convert via CoreImage into linear extended sRGB RGBA16F, then run HdrToneMapper.
-        guard let extendedLinear = extendedLinearSRGB else {
-            return nil
-        }
+        // General path for >8-bit or extended/PQ/HLG/sRGB HDR CGImages:
+        // convert via CoreImage into linear extended Display P3 RGBA16F, then run HdrToneMapper.
         let ciImage = CIImage(cgImage: image)
         let bytesPerRow = width * 8
         let byteCount = bytesPerRow * height
@@ -410,27 +422,57 @@ enum ScreenshotHDRCapture {
                 format: .RGBAh,
                 colorSpace: extendedLinear
             )
-            let srcBuffer = UnsafeRawBufferPointer(start: base, count: byteCount)
-            guard let mapped = makeSRGBImageFromRGBA16F(
-                source: srcBuffer,
+            return toneMapRGBA16F(
+                source: UnsafeRawBufferPointer(start: base, count: byteCount),
                 sourceBytesPerRow: bytesPerRow,
                 width: width,
                 height: height,
-                sdrHeadroomScale: sdrHeadroomScale
-            ) else {
-                return nil
-            }
-            return (mapped, "ci")
+                sdrHeadroomScale: sdrHeadroomScale,
+                path: "ci"
+            )
         }
     }
 
-    private static func makeSRGBImageFromRGBA16F(
+    private static func toneMapRGBA16F(
+        source: UnsafeRawBufferPointer,
+        sourceBytesPerRow: Int,
+        width: Int,
+        height: Int,
+        sdrHeadroomScale: Double,
+        path: String
+    ) -> ToneMapOutcome? {
+        guard let highlightPixels = HdrToneMapper.countHighlightPixelsRGBA16F(
+            source: source,
+            sourceBytesPerRow: sourceBytesPerRow,
+            width: width,
+            height: height,
+            sdrHeadroomScale: sdrHeadroomScale
+        ) else {
+            return nil
+        }
+        guard HdrToneMapper.shouldToneMap(highlightPixelCount: highlightPixels, width: width, height: height) else {
+            return .sdrOnly(highlightPixels: highlightPixels, path: path)
+        }
+        guard let image = makeImageFromRGBA16F(
+            source: source,
+            sourceBytesPerRow: sourceBytesPerRow,
+            width: width,
+            height: height,
+            sdrHeadroomScale: sdrHeadroomScale
+        ) else {
+            return nil
+        }
+        return .mapped(image, highlightPixels: highlightPixels, path: path)
+    }
+
+    private static func makeImageFromRGBA16F(
         source: UnsafeRawBufferPointer,
         sourceBytesPerRow: Int,
         width: Int,
         height: Int,
         sdrHeadroomScale: Double
     ) -> CGImage? {
+        guard let displayP3 else { return nil }
         let dstBytesPerRow = width * 4
         let byteCount = dstBytesPerRow * height
         guard let cfData = CFDataCreateMutable(kCFAllocatorDefault, byteCount) else {
@@ -460,7 +502,7 @@ enum ScreenshotHDRCapture {
             bitsPerComponent: 8,
             bitsPerPixel: 32,
             bytesPerRow: dstBytesPerRow,
-            space: standardSRGB,
+            space: displayP3,
             bitmapInfo: bitmapInfo,
             provider: provider,
             decode: nil,

@@ -7,9 +7,19 @@ import Foundation
 /// 2. Keep the SDR band `[0, knee]` strictly 1:1 linear with zero hue or saturation shift.
 /// 3. Apply peak-preserving C1-smooth Reinhard shoulder compression above `knee` toward `1.0`.
 /// 4. Encode via exact IEC 61966-2-1 sRGB OETF and quantize to 8-bit sRGB `[0, 255]`.
+///
+/// Channels are handled independently of their primaries: macOS feeds linear Display P3, which shares the
+/// sRGB transfer curve. The shoulder also dims SDR white (1.0 -> 243), so callers only tone-map frames that
+/// `shouldToneMap` accepts and keep a plain 8-bit capture for everything else.
 public enum HdrToneMapper {
     public static let defaultSdrHeadroomScale: Double = 1.0
     public static let defaultKnee: Float = 0.80
+    /// A channel counts as an HDR highlight only above this multiple of SDR white. Colour conversion can
+    /// leave SDR white a half-float step above 1.0, and anything within 1 % clips to the same 8-bit white.
+    public static let highlightThresholdScale: Float = 1.01
+    /// Share of the frame that highlights must cover before compressing them is worth dimming every
+    /// SDR pixel; a few stray bright pixels are clipped instead.
+    public static let minimumHighlightFraction: Double = 0.001
 
     /// Computes inverse SDR headroom scale `1 / max(sdrHeadroomScale, 1.0)`.
     @inline(__always)
@@ -58,6 +68,11 @@ public enum HdrToneMapper {
     private struct RawBufferPointers: @unchecked Sendable {
         let srcBase: UnsafeRawPointer
         let dstBase: UnsafeMutableRawPointer
+    }
+
+    private struct HighlightScanPointers: @unchecked Sendable {
+        let srcBase: UnsafeRawPointer
+        let bandCounts: UnsafeMutablePointer<Int>
     }
 
     private static let parallelPixelThreshold = 65_536
@@ -235,6 +250,108 @@ public enum HdrToneMapper {
             )
         }
         return true
+    }
+
+    /// Counts pixels of a strided RGBA16F buffer whose brightest colour channel exceeds
+    /// `highlightThresholdScale` times SDR white. Alpha, NaN and negative channels never count.
+    /// Returns `nil` when the buffer is too small for the given geometry.
+    public static func countHighlightPixelsRGBA16F(
+        source: UnsafeRawBufferPointer,
+        sourceBytesPerRow: Int,
+        width: Int,
+        height: Int,
+        sdrHeadroomScale: Double = defaultSdrHeadroomScale
+    ) -> Int? {
+        guard width > 0, height > 0 else { return nil }
+        let minSrcStride = width * 8
+        guard sourceBytesPerRow >= minSrcStride, let srcBase = source.baseAddress else {
+            return nil
+        }
+        let requiredSrcBytes = (height - 1) * sourceBytesPerRow + minSrcStride
+        guard source.count >= requiredSrcBytes else { return nil }
+
+        let sdrWhite = 1.0 / computeInverseSdrScale(sdrHeadroomScale: sdrHeadroomScale)
+        let threshold = sdrWhite * highlightThresholdScale
+        var thresholdBits = halfBitsFromFloat(threshold)
+        while thresholdBits > 0 && floatFromHalfBits(thresholdBits) > threshold {
+            thresholdBits -= 1
+        }
+        // Non-negative half floats sort like their bit patterns, so "value > threshold" is
+        // "bits in (thresholdBits, +Inf]"; sign-bit and NaN patterns all fall above +Inf (0x7C00).
+        let firstHighlightBits = thresholdBits &+ 1
+        let highlightBitsSpan = 0x7C00 &- thresholdBits
+
+        let bandCount = parallelBandCount(width: width, height: height)
+        if bandCount <= 1 {
+            return countHighlightRows(
+                srcBase: srcBase,
+                sourceBytesPerRow: sourceBytesPerRow,
+                width: width,
+                rowStart: 0,
+                rowEnd: height,
+                firstHighlightBits: firstHighlightBits,
+                highlightBitsSpan: highlightBitsSpan
+            )
+        }
+
+        let bandCounts = UnsafeMutablePointer<Int>.allocate(capacity: bandCount)
+        bandCounts.initialize(repeating: 0, count: bandCount)
+        defer { bandCounts.deallocate() }
+        let pointers = HighlightScanPointers(srcBase: srcBase, bandCounts: bandCounts)
+        let rowsPerBand = (height + bandCount - 1) / bandCount
+        DispatchQueue.concurrentPerform(iterations: bandCount) { band in
+            let rowStart = band * rowsPerBand
+            let rowEnd = min(height, rowStart + rowsPerBand)
+            guard rowStart < rowEnd else { return }
+            pointers.bandCounts[band] = countHighlightRows(
+                srcBase: pointers.srcBase,
+                sourceBytesPerRow: sourceBytesPerRow,
+                width: width,
+                rowStart: rowStart,
+                rowEnd: rowEnd,
+                firstHighlightBits: firstHighlightBits,
+                highlightBitsSpan: highlightBitsSpan
+            )
+        }
+        var total = 0
+        for band in 0..<bandCount {
+            total += bandCounts[band]
+        }
+        return total
+    }
+
+    /// Whether a frame holds enough HDR highlights for tone mapping to beat a plain 8-bit capture.
+    public static func shouldToneMap(highlightPixelCount: Int, width: Int, height: Int) -> Bool {
+        guard width > 0, height > 0, highlightPixelCount > 0 else { return false }
+        let minimum = max(1, (Double(width) * Double(height) * minimumHighlightFraction).rounded(.up))
+        return Double(highlightPixelCount) >= minimum
+    }
+
+    private static func countHighlightRows(
+        srcBase: UnsafeRawPointer,
+        sourceBytesPerRow: Int,
+        width: Int,
+        rowStart: Int,
+        rowEnd: Int,
+        firstHighlightBits: UInt16,
+        highlightBitsSpan: UInt16
+    ) -> Int {
+        var count = 0
+        for row in rowStart..<rowEnd {
+            let srcRow = srcBase.advanced(by: row * sourceBytesPerRow)
+                .assumingMemoryBound(to: UInt16.self)
+            var idx = 0
+            for _ in 0..<width {
+                let r = srcRow[idx] &- firstHighlightBits
+                let g = srcRow[idx + 1] &- firstHighlightBits
+                let b = srcRow[idx + 2] &- firstHighlightBits
+                if min(r, min(g, b)) < highlightBitsSpan {
+                    count += 1
+                }
+                idx += 4
+            }
+        }
+        return count
     }
 
     private static func parallelBandCount(width: Int, height: Int) -> Int {

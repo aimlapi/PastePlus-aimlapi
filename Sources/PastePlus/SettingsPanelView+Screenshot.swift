@@ -161,7 +161,7 @@ extension SettingsPanelView {
 
                     SettingsRow(
                         title: L("HDR 显示器色彩校准", "HDR Color Calibration"),
-                        help: L("在 HDR/EDR 显示器截图时平滑压缩高光并映射到标准 sRGB，避免过曝泛白；普通 SDR 显示器无额外开销。", "Smoothly tone-maps HDR/EDR highlights to standard sRGB on HDR displays; zero overhead on SDR displays.")
+                        help: L("画面里有 HDR 视频或照片时平滑压缩高光，避免过曝，整张图会略暗；其他画面按原始像素截取。", "Compresses highlights when HDR video or photos are on screen, slightly darkening the shot; other screens are captured pixel-exact.")
                     ) {
                         SettingsToggle(isOn: hdrToneMappingEnabledBinding)
                     }

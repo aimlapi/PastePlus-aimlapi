@@ -6162,15 +6162,26 @@ final class ScreenshotCaptureController: ObservableObject {
         request: CaptureDisplayRequest,
         excludedSnapshot: ScreenshotHDRCapture.ExcludedWindowsSnapshot? = nil
     ) async -> CGImage? {
-        // Active EDR/HDR displays: capture high-bit-depth frame and tone-map to sRGB off MainActor.
-        if let hdrInput = request.hdrInput, hdrInput.isHDREnabled {
-            if let hdrMapped = await ScreenshotHDRCapture.captureAndToneMapHDR(
-                input: hdrInput,
-                excludedSnapshot: excludedSnapshot
-            ) {
-                return hdrMapped
-            }
+        guard let hdrInput = request.hdrInput, hdrInput.isHDREnabled else {
+            return await captureDisplaySDRStatic(request: request, excludedSnapshot: excludedSnapshot)
         }
+        // Active EDR headroom only means the display *can* show highlights (MacBook displays report it whenever
+        // brightness is below maximum). Take the exact SDR frame alongside the float capture and keep it unless
+        // the frame really holds HDR highlights; tone mapping SDR content would turn white into gray (243).
+        async let sdrImage = captureDisplaySDRStatic(request: request, excludedSnapshot: excludedSnapshot)
+        if let hdrMapped = await ScreenshotHDRCapture.captureAndToneMapHDR(
+            input: hdrInput,
+            excludedSnapshot: excludedSnapshot
+        ) {
+            return hdrMapped
+        }
+        return await sdrImage
+    }
+
+    private nonisolated static func captureDisplaySDRStatic(
+        request: CaptureDisplayRequest,
+        excludedSnapshot: ScreenshotHDRCapture.ExcludedWindowsSnapshot?
+    ) async -> CGImage? {
         // When recording chrome windows must be excluded, capture via ScreenCaptureKit first so the
         // red region frame & recording HUD do not leak into the screenshot without flickering on screen.
         if let excludedSnapshot, !excludedSnapshot.excludedWindows.isEmpty {

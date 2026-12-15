@@ -213,6 +213,7 @@ struct PastePlusCoreBehaviorTests {
         try screenshotM2StepStampEllipseHighlighterAndEraser()
         hdrToneMapperPreservesSdrBandCompressesHighlightsAndHandlesEdgeCases()
         hdrToneMapperOptimizedPathsMatchReferenceBitExact()
+        hdrHighlightGateKeepsSdrFramesAwayFromToneMapping()
         screenshotCaptureFlightStateCoalescesInFlightAndSupportsCancel()
         multiDisplayGeometryPlansSingleAndCrossDisplaySlicesAndClampsPins()
         try pinPersistenceModelsRoundTripCorruptFallbackAndClosedPruning()
@@ -9944,6 +9945,101 @@ extension PastePlusCoreBehaviorTests {
                 }
             }
         }
+    }
+
+    private static func hdrHighlightGateKeepsSdrFramesAwayFromToneMapping() {
+        // Regression: the knee turns SDR white gray (243), and MacBook displays report EDR headroom even
+        // without HDR content, so only frames with real highlights above SDR white may be tone-mapped.
+        let toneMappedWhite = HdrToneMapper.toneMapPixel(r: 1, g: 1, b: 1)
+        expectEqual(toneMappedWhite.r, 243)
+
+        func makeFrame(
+            width: Int,
+            height: Int,
+            strideHalves: Int,
+            padding: UInt16,
+            pixel: (Int, Int) -> (Float, Float, Float, Float)
+        ) -> [UInt16] {
+            var halves = [UInt16](repeating: padding, count: (height - 1) * strideHalves + width * 4)
+            for row in 0..<height {
+                for col in 0..<width {
+                    let value = pixel(row, col)
+                    let base = row * strideHalves + col * 4
+                    halves[base] = HdrToneMapper.halfBitsFromFloat(value.0)
+                    halves[base + 1] = HdrToneMapper.halfBitsFromFloat(value.1)
+                    halves[base + 2] = HdrToneMapper.halfBitsFromFloat(value.2)
+                    halves[base + 3] = HdrToneMapper.halfBitsFromFloat(value.3)
+                }
+            }
+            return halves
+        }
+
+        func countHighlights(
+            _ halves: [UInt16],
+            width: Int,
+            height: Int,
+            strideHalves: Int,
+            sdrHeadroomScale: Double = HdrToneMapper.defaultSdrHeadroomScale
+        ) -> Int? {
+            halves.withUnsafeBytes {
+                HdrToneMapper.countHighlightPixelsRGBA16F(
+                    source: $0,
+                    sourceBytesPerRow: strideHalves * 2,
+                    width: width,
+                    height: height,
+                    sdrHeadroomScale: sdrHeadroomScale
+                )
+            }
+        }
+
+        // 1. SDR white, its half-float rounding, in-gamut P3, NaN/negative, alpha and row padding never count.
+        let samples: [(Float, Float, Float, Float)] = [
+            (1.0, 1.0, 1.0, 1.0),
+            (1.0009766, 1.0009766, 1.0009766, 1.0),
+            (0.9985, 0.2, 0.1, 1.0),
+            (0.0, 0.0, 0.0, 8.0),
+            (.nan, -2.0, 0.5, 1.0),
+            (1.02, 0.5, 0.5, 1.0),
+            (3.0, 3.0, 3.0, 1.0),
+            (.infinity, 0.0, 0.0, 1.0)
+        ]
+        let mixed = makeFrame(width: 4, height: 2, strideHalves: 4 * 4 + 6, padding: HdrToneMapper.halfBitsFromFloat(3.0)) {
+            samples[$0 * 4 + $1]
+        }
+        expectEqual(countHighlights(mixed, width: 4, height: 2, strideHalves: 22), 3)
+
+        // 2. The threshold follows the SDR white level when the source is not normalized to 1.0.
+        let scaled = makeFrame(width: 2, height: 1, strideHalves: 8, padding: 0) {
+            $1 == 0 ? (2.5, 2.5, 2.5, 1.0) : (2.6, 1.0, 1.0, 1.0)
+        }
+        expectEqual(countHighlights(scaled, width: 2, height: 1, strideHalves: 8, sdrHeadroomScale: 2.5), 1)
+
+        // 3. Invalid geometry is rejected instead of reading out of bounds.
+        expectNil(countHighlights(mixed, width: 4, height: 2, strideHalves: 15))
+        expectNil(countHighlights(mixed, width: 4, height: 3, strideHalves: 22))
+
+        // 4. A large all-white frame (parallel bands) has no highlights and is never tone-mapped.
+        let width = 512
+        let height = 256
+        let strideHalves = width * 4 + 8
+        let white = makeFrame(width: width, height: height, strideHalves: strideHalves, padding: 0x7C00) { _, _ in
+            (1.0, 1.0, 1.0, 1.0)
+        }
+        let whiteCount = countHighlights(white, width: width, height: height, strideHalves: strideHalves)
+        expectEqual(whiteCount, 0)
+        expectFalse(HdrToneMapper.shouldToneMap(highlightPixelCount: whiteCount ?? -1, width: width, height: height))
+
+        // 5. Parallel bands count exactly the injected highlights.
+        let sparse = makeFrame(width: width, height: height, strideHalves: strideHalves, padding: 0x7C00) { row, col in
+            (row * width + col) % 97 == 0 ? (1.5, 1.2, 1.0, 1.0) : (0.9, 0.9, 0.9, 1.0)
+        }
+        expectEqual(countHighlights(sparse, width: width, height: height, strideHalves: strideHalves), 1352)
+
+        // 6. Highlights must cover at least 0.1 % of the frame; a few stray pixels are clipped instead.
+        expectFalse(HdrToneMapper.shouldToneMap(highlightPixelCount: 5621, width: 2940, height: 1912))
+        expectTrue(HdrToneMapper.shouldToneMap(highlightPixelCount: 5622, width: 2940, height: 1912))
+        expectTrue(HdrToneMapper.shouldToneMap(highlightPixelCount: 1, width: 10, height: 10))
+        expectFalse(HdrToneMapper.shouldToneMap(highlightPixelCount: 0, width: 10, height: 10))
     }
 
     private static func screenshotCaptureFlightStateCoalescesInFlightAndSupportsCancel() {
