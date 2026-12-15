@@ -2026,6 +2026,17 @@ struct ScreenshotOverlayView: View {
                         toolButton(.arrow, icon: .arrow, title: L("箭头标注", "Arrow"), tooltipID: .arrow)
                         toolButton(.highlighter, icon: .highlighter, title: L("荧光笔", "Highlighter"), tooltipID: .highlighter)
                         toolButton(.mosaic, icon: .mosaic, title: L("马赛克", "Mosaic"), tooltipID: .mosaic)
+                        Button {
+                            tooltipState.dismissImmediately()
+                            controller.redactChatPrivacy()
+                        } label: {
+                            toolbarIcon(.privacyRedact, title: L("隐私打码", "Redact Chat"))
+                        }
+                        .buttonStyle(ScreenshotToolButtonStyle(isSelected: false))
+                        .help(L("聊天截图一键打码（头像 / 昵称 / 顶栏）", "One-click chat privacy redaction (avatars, names, header)"))
+                        .disabled(controller.isLongImageSession)
+                        .opacity(controller.isLongImageSession ? 0.45 : 1)
+                        .screenshotToolbarTooltip(.privacyRedact, state: tooltipState)
                         toolButton(.text, icon: .text, title: L("文字", "Text"), tooltipID: .text)
                         toolButton(.stepStamp, icon: .stepStamp, title: L("步骤序号", "Step Stamp"), tooltipID: .stepStamp)
                         toolButton(.eraser, icon: .eraser, title: L("橡皮擦", "Eraser"), tooltipID: .eraser)
@@ -2223,6 +2234,9 @@ struct ScreenshotOverlayView: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
                         .screenshotChipSurface()
+
+                        backdropChip
+                        windowChromeChip
                     }
                     .fixedSize(horizontal: true, vertical: false)
                     .onGeometryChange(for: CGFloat.self) { geometry in
@@ -2423,6 +2437,69 @@ struct ScreenshotOverlayView: View {
         .animation(reduceMotion ? nil : PanelDesign.panelAnimation, value: controller.annotationTool)
     }
 
+    private var backdropChip: some View {
+        Menu {
+            ForEach(ScreenshotBackdropPreset.allCases) { preset in
+                Button {
+                    controller.updateSessionBackdropPreset(preset)
+                } label: {
+                    if controller.liveBackdropPreset == preset {
+                        Label(preset.title, systemImage: "checkmark")
+                    } else {
+                        Text(preset.title)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Image(appSymbol: "paintpalette", pointSize: 10)
+                Text(controller.liveBackdropPreset == .none ? L("背景", "BG") : controller.liveBackdropPreset.title)
+                    .font(.system(size: 8, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(controller.liveBackdropPreset == .none ? ScreenshotToolbarChrome.label : PanelDesign.accent)
+            .fixedSize()
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .screenshotChipSurface()
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help(L("导出背景框（纯色 / 渐变 / 自动取色）", "Backdrop framing for export"))
+    }
+
+    private var windowChromeChip: some View {
+        Menu {
+            ForEach(ScreenshotWindowChrome.allCases) { chrome in
+                Button {
+                    controller.updateSessionWindowChrome(chrome)
+                } label: {
+                    if controller.liveWindowChrome == chrome {
+                        Label(chrome.title, systemImage: "checkmark")
+                    } else {
+                        Text(chrome.title)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Image(appSymbol: "app", pointSize: 10)
+                Text(controller.liveWindowChrome == .none ? L("顶栏", "Bar") : controller.liveWindowChrome.title)
+                    .font(.system(size: 8, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(controller.liveWindowChrome == .none ? ScreenshotToolbarChrome.label : PanelDesign.accent)
+            .fixedSize()
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .screenshotChipSurface()
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help(L("窗口装饰顶栏（浅色 / 深色 / 极简）", "Window chrome header bar for export"))
+    }
+
+    @ViewBuilder
     private var highlighterStyleChip: some View {
         HStack(spacing: 3) {
             Text(L("模式", "Mode"))
@@ -2709,25 +2786,48 @@ struct ScreenshotOverlayView: View {
             if let result = controller.translationResult {
                 Divider()
                     .overlay(ScreenshotToolbarChrome.panelStroke)
-                Text(L("\(scope.displayName) · 简体中文", "\(scope.displayName) · 繁體中文", "\(scope.displayName) · English"))
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(ScreenshotToolbarChrome.labelMuted)
-                if scope == .selection {
-                    Text(result.sourceText)
-                        .font(.system(size: 10))
+                HStack(spacing: 6) {
+                    Text(L("\(scope.displayName) · 简体中文", "\(scope.displayName) · 繁體中文", "\(scope.displayName) · English"))
+                        .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(ScreenshotToolbarChrome.labelMuted)
-                        .lineLimit(2)
+                    Spacer()
+                    if controller.translatedOverlayImage != nil {
+                        Picker("", selection: $controller.translationDisplayMode) {
+                            Text(L("文本", "Text")).tag(ScreenshotCaptureController.ScreenshotTranslationDisplayMode.text)
+                            Text(L("原位图", "Image")).tag(ScreenshotCaptureController.ScreenshotTranslationDisplayMode.inPlaceImage)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 112)
+                    }
                 }
-                ScreenshotSelectableTextView(
-                    text: result.translatedText,
-                    fontSize: 12,
-                    textColor: ScreenshotToolbarChrome.label,
-                    accessibilityLabel: L("OCR 中文译文", "OCR Translation"),
-                    onCopySelection: controller.copyOCRSelection
-                )
-                .frame(maxHeight: 90)
-                .padding(8)
-                .screenshotChipSurface(role: .control, corner: 8)
+                if controller.translationDisplayMode == .inPlaceImage,
+                   let overlayImage = controller.translatedOverlayImage {
+                    Image(nsImage: overlayImage)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(maxWidth: .infinity, maxHeight: 130)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .padding(4)
+                        .screenshotChipSurface(role: .control, corner: 8)
+                } else {
+                    if scope == .selection {
+                        Text(result.sourceText)
+                            .font(.system(size: 10))
+                            .foregroundStyle(ScreenshotToolbarChrome.labelMuted)
+                            .lineLimit(2)
+                    }
+                    ScreenshotSelectableTextView(
+                        text: result.translatedText,
+                        fontSize: 12,
+                        textColor: ScreenshotToolbarChrome.label,
+                        accessibilityLabel: L("OCR 中文译文", "OCR Translation"),
+                        onCopySelection: controller.copyOCRSelection
+                    )
+                    .frame(maxHeight: 90)
+                    .padding(8)
+                    .screenshotChipSurface(role: .control, corner: 8)
+                }
             }
 
         case let .failed(message):
@@ -2776,6 +2876,29 @@ struct ScreenshotOverlayView: View {
                     : L("系统翻译需要 macOS 15 或更高版本", "Translation requires macOS 15 or later")
             )
 
+            Menu {
+                Button(L("复制为 Markdown 表格", "Copy Markdown Table")) {
+                    controller.copyOCRAsMarkdownTable()
+                }
+                Button(L("复制为 TSV（贴入 Excel）", "Copy TSV (Excel/Sheets)")) {
+                    controller.copyOCRAsTSVTable()
+                }
+                Divider()
+                Button(L("去除行号复制代码", "Copy Clean Code")) {
+                    controller.copyOCRAsCleanCode()
+                }
+            } label: {
+                Label(
+                    controller.hasStructuredOCRTable
+                        ? L("表格/代码", "Table/Code")
+                        : L("格式化复制", "Format Copy"),
+                    appSymbol: "text.alignleft"
+                )
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help(L("按 Markdown/TSV 表格或去行号代码格式复制", "Copy structured Markdown/TSV table or clean code"))
+
             if controller.translationResult != nil {
                 Button {
                     controller.copyTranslation()
@@ -2784,6 +2907,16 @@ struct ScreenshotOverlayView: View {
                 }
                 .buttonStyle(ScreenshotToolButtonStyle(isSelected: false))
                 .help(L("复制译文", "Copy translation"))
+            }
+
+            if controller.translatedOverlayPNGData != nil {
+                Button {
+                    controller.copyTranslatedImage()
+                } label: {
+                    Label(L("复制译文图", "Copy Image"), appSymbol: "photo")
+                }
+                .buttonStyle(ScreenshotToolButtonStyle(isSelected: false))
+                .help(L("复制原位译文图片", "Copy translated image overlay"))
             }
 
             Spacer(minLength: 0)
@@ -2795,6 +2928,7 @@ struct ScreenshotOverlayView: View {
     private var translationTaskHost: some View {
         #if canImport(Translation)
         if #available(macOS 15.0, *),
+           case .appleSystem = controller.resolvedTranslationProvider,
            let request = controller.translationRequest,
            case .translating = controller.translationState {
             ScreenshotAppleTranslationTaskHost(
@@ -3067,6 +3201,7 @@ private enum ScreenshotToolbarIcon {
     case arrow
     case highlighter
     case mosaic
+    case privacyRedact
     case text
     case stepStamp
     case eraser
@@ -3104,6 +3239,7 @@ private enum ScreenshotToolbarIcon {
         case .arrow: "arrow.up.right"
         case .highlighter: "highlighter"
         case .mosaic, .particle: "square.grid.3x3.fill"
+        case .privacyRedact: "eye.slash"
         case .text, .fontSize: "textformat"
         case .stepStamp: "1.circle"
         case .eraser: "eraser"

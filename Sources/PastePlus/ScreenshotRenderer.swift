@@ -292,6 +292,19 @@ enum ScreenshotRenderer {
             imageWidth: imageWidth,
             selectionWidthPoints: selectionWidthPoints
         )
+
+        if style.backdropPreset != .none || style.windowChrome != .none {
+            return renderFramedCompose(
+                cropped: cropped,
+                selectionWidthPoints: selectionWidthPoints,
+                scale: scale,
+                annotations: annotations,
+                style: style,
+                mosaicSample: mosaicSample,
+                format: format
+            )
+        }
+
         let radius = ScreenshotExportLayout.scaledCornerRadius(
             style: style,
             imageWidth: imageWidth,
@@ -994,5 +1007,323 @@ enum ScreenshotRenderer {
         }
         guard let cgImage = rep.cgImage else { return nil }
         return ImageExportEncoder.encode(cgImage, format: format)
+    }
+
+    // MARK: - Backdrop & Window Chrome Framing
+
+    private static func renderFramedCompose(
+        cropped: CGImage,
+        selectionWidthPoints: Double,
+        scale: Double,
+        annotations: [ScreenshotAnnotation],
+        style: ScreenshotStyle,
+        mosaicSample: CGImage?,
+        format: ImageExportFormat
+    ) -> Data? {
+        let contentWidth = cropped.width
+        let contentHeight = cropped.height
+        let containsMosaic = annotations.contains(where: { $0.kind == .mosaic })
+        guard !containsMosaic || mosaicSample != nil else { return nil }
+
+        let effectivePaddingPoints = style.backdropPreset != .none
+            ? max(style.contentPadding, 28)
+            : style.contentPadding
+        let scaledPadding = max(0, Int((effectivePaddingPoints * scale).rounded()))
+        let chromeHeightPixels = max(0, Int((style.windowChrome.headerHeightPoints * scale).rounded()))
+        let effectiveCornerPoints = (style.windowChrome != .none || style.backdropPreset != .none)
+            ? max(style.cornerRadius, 10)
+            : style.cornerRadius
+        let cornerRadiusPixels = min(
+            effectiveCornerPoints * scale,
+            min(Double(contentWidth), Double(contentHeight + chromeHeightPixels)) / 2
+        )
+
+        let cardWidth = contentWidth
+        let cardHeight = contentHeight + chromeHeightPixels
+        let canvasWidth = cardWidth + scaledPadding * 2
+        let canvasHeight = cardHeight + scaledPadding * 2
+        guard canvasWidth > 0, canvasHeight > 0,
+              let rep = makeBitmap(width: canvasWidth, height: canvasHeight) else {
+            return nil
+        }
+
+        NSGraphicsContext.saveGraphicsState()
+        guard let context = NSGraphicsContext(bitmapImageRep: rep) else {
+            NSGraphicsContext.restoreGraphicsState()
+            return nil
+        }
+        NSGraphicsContext.current = context
+        context.imageInterpolation = .high
+        let cg = context.cgContext
+        cg.setShouldAntialias(true)
+        cg.setAllowsAntialiasing(true)
+        cg.setFlatness(0.1)
+
+        let canvasBounds = CGRect(x: 0, y: 0, width: canvasWidth, height: canvasHeight)
+        cg.clear(canvasBounds)
+
+        if style.backdropPreset != .none {
+            drawBackdropGradient(
+                preset: style.backdropPreset,
+                cropped: cropped,
+                in: canvasBounds,
+                context: cg
+            )
+        }
+
+        let cardRect = CGRect(
+            x: scaledPadding,
+            y: scaledPadding,
+            width: cardWidth,
+            height: cardHeight
+        )
+        let cardPath = continuousRoundedPath(in: cardRect, radius: cornerRadiusPixels)
+
+        let drawsShadow = style.shadowEnabled || style.backdropPreset != .none
+        if drawsShadow {
+            let blurPoints = style.shadowEnabled
+                ? ScreenshotExportLayout.scaledShadowBlur(style: style, pointsToPixels: scale)
+                : max(18.0, effectivePaddingPoints * 0.65) * scale
+            let inset: CGFloat = cornerRadiusPixels > 0.25 ? 0.75 : 0
+            let casterRect = cardRect.insetBy(dx: inset, dy: inset)
+            let casterPath = continuousRoundedPath(in: casterRect, radius: max(0, cornerRadiusPixels - Double(inset)))
+            cg.saveGState()
+            cg.setShadow(
+                offset: CGSize(width: 0, height: -blurPoints * 0.35),
+                blur: CGFloat(blurPoints),
+                color: NSColor.black.withAlphaComponent(style.backdropPreset == .paperCream ? 0.22 : 0.38).cgColor
+            )
+            cg.setFillColor(NSColor.black.cgColor)
+            cg.addPath(casterPath)
+            cg.fillPath()
+            cg.restoreGState()
+        }
+
+        cg.saveGState()
+        cg.addPath(cardPath)
+        cg.clip()
+
+        let imageRect = CGRect(
+            x: cardRect.minX,
+            y: cardRect.minY,
+            width: CGFloat(contentWidth),
+            height: CGFloat(contentHeight)
+        )
+        cg.draw(cropped, in: imageRect)
+        drawAnnotationLayers(
+            annotations,
+            cropped: cropped,
+            in: imageRect,
+            imageWidth: Double(contentWidth),
+            imageHeight: Double(contentHeight),
+            pointsToPixels: scale,
+            mosaicSample: mosaicSample,
+            context: cg
+        )
+
+        if chromeHeightPixels > 0 {
+            let chromeRect = CGRect(
+                x: cardRect.minX,
+                y: cardRect.minY + CGFloat(contentHeight),
+                width: CGFloat(contentWidth),
+                height: CGFloat(chromeHeightPixels)
+            )
+            drawWindowChrome(
+                style.windowChrome,
+                in: chromeRect,
+                scale: scale,
+                context: cg
+            )
+        }
+        cg.restoreGState()
+
+        NSGraphicsContext.restoreGraphicsState()
+        return encode(rep: rep, format: format)
+    }
+
+    private static func drawBackdropGradient(
+        preset: ScreenshotBackdropPreset,
+        cropped: CGImage,
+        in rect: CGRect,
+        context cg: CGContext
+    ) {
+        let stops = preset == .autoDominant
+            ? dominantBackdropStops(for: cropped)
+            : (preset.gradientRGBStops ?? ((0.18, 0.22, 0.30), (0.28, 0.32, 0.42)))
+
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let startColor = CGColor(
+            colorSpace: colorSpace,
+            components: [CGFloat(stops.start.0), CGFloat(stops.start.1), CGFloat(stops.start.2), 1.0]
+        ) ?? NSColor.systemBlue.cgColor
+        let endColor = CGColor(
+            colorSpace: colorSpace,
+            components: [CGFloat(stops.end.0), CGFloat(stops.end.1), CGFloat(stops.end.2), 1.0]
+        ) ?? NSColor.systemTeal.cgColor
+
+        guard let gradient = CGGradient(
+            colorsSpace: colorSpace,
+            colors: [startColor, endColor] as CFArray,
+            locations: [0.0, 1.0]
+        ) else {
+            return
+        }
+        cg.saveGState()
+        cg.drawLinearGradient(
+            gradient,
+            start: CGPoint(x: rect.minX, y: rect.maxY),
+            end: CGPoint(x: rect.maxX, y: rect.minY),
+            options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+        )
+        cg.restoreGState()
+    }
+
+    static func dominantBackdropStops(
+        for image: CGImage
+    ) -> (start: (Double, Double, Double), end: (Double, Double, Double)) {
+        let side = 24
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        guard let cg = CGContext(
+            data: &pixels,
+            width: side,
+            height: side,
+            bitsPerComponent: 8,
+            bytesPerRow: side * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ) else {
+            return ((0.22, 0.34, 0.56), (0.38, 0.52, 0.72))
+        }
+        cg.interpolationQuality = .medium
+        cg.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+
+        var sumR = 0.0
+        var sumG = 0.0
+        var sumB = 0.0
+        var count = 0.0
+        for y in 0..<side {
+            for x in 0..<side {
+                let isPerimeter = x < 3 || x >= side - 3 || y < 3 || y >= side - 3
+                guard isPerimeter else { continue }
+                let idx = (y * side + x) * 4
+                let a = Double(pixels[idx + 3]) / 255.0
+                guard a > 0.1 else { continue }
+                sumR += Double(pixels[idx]) / 255.0
+                sumG += Double(pixels[idx + 1]) / 255.0
+                sumB += Double(pixels[idx + 2]) / 255.0
+                count += 1
+            }
+        }
+        guard count > 0 else {
+            return ((0.22, 0.34, 0.56), (0.38, 0.52, 0.72))
+        }
+        let r = sumR / count
+        let g = sumG / count
+        let b = sumB / count
+        let lum = 0.299 * r + 0.587 * g + 0.114 * b
+        if lum > 0.72 {
+            // Bright UI captures look cleanest against a subtle tinted soft-slate gradient.
+            return (
+                (max(0.0, r * 0.72), max(0.0, g * 0.76), min(1.0, b * 0.85)),
+                (max(0.0, r * 0.88), max(0.0, g * 0.90), min(1.0, b * 0.96))
+            )
+        }
+        return (
+            (max(0.08, r * 0.82), max(0.08, g * 0.82), max(0.10, b * 0.88)),
+            (min(0.92, r * 1.18 + 0.10), min(0.92, g * 1.18 + 0.10), min(0.95, b * 1.24 + 0.14))
+        )
+    }
+
+    private static func drawWindowChrome(
+        _ chrome: ScreenshotWindowChrome,
+        in rect: CGRect,
+        scale: Double,
+        context cg: CGContext
+    ) {
+        let isDark = chrome == .macosDark
+        let topColor: NSColor
+        let bottomColor: NSColor
+        let borderColor: NSColor
+        switch chrome {
+        case .none:
+            return
+        case .macosLight:
+            topColor = NSColor(srgbRed: 0.965, green: 0.968, blue: 0.976, alpha: 1)
+            bottomColor = NSColor(srgbRed: 0.915, green: 0.922, blue: 0.935, alpha: 1)
+            borderColor = NSColor.black.withAlphaComponent(0.10)
+        case .macosDark:
+            topColor = NSColor(srgbRed: 0.185, green: 0.192, blue: 0.215, alpha: 1)
+            bottomColor = NSColor(srgbRed: 0.140, green: 0.145, blue: 0.165, alpha: 1)
+            borderColor = NSColor.white.withAlphaComponent(0.10)
+        case .minimalBar:
+            topColor = NSColor(srgbRed: 0.16, green: 0.17, blue: 0.20, alpha: 0.92)
+            bottomColor = NSColor(srgbRed: 0.13, green: 0.14, blue: 0.17, alpha: 0.92)
+            borderColor = NSColor.white.withAlphaComponent(0.08)
+        }
+
+        let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        if let grad = CGGradient(
+            colorsSpace: cs,
+            colors: [topColor.cgColor, bottomColor.cgColor] as CFArray,
+            locations: [0.0, 1.0]
+        ) {
+            cg.saveGState()
+            cg.clip(to: rect)
+            cg.drawLinearGradient(
+                grad,
+                start: CGPoint(x: rect.midX, y: rect.maxY),
+                end: CGPoint(x: rect.midX, y: rect.minY),
+                options: []
+            )
+            cg.restoreGState()
+        }
+
+        cg.setFillColor(borderColor.cgColor)
+        cg.fill(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: max(1, CGFloat(scale * 0.5))))
+
+        if chrome == .minimalBar {
+            let pillWidth = min(rect.width * 0.22, CGFloat(46 * scale))
+            let pillHeight = max(2, CGFloat(3.5 * scale))
+            let pillRect = CGRect(
+                x: rect.midX - pillWidth / 2,
+                y: rect.midY - pillHeight / 2,
+                width: pillWidth,
+                height: pillHeight
+            )
+            let pillPath = CGPath(roundedRect: pillRect, cornerWidth: pillHeight / 2, cornerHeight: pillHeight / 2, transform: nil)
+            cg.setFillColor(NSColor.white.withAlphaComponent(0.28).cgColor)
+            cg.addPath(pillPath)
+            cg.fillPath()
+            return
+        }
+
+        let dotRadius = CGFloat(5.5 * scale)
+        let dotSpacing = CGFloat(19 * scale)
+        let startX = rect.minX + CGFloat(16 * scale)
+        let centerY = rect.midY
+        let colors: [NSColor] = [
+            NSColor(srgbRed: 1.0, green: 0.373, blue: 0.341, alpha: 1),
+            NSColor(srgbRed: 0.996, green: 0.737, blue: 0.180, alpha: 1),
+            NSColor(srgbRed: 0.157, green: 0.784, blue: 0.251, alpha: 1)
+        ]
+        for (idx, dotColor) in colors.enumerated() {
+            let cx = startX + CGFloat(idx) * dotSpacing
+            let dotRect = CGRect(
+                x: cx - dotRadius,
+                y: centerY - dotRadius,
+                width: dotRadius * 2,
+                height: dotRadius * 2
+            )
+            cg.setFillColor(dotColor.cgColor)
+            cg.fillEllipse(in: dotRect)
+            if isDark {
+                cg.setStrokeColor(NSColor.black.withAlphaComponent(0.22).cgColor)
+            } else {
+                cg.setStrokeColor(NSColor.black.withAlphaComponent(0.12).cgColor)
+            }
+            cg.setLineWidth(max(0.5, CGFloat(0.5 * scale)))
+            cg.strokeEllipse(in: dotRect)
+        }
     }
 }

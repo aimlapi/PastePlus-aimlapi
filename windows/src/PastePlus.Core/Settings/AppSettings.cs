@@ -479,8 +479,14 @@ public sealed record AppSettings
     public uint ScreenshotBackground { get; init; }
     public double ScreenshotStrokeSize { get; init; } = 4.8;
     public double ScreenshotTextSize { get; init; } = 18;
+    /// 截图外框背景预设（与 mac screenshotStyle.backdropPreset 对齐，默认 none）。
+    public string ScreenshotBackdropPreset { get; init; } = "none";
+    /// 截图窗口装饰顶栏样式（与 mac screenshotStyle.windowChrome 对齐，默认 none）。
+    public string ScreenshotWindowChrome { get; init; } = "none";
     public string TranslationEndpoint { get; init; } = "https://api.openai.com/v1/chat/completions";
     public string TranslationModel { get; init; } = "gpt-4.1-mini";
+    /// 截图翻译使用的端点 ID（与 mac screenshotTranslationProviderID 对齐）。
+    public string ScreenshotTranslationProviderID { get; init; } = "";
     public HotKey OcrHotKey { get; init; } = new(0x4F, HotKey.ModControl | HotKey.ModAlt);
     /// <summary>全局直接翻译截图（选区后自动识别并翻译），默认未分配。</summary>
     public HotKey TranslateHotKey { get; init; } = HotKey.Unset;

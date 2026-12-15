@@ -113,8 +113,11 @@ public static class SettingsCodec
             ScreenshotBackground = (uint)Math.Clamp(ReadLong(root, "windowsScreenshotBackground") ?? 0, 0, uint.MaxValue),
             ScreenshotStrokeSize = ReadDouble(root, "windowsScreenshotStrokeSize", 4.8, 1, 20),
             ScreenshotTextSize = ReadDouble(root, "windowsScreenshotTextSize", 18, 10, 72),
+            ScreenshotBackdropPreset = ReadNonEmptyString(screenshot ?? new(), "backdropPreset") ?? defaults.ScreenshotBackdropPreset,
+            ScreenshotWindowChrome = ReadNonEmptyString(screenshot ?? new(), "windowChrome") ?? defaults.ScreenshotWindowChrome,
             TranslationEndpoint = ReadString(root, "translationEndpoint") ?? defaults.TranslationEndpoint,
             TranslationModel = ReadString(root, "translationModel") ?? defaults.TranslationModel,
+            ScreenshotTranslationProviderID = ReadString(root, "screenshotTranslationProviderID")?.Trim() ?? defaults.ScreenshotTranslationProviderID,
             OcrHotKey = DecodeHotKey(root["ocrHotKey"] as JsonObject) ?? defaults.OcrHotKey,
             TranslateHotKey = DecodeHotKey(root["translateScreenshotHotKey"] as JsonObject ?? root["translateHotKey"] as JsonObject) ?? defaults.TranslateHotKey,
             RecordHotKey = DecodeHotKey(root["recordScreenshotHotKey"] as JsonObject ?? root["recordHotKey"] as JsonObject) ?? defaults.RecordHotKey,
@@ -222,12 +225,15 @@ public static class SettingsCodec
         screenshot["highlighterStyle"] = EncodeHighlighterStyle(settings.ScreenshotHighlighterStyle);
         screenshot["highlighterOpacity"] = Presentation.CaptureAnnotation.ClampHighlighterOpacity(settings.ScreenshotHighlighterOpacity);
         screenshot["eraserMode"] = EncodeEraserMode(settings.ScreenshotEraserMode);
+        screenshot["backdropPreset"] = string.IsNullOrWhiteSpace(settings.ScreenshotBackdropPreset) ? "none" : settings.ScreenshotBackdropPreset.Trim();
+        screenshot["windowChrome"] = string.IsNullOrWhiteSpace(settings.ScreenshotWindowChrome) ? "none" : settings.ScreenshotWindowChrome.Trim();
         root["screenshotQuickPresets"] = EncodeQuickPresets(settings.ScreenshotQuickPresets);
         root["windowsScreenshotBackground"] = settings.ScreenshotBackground;
         root["windowsScreenshotStrokeSize"] = Math.Clamp(FiniteOr(settings.ScreenshotStrokeSize, 4.8), 1, 20);
         root["windowsScreenshotTextSize"] = Math.Clamp(FiniteOr(settings.ScreenshotTextSize, 18), 10, 72);
         root["translationEndpoint"] = settings.TranslationEndpoint;
         root["translationModel"] = settings.TranslationModel;
+        root["screenshotTranslationProviderID"] = settings.ScreenshotTranslationProviderID ?? "";
         root["ocrHotKey"] = EncodeHotKey(settings.OcrHotKey);
         root["translateScreenshotHotKey"] = EncodeHotKey(settings.TranslateHotKey);
         root["recordScreenshotHotKey"] = EncodeHotKey(settings.RecordHotKey);

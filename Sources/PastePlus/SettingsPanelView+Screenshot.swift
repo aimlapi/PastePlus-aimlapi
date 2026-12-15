@@ -53,6 +53,67 @@ extension SettingsPanelView {
                 ) {
                     SettingsToggle(isOn: screenshotShadowBinding)
                 }
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title: L("默认背景框", "Default Backdrop"),
+                    detail: L("导出与复制截图时可叠加纯色、渐变或自动取色衬底。", "Optional solid, gradient, or auto-tinted framing behind exports.")
+                ) {
+                    Picker(L("默认背景框", "Default Backdrop"), selection: screenshotBackdropBinding) {
+                        ForEach(ScreenshotBackdropPreset.allCases) { preset in
+                            Text(preset.title).tag(preset)
+                        }
+                    }
+                    .settingsMenuPicker()
+                }
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title: L("默认窗口顶栏", "Default Window Chrome"),
+                    detail: L("在截图上方附加浅色/深色窗口栏或极简眉栏。", "Optionally prepend a window header chrome bar on export.")
+                ) {
+                    Picker(L("默认窗口顶栏", "Default Window Chrome"), selection: screenshotWindowChromeBinding) {
+                        ForEach(ScreenshotWindowChrome.allCases) { chrome in
+                            Text(chrome.title).tag(chrome)
+                        }
+                    }
+                    .settingsMenuPicker()
+                }
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title: L("OCR 翻译引擎", "OCR Translation Engine"),
+                    detail: L("默认使用 macOS 离线系统翻译；也可选择「AI 与 Agent」里已配置的大模型端点。", "Uses Apple system translation by default, or any configured model endpoint.")
+                ) {
+                    HStack(spacing: 8) {
+                        Picker(L("OCR 翻译引擎", "OCR Translation Engine"), selection: screenshotTranslationProviderBinding) {
+                            Text(
+                                ScreenshotTranslationProviderResolver.isAppleSystemAvailable
+                                    ? L("系统离线翻译（macOS 15+）", "Apple System Translation")
+                                    : L("系统离线翻译（需 macOS 15+）", "System Translation (macOS 15+)")
+                            )
+                            .tag("")
+                            ForEach(appState.settings.agentEndpoints) { ep in
+                                Text("\(ep.name) · \(ep.modelIdentifier.isEmpty ? "model" : ep.modelIdentifier)")
+                                    .tag(ep.id)
+                            }
+                        }
+                        .settingsMenuPicker()
+
+                        if appState.settings.agentEndpoints.isEmpty {
+                            Button(L("配置模型…", "Configure…")) {
+                                NotificationCenter.default.post(
+                                    name: Notification.Name("pasteplus.openAgentSettings"),
+                                    object: nil
+                                )
+                            }
+                            .buttonStyle(CapsuleActionButtonStyle(isProminent: false))
+                        }
+                    }
+                }
             }
 
             SettingsGroup(title: L("截图记忆", "Capture Memory")) {
@@ -484,6 +545,36 @@ extension SettingsPanelView {
         } set: { value in
             appState.updateSettings {
                 $0.screenshotStyle.captureOccludedWindows = value
+            }
+        }
+    }
+
+    private var screenshotBackdropBinding: Binding<ScreenshotBackdropPreset> {
+        Binding {
+            appState.settings.screenshotStyle.backdropPreset
+        } set: { value in
+            appState.updateSettings {
+                $0.screenshotStyle.backdropPreset = value
+            }
+        }
+    }
+
+    private var screenshotWindowChromeBinding: Binding<ScreenshotWindowChrome> {
+        Binding {
+            appState.settings.screenshotStyle.windowChrome
+        } set: { value in
+            appState.updateSettings {
+                $0.screenshotStyle.windowChrome = value
+            }
+        }
+    }
+
+    private var screenshotTranslationProviderBinding: Binding<String> {
+        Binding {
+            appState.settings.screenshotTranslationProviderID
+        } set: { value in
+            appState.updateSettings {
+                $0.screenshotTranslationProviderID = value
             }
         }
     }

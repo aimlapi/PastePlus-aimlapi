@@ -374,6 +374,11 @@ final class ScreenshotCaptureController: ObservableObject {
     @Published private(set) var isDragging = false
     @Published var statusMessage: String?
 
+    enum ScreenshotTranslationDisplayMode: Equatable {
+        case text
+        case inPlaceImage
+    }
+
     // OCR / Live Text
     @Published private(set) var isOCRPresented = false
     @Published var isAgentDockPresented = false
@@ -383,12 +388,17 @@ final class ScreenshotCaptureController: ObservableObject {
     @Published private(set) var translationResult: ScreenshotTranslationResult?
     @Published private(set) var translationState: ScreenshotTranslationState = .idle
     @Published private(set) var shouldAutoTranslateAfterOCR = false
+    @Published var translationDisplayMode: ScreenshotTranslationDisplayMode = .text
+    @Published private(set) var translatedOverlayImage: NSImage?
+    @Published private(set) var translatedOverlayPNGData: Data?
 
     // Live export style fields (published individually so slider edits cannot desync nested structs).
     @Published var liveCornerRadius: Double = 0
     @Published var liveShadowEnabled: Bool = false
     @Published var liveShadowBlur: Double = 18
     @Published var liveContentPadding: Double = 24
+    @Published var liveBackdropPreset: ScreenshotBackdropPreset = .none
+    @Published var liveWindowChrome: ScreenshotWindowChrome = .none
 
     // Eyedropper
     @Published var isPickingColor = false
@@ -541,8 +551,14 @@ final class ScreenshotCaptureController: ObservableObject {
     var isHighlighterTool: Bool { annotationTool == .highlighter }
     var isEraserTool: Bool { annotationTool == .eraser }
     var isStepStampTool: Bool { annotationTool == .stepStamp }
+    var resolvedTranslationProvider: ScreenshotTranslationProviderKind? {
+        ScreenshotTranslationProviderResolver.resolve(settings: appState?.settings ?? AppSettings())
+    }
     var isTranslationAvailable: Bool {
-        ScreenshotTranslationProviderResolver.preferredProvider != nil
+        resolvedTranslationProvider != nil
+    }
+    var hasStructuredOCRTable: Bool {
+        StructuredOCRFormatter.looksLikeTable(ocrResult?.blocks ?? [])
     }
     var isTranslationInProgress: Bool {
         if case .translating = translationState { return true }
@@ -1351,6 +1367,7 @@ final class ScreenshotCaptureController: ObservableObject {
                 var pinStyle = snapshot.style
                 pinStyle.contentPadding = 0
                 pinStyle.shadowEnabled = false
+                pinStyle.backdropPreset = .none
                 let renderPinStyle = pinStyle
                 let pinResult: PinRenderResult? = await Task.detached(priority: .userInitiated) {
                     autoreleasepool {
@@ -1619,6 +1636,7 @@ final class ScreenshotCaptureController: ObservableObject {
         var pinStyle = sessionStyle
         pinStyle.contentPadding = 0
         pinStyle.shadowEnabled = false
+        pinStyle.backdropPreset = .none
         guard let snapshot = currentRenderSnapshot(style: pinStyle) else {
             statusMessage = L("导出图片失败。", "Failed to export image.")
             return
@@ -1855,6 +1873,7 @@ final class ScreenshotCaptureController: ObservableObject {
         var pinStyle = currentSessionStyle
         pinStyle.contentPadding = 0
         pinStyle.shadowEnabled = false
+        pinStyle.backdropPreset = .none
         let renderPinStyle = pinStyle
         let wrappedBase = ScreenshotStoredImage(image: baseImage)
         let updatedAnnotations = annotations + (draftAnnotation.map { [$0] } ?? [])
@@ -2122,6 +2141,80 @@ final class ScreenshotCaptureController: ObservableObject {
         }
     }
 
+    func copyTranslatedImage() {
+        guard let pngData = translatedOverlayPNGData else { return }
+        if ClipboardCoordinator.shared.writePNG(pngData, policy: .ingestOnce(.image(data: pngData, fileExtension: "png"))) {
+            statusMessage = L("已复制原位译文图", "Copied translated image")
+        } else {
+            statusMessage = L("无法写入系统剪贴板。", "Could not write to system clipboard.")
+        }
+    }
+
+    func copyOCRAsMarkdownTable() {
+        let blocks = ocrResult?.blocks ?? []
+        let formatted = blocks.isEmpty
+            ? (ocrResult?.transcript ?? "")
+            : StructuredOCRFormatter.formatTable(blocks, format: .markdown)
+        guard !formatted.isEmpty else { return }
+        if ClipboardCoordinator.shared.writeString(formatted, policy: .ingestOnce(.text(formatted))) {
+            statusMessage = L("已复制为 Markdown 表格", "Copied as Markdown table")
+        }
+    }
+
+    func copyOCRAsTSVTable() {
+        let blocks = ocrResult?.blocks ?? []
+        let formatted = blocks.isEmpty
+            ? (ocrResult?.transcript ?? "")
+            : StructuredOCRFormatter.formatTable(blocks, format: .tsv)
+        guard !formatted.isEmpty else { return }
+        if ClipboardCoordinator.shared.writeString(formatted, policy: .ingestOnce(.text(formatted))) {
+            statusMessage = L("已复制为 TSV 表格（可直接贴入 Excel）", "Copied as TSV table")
+        }
+    }
+
+    func copyOCRAsCleanCode() {
+        let blocks = ocrResult?.blocks ?? []
+        let formatted = blocks.isEmpty
+            ? (ocrResult?.transcript ?? "")
+            : StructuredOCRFormatter.formatCode(blocks)
+        guard !formatted.isEmpty else { return }
+        if ClipboardCoordinator.shared.writeString(formatted, policy: .ingestOnce(.text(formatted))) {
+            statusMessage = L("已去除行号并复制代码", "Copied code without line numbers")
+        }
+    }
+
+    func redactChatPrivacy() {
+        guard phase == .annotating,
+              commitTextDraft(),
+              let snapshot = currentRenderSnapshot(),
+              let cropped = Self.cropImage(snapshot: snapshot) else {
+            return
+        }
+        statusMessage = L("正在本地识别聊天隐私信息…", "Detecting chat privacy regions locally…")
+        let stored = ScreenshotStoredImage(image: cropped)
+        let sessionID = captureSessionID
+        Task { @MainActor [weak self] in
+            let generated = await Task.detached(priority: .userInitiated) { () -> [ScreenshotAnnotation] in
+                guard let img = stored.image else { return [] }
+                return ScreenshotChatPrivacyRedactor.generateRedactionAnnotations(for: img)
+            }.value
+            guard let self,
+                  self.phase == .annotating,
+                  self.captureSessionID == sessionID else { return }
+            guard !generated.isEmpty else {
+                self.statusMessage = L("未检测到明显的聊天头像、昵称或顶栏。", "No chat avatars, nicknames, or conversation title detected.")
+                return
+            }
+            self.recordUndoCheckpoint()
+            self.annotations.append(contentsOf: generated)
+            self.persistActiveRegionState()
+            self.statusMessage = L(
+                "已为 \(generated.count) 处隐私区域自动打码（可 ⌘Z 撤销）",
+                "Redacted \(generated.count) privacy region(s) (⌘Z to undo)"
+            )
+        }
+    }
+
     func requestFullTranslation() {
         guard let text = ocrResult?.transcript, !text.isEmpty else { return }
         requestTranslation(text, scope: .fullTranscript)
@@ -2146,8 +2239,26 @@ final class ScreenshotCaptureController: ObservableObject {
         case let .success(output):
             translationResult = output
             translationState = .ready(output.scope)
+            if output.scope == .fullTranscript,
+               !output.segments.isEmpty,
+               let blocks = ocrResult?.blocks,
+               !blocks.isEmpty,
+               let snapshot = currentRenderSnapshot(),
+               let cropped = Self.cropImage(snapshot: snapshot) {
+                let translatedLines = output.segments.map(\.translatedText)
+                if let rendered = ScreenshotInPlaceTranslationRenderer.render(
+                    cropped: cropped,
+                    blocks: blocks,
+                    translatedLines: translatedLines
+                ) {
+                    translatedOverlayImage = rendered.image
+                    translatedOverlayPNGData = rendered.pngData
+                }
+            }
         case let .failure(error):
             translationResult = nil
+            translatedOverlayImage = nil
+            translatedOverlayPNGData = nil
             translationState = .failed(L("翻译失败：\(error.localizedDescription)", "Translation failed: \(error.localizedDescription)"))
         }
     }
@@ -2163,18 +2274,72 @@ final class ScreenshotCaptureController: ObservableObject {
     }
 
     private func requestTranslation(_ rawText: String, scope: ScreenshotTranslationScope) {
-        guard isTranslationAvailable else {
-            translationState = .failed(L("系统翻译需要 macOS 15 或更高版本。", "System Translation requires macOS 15 or later."))
+        guard let provider = resolvedTranslationProvider else {
+            translationState = .failed(L("系统翻译需要 macOS 15 或更高版本，或在「设置 → 截图」选择已配置的 AI 模型端点。", "System Translation requires macOS 15+, or choose a model endpoint in Settings → Screenshot."))
             return
         }
         guard !isTranslationInProgress else { return }
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        let request = ScreenshotTranslationRequest(text: text, scope: scope)
+
+        let segments: [ScreenshotTranslationSegment]
+        if scope == .fullTranscript,
+           let blocks = ocrResult?.blocks,
+           !blocks.isEmpty,
+           blocks.count <= 80 {
+            segments = blocks.map { ScreenshotTranslationSegment(id: UUID(), sourceText: $0.text) }
+        } else {
+            segments = []
+        }
+
+        let request = ScreenshotTranslationRequest(
+            text: text,
+            scope: scope,
+            segments: segments
+        )
         translationRequest = request
         translationResult = nil
+        translatedOverlayImage = nil
+        translatedOverlayPNGData = nil
+        translationDisplayMode = .text
         translationState = .translating(scope)
         statusMessage = nil
+
+        if case let .modelEndpoint(endpoint) = provider {
+            let sourceTexts = segments.isEmpty ? [text] : segments.map(\.sourceText)
+            let pair = request.pair
+            let sessionID = captureSessionID
+            Task { @MainActor [weak self] in
+                do {
+                    let translated = try await ModelChatClient.shared.translateTexts(
+                        sourceTexts,
+                        sourceLanguage: pair.source.identifier,
+                        targetLanguage: pair.target.identifier,
+                        endpoint: endpoint
+                    )
+                    guard let self, self.captureSessionID == sessionID else { return }
+                    let mappedSegments: [ScreenshotTranslatedSegment] = segments.enumerated().map { idx, seg in
+                        let target = idx < translated.count ? translated[idx] : seg.sourceText
+                        return ScreenshotTranslatedSegment(id: seg.id, sourceText: seg.sourceText, translatedText: target)
+                    }
+                    let joined = mappedSegments.isEmpty
+                        ? translated.joined(separator: "\n")
+                        : mappedSegments.map(\.translatedText).joined(separator: "\n")
+                    let output = ScreenshotTranslationResult(
+                        requestID: request.id,
+                        sourceText: text,
+                        translatedText: joined,
+                        scope: scope,
+                        pair: pair,
+                        segments: mappedSegments
+                    )
+                    self.finishTranslation(requestID: request.id, result: .success(output))
+                } catch {
+                    guard let self, self.captureSessionID == sessionID else { return }
+                    self.finishTranslation(requestID: request.id, result: .failure(error))
+                }
+            }
+        }
     }
 
     private func startOCRRecognition() {
@@ -2185,6 +2350,9 @@ final class ScreenshotCaptureController: ObservableObject {
         ocrResult = nil
         translationRequest = nil
         translationResult = nil
+        translatedOverlayImage = nil
+        translatedOverlayPNGData = nil
+        translationDisplayMode = .text
         translationState = .idle
         guard let snapshot = currentRenderSnapshot(),
               let cropped = Self.cropImage(snapshot: snapshot) else {
@@ -2254,6 +2422,9 @@ final class ScreenshotCaptureController: ObservableObject {
         isOCRPresented = false
         translationRequest = nil
         translationResult = nil
+        translatedOverlayImage = nil
+        translatedOverlayPNGData = nil
+        translationDisplayMode = .text
         translationState = .idle
         restoreTranslationPanelLevel()
     }
@@ -2282,6 +2453,16 @@ final class ScreenshotCaptureController: ObservableObject {
 
     func updateSessionShadowEnabled(_ enabled: Bool) {
         liveShadowEnabled = enabled
+        persistSessionStyle()
+    }
+
+    func updateSessionBackdropPreset(_ preset: ScreenshotBackdropPreset) {
+        liveBackdropPreset = preset
+        persistSessionStyle()
+    }
+
+    func updateSessionWindowChrome(_ chrome: ScreenshotWindowChrome) {
+        liveWindowChrome = chrome
         persistSessionStyle()
     }
 
@@ -5947,7 +6128,9 @@ final class ScreenshotCaptureController: ObservableObject {
             highlighterOpacity: highlighterOpacity,
             eraserMode: eraserMode,
             hdrToneMappingEnabled: appState?.settings.screenshotStyle.hdrToneMappingEnabled ?? true,
-            captureOccludedWindows: appState?.settings.screenshotStyle.captureOccludedWindows ?? false
+            captureOccludedWindows: appState?.settings.screenshotStyle.captureOccludedWindows ?? false,
+            backdropPreset: liveBackdropPreset,
+            windowChrome: liveWindowChrome
         )
     }
 
@@ -5956,6 +6139,8 @@ final class ScreenshotCaptureController: ObservableObject {
         liveShadowEnabled = style.shadowEnabled
         liveShadowBlur = style.shadowBlur
         liveContentPadding = style.contentPadding
+        liveBackdropPreset = style.backdropPreset
+        liveWindowChrome = style.windowChrome
         mosaicBlockSize = style.mosaicBlockSize
         numberedTextEnabled = style.numberedTextEnabled
         arrowCurved = style.arrowCurved

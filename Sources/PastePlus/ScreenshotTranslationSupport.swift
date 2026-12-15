@@ -120,16 +120,30 @@ protocol ScreenshotTranslationProviding {
 
 enum ScreenshotTranslationProviderKind: Equatable, Sendable {
     case appleSystem
+    case modelEndpoint(ModelEndpointConfiguration)
 }
 
 enum ScreenshotTranslationProviderResolver {
-    static var preferredProvider: ScreenshotTranslationProviderKind? {
+    static var isAppleSystemAvailable: Bool {
         #if canImport(Translation)
         if #available(macOS 15.0, *) {
-            return .appleSystem
+            return true
         }
         #endif
-        return nil
+        return false
+    }
+
+    static var preferredProvider: ScreenshotTranslationProviderKind? {
+        isAppleSystemAvailable ? .appleSystem : nil
+    }
+
+    static func resolve(settings: AppSettings) -> ScreenshotTranslationProviderKind? {
+        let configuredID = settings.screenshotTranslationProviderID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !configuredID.isEmpty,
+           let endpoint = settings.agentEndpoints.first(where: { $0.id == configuredID }) {
+            return .modelEndpoint(endpoint)
+        }
+        return preferredProvider
     }
 }
 

@@ -56,6 +56,10 @@ public struct ScreenshotStyle: Equatable, Sendable, Codable {
     public var hdrToneMappingEnabled: Bool
     /// 自动吸附到下方被遮挡窗口或其元素时，透视预览并截取该窗口无遮挡的实际画面，默认关闭。
     public var captureOccludedWindows: Bool
+    /// 截图外框背景样式预设（默认无背景，不改变现有直出导出样式）。
+    public var backdropPreset: ScreenshotBackdropPreset
+    /// 截图模拟窗口顶栏样式（默认无顶栏）。
+    public var windowChrome: ScreenshotWindowChrome
 
     public static let `default` = ScreenshotStyle()
 
@@ -121,6 +125,8 @@ public struct ScreenshotStyle: Equatable, Sendable, Codable {
         case eraserMode
         case hdrToneMappingEnabled
         case captureOccludedWindows
+        case backdropPreset
+        case windowChrome
         /// Legacy key — migrated into `contentPadding` when present.
         case shadowPadding
     }
@@ -150,7 +156,9 @@ public struct ScreenshotStyle: Equatable, Sendable, Codable {
         highlighterOpacity: Double = ScreenshotStyle.defaultHighlighterOpacity,
         eraserMode: ScreenshotEraserMode = .vector,
         hdrToneMappingEnabled: Bool = true,
-        captureOccludedWindows: Bool = false
+        captureOccludedWindows: Bool = false,
+        backdropPreset: ScreenshotBackdropPreset = .none,
+        windowChrome: ScreenshotWindowChrome = .none
     ) {
         self.cornerRadius = min(max(cornerRadius, 0), 200)
         self.shadowEnabled = shadowEnabled
@@ -191,6 +199,8 @@ public struct ScreenshotStyle: Equatable, Sendable, Codable {
         self.eraserMode = eraserMode
         self.hdrToneMappingEnabled = hdrToneMappingEnabled
         self.captureOccludedWindows = captureOccludedWindows
+        self.backdropPreset = backdropPreset
+        self.windowChrome = windowChrome
     }
 
     /// 进入标注时选中的工具：记住上次时用上次的工具，否则用设置里的默认工具。
@@ -294,7 +304,15 @@ public struct ScreenshotStyle: Equatable, Sendable, Codable {
             captureOccludedWindows: (try? container.decodeIfPresent(
                 Bool.self,
                 forKey: .captureOccludedWindows
-            )) ?? false
+            )) ?? false,
+            backdropPreset: (try? container.decodeIfPresent(
+                ScreenshotBackdropPreset.self,
+                forKey: .backdropPreset
+            )) ?? .none,
+            windowChrome: (try? container.decodeIfPresent(
+                ScreenshotWindowChrome.self,
+                forKey: .windowChrome
+            )) ?? .none
         )
     }
 
@@ -325,6 +343,82 @@ public struct ScreenshotStyle: Equatable, Sendable, Codable {
         try container.encode(eraserMode, forKey: .eraserMode)
         try container.encode(hdrToneMappingEnabled, forKey: .hdrToneMappingEnabled)
         try container.encode(captureOccludedWindows, forKey: .captureOccludedWindows)
+        try container.encode(backdropPreset, forKey: .backdropPreset)
+        try container.encode(windowChrome, forKey: .windowChrome)
+    }
+}
+
+/// 截图包装背景预设：用于导出的美化衬底与自动取色渐变（默认 `.none`）。
+public enum ScreenshotBackdropPreset: String, Codable, Equatable, Sendable, CaseIterable, Identifiable {
+    case none
+    case autoDominant
+    case arcticAurora
+    case midnightSlate
+    case warmSunset
+    case mintBreeze
+    case graphiteStudio
+    case paperCream
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .none: L("无背景", "None")
+        case .autoDominant: L("自动取色", "Auto Color")
+        case .arcticAurora: L("极光冰蓝", "Arctic Aurora")
+        case .midnightSlate: L("午夜岩灰", "Midnight Slate")
+        case .warmSunset: L("暖日落霞", "Warm Sunset")
+        case .mintBreeze: L("薄荷微风", "Mint Breeze")
+        case .graphiteStudio: L("石墨暗室", "Graphite Studio")
+        case .paperCream: L("米白纸感", "Paper Cream")
+        }
+    }
+
+    /// 静态预设对应的渐变双色端点（sRGB 0...1）；`.none` 与 `.autoDominant` 返回 nil。
+    public var gradientRGBStops: (start: (Double, Double, Double), end: (Double, Double, Double))? {
+        switch self {
+        case .none, .autoDominant:
+            return nil
+        case .arcticAurora:
+            return ((0.33, 0.56, 0.96), (0.48, 0.85, 0.92))
+        case .midnightSlate:
+            return ((0.11, 0.14, 0.22), (0.22, 0.27, 0.39))
+        case .warmSunset:
+            return ((0.95, 0.45, 0.36), (0.97, 0.72, 0.39))
+        case .mintBreeze:
+            return ((0.20, 0.72, 0.65), (0.58, 0.89, 0.77))
+        case .graphiteStudio:
+            return ((0.15, 0.16, 0.18), (0.26, 0.27, 0.30))
+        case .paperCream:
+            return ((0.96, 0.95, 0.91), (0.91, 0.88, 0.82))
+        }
+    }
+}
+
+/// 截图窗口装饰顶栏风格（默认 `.none`）。
+public enum ScreenshotWindowChrome: String, Codable, Equatable, Sendable, CaseIterable, Identifiable {
+    case none
+    case macosLight
+    case macosDark
+    case minimalBar
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .none: L("无窗口栏", "None")
+        case .macosLight: L("浅色窗口栏", "Light Chrome")
+        case .macosDark: L("深色窗口栏", "Dark Chrome")
+        case .minimalBar: L("极简眉栏", "Minimal Bar")
+        }
+    }
+
+    public var headerHeightPoints: Double {
+        switch self {
+        case .none: 0
+        case .macosLight, .macosDark: 28
+        case .minimalBar: 20
+        }
     }
 }
 

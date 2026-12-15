@@ -296,9 +296,9 @@ enum SettingsSearchCatalog {
                 id: "cap.style",
                 section: .screenshot,
                 groupTitle: L("输出样式", "Output Style"),
-                title: L("截图圆角、外边距与阴影", "Corner Radius, Padding & Shadow"),
-                summary: L("设置复制与导出截图的默认圆角、留白边距和立体阴影", "Configure default corner rounding, padding, and drop shadow"),
-                keywords: "corner radius padding shadow 圆角 间距 边距 阴影"
+                title: L("截图圆角、背景框、窗口顶栏与翻译引擎", "Corner Radius, Backdrop, Window Chrome & Translation"),
+                summary: L("设置截图圆角边距、美化背景衬底、窗口顶栏及 OCR 自定义翻译模型", "Configure corner rounding, backdrop framing, window chrome, and OCR translation engine"),
+                keywords: "corner radius padding shadow backdrop chrome translate 圆角 间距 阴影 背景 渐变 窗口栏 顶栏 翻译 隐私打码"
             ),
             SettingsSearchEntry(
                 id: "cap.pins",

@@ -235,6 +235,8 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
     public var sendImageToAgent: Bool
     /// 是否已确认首次远程模型隐私提示；旧版本缺失时默认未确认。
     public var hasAcceptedRemoteAgentPrivacyNotice: Bool
+    /// 截图翻译使用的模型端点 ID；空字符串或缺失表示系统离线翻译。
+    public var screenshotTranslationProviderID: String
     /// Retained for rollback compatibility with builds that predate named themes.
     public var appearance: AppAppearance
 
@@ -309,6 +311,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         case activeAgentProviderID
         case sendImageToAgent
         case hasAcceptedRemoteAgentPrivacyNotice
+        case screenshotTranslationProviderID
         case appearance
     }
 
@@ -409,6 +412,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         activeAgentProviderID = settings.activeAgentProviderID
         sendImageToAgent = settings.sendImageToAgent
         hasAcceptedRemoteAgentPrivacyNotice = settings.hasAcceptedRemoteAgentPrivacyNotice
+        screenshotTranslationProviderID = settings.screenshotTranslationProviderID
         appearance = settings.theme.appearance
     }
 
@@ -600,6 +604,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         activeAgentProviderID = (try? container.decodeIfPresent(String.self, forKey: .activeAgentProviderID)) ?? ""
         sendImageToAgent = (try? container.decodeIfPresent(Bool.self, forKey: .sendImageToAgent)) ?? true
         hasAcceptedRemoteAgentPrivacyNotice = (try? container.decodeIfPresent(Bool.self, forKey: .hasAcceptedRemoteAgentPrivacyNotice)) ?? false
+        screenshotTranslationProviderID = (try? container.decodeIfPresent(String.self, forKey: .screenshotTranslationProviderID)) ?? ""
         appearance = theme.appearance
     }
 
@@ -698,7 +703,8 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
             agentEndpoints: agentEndpoints,
             activeAgentProviderID: activeAgentProviderID,
             sendImageToAgent: sendImageToAgent,
-            hasAcceptedRemoteAgentPrivacyNotice: hasAcceptedRemoteAgentPrivacyNotice
+            hasAcceptedRemoteAgentPrivacyNotice: hasAcceptedRemoteAgentPrivacyNotice,
+            screenshotTranslationProviderID: screenshotTranslationProviderID
         )
     }
 }

@@ -612,6 +612,8 @@ public struct AppSettings: Equatable, Sendable {
     public var sendImageToAgent: Bool = true
     /// 用户是否已确认过首次使用远程模型端点时的隐私提示。
     public var hasAcceptedRemoteAgentPrivacyNotice: Bool = false
+    /// 截图翻译引擎 ID：空字符串表示使用 macOS 系统翻译，否则匹配 `agentEndpoints` 中的端点 ID。
+    public var screenshotTranslationProviderID: String = ""
 
     /// 当前主题形态下的配色选择。
     public var themeColorSelection: ThemeColorSelection {
@@ -817,6 +819,7 @@ public struct AppSettings: Equatable, Sendable {
         activeAgentProviderID: String = "",
         sendImageToAgent: Bool = true,
         hasAcceptedRemoteAgentPrivacyNotice: Bool = false,
+        screenshotTranslationProviderID: String = "",
         appearance: AppAppearance? = nil
     ) {
         self.historyLimits = historyLimits ?? ClipboardHistoryLimits(
@@ -924,6 +927,7 @@ public struct AppSettings: Equatable, Sendable {
         self.activeAgentProviderID = activeAgentProviderID
         self.sendImageToAgent = sendImageToAgent
         self.hasAcceptedRemoteAgentPrivacyNotice = hasAcceptedRemoteAgentPrivacyNotice
+        self.screenshotTranslationProviderID = screenshotTranslationProviderID.trimmingCharacters(in: .whitespacesAndNewlines)
         normalizeHistoryTabs()
     }
 

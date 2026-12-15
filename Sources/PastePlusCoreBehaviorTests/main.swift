@@ -226,6 +226,7 @@ struct PastePlusCoreBehaviorTests {
         try wave1SqliteOcrIndexAndSettingsRoundTrip()
         wave1TextTransformsAndPasteQueue()
         try await wave2AgentEcosystemAndWireProtocol()
+        try wave3BackdropPrivacyStructuredOcrAndTranslation()
         #if PASTEPLUS_DEBUG_TOOLS
         launchOptionsParsingAndSafetyGuards()
         debugDataDirectoryPolicyProtectsProductionData()
@@ -11131,5 +11132,88 @@ extension PastePlusCoreBehaviorTests {
         expectTrue(toolsResp?.contains("pasteplus_status") == true)
         let errResp = await server.handleLine(#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"boom","arguments":{}}}"#)
         expectTrue(errResp?.contains("\"isError\":true") == true)
+    }
+
+    @MainActor
+    private static func wave3BackdropPrivacyStructuredOcrAndTranslation() throws {
+        // 1. ScreenshotStyle backdrop & window chrome backward compatibility + round-trip
+        let defaultStyle = ScreenshotStyle.default
+        expectEqual(defaultStyle.backdropPreset, .none)
+        expectEqual(defaultStyle.windowChrome, .none)
+
+        let legacyStyleJSON = Data(#"{"cornerRadius":12,"shadowEnabled":true,"contentPadding":24}"#.utf8)
+        let decodedLegacyStyle = try JSONDecoder().decode(ScreenshotStyle.self, from: legacyStyleJSON)
+        expectEqual(decodedLegacyStyle.backdropPreset, .none)
+        expectEqual(decodedLegacyStyle.windowChrome, .none)
+        expectEqual(decodedLegacyStyle.cornerRadius, 12)
+
+        var styled = ScreenshotStyle.default
+        styled.backdropPreset = .arcticAurora
+        styled.windowChrome = .macosDark
+        let styleData = try JSONEncoder().encode(styled)
+        let decodedStyled = try JSONDecoder().decode(ScreenshotStyle.self, from: styleData)
+        expectEqual(decodedStyled.backdropPreset, .arcticAurora)
+        expectEqual(decodedStyled.windowChrome, .macosDark)
+
+        // 2. AppSettings screenshotTranslationProviderID round-trip
+        var settings = AppSettings()
+        settings.screenshotTranslationProviderID = "ep-deepseek"
+        let encodedSettings = try JSONEncoder().encode(PersistentSettings(settings: settings))
+        let decodedSettings = try JSONDecoder().decode(PersistentSettings.self, from: encodedSettings).domainSettings
+        expectEqual(decodedSettings.screenshotTranslationProviderID, "ep-deepseek")
+
+        // 3. ChatPrivacyRedactionPolicy
+        let avatar = ScreenshotNormalizedBox(x: 0.03, y: 0.16, width: 0.08, height: 0.08)
+        let textBoxes: [ChatOCRTextBox] = [
+            ChatOCRTextBox(text: "Alice Chen", box: ScreenshotNormalizedBox(x: 0.36, y: 0.03, width: 0.28, height: 0.04)),
+            ChatOCRTextBox(text: "14:35", box: ScreenshotNormalizedBox(x: 0.44, y: 0.11, width: 0.12, height: 0.03)),
+            ChatOCRTextBox(text: "Alice Chen", box: ScreenshotNormalizedBox(x: 0.13, y: 0.165, width: 0.18, height: 0.035)),
+            ChatOCRTextBox(
+                text: "Here is the detailed rollout plan for next Monday morning including all services.",
+                box: ScreenshotNormalizedBox(x: 0.13, y: 0.21, width: 0.62, height: 0.08)
+            )
+        ]
+        let redactions = ChatPrivacyRedactionPolicy.planRedactions(
+            faces: [avatar],
+            avatarCandidates: [],
+            textBoxes: textBoxes
+        )
+        expectTrue(redactions.contains(where: { $0.minX < 0.05 && $0.minY < 0.20 })) // avatar
+        expectTrue(redactions.contains(where: { $0.minY < 0.05 && $0.minX > 0.30 })) // top title
+        expectTrue(redactions.contains(where: { $0.minX > 0.10 && $0.minX < 0.20 && $0.minY > 0.14 && $0.minY < 0.19 })) // sender nickname
+        // Centered timestamp and message body bubble must NOT be covered
+        expectFalse(redactions.contains(where: { $0.minY <= 0.11 && $0.maxY >= 0.14 && $0.minX > 0.35 }))
+        expectFalse(redactions.contains(where: { $0.maxX > 0.55 && $0.minY >= 0.20 }))
+
+        // 4. StructuredOCRFormatter tables + clean code
+        let tableBlocks = [
+            StructuredOCRBlock(text: "Name", x: 0.05, y: 0.10, width: 0.12, height: 0.03),
+            StructuredOCRBlock(text: "Role", x: 0.35, y: 0.10, width: 0.12, height: 0.03),
+            StructuredOCRBlock(text: "Region", x: 0.70, y: 0.10, width: 0.14, height: 0.03),
+            StructuredOCRBlock(text: "Kai", x: 0.05, y: 0.16, width: 0.10, height: 0.03),
+            StructuredOCRBlock(text: "Tokyo", x: 0.70, y: 0.16, width: 0.12, height: 0.03),
+            StructuredOCRBlock(text: "Lin", x: 0.05, y: 0.22, width: 0.10, height: 0.03),
+            StructuredOCRBlock(text: "Ops", x: 0.35, y: 0.22, width: 0.10, height: 0.03),
+            StructuredOCRBlock(text: "Seoul", x: 0.70, y: 0.22, width: 0.12, height: 0.03)
+        ]
+        expectTrue(StructuredOCRFormatter.looksLikeTable(tableBlocks))
+        let md = StructuredOCRFormatter.formatTable(tableBlocks, format: .markdown)
+        expectTrue(md.contains("| Name | Role | Region |"))
+        expectTrue(md.contains("| Kai |  | Tokyo |"))
+        let tsv = StructuredOCRFormatter.formatTable(tableBlocks, format: .tsv)
+        expectTrue(tsv.contains("Kai\t\tTokyo"))
+
+        let codeBlocks = [
+            StructuredOCRBlock(text: "10", x: 0.04, y: 0.10, width: 0.03, height: 0.03),
+            StructuredOCRBlock(text: "func greet() {", x: 0.12, y: 0.10, width: 0.30, height: 0.03),
+            StructuredOCRBlock(text: "11", x: 0.04, y: 0.15, width: 0.03, height: 0.03),
+            StructuredOCRBlock(text: "return 42", x: 0.18, y: 0.15, width: 0.22, height: 0.03),
+            StructuredOCRBlock(text: "12", x: 0.04, y: 0.20, width: 0.03, height: 0.03),
+            StructuredOCRBlock(text: "}", x: 0.12, y: 0.20, width: 0.04, height: 0.03)
+        ]
+        let cleanCode = StructuredOCRFormatter.formatCode(codeBlocks)
+        expectFalse(cleanCode.contains("10"))
+        expectTrue(cleanCode.hasPrefix("func greet() {"))
+        expectTrue(cleanCode.contains("\n  return 42\n}") || cleanCode.contains("\n    return 42\n}"))
     }
 }
