@@ -13,7 +13,8 @@ namespace PastePlus.Native.Capture;
 
 /// <summary>
 /// HDR 显示器的单帧 scRGB（RGBA16F）抓取器：通过 D3D11 + <c>IDXGIOutput5.DuplicateOutput1</c> 获取未裁切的高动态范围桌面纹理，
-/// 经 <see cref="HdrToneMapper"/> 色调映射为标准 sRGB BGRA8；任何不可用情形（跨屏、旋转、UAC、RDP、驱动不支持或超时）返回 null 由 GDI 接管。
+/// 经 <see cref="HdrToneMapper.ConvertCapturedFrameToBgra8"/> 转为标准 sRGB BGRA8（只在真有 HDR 高光时压缩）；
+/// 任何不可用情形（跨屏、旋转、UAC、RDP、驱动不支持或超时）返回 null 由 GDI 接管。
 /// </summary>
 internal static unsafe class HdrScreenCapture
 {
@@ -202,7 +203,8 @@ internal static unsafe class HdrScreenCapture
                     var requiredSourceBytes = checked((height - 1) * sourceStride + minSourceStride);
                     var sourceSpan = new ReadOnlySpan<byte>(mapped.pData, requiredSourceBytes);
                     var bgra = new byte[checked(width * height * 4)];
-                    HdrToneMapper.ConvertRgba16FToBgra8(
+                    // 开着 Windows HDR 不代表画面里有 HDR 内容：没有足够高光时不压缩，SDR 白保持 255。
+                    var conversion = HdrToneMapper.ConvertCapturedFrameToBgra8(
                         sourceSpan,
                         sourceStride,
                         bgra,
@@ -210,6 +212,7 @@ internal static unsafe class HdrScreenCapture
                         width,
                         height,
                         sdrWhiteLevelNits);
+                    Log.Info($"HDR 抓帧 {width}x{height} SDR 白 {sdrWhiteLevelNits:0} nits，高光像素 {conversion.HighlightPixels}，{(conversion.ToneMapped ? "压缩高光" : "按 SDR 原样还原")}");
                     return bgra;
                 }
                 finally

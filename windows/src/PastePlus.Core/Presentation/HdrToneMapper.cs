@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 
 namespace PastePlus.Core.Presentation;
 
@@ -8,11 +9,24 @@ namespace PastePlus.Core.Presentation;
 /// 将 Windows scRGB（RGBA16F，线性 1.0 = 80 nits）HDR 帧色调映射并编码为标准 sRGB BGRA8。
 /// 采用精确 sRGB 量化阈值表 + 4096 下界 LUT、64K 半精度直查快路径及大帧按行块并行加速，
 /// 全程纯安全托管代码、100% Native AOT 兼容，可在 macOS / Linux 单元测试直接运行。
+/// 拐点压缩会把 SDR 白压暗到 243，抓帧时经 <see cref="ConvertCapturedFrameToBgra8"/> 只在真有 HDR 高光时才压缩。
 /// </summary>
 public static class HdrToneMapper
 {
     public const double DefaultSdrWhiteLevelNits = 80.0;
     public const float DefaultKnee = 0.80f;
+
+    /// <summary>亮度超过 SDR 白多少倍才算 HDR 高光；1% 以内的超出在 8-bit 输出里与白色无异（与 macOS 一致）。</summary>
+    public const float HighlightThresholdScale = 1.01f;
+
+    /// <summary>高光像素至少占整帧多少才值得压缩：压缩会让整帧 SDR 内容变暗，零星亮点直接缩回白色即可（与 macOS 一致）。</summary>
+    public const double MinimumHighlightFraction = 0.001;
+
+    /// <summary>不压缩高光时的拐点：SDR 范围原样还原，偶尔超出 SDR 白的像素按最大分量等比缩回白色。</summary>
+    public const float SdrPassthroughKnee = 1f;
+
+    /// <summary>抓帧转换结果：是否做了高光压缩，以及亮度超过 SDR 白的像素数。</summary>
+    public readonly record struct FrameConversion(bool ToneMapped, long HighlightPixels);
 
     private const int ParallelPixelThreshold = 65_536;
     private const int MinRowsPerBand = 64;
@@ -339,6 +353,97 @@ public static class HdrToneMapper
         }
     }
 
+    /// <summary>
+    /// 把抓到的 scRGB 帧转为 BGRA8：先统计亮度超过 SDR 白的高光像素，够多才做拐点压缩；
+    /// 否则按 SDR 白电平原样还原，桌面白色保持 255。只开着 Windows HDR、画面里没有 HDR 内容时不再整帧发灰。
+    /// </summary>
+    public static FrameConversion ConvertCapturedFrameToBgra8(
+        ReadOnlySpan<byte> rgba16fSource,
+        int sourceStrideBytes,
+        Span<byte> bgra8Destination,
+        int destinationStrideBytes,
+        int width,
+        int height,
+        double sdrWhiteLevelNits = DefaultSdrWhiteLevelNits)
+    {
+        var highlightPixels = CountHighlightPixelsRgba16F(rgba16fSource, sourceStrideBytes, width, height, sdrWhiteLevelNits);
+        var toneMap = ShouldToneMap(highlightPixels, width, height);
+        ConvertRgba16FToBgra8(
+            rgba16fSource,
+            sourceStrideBytes,
+            bgra8Destination,
+            destinationStrideBytes,
+            width,
+            height,
+            sdrWhiteLevelNits,
+            toneMap ? DefaultKnee : SdrPassthroughKnee);
+        return new FrameConversion(toneMap, highlightPixels);
+    }
+
+    /// <summary>
+    /// 统计带行步长 RGBA16F 帧中亮度超过 <see cref="HighlightThresholdScale"/> 倍 SDR 白的像素数；Alpha、NaN 与负值不计。
+    /// scRGB 用 sRGB 原色，广色域 SDR 饱和色（如 P3 红）单个通道也会超过 SDR 白，所以按亮度而不是最大分量判断；
+    /// macOS 以 Display P3 抓帧，按最大分量判断即可。
+    /// </summary>
+    public static long CountHighlightPixelsRgba16F(
+        ReadOnlySpan<byte> rgba16fSource,
+        int sourceStrideBytes,
+        int width,
+        int height,
+        double sdrWhiteLevelNits = DefaultSdrWhiteLevelNits)
+    {
+        ValidateDimensions(width, height);
+        var minSourceStride = checked(width * 8);
+        if (sourceStrideBytes < minSourceStride)
+            throw new ArgumentOutOfRangeException(nameof(sourceStrideBytes));
+        var requiredSourceBytes = checked((long)(height - 1) * sourceStrideBytes + minSourceStride);
+        if (rgba16fSource.Length < requiredSourceBytes)
+            throw new ArgumentException("Source buffer is smaller than required dimensions and stride.", nameof(rgba16fSource));
+
+        // 阈值换回 scRGB 原始单位（SDR 白 = 白电平 / 80 nits），逐像素不必再乘系数。
+        var threshold = HighlightThresholdScale / ComputeInverseSdrScale(sdrWhiteLevelNits);
+        var thresholdBits = HalfBitsAtOrBelow(threshold);
+        // 非负半精度的位模式与数值同序：超过阈值即位模式落在 (thresholdBits, +Inf]；负值与 NaN 都在 +Inf(0x7C00) 之上。
+        var firstHighlightBits = unchecked((ushort)(thresholdBits + 1));
+        var highlightBitsSpan = unchecked((ushort)(0x7C00 - thresholdBits));
+
+        long count = 0;
+        for (var row = 0; row < height; row++)
+        {
+            var pixels = MemoryMarshal.Cast<byte, ushort>(rgba16fSource.Slice(row * sourceStrideBytes, minSourceStride));
+            var index = 0;
+            if (Vector128.IsHardwareAccelerated)
+            {
+                var first = Vector128.Create(firstHighlightBits);
+                var span = Vector128.Create(highlightBitsSpan);
+                var rgbLanes = Vector128.Create((ushort)0xFFFF, 0xFFFF, 0xFFFF, 0, 0xFFFF, 0xFFFF, 0xFFFF, 0);
+                // 两个像素一组：三个通道都没超过阈值（桌面上几乎所有像素）时整组跳过。
+                for (; index + 8 <= pixels.Length; index += 8)
+                {
+                    var candidates = Vector128.LessThan(Vector128.Create(pixels.Slice(index, 8)) - first, span) & rgbLanes;
+                    if (candidates == Vector128<ushort>.Zero)
+                        continue;
+                    count += HighlightPixel(pixels, index, firstHighlightBits, highlightBitsSpan, threshold)
+                        + HighlightPixel(pixels, index + 4, firstHighlightBits, highlightBitsSpan, threshold);
+                }
+            }
+
+            for (; index < pixels.Length; index += 4)
+                count += HighlightPixel(pixels, index, firstHighlightBits, highlightBitsSpan, threshold);
+        }
+
+        return count;
+    }
+
+    /// <summary>高光像素是否多到值得压缩整帧（至少占 <see cref="MinimumHighlightFraction"/>）。</summary>
+    public static bool ShouldToneMap(long highlightPixelCount, int width, int height)
+    {
+        if (width <= 0 || height <= 0 || highlightPixelCount <= 0)
+            return false;
+        var minimum = Math.Max(1.0, Math.Ceiling((double)width * height * MinimumHighlightFraction));
+        return highlightPixelCount >= minimum;
+    }
+
     /// <summary>根据显示器 SDR 白电平（nits）计算 scRGB 反归一化系数：1 / max(nits / 80, 1)。</summary>
     public static float ComputeInverseSdrScale(double sdrWhiteLevelNits)
     {
@@ -367,13 +472,41 @@ public static class HdrToneMapper
         return Math.Min(cores, Math.Max(1, height / MinRowsPerBand));
     }
 
-    private static ushort ComputeKneeHalfBits(float clampedKnee)
+    private static ushort ComputeKneeHalfBits(float clampedKnee) => HalfBitsAtOrBelow(clampedKnee);
+
+    /// <summary>不大于 <paramref name="value"/> 的最大正半精度位模式。</summary>
+    private static ushort HalfBitsAtOrBelow(float value)
     {
-        var candidate = BitConverter.HalfToUInt16Bits((Half)clampedKnee);
-        // (Half)clampedKnee 可能向上舍入到略大于 clampedKnee，向下微调保证 <= candidate 的正半精度均未超出拐点。
-        while (candidate > 0 && (float)BitConverter.UInt16BitsToHalf(candidate) > clampedKnee)
+        var candidate = BitConverter.HalfToUInt16Bits((Half)value);
+        // (Half)value 可能向上舍入到略大于 value，向下微调保证 <= candidate 的正半精度均不超过 value。
+        while (candidate > 0 && (float)BitConverter.UInt16BitsToHalf(candidate) > value)
             candidate--;
         return candidate;
+    }
+
+    /// <summary>单个像素是否为高光：先按位模式快速排除三通道都没超阈值的像素，再按 Rec. 709 亮度判断。</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int HighlightPixel(
+        ReadOnlySpan<ushort> pixels,
+        int index,
+        ushort firstHighlightBits,
+        ushort highlightBitsSpan,
+        float threshold)
+    {
+        var rBits = pixels[index];
+        var gBits = pixels[index + 1];
+        var bBits = pixels[index + 2];
+        if (unchecked((ushort)(rBits - firstHighlightBits)) >= highlightBitsSpan
+            && unchecked((ushort)(gBits - firstHighlightBits)) >= highlightBitsSpan
+            && unchecked((ushort)(bBits - firstHighlightBits)) >= highlightBitsSpan)
+        {
+            return 0;
+        }
+
+        var luminance = 0.2126f * SanitizeChannel((float)BitConverter.UInt16BitsToHalf(rBits))
+            + 0.7152f * SanitizeChannel((float)BitConverter.UInt16BitsToHalf(gBits))
+            + 0.0722f * SanitizeChannel((float)BitConverter.UInt16BitsToHalf(bBits));
+        return luminance > threshold ? 1 : 0;
     }
 
     private static void CopyRowsToPacked(
@@ -615,7 +748,8 @@ public static class HdrToneMapper
     private static float ClampKnee(float knee)
     {
         if (!float.IsFinite(knee)) return DefaultKnee;
-        return Math.Clamp(knee, 0.01f, 0.999f);
+        // 上限 1：拐点在 SDR 白处即不压缩（SdrPassthroughKnee），超出的像素按最大分量等比缩回白色。
+        return Math.Clamp(knee, 0.01f, SdrPassthroughKnee);
     }
 
     private static void ValidateDimensions(int width, int height)

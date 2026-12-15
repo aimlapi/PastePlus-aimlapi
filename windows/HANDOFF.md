@@ -13,6 +13,7 @@
 - 「发送反馈」不能像 mac 用 Mail 自动附带日志：mailto 不支持附件，改为同时打开日志文件夹，由用户拖入。
 - 托盘面板 360×440，比 mac 菜单栏面板宽；左右键在文本 / 收藏 / 待办 / 二维码标签里仍切换标签（Windows 已有习惯），图片网格里移动选择。
 - 钉图反馈提示：mac 在钉图窗口内显示轻量自动消失 HUD 胶囊，Windows 沿用系统通知（`Notifier`），同时钉图菜单额外保留与 Windows 历史卡片一致的「加入拼图」入口，且新建收藏夹浮层通过临时放开 `SetWindowRgn` 客户区并包一层纯色半透明底板显示（不在 `TransparentBackdrop` 上使用 `RoundedShadow`）。
+- HDR 抓帧判断「画面里有没有 HDR 高光」：mac 以 Display P3 抓浮点帧、按最大分量判断，没有高光就用 Quartz 原始像素；Windows 抓的是 scRGB（sRGB 原色，P3 饱和色单个通道就会超过 SDR 白），按 Rec. 709 亮度判断，没有高光时用拐点 1.0 从 scRGB 原样还原，不回落 GDI（开着 HDR 时 GDI 抓帧的色彩未验证）。阈值与面积门槛两端一致（亮度 > 1.01 倍 SDR 白、至少占整帧 0.1%）。
 - 晾衣架重开与收藏夹拖拽：重新呼出晾衣架且搜索框非空时，Windows 会自动展开悬浮工具条（因 Windows 收起胶囊不含搜索框，与 `CanCollapseToolbar` 一致，区别于 macOS 始终展示 `PanelSearchField`）；从晾衣架收藏夹弹窗（`FolderGridWindow`）拖出卡片时，弹窗通过 `WS_EX_LAYERED | WS_EX_TRANSPARENT`（`LWA_ALPHA = 64`）变淡并点击穿透。
 
 
@@ -164,6 +165,11 @@
     - **边界缩放指针与贴边容差**：新增 `Core.Presentation.CaptureResizeHitTest`（对齐 macOS `ScreenshotSelectionResize.handle`），角点优先于四边，贴近屏幕物理边界（`≤ 2 DIP`）时内侧容差由 `8 DIP` 放宽至 `12 DIP`；在 `CaptureChrome` 新增 `CursorCanvas` / `CursorGrid`（按 `InputSystemCursorShape` 缓存并仅变化时更新 `ProtectedCursor`），`ScreenshotWindow` 补齐 8 方向双向缩放指针与 9×9 强调色圆点悬停高亮。
     - **工具栏收紧、三段式定位与拖拽避让**：新增 `Core.Presentation.CaptureToolbarPlacement`（对齐 macOS `ScreenshotToolbarPlacement`），工具栏宽度改按内容自适应（不再随大选区撑满整屏），按「选区外部下方 → 外部上方（尺寸标签自动避让）→ 选区内部底侧并保留 `26 DIP` 底部安全通道」自动落位；工具栏左侧新增 6 点拖拽把手（支持整条空白底板拖动、会话内位置记忆、双击复位，并随位置自适应切换 `ShowColorWheel` 色盘 `FlyoutPlacementMode.Bottom/Top`），仅当工具栏与选区相交时在拖拽选区或标注操作期间临时降至 `Opacity = 0.15` 并关闭命中拦截（松手立即恢复）。
     - **验证状态**：macOS 上 `bash windows/scripts/check-on-mac.sh` 全部通过（`PastePlus.Tests` **779/779**，新增 4 条定向回归测试；`PastePlus.Windows.sln` 与 `PastePlus.MediaChecks` 0 错误、0 代码告警），同步完成 macOS `swift run PastePlusCoreBehaviorTests` 与 `swift build --product PastePlus` 验证；Windows x64 打包及实机指针反馈、工具栏拖拽与全屏底边收缩交互待打包后在 Windows 上实机确认。
+32. **开着 Windows HDR 截图整张发灰修复（与 macOS `fd1002a` 同步，分支 `fix/windows-hdr-sdr-white`）**：
+    - **原因**：只要显示器开着 HDR，`HdrScreenCapture` 就把整帧 scRGB 按 0.8 拐点压缩，SDR 白（归一化 1.0）被压到 0.9，编码后是 243，比 sRGB 231 更亮的浅色也一起变暗；画面里其实没有 HDR 内容时也一样。
+    - **做法**：新增 `HdrToneMapper.ConvertCapturedFrameToBgra8`：先用 `CountHighlightPixelsRgba16F` 统计亮度超过 1.01 倍 SDR 白的像素（`Vector128` 按位模式两像素一组预筛，只对可疑像素算亮度，NaN / 负值 / Alpha / 行尾填充不计），至少占整帧 0.1%（`ShouldToneMap`）才按 0.8 拐点压缩；否则用 `SdrPassthroughKnee`（1.0）原样还原，SDR 白保持 255，个别超出的像素按最大分量等比缩回白色。`ClampKnee` 上限由 0.999 放宽到 1.0。设置「HDR 色调映射」说明改用 mac 同一句文案；`HdrScreenCapture` 每次抓帧记一行日志（高光像素数、是否压缩）。
+    - **性能**：mac 上 Release 实测 3840×2160、200 nits 的纯 SDR 帧，高光统计 2.5 ms；统计加原样还原共 14.8 ms，原来整帧压缩 31.6 ms。
+    - **验证状态**：macOS 上 `bash windows/scripts/check-on-mac.sh` 全部通过（`PastePlus.Tests` **793/793**，新增 11 条定向回归测试，并用两种变异（按最大分量计数、始终压缩）确认新测试会失败；`PastePlus.Windows.sln` 与 `PastePlus.MediaChecks` 0 错误、0 代码告警，NuGet 仍有既有的 `Microsoft.DotNet.ILCompiler 10.0.10` NU1903 公告）；Windows x64 打包：待 `gh workflow run windows-x64-package.yml --ref fix/windows-hdr-sdr-white`；HDR 显示器实机抓帧（SDR 白 255、HDR 视频高光压缩）待有 HDR 屏的 Windows 机器确认。
 
 界面规格（字号、间距、圆角、配色、动效、交互、文案和取舍原则）整理在 [DESIGN.md](DESIGN.md)，数值来自 mac Swift 源码；
 两者不一致时以 mac 源码为准并修正 DESIGN.md。文末有 Swift ↔ C# 文件对照。
@@ -223,6 +229,7 @@
 | 托盘气泡通知完全看不到 | 勿扰 / 专注模式下旧式 `NIF_INFO` 气泡直接被丢弃。改用 `AppNotificationManager`：**必须先订阅 `NotificationInvoked` 再 `Register`**；卸载钩子里 `UnregisterAll` |
 | 全新系统上更新签名校验失败（`libsodium` 加载不了） | NSec 的 libsodium.dll 依赖 VC++ 运行库。已换成纯托管的 BouncyCastle（密钥格式不变，有 RFC 8032 测试向量） |
 | 开机自启开关在 Debug 版和发布版显示不一致 | 判断依据是 Run 项里的 exe 路径。测试时两个 exe 混用会残留 Run 项，注意清理 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\PastePlus` |
+| 开着 Windows HDR 截图，整张图发灰（白色变成 243） | 「开着 HDR」不等于「画面里有 HDR 内容」，整帧走拐点压缩会把 SDR 白压暗。先统计亮度超过 SDR 白的高光像素，够多才压缩（`HdrToneMapper.ConvertCapturedFrameToBgra8`）；不要按最大分量判断，scRGB 里 P3 饱和色单个通道就超过 1.0 |
 | CsWin32 生成的 `IDXGIOutputDuplication.AcquireNextFrame` 一超时就抛异常 | `allowMarshaling:false` 下返回 HRESULT 的方法默认失败即抛。需要自己判断返回值的方法写进 `NativeMethods.json` 的 `comInterop.preserveSigMethods` |
 | 桌面复制在 CI runner、远程桌面、UAC 安全桌面或显卡重置时不可用 / 中途失效（`ACCESS_LOST`） | 先用 GDI 抓第一帧（桌面复制在画面变化前拿不到帧）；创建失败或连续失败几次，本次录屏整段改用 GDI（`ScreenGrabber`），录制不中断 |
 | 硬件 H.264 编码器能创建，写第一帧时失败 | 部分显卡驱动 / 没有显卡的机器上会这样。第一帧失败就关掉写入器，改用软件编码器重建（`ScreenRecorder`） |
