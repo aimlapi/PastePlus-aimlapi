@@ -78,6 +78,12 @@ final class AppState: ObservableObject {
     )
     private let launchAtLoginManager: LaunchAtLoginManaging
     private(set) var persistenceWritesAllowed = true
+    private struct IndexedImageOCR {
+        let text: String
+        let indexedAt: Date
+    }
+    private var pendingIndexedImageOCR: [UUID: IndexedImageOCR] = [:]
+    private var indexedImageOCRFlushTask: Task<Void, Never>?
     private var settingsSaveTask: Task<Void, Never>?
     private var settingsSaveID = UUID()
     private var settingsSaveGeneration: UInt64 = 0
@@ -263,12 +269,34 @@ final class AppState: ObservableObject {
         return upsertResult.persistedRecord
     }
 
+    /// 后台识别结果先攒起来，最多每秒应用一次：回填几百张图时，面板和搜索不会逐张刷新。
     func applyIndexedImageOCR(id: UUID, ocrText: String, indexedAt: Date) {
-        let normalizedText = ocrText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let storedText = normalizedText.isEmpty ? "" : normalizedText
-        if let index = records.firstIndex(where: { $0.id == id }) {
-            records[index].ocrText = storedText
-            records[index].ocrIndexedAt = indexedAt
+        pendingIndexedImageOCR[id] = IndexedImageOCR(
+            text: ocrText.trimmingCharacters(in: .whitespacesAndNewlines),
+            indexedAt: indexedAt
+        )
+        guard indexedImageOCRFlushTask == nil else { return }
+        indexedImageOCRFlushTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            self?.flushIndexedImageOCR()
+        }
+    }
+
+    private func flushIndexedImageOCR() {
+        indexedImageOCRFlushTask = nil
+        let updates = pendingIndexedImageOCR
+        pendingIndexedImageOCR.removeAll()
+        guard !updates.isEmpty else { return }
+        var updatedRecords = records
+        var changedVisibleRecords = false
+        for index in updatedRecords.indices {
+            guard let update = updates[updatedRecords[index].id] else { continue }
+            updatedRecords[index].ocrText = update.text
+            updatedRecords[index].ocrIndexedAt = update.indexedAt
+            changedVisibleRecords = true
+        }
+        if changedVisibleRecords {
+            records = updatedRecords
         }
         historyRevision &+= 1
         if !activeHistoryQuery.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

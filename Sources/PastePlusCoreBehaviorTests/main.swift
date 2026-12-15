@@ -11054,8 +11054,19 @@ extension PastePlusCoreBehaviorTests {
         queue.toggleOrder()
         expectEqual(queue.order, .lifo)
         expectEqual(queue.currentRecord?.id, r3.id)
+        // 切换顺序不重置进度：仍是「2 / 3」。
+        expectEqual(queue.currentPositionOneBased, 2)
+        expectEqual(queue.totalCount, 3)
         expectEqual(queue.advance()?.id, r3.id)
         expectEqual(queue.advance()?.id, r2.id)
         expectFalse(queue.isActive)
+
+        // 右键菜单不为超大文本试跑处理，避免主线程卡顿。
+        let hugeJSON = "[" + String(repeating: "1,", count: ClipboardTextTransforms.maximumMenuSourceBytes / 2) + "1]"
+        let hugeRecord = ClipboardRecord(kind: .text, preview: "[", text: hugeJSON, contentHash: "huge-json", createdAt: Date())
+        expectTrue(ClipboardTextTransforms.availableTransforms(for: hugeRecord).isEmpty)
+        expectTrue(ClipboardTextTransforms.apply(.minifyJSON, to: hugeJSON) != nil || ClipboardTextTransforms.apply(.formatJSON, to: hugeJSON) != nil)
+        let smallRecord = ClipboardRecord(kind: .text, preview: "[", text: "[1, 2]", contentHash: "small-json", createdAt: Date())
+        expectTrue(ClipboardTextTransforms.availableTransforms(for: smallRecord).contains(.formatJSON))
     }
 }

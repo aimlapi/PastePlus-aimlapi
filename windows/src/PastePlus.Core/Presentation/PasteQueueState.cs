@@ -46,10 +46,8 @@ public sealed class PasteQueueState
     public void ToggleOrder()
     {
         if (!IsActive) return;
-        var remaining = _items.Skip(Cursor).Reverse().ToList();
-        _items.Clear();
-        _items.AddRange(remaining);
-        Cursor = 0;
+        // 只反转还没贴的部分；已贴的留在前面，进度保持「3 / 5」（与 mac 一致）。
+        _items.Reverse(Cursor, _items.Count - Cursor);
         Order = Order == PasteQueueOrder.Fifo ? PasteQueueOrder.Lifo : PasteQueueOrder.Fifo;
     }
 

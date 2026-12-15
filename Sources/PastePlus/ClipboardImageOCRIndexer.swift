@@ -124,7 +124,7 @@ final class ClipboardImageOCRIndexer {
             let recordID = pendingRecordIDs.removeFirst()
             queuedIDSet.remove(recordID)
 
-            guard let record = persistence.fetchRecord(id: recordID),
+            guard let record = await persistence.fetchRecordAsync(id: recordID),
                   record.kind == .image,
                   record.ocrIndexedAt == nil,
                   let imagePath = record.imagePath else {

@@ -66,12 +66,11 @@ public struct PasteQueueState: Equatable, Sendable {
         self.cursor = 0
     }
 
+    /// 只反转还没贴的部分；已贴的留在前面，进度保持「3 / 5」而不是重新从「1 / 3」数起。
     public mutating func toggleOrder() {
-        let remaining = Array(items[cursor...])
-        let nextOrder: PasteQueueOrder = order == .fifo ? .lifo : .fifo
-        order = nextOrder
-        items = Array(remaining.reversed())
-        cursor = 0
+        guard isActive else { return }
+        order = order == .fifo ? .lifo : .fifo
+        items = Array(items[..<cursor]) + Array(items[cursor...].reversed())
     }
 
     @discardableResult

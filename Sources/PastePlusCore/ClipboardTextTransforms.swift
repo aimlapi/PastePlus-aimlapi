@@ -56,9 +56,12 @@ public enum ClipboardTextTransforms {
         "oly_enc_id", "wickedid", "rb_clickid", "s_cid", "ref_src", "ref_url"
     ]
 
+    /// 右键菜单要在主线程上逐项试跑全部处理（正则、JSON 解析）；超过这个大小就不提供，避免右键时卡顿。
+    public static let maximumMenuSourceBytes = 64 * 1024
+
     public static func availableTransforms(for record: ClipboardRecord) -> [ClipboardTextTransformKind] {
         guard record.kind == .text || record.kind == .link else { return [] }
-        guard let source = sourceText(for: record) else { return [] }
+        guard let source = sourceText(for: record), source.utf8.count <= maximumMenuSourceBytes else { return [] }
         return ClipboardTextTransformKind.allCases.filter { canApply($0, to: source) }
     }
 
@@ -223,6 +226,7 @@ public enum ClipboardTextTransforms {
             return nil
         }
         guard JSONSerialization.isValidJSONObject(object) else { return nil }
+        // JSONSerialization 不保留原键顺序；按键排序至少让输出固定，不改任何值。
         let options: JSONSerialization.WritingOptions = pretty
             ? [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
             : [.sortedKeys, .withoutEscapingSlashes]

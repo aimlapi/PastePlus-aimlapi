@@ -63,15 +63,21 @@ final class PasteQueueController: ObservableObject {
         ) { [weak self] result in
             guard let self else { return }
             switch result {
-            case .pasted, .copiedNoTarget, .copiedNeedsPermission:
+            case .pasted, .copiedNoTarget:
                 if case .pasted = result {
                     self.appState?.markRecordUsed(record)
                     SoundFeedbackManager.shared.play(.clipboardPaste)
+                } else {
+                    // 没有目标应用时内容已在剪贴板，用户可以手动粘贴，再继续下一条。
+                    self.showTransientStatus(L("已复制，请手动粘贴", "Copied; paste manually"))
                 }
                 self.state.advance()
                 if !self.state.isActive {
                     self.close()
                 }
+            case .copiedNeedsPermission:
+                // 没有辅助功能权限时一条都贴不出去；停在当前这条，开好权限后从这里继续。
+                self.showTransientStatus(L("需要开启辅助功能权限才能自动粘贴", "Turn on Accessibility permission to auto-paste"))
             case .writeFailed:
                 self.showTransientStatus(L("该记录已失效，已跳过", "Item unavailable; skipped"))
                 self.state.skip()

@@ -145,6 +145,12 @@ public sealed class Wave1OcrAndQueueTests : IDisposable
         var mini = ClipboardTextTransforms.Apply(ClipboardTextTransformKind.MinifyJson, pretty!.Output);
         Assert.Equal("""{"a":[2,3],"b":1}""", mini?.Output);
 
+        var hugeJson = "[" + string.Concat(Enumerable.Repeat("1,", ClipboardTextTransforms.MaximumMenuSourceBytes / 2)) + "1]";
+        var hugeRecord = new ClipboardRecord { Id = Guid.NewGuid(), Kind = ClipboardKind.Text, Preview = "[", Text = hugeJson, ContentHash = "huge", CreatedAt = _clock.GetUtcNow() };
+        Assert.Empty(ClipboardTextTransforms.AvailableTransforms(hugeRecord));
+        var smallRecord = hugeRecord with { Text = "[1, 2]", ContentHash = "small" };
+        Assert.Contains(ClipboardTextTransformKind.FormatJson, ClipboardTextTransforms.AvailableTransforms(smallRecord));
+
         var joined = ClipboardTextTransforms.Apply(ClipboardTextTransformKind.JoinLines, "第一行\n第二行\n\nhello\nworld");
         Assert.Equal("第一行第二行\n\nhello world", joined?.Output);
 
@@ -156,6 +162,8 @@ public sealed class Wave1OcrAndQueueTests : IDisposable
         Assert.Equal(r1.Id, queue.Advance()?.Id);
         queue.ToggleOrder();
         Assert.Equal(PasteQueueOrder.Lifo, queue.Order);
+        // 切换顺序不重置进度：仍是「2 / 3」（与 mac 一致）。
+        Assert.Equal(1, queue.Cursor);
         Assert.Equal(r3.Id, queue.Advance()?.Id);
         Assert.Equal(r2.Id, queue.Advance()?.Id);
         Assert.False(queue.IsActive);
