@@ -18,7 +18,9 @@ namespace PastePlus.Core.Storage;
 /// </remarks>
 public sealed partial class HistoryStore : IDisposable
 {
-    public const int SchemaVersion = 3;
+    public const int SchemaVersion = 2;
+    /// <summary>未发布的开发版曾把新增 OCR 列记成版本 3；能读到 3，打开时写回 2，旧版本照样能打开（与 mac 一致）。</summary>
+    private const int MaximumReadableSchemaVersion = 3;
     private const int BackupEveryChanges = 500;
     private const int SqliteChunkSize = 500;
     private static readonly TimeSpan BackupInterval = TimeSpan.FromDays(1);
@@ -111,7 +113,7 @@ public sealed partial class HistoryStore : IDisposable
         _connection.Open();
         Execute("PRAGMA busy_timeout = 5000");
         var version = Scalar<long>("PRAGMA user_version");
-        if (version > SchemaVersion)
+        if (version > MaximumReadableSchemaVersion)
         {
             throw new NotSupportedException(L(
                 $"数据库版本 {version} 比当前程序支持的版本更新，请升级 PastePlus。",
@@ -130,11 +132,9 @@ public sealed partial class HistoryStore : IDisposable
         InTransaction(() =>
         {
             CreateSchema();
-            if (version > 0 && version < 3)
-            {
-                EnsureRecordColumn("ocr_text", "TEXT");
-                EnsureRecordColumn("ocr_indexed_at", "REAL");
-            }
+            // 可空列只增不改，不升版本号：旧版本按列名读写，多出的列不影响它们打开同一个库。
+            EnsureRecordColumn("ocr_text", "TEXT");
+            EnsureRecordColumn("ocr_indexed_at", "REAL");
             Execute($"PRAGMA user_version = {SchemaVersion}");
             Execute("INSERT OR IGNORE INTO metadata(key, value) VALUES('platform', 'windows')");
             Execute("INSERT OR IGNORE INTO metadata(key, value) VALUES('created_by_version', $v)",

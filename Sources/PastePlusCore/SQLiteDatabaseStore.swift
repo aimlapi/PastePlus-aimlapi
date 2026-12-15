@@ -62,7 +62,9 @@ public struct SQLiteMigrationReport: Equatable, Sendable {
 /// DatabasePersistenceCoordinator; the wrapper itself remains unchecked-sendable so it can be
 /// moved to that serial executor without leaking sqlite3 pointers across actors.
 public final class SQLiteDatabaseStore: @unchecked Sendable {
-    public static let schemaVersion = 3
+    public static let schemaVersion = 2
+    /// 未发布的开发版曾把新增 OCR 列记成版本 3；能读到 3，打开时写回 2，旧版本照样能打开。
+    private static let maximumReadableSchemaVersion = 3
 
     private static let recordColumns =
         "id, kind, preview, text, url_string, image_path, source_name, source_bundle, "
@@ -127,7 +129,7 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
         database = handle
         do {
             let version = try queryInt("PRAGMA user_version")
-            guard version <= Self.schemaVersion else {
+            guard version <= Self.maximumReadableSchemaVersion else {
                 throw SQLiteDatabaseError.unsupportedSchema(version)
             }
             try execute("PRAGMA busy_timeout = 5000")
@@ -141,10 +143,9 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
                     try execute("ALTER TABLE clipboard_records ADD COLUMN favorited_at REAL")
                 }
                 try createSchema()
-                if version > 0 && version < 3 {
-                    try ensureRecordColumn(named: "ocr_text", definition: "TEXT")
-                    try ensureRecordColumn(named: "ocr_indexed_at", definition: "REAL")
-                }
+                // 可空列只增不改，不升版本号：旧版本按列名读写，多出的列不影响它们打开同一个库。
+                try ensureRecordColumn(named: "ocr_text", definition: "TEXT")
+                try ensureRecordColumn(named: "ocr_indexed_at", definition: "REAL")
                 try execute("PRAGMA user_version = \(Self.schemaVersion)")
             }
             try secureDatabaseArtifacts()

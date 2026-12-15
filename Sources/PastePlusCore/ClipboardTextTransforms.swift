@@ -102,16 +102,17 @@ public enum ClipboardTextTransforms {
         guard var components = URLComponents(string: text),
               let scheme = components.scheme?.lowercased(),
               scheme == "http" || scheme == "https",
-              let items = components.queryItems,
+              let items = components.percentEncodedQueryItems,
               !items.isEmpty else {
             return nil
         }
 
-        let kept = items.filter { !isTrackingParameter($0.name) }
+        // 保留其余参数的原始编码：经 queryItems 解码再写回会把 %2B 变成 +，服务器会当成空格。
+        let kept = items.filter { !isTrackingParameter($0.name.removingPercentEncoding ?? $0.name) }
         guard kept.count < items.count else { return nil }
 
         let removedCount = items.count - kept.count
-        components.queryItems = kept.isEmpty ? nil : kept
+        components.percentEncodedQueryItems = kept.isEmpty ? nil : kept
         guard let cleaned = components.string, cleaned != text else { return nil }
         return ClipboardTextTransformResult(
             kind: .cleanTrackingURL,

@@ -77,7 +77,7 @@ final class AppState: ObservableObject {
         directory: AppPaths.screenshotSnapshotsDirectory
     )
     private let launchAtLoginManager: LaunchAtLoginManaging
-    private var persistenceWritesAllowed = true
+    private(set) var persistenceWritesAllowed = true
     private var settingsSaveTask: Task<Void, Never>?
     private var settingsSaveID = UUID()
     private var settingsSaveGeneration: UInt64 = 0

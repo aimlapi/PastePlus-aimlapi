@@ -87,7 +87,7 @@ extension SettingsPanelView {
 
                     SettingsRow(
                         title: L("图片离线文字索引", "Offline Image OCR Index"),
-                        detail: L("自动在后台识别复制图片内的文字，便于搜索与复制", "Automatically indexes copied images offline so text inside images is searchable"),
+                        detail: L("开启后在后台离线识别复制的图片（包括已有的历史图片）中的文字，便于搜索与复制", "When on, text in copied images (including existing history) is recognized offline in the background so you can search and copy it"),
                         isHighlighted: highlightedTargetID == "history_image_ocr_index"
                     ) {
                         Toggle("", isOn: Binding(

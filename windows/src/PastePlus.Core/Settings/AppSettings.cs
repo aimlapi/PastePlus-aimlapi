@@ -653,7 +653,7 @@ public sealed record AppSettings
     public bool OpenTodoInHistoryPanel { get; init; }
     public HistoryTab? LastHistoryTab { get; init; }
     /// <summary>剪贴板图片后台离线 OCR 索引开关（与 mac indexClipboardImagesWithOCR 键对齐）。</summary>
-    public bool IndexClipboardImagesWithOcr { get; init; } = true;
+    public bool IndexClipboardImagesWithOcr { get; init; } = false;
     /// <summary>顺序粘贴队列粘贴下一条的全局快捷键（与 mac pasteQueueNextHotKey 键对齐）。</summary>
     public HotKey PasteQueueNextHotKey { get; init; } = HotKey.Unset;
     public IReadOnlyList<QuickActionBinding> QuickActions { get; init; } = Array.Empty<QuickActionBinding>();

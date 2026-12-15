@@ -171,6 +171,11 @@
     - **性能**：mac 上 Release 实测 3840×2160、200 nits 的纯 SDR 帧，高光统计 2.5 ms；统计加原样还原共 14.8 ms，原来整帧压缩 31.6 ms。
     - **验证状态**：macOS 上 `bash windows/scripts/check-on-mac.sh` 全部通过（`PastePlus.Tests` **793/793**，新增 11 条定向回归测试，并用两种变异（按最大分量计数、始终压缩）确认新测试会失败；`PastePlus.Windows.sln` 与 `PastePlus.MediaChecks` 0 错误、0 代码告警，NuGet 仍有既有的 `Microsoft.DotNet.ILCompiler 10.0.10` NU1903 公告）；Windows x64 打包与 CI 冒烟测试通过（`gh workflow run windows-x64-package.yml --ref fix/windows-hdr-sdr-white`，run `49446146089`，提交 `96a3d19`，产物在该 run 的 Artifacts）；HDR 显示器实机抓帧（SDR 白 255、HDR 视频高光压缩）待有 HDR 屏的 Windows 机器确认。
 
+33. **图片 OCR 索引与顺序粘贴（wave1，`697cb9a`）审查修复（双端，分支 `fix/wave1-review-issues`）**：
+    - **库版本不升**：`ocr_text` / `ocr_indexed_at` 是可空新增列，`HistoryStore.SchemaVersion` 回到 2，每次打开按需补列；能读开发版写过的 3 并写回 2，4 及以上仍拒绝打开。原先升到 3 后，旧版本（含已发布的 `windows-v0.20.1`）会报「数据库版本更新」打不开历史。
+    - **默认关闭**：`IndexClipboardImagesWithOcr` 默认 `false`（与 mac 一致），用户开启后才在后台识别。Windows 目前只有存储层与 Core 代码，App 里还没有接 OCR 索引、文本处理和顺序粘贴入口。
+    - **验证状态**：macOS 上 `bash windows/scripts/check-on-mac.sh` 通过（`PastePlus.Tests` **794/794**，新增库版本回读测试、`%2B` 链接清理用例并改了默认值断言；解决方案与 `PastePlus.MediaChecks` 0 错误、0 代码告警）；Windows x64 打包待 CI。
+
 界面规格（字号、间距、圆角、配色、动效、交互、文案和取舍原则）整理在 [DESIGN.md](DESIGN.md)，数值来自 mac Swift 源码；
 两者不一致时以 mac 源码为准并修正 DESIGN.md。文末有 Swift ↔ C# 文件对照。
 
