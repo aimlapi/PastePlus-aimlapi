@@ -219,6 +219,22 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
     public var indexClipboardImagesWithOCR: Bool
     /// 顺序粘贴队列粘贴下一条的全局快捷键；旧版本缺失时默认未分配。
     public var pasteQueueNextHotKey: HotKey
+    /// 自定义 AI Agent 列表；旧版本缺失时为空。
+    public var customAgentDescriptors: [AgentDescriptor]
+    /// 默认外发目标 Agent ID；旧版本缺失时默认为 `claude-desktop`。
+    public var preferredOutboundAgentID: String
+    /// 发送图片给 AI 的长边像素上限；旧版本缺失时默认为 1600。
+    public var agentImageMaxPixelEdge: Int
+    /// 是否启用生产级 `pasteplus` CLI / MCP 入站服务；旧版本缺失时默认关闭。
+    public var enableAgentCLI: Bool
+    /// AI 模型端点配置列表；旧版本缺失时为空。
+    public var agentEndpoints: [ModelEndpointConfiguration]
+    /// 当前激活的模型端点 ID；旧版本缺失时为空。
+    public var activeAgentProviderID: String
+    /// 向模型执行画面辅助任务时是否附带图像；旧版本缺失时默认开启。
+    public var sendImageToAgent: Bool
+    /// 是否已确认首次远程模型隐私提示；旧版本缺失时默认未确认。
+    public var hasAcceptedRemoteAgentPrivacyNotice: Bool
     /// Retained for rollback compatibility with builds that predate named themes.
     public var appearance: AppAppearance
 
@@ -285,6 +301,14 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         case settingsGuidance
         case indexClipboardImagesWithOCR
         case pasteQueueNextHotKey
+        case customAgentDescriptors
+        case preferredOutboundAgentID
+        case agentImageMaxPixelEdge
+        case enableAgentCLI
+        case agentEndpoints
+        case activeAgentProviderID
+        case sendImageToAgent
+        case hasAcceptedRemoteAgentPrivacyNotice
         case appearance
     }
 
@@ -377,6 +401,14 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         hasPersistedSettingsGuidance = true
         indexClipboardImagesWithOCR = settings.indexClipboardImagesWithOCR
         pasteQueueNextHotKey = settings.pasteQueueNextHotKey
+        customAgentDescriptors = settings.customAgentDescriptors
+        preferredOutboundAgentID = settings.preferredOutboundAgentID
+        agentImageMaxPixelEdge = settings.agentImageMaxPixelEdge
+        enableAgentCLI = settings.enableAgentCLI
+        agentEndpoints = settings.agentEndpoints
+        activeAgentProviderID = settings.activeAgentProviderID
+        sendImageToAgent = settings.sendImageToAgent
+        hasAcceptedRemoteAgentPrivacyNotice = settings.hasAcceptedRemoteAgentPrivacyNotice
         appearance = settings.theme.appearance
     }
 
@@ -559,6 +591,15 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         }
         indexClipboardImagesWithOCR = (try? container.decodeIfPresent(Bool.self, forKey: .indexClipboardImagesWithOCR)) ?? true
         pasteQueueNextHotKey = (try? container.decodeIfPresent(HotKey.self, forKey: .pasteQueueNextHotKey)) ?? .unset
+        customAgentDescriptors = (try? container.decodeIfPresent([AgentDescriptor].self, forKey: .customAgentDescriptors)) ?? []
+        preferredOutboundAgentID = (try? container.decodeIfPresent(String.self, forKey: .preferredOutboundAgentID)) ?? "claude-desktop"
+        let decodedEdge = (try? container.decodeIfPresent(Int.self, forKey: .agentImageMaxPixelEdge)) ?? 1600
+        agentImageMaxPixelEdge = min(max(decodedEdge, 640), 4096)
+        enableAgentCLI = (try? container.decodeIfPresent(Bool.self, forKey: .enableAgentCLI)) ?? false
+        agentEndpoints = (try? container.decodeIfPresent([ModelEndpointConfiguration].self, forKey: .agentEndpoints)) ?? []
+        activeAgentProviderID = (try? container.decodeIfPresent(String.self, forKey: .activeAgentProviderID)) ?? ""
+        sendImageToAgent = (try? container.decodeIfPresent(Bool.self, forKey: .sendImageToAgent)) ?? true
+        hasAcceptedRemoteAgentPrivacyNotice = (try? container.decodeIfPresent(Bool.self, forKey: .hasAcceptedRemoteAgentPrivacyNotice)) ?? false
         appearance = theme.appearance
     }
 
@@ -649,7 +690,15 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
             lastHistoryTab: lastHistoryTab,
             settingsGuidance: settingsGuidance,
             indexClipboardImagesWithOCR: indexClipboardImagesWithOCR,
-            pasteQueueNextHotKey: pasteQueueNextHotKey
+            pasteQueueNextHotKey: pasteQueueNextHotKey,
+            customAgentDescriptors: customAgentDescriptors,
+            preferredOutboundAgentID: preferredOutboundAgentID,
+            agentImageMaxPixelEdge: agentImageMaxPixelEdge,
+            enableAgentCLI: enableAgentCLI,
+            agentEndpoints: agentEndpoints,
+            activeAgentProviderID: activeAgentProviderID,
+            sendImageToAgent: sendImageToAgent,
+            hasAcceptedRemoteAgentPrivacyNotice: hasAcceptedRemoteAgentPrivacyNotice
         )
     }
 }

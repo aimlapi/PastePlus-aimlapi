@@ -1754,6 +1754,10 @@ final class PinnedScreenshotWindow: NSPanel {
             })
         }
 
+        if let pinAgentMenu = buildPinAgentSubmenu(liveRecord: liveRecord) {
+            entries.append(pinAgentMenu)
+        }
+
         // Group 4 — Close / Delete
         entries.append(.separator)
         if let record = liveRecord, appState != nil {
@@ -1773,6 +1777,90 @@ final class PinnedScreenshotWindow: NSPanel {
     }
 
     // MARK: - Menu Actions
+
+    private func buildPinAgentSubmenu(liveRecord: ClipboardRecord?) -> HistoryMenuEntry? {
+        guard let appState else { return nil }
+        let custom = appState.settings.customAgentDescriptors
+        let preferredID = appState.settings.preferredOutboundAgentID
+        var subEntries: [HistoryMenuEntry] = []
+
+        if let preferred = AgentRegistry.descriptor(id: preferredID, custom: custom) {
+            subEntries.append(.action(L("发送到默认（\(preferred.displayName)）", "Send to Default (\(preferred.displayName))"), symbol: "paperplane") { [weak self] in
+                self?.sendPinToAgent(preferred.id, liveRecord: liveRecord)
+            })
+        }
+        let desktops = AgentOutboundService.installedDesktopAgents(custom: custom).filter { $0.id != preferredID }
+        for agent in desktops {
+            subEntries.append(.action(L("发送到 \(agent.displayName)", "Send to \(agent.displayName)"), symbol: "sparkles") { [weak self] in
+                self?.sendPinToAgent(agent.id, liveRecord: liveRecord)
+            })
+        }
+
+        let cliAgents = AgentOutboundService.installedCLIAgents(custom: custom)
+        let cliTargets = cliAgents.isEmpty
+            ? AgentRegistry.mergedDescriptors(custom: custom)
+                .filter { $0.capabilities.contains(.acceptsCLIPathReference) }
+                .prefix(3)
+                .map { ($0, URL(fileURLWithPath: "/usr/bin/\($0.cliCommandNames.first ?? $0.id)")) }
+            : cliAgents
+        if !cliTargets.isEmpty {
+            subEntries.append(.separator)
+            for (agent, _) in cliTargets {
+                subEntries.append(.action(L("复制 \(agent.displayName) 引用 (@path)", "Copy \(agent.displayName) Reference (@path)"), symbol: "terminal") { [weak self] in
+                    self?.copyPinCLIReference(agent.id, liveRecord: liveRecord)
+                })
+            }
+        }
+        return .submenu(L("发送到 AI", "Send to AI"), symbol: "sparkles", subEntries)
+    }
+
+    private func pinPNGData() -> Data? {
+        if let fallbackPNGData { return fallbackPNGData }
+        if let cg = displayCGImage() {
+            return ImageExportEncoder.encode(cg, format: .png)
+        }
+        return nil
+    }
+
+    private func sendPinToAgent(_ agentID: String, liveRecord: ClipboardRecord?) {
+        guard let appState else { return }
+        if let liveRecord {
+            AgentOutboundService.sendRecord(liveRecord, to: agentID, appState: appState) { [weak self] result in
+                switch result {
+                case let .success(msg): self?.showHUD(msg)
+                case let .failure(err): self?.showHUD(err.localizedDescription)
+                }
+            }
+            return
+        }
+        guard let pngData = pinPNGData() else {
+            showHUD(L("无法导出贴图内容。", "Unable to export pin content."))
+            return
+        }
+        AgentOutboundService.sendImageData(pngData, to: agentID, appState: appState) { [weak self] result in
+            switch result {
+            case let .success(msg): self?.showHUD(msg)
+            case let .failure(err): self?.showHUD(err.localizedDescription)
+            }
+        }
+    }
+
+    private func copyPinCLIReference(_ agentID: String, liveRecord: ClipboardRecord?) {
+        guard let appState else { return }
+        let result: Result<String, Error>
+        if let liveRecord {
+            result = AgentOutboundService.copyCLIReference(for: liveRecord, agentID: agentID, appState: appState)
+        } else if let pngData = pinPNGData() {
+            result = AgentOutboundService.copyCLIReference(forImageData: pngData, agentID: agentID, appState: appState)
+        } else {
+            showHUD(L("无法导出贴图内容。", "Unable to export pin content."))
+            return
+        }
+        switch result {
+        case let .success(msg): showHUD(msg)
+        case let .failure(err): showHUD(err.localizedDescription)
+        }
+    }
 
     private func performCopy(liveRecord: ClipboardRecord?) {
         if let record = liveRecord,

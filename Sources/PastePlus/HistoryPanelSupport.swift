@@ -111,6 +111,7 @@ enum HistoryFeedback: Equatable {
     case copiedImageOCRText
     case textTransformed(String)
     case pasteQueueStarted(count: Int, order: PasteQueueOrder)
+    case agentDeliveryMessage(String)
 
     var message: String {
         switch self {
@@ -150,6 +151,7 @@ enum HistoryFeedback: Equatable {
         case .textTransformed(let summary): summary
         case .pasteQueueStarted(let count, let order):
             L("已加入\(order.shortLabel)顺序粘贴队列（\(count) 条）", "Started \(order.shortLabel) paste queue (\(count) items)")
+        case .agentDeliveryMessage(let text): text
         }
     }
 
@@ -172,6 +174,7 @@ enum HistoryFeedback: Equatable {
         case .copiedImageOCRText: "text.viewfinder"
         case .textTransformed: "wand.and.stars"
         case .pasteQueueStarted: "list.number"
+        case .agentDeliveryMessage: "sparkles"
         }
     }
 
@@ -186,7 +189,7 @@ enum HistoryFeedback: Equatable {
         case .dragCopiedToClipboardOnly, .dragCancelled: PanelDesign.textMuted
         case .dragNeedsPermission: PanelDesign.warning
         case .copiedImageOCRText, .textTransformed: PanelDesign.success
-        case .pasteQueueStarted: PanelDesign.accent
+        case .pasteQueueStarted, .agentDeliveryMessage: PanelDesign.accent
         }
     }
 }

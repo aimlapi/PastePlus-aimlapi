@@ -135,6 +135,9 @@ struct SettingsPanelView: View {
                 handleWindowClosed()
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("pasteplus.openAgentSettings"))) { _ in
+            selectedSection = .agents
+        }
         .onChange(of: selectedSection) { oldSection, newSection in
             if oldSection != newSection {
                 markBadgesSeen(
@@ -493,6 +496,8 @@ struct SettingsPanelView: View {
                                 historyStorageSettings
                             case .recording:
                                 recordingSettings
+                            case .agents:
+                                agentsSettings
                             case .shortcuts:
                                 shortcutSettings
                             case .permissions:
@@ -692,7 +697,7 @@ enum SettingsSidebarGroup: CaseIterable, Identifiable {
     var sections: [SettingsSection] {
         switch self {
         case .preferences: [.general, .appearance, .shortcuts]
-        case .features: [.history, .screenshot, .recording]
+        case .features: [.history, .screenshot, .recording, .agents]
         case .system: [.permissions, .diagnostics]
         }
     }
@@ -705,6 +710,7 @@ enum SettingsSection: CaseIterable, Identifiable {
     case history
     case screenshot
     case recording
+    case agents
     case permissions
     case diagnostics
 
@@ -718,6 +724,7 @@ enum SettingsSection: CaseIterable, Identifiable {
         case .history: .history
         case .screenshot: .screenshot
         case .recording: .recording
+        case .agents: .agents
         case .permissions: .permissions
         case .diagnostics: .diagnostics
         }
@@ -731,6 +738,7 @@ enum SettingsSection: CaseIterable, Identifiable {
         case .history: L("历史与存储", "History & Storage")
         case .screenshot: L("截图", "Screenshot")
         case .recording: L("录屏", "Recording")
+        case .agents: L("AI 与 Agent", "AI & Agents")
         case .permissions: L("权限", "Permissions")
         case .diagnostics: L("诊断", "Diagnostics")
         }
@@ -744,6 +752,7 @@ enum SettingsSection: CaseIterable, Identifiable {
         case .history: "externaldrive"
         case .screenshot: "camera.viewfinder"
         case .recording: "record.circle"
+        case .agents: "sparkles"
         case .permissions: "hand.raised"
         case .diagnostics: "stethoscope"
         }

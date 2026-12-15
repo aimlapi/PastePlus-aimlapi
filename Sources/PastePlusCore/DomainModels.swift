@@ -596,6 +596,22 @@ public struct AppSettings: Equatable, Sendable {
     public var indexClipboardImagesWithOCR: Bool = true
     /// 顺序粘贴队列粘贴下一条的全局快捷键（默认未分配）。
     public var pasteQueueNextHotKey: HotKey = .unset
+    /// 自定义 AI Agent 注册条目（可扩展桌面端 AI 或 CLI 工具）。
+    public var customAgentDescriptors: [AgentDescriptor] = []
+    /// 默认外发目标 AI Agent ID（对应 AgentRegistry 条目 ID）。
+    public var preferredOutboundAgentID: String = "claude-desktop"
+    /// 发送截图/图片给 AI 时长边像素上限（范围 640...4096）。
+    public var agentImageMaxPixelEdge: Int = 1600
+    /// 是否启用生产级 `pasteplus` CLI / MCP 入站服务。
+    public var enableAgentCLI: Bool = false
+    /// 用户配置的 AI 模型端点列表（API Key 独立保存在系统凭据库）。
+    public var agentEndpoints: [ModelEndpointConfiguration] = []
+    /// 当前启用的 AI 模型端点 ID（空字符串表示尚未选定或自动回退本地端/首项）。
+    public var activeAgentProviderID: String = ""
+    /// 向模型发送截图辅助任务时是否附带当前画面图像。
+    public var sendImageToAgent: Bool = true
+    /// 用户是否已确认过首次使用远程模型端点时的隐私提示。
+    public var hasAcceptedRemoteAgentPrivacyNotice: Bool = false
 
     /// 当前主题形态下的配色选择。
     public var themeColorSelection: ThemeColorSelection {
@@ -793,6 +809,14 @@ public struct AppSettings: Equatable, Sendable {
         settingsGuidance: SettingsGuidance = SettingsGuidance(),
         indexClipboardImagesWithOCR: Bool = true,
         pasteQueueNextHotKey: HotKey = .unset,
+        customAgentDescriptors: [AgentDescriptor] = [],
+        preferredOutboundAgentID: String = "claude-desktop",
+        agentImageMaxPixelEdge: Int = 1600,
+        enableAgentCLI: Bool = false,
+        agentEndpoints: [ModelEndpointConfiguration] = [],
+        activeAgentProviderID: String = "",
+        sendImageToAgent: Bool = true,
+        hasAcceptedRemoteAgentPrivacyNotice: Bool = false,
         appearance: AppAppearance? = nil
     ) {
         self.historyLimits = historyLimits ?? ClipboardHistoryLimits(
@@ -891,6 +915,15 @@ public struct AppSettings: Equatable, Sendable {
         self.settingsGuidance = settingsGuidance
         self.indexClipboardImagesWithOCR = indexClipboardImagesWithOCR
         self.pasteQueueNextHotKey = pasteQueueNextHotKey
+        self.customAgentDescriptors = customAgentDescriptors
+        let trimmedAgentID = preferredOutboundAgentID.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.preferredOutboundAgentID = trimmedAgentID.isEmpty ? "claude-desktop" : trimmedAgentID
+        self.agentImageMaxPixelEdge = min(max(agentImageMaxPixelEdge, 640), 4096)
+        self.enableAgentCLI = enableAgentCLI
+        self.agentEndpoints = agentEndpoints
+        self.activeAgentProviderID = activeAgentProviderID
+        self.sendImageToAgent = sendImageToAgent
+        self.hasAcceptedRemoteAgentPrivacyNotice = hasAcceptedRemoteAgentPrivacyNotice
         normalizeHistoryTabs()
     }
 

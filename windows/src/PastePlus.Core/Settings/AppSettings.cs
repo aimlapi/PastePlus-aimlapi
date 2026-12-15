@@ -1,3 +1,5 @@
+using PastePlus.Core.Services;
+
 namespace PastePlus.Core.Settings;
 
 public sealed record RecordingPreferences
@@ -656,6 +658,22 @@ public sealed record AppSettings
     public bool IndexClipboardImagesWithOcr { get; init; } = true;
     /// <summary>顺序粘贴队列粘贴下一条的全局快捷键（与 mac pasteQueueNextHotKey 键对齐）。</summary>
     public HotKey PasteQueueNextHotKey { get; init; } = HotKey.Unset;
+    /// <summary>自定义 AI Agent 描述列表（与 mac customAgentDescriptors 键对齐）。</summary>
+    public IReadOnlyList<AgentDescriptor> CustomAgentDescriptors { get; init; } = Array.Empty<AgentDescriptor>();
+    /// <summary>默认外发目标 AI Agent ID（与 mac preferredOutboundAgentID 键对齐）。</summary>
+    public string PreferredOutboundAgentID { get; init; } = "claude-desktop";
+    /// <summary>外发图片给 AI 的最大长边像素上限（640..4096，与 mac agentImageMaxPixelEdge 键对齐）。</summary>
+    public int AgentImageMaxPixelEdge { get; init; } = 1600;
+    /// <summary>是否启用生产级 CLI / MCP 入站服务（与 mac enableAgentCLI 键对齐）。</summary>
+    public bool EnableAgentCli { get; init; }
+    /// <summary>AI 模型端点配置列表（与 mac agentEndpoints 键对齐）。</summary>
+    public IReadOnlyList<ModelEndpointConfiguration> AgentEndpoints { get; init; } = Array.Empty<ModelEndpointConfiguration>();
+    /// <summary>当前激活的模型端点 ID（与 mac activeAgentProviderID 键对齐）。</summary>
+    public string ActiveAgentProviderID { get; init; } = "";
+    /// <summary>向 AI 发送截图辅助任务时是否附带图像（与 mac sendImageToAgent 键对齐）。</summary>
+    public bool SendImageToAgent { get; init; } = true;
+    /// <summary>是否已确认首次使用远程模型端点时的隐私提示（与 mac hasAcceptedRemoteAgentPrivacyNotice 键对齐）。</summary>
+    public bool HasAcceptedRemoteAgentPrivacyNotice { get; init; }
     public IReadOnlyList<QuickActionBinding> QuickActions { get; init; } = Array.Empty<QuickActionBinding>();
     public SettingsGuidance Guidance { get; init; } = new();
 

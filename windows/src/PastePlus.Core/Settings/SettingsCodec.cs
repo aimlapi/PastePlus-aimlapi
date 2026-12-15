@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using PastePlus.Core.Services;
 
 namespace PastePlus.Core.Settings;
 
@@ -146,6 +147,14 @@ public static class SettingsCodec
             LastHistoryTab = DecodeHistoryTab(ReadString(root, "lastHistoryTab")),
             IndexClipboardImagesWithOcr = ReadBool(root, "indexClipboardImagesWithOCR") ?? defaults.IndexClipboardImagesWithOcr,
             PasteQueueNextHotKey = DecodeHotKey(root["pasteQueueNextHotKey"] as JsonObject) ?? defaults.PasteQueueNextHotKey,
+            CustomAgentDescriptors = DecodeCustomAgentDescriptors(root["customAgentDescriptors"] as JsonArray),
+            PreferredOutboundAgentID = ReadNonEmptyString(root, "preferredOutboundAgentID") ?? defaults.PreferredOutboundAgentID,
+            AgentImageMaxPixelEdge = Math.Clamp(ReadInt(root, "agentImageMaxPixelEdge") ?? defaults.AgentImageMaxPixelEdge, 640, 4096),
+            EnableAgentCli = ReadBool(root, "enableAgentCLI") ?? defaults.EnableAgentCli,
+            AgentEndpoints = DecodeAgentEndpoints(root["agentEndpoints"] as JsonArray),
+            ActiveAgentProviderID = ReadString(root, "activeAgentProviderID")?.Trim() ?? defaults.ActiveAgentProviderID,
+            SendImageToAgent = ReadBool(root, "sendImageToAgent") ?? defaults.SendImageToAgent,
+            HasAcceptedRemoteAgentPrivacyNotice = ReadBool(root, "hasAcceptedRemoteAgentPrivacyNotice") ?? defaults.HasAcceptedRemoteAgentPrivacyNotice,
             TodoPanelOnLeft = ReadString(root, "todoPanelPlacement") == "left",
             QuickActions = DecodeQuickActions(root["quickActions"] as JsonArray),
             Guidance = DecodeGuidance(root["settingsGuidance"] as JsonObject),
@@ -257,12 +266,24 @@ public static class SettingsCodec
             root.Remove("lastHistoryTab");
         root["indexClipboardImagesWithOCR"] = settings.IndexClipboardImagesWithOcr;
         root["pasteQueueNextHotKey"] = EncodeHotKey(settings.PasteQueueNextHotKey);
+        root["customAgentDescriptors"] = EncodeCustomAgentDescriptors(settings.CustomAgentDescriptors);
+        root["preferredOutboundAgentID"] = string.IsNullOrWhiteSpace(settings.PreferredOutboundAgentID) ? "claude-desktop" : settings.PreferredOutboundAgentID.Trim();
+        root["agentImageMaxPixelEdge"] = Math.Clamp(settings.AgentImageMaxPixelEdge, 640, 4096);
+        root["enableAgentCLI"] = settings.EnableAgentCli;
+        root["agentEndpoints"] = EncodeAgentEndpoints(settings.AgentEndpoints);
+        root["activeAgentProviderID"] = settings.ActiveAgentProviderID ?? "";
+        root["sendImageToAgent"] = settings.SendImageToAgent;
+        root["hasAcceptedRemoteAgentPrivacyNotice"] = settings.HasAcceptedRemoteAgentPrivacyNotice;
         root["todoPanelPlacement"] = settings.TodoPanelOnLeft ? "left" : "right";
         root.Remove("showHistoryInspector");
         root["quickActions"] = new JsonArray(settings.QuickActions.Select(binding => (JsonNode)new JsonObject
         {
             ["id"] = binding.Id.ToString("D").ToUpperInvariant(),
-            ["action"] = binding.Action.ToString().ToLowerInvariant(),
+            ["action"] = binding.Action switch
+            {
+                QuickAction.SendToPreferredAgent => "sendToPreferredAgent",
+                _ => binding.Action.ToString().ToLowerInvariant(),
+            },
             ["source"] = binding.Source.ToString().ToLowerInvariant(),
             ["position"] = binding.Position,
             ["hotKey"] = EncodeHotKey(binding.HotKey),
@@ -314,13 +335,19 @@ public static class SettingsCodec
             var position = ReadInt(node, "position");
             var action = ReadString(node, "action");
             var source = ReadString(node, "source");
-            if (position is not (>= 1 and <= 5) || action is not ("paste" or "download" or "pin") ||
+            if (position is not (>= 1 and <= 5) || action is not ("paste" or "download" or "pin" or "sendToPreferredAgent" or "sendtopreferredagent") ||
                 source is not ("all" or "text" or "image" or "favorites")) continue;
             bindings.Add(new QuickActionBinding
             {
                 Id = id,
                 Position = position.Value,
-                Action = action switch { "download" => QuickAction.Download, "pin" => QuickAction.Pin, _ => QuickAction.Paste },
+                Action = action switch
+                {
+                    "download" => QuickAction.Download,
+                    "pin" => QuickAction.Pin,
+                    "sendToPreferredAgent" or "sendtopreferredagent" => QuickAction.SendToPreferredAgent,
+                    _ => QuickAction.Paste,
+                },
                 Source = source switch
                 {
                     "text" => QuickActionSource.Text,
@@ -842,5 +869,149 @@ public static class SettingsCodec
         if (value.TryGetValue(out double numeric) && double.IsFinite(numeric))
             return Presentation.CaptureElementPolicy.ClampSnapDelayMs((int)Math.Round(numeric));
         return Presentation.CaptureElementPolicy.DefaultSnapDelayMs;
+    }
+
+    private static string? ReadNonEmptyString(JsonObject node, string key)
+    {
+        var value = ReadString(node, key)?.Trim();
+        return string.IsNullOrEmpty(value) ? null : value;
+    }
+
+    private static IReadOnlyList<string> ReadStringList(JsonObject node, string key)
+    {
+        if (node[key] is not JsonArray array || array.Count == 0)
+            return Array.Empty<string>();
+        var list = new List<string>(array.Count);
+        foreach (var entry in array)
+        {
+            if (entry is JsonValue value && value.TryGetValue(out string? text) && !string.IsNullOrEmpty(text))
+                list.Add(text);
+        }
+        return list.Count == 0 ? Array.Empty<string>() : list;
+    }
+
+    private static JsonArray EncodeStringList(IReadOnlyList<string>? values)
+    {
+        if (values is null || values.Count == 0)
+            return new JsonArray();
+        return new JsonArray(values.Select(item => (JsonNode)JsonValue.Create(item)!).ToArray());
+    }
+
+    private static AgentPathReferenceStyle DecodePathReferenceStyle(string? raw) => raw switch
+    {
+        "atPrefix" => AgentPathReferenceStyle.AtPrefix,
+        "markdownImage" => AgentPathReferenceStyle.MarkdownImage,
+        _ => AgentPathReferenceStyle.PlainQuotedPath,
+    };
+
+    private static string EncodePathReferenceStyle(AgentPathReferenceStyle style) => style switch
+    {
+        AgentPathReferenceStyle.AtPrefix => "atPrefix",
+        AgentPathReferenceStyle.MarkdownImage => "markdownImage",
+        _ => "plainQuotedPath",
+    };
+
+    private static ModelProtocolKind DecodeModelProtocolKind(string? raw) => raw switch
+    {
+        "anthropicMessages" => ModelProtocolKind.AnthropicMessages,
+        _ => ModelProtocolKind.OpenAICompatible,
+    };
+
+    private static string EncodeModelProtocolKind(ModelProtocolKind kind) => kind switch
+    {
+        ModelProtocolKind.AnthropicMessages => "anthropicMessages",
+        _ => "openAICompatible",
+    };
+
+    private static IReadOnlyList<AgentDescriptor> DecodeCustomAgentDescriptors(JsonArray? array)
+    {
+        if (array is null || array.Count == 0)
+            return Array.Empty<AgentDescriptor>();
+        var items = new List<AgentDescriptor>();
+        foreach (var node in array.OfType<JsonObject>())
+        {
+            var id = ReadNonEmptyString(node, "id");
+            var displayName = ReadNonEmptyString(node, "displayName");
+            if (id is null || displayName is null)
+                continue;
+            var capsRaw = ReadInt(node, "capabilities") ?? 0;
+            items.Add(new AgentDescriptor(
+                Id: id,
+                DisplayName: displayName,
+                MacosBundleIdentifiers: ReadStringList(node, "macosBundleIdentifiers"),
+                MacosAppNames: ReadStringList(node, "macosAppNames"),
+                WindowsExecutableHints: ReadStringList(node, "windowsExecutableHints"),
+                CliCommandNames: ReadStringList(node, "cliCommandNames"),
+                Capabilities: (AgentCapabilities)capsRaw,
+                PathReferenceStyle: DecodePathReferenceStyle(ReadString(node, "pathReferenceStyle")),
+                IsBuiltIn: ReadBool(node, "isBuiltIn") ?? false,
+                IsEnabled: ReadBool(node, "isEnabled") ?? true));
+        }
+        return items.Count == 0 ? Array.Empty<AgentDescriptor>() : items;
+    }
+
+    private static JsonArray EncodeCustomAgentDescriptors(IReadOnlyList<AgentDescriptor>? items)
+    {
+        if (items is null || items.Count == 0)
+            return new JsonArray();
+        return new JsonArray(items.Select(item => (JsonNode)new JsonObject
+        {
+            ["id"] = item.Id,
+            ["displayName"] = item.DisplayName,
+            ["macosBundleIdentifiers"] = EncodeStringList(item.MacosBundleIdentifiers),
+            ["macosAppNames"] = EncodeStringList(item.MacosAppNames),
+            ["windowsExecutableHints"] = EncodeStringList(item.WindowsExecutableHints),
+            ["cliCommandNames"] = EncodeStringList(item.CliCommandNames),
+            ["capabilities"] = (int)item.Capabilities,
+            ["pathReferenceStyle"] = EncodePathReferenceStyle(item.PathReferenceStyle),
+            ["isBuiltIn"] = item.IsBuiltIn,
+            ["isEnabled"] = item.IsEnabled,
+        }).ToArray());
+    }
+
+    private static IReadOnlyList<ModelEndpointConfiguration> DecodeAgentEndpoints(JsonArray? array)
+    {
+        if (array is null || array.Count == 0)
+            return Array.Empty<ModelEndpointConfiguration>();
+        var items = new List<ModelEndpointConfiguration>();
+        foreach (var node in array.OfType<JsonObject>())
+        {
+            var id = ReadNonEmptyString(node, "id");
+            var name = ReadNonEmptyString(node, "name");
+            var baseUrl = ReadNonEmptyString(node, "baseURL");
+            if (id is null || name is null || baseUrl is null)
+                continue;
+            items.Add(new ModelEndpointConfiguration(
+                Id: id,
+                Name: name,
+                BaseUrl: baseUrl,
+                ModelIdentifier: ReadString(node, "modelIdentifier")?.Trim() ?? "",
+                ProtocolKind: DecodeModelProtocolKind(ReadString(node, "protocolKind")),
+                SupportsTools: ReadBool(node, "supportsTools"),
+                SupportsVision: ReadBool(node, "supportsVision")));
+        }
+        return items.Count == 0 ? Array.Empty<ModelEndpointConfiguration>() : items;
+    }
+
+    private static JsonArray EncodeAgentEndpoints(IReadOnlyList<ModelEndpointConfiguration>? items)
+    {
+        if (items is null || items.Count == 0)
+            return new JsonArray();
+        return new JsonArray(items.Select(item =>
+        {
+            var obj = new JsonObject
+            {
+                ["id"] = item.Id,
+                ["name"] = item.Name,
+                ["baseURL"] = item.BaseUrl,
+                ["modelIdentifier"] = item.ModelIdentifier,
+                ["protocolKind"] = EncodeModelProtocolKind(item.ProtocolKind),
+            };
+            if (item.SupportsTools is bool supportsTools)
+                obj["supportsTools"] = supportsTools;
+            if (item.SupportsVision is bool supportsVision)
+                obj["supportsVision"] = supportsVision;
+            return (JsonNode)obj;
+        }).ToArray());
     }
 }

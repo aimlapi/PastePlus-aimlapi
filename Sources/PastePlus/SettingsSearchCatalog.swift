@@ -362,6 +362,23 @@ enum SettingsSearchCatalog {
                 expandAdvanced: true
             ),
 
+            SettingsSearchEntry(
+                id: "agents.outbound",
+                section: .agents,
+                groupTitle: L("外发与端点", "AI & Endpoints"),
+                title: L("默认外发 AI、自定义 Agent 与大模型端点", "Preferred AI Target, Custom Agents & Model Endpoints"),
+                summary: L("配置发送到 Claude/ChatGPT/CLI 引用、Ollama 本地模型与 API Key", "Configure Send to AI targets, Ollama loopback discovery, and API keys"),
+                keywords: "ai agent claude chatgpt ollama lm studio openai anthropic mcp cli token"
+            ),
+            SettingsSearchEntry(
+                id: "agents.cli",
+                section: .agents,
+                groupTitle: L("CLI 与 MCP", "CLI & MCP"),
+                title: L("启用本机 pasteplus CLI 与 MCP 服务", "Enable Local pasteplus CLI & MCP Service"),
+                summary: L("开启同用户 CLI/MCP 接口、安装 ~/.local/bin 命令与重置外部授权", "Enable Unix socket MCP server, install pasteplus CLI, or reset authorized callers"),
+                keywords: "cli mcp socket skill pasteplus command authorize"
+            ),
+
             // MARK: - System
             SettingsSearchEntry(
                 id: "sys.permissions",

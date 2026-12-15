@@ -283,6 +283,11 @@ final class AppState: ObservableObject {
         databasePersistence.fetchRecord(id: id)
     }
 
+    /// 供生产级 Agent CLI / MCP 检索完整 SQLite 历史（含图片 OCR 文本）。
+    func queryHistoryRecords(_ query: HistoryQuery) async throws -> HistoryPage {
+        try await databasePersistence.fetchHistoryPage(query)
+    }
+
     @discardableResult
     func insertClipboardPayload(
         _ payload: ClipboardPayload,

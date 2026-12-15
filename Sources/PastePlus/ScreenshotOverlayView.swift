@@ -1667,6 +1667,24 @@ struct ScreenshotOverlayView: View {
                             )
                         }
                     }
+                    if controller.isAgentDockPresented,
+                       let appState = controller.appState {
+                        ScreenshotAgentPromptDockView(
+                            controller: controller,
+                            appState: appState,
+                            onOpenAgentSettings: {
+                                NotificationCenter.default.post(
+                                    name: Notification.Name("pasteplus.openAgentSettings"),
+                                    object: nil
+                                )
+                            }
+                        )
+                        .position(
+                            x: geo.size.width / 2,
+                            y: max(90, min(geo.size.height - 90, 120))
+                        )
+                        .zIndex(120)
+                    }
                     if controller.isPickingColor,
                        controller.shouldRenderColorPickHUD(on: displayID) {
                         ScreenshotColorPickHUDView(
@@ -2105,6 +2123,18 @@ struct ScreenshotOverlayView: View {
                         .disabled(!controller.isTranslationAvailable)
                         .opacity(controller.isTranslationAvailable ? 1 : 0.45)
                         .screenshotToolbarTooltip(.translate, state: tooltipState)
+
+                        Button {
+                            tooltipState.dismissImmediately()
+                            controller.toggleAgentDock()
+                        } label: {
+                            toolbarIcon(.aiAssistant, title: L("AI 助手", "AI"))
+                        }
+                        .buttonStyle(ScreenshotToolButtonStyle(isSelected: controller.isAgentDockPresented))
+                        .help(L("AI 画面助手（⌘K）", "AI Canvas Assistant (⌘K)"))
+                        .disabled(controller.isLongImageSession)
+                        .opacity(controller.isLongImageSession ? 0.45 : 1)
+                        .screenshotToolbarTooltip(.aiAssistant, state: tooltipState)
 
                         Button {
                             tooltipState.dismissImmediately()
@@ -3048,6 +3078,7 @@ private enum ScreenshotToolbarIcon {
     case longScreenshot
     case ocr
     case translate
+    case aiAssistant
     case pin
     case copy
     case cancel
@@ -3084,6 +3115,7 @@ private enum ScreenshotToolbarIcon {
         case .longScreenshot: "arrow.up.and.down"
         case .ocr: "text.viewfinder"
         case .translate: "translate"
+        case .aiAssistant: "sparkles"
         case .pin: "pin.fill"
         case .copy: "doc.on.clipboard"
         case .cancel: "xmark"

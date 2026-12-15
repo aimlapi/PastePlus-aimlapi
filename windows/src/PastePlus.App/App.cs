@@ -617,6 +617,12 @@ public sealed partial class App : Application, IXamlMetadataProvider
                 _notifier.Show("PastePlus", ExportPaths.SavedNotice(directory) + L("。", "."));
             }
             else if (binding.Action == QuickAction.Pin) await PinRecordAsync(record);
+            else if (binding.Action == QuickAction.SendToPreferredAgent)
+            {
+                _historyWindow.HideForQuickAction();
+                if (await _history.PasteAsync(record, target) == PastePlus.Core.Platform.PasteOutcome.CopiedOnly)
+                    _notifier.Show("PastePlus", L("已复制到剪贴板，请在目标 AI 窗口中粘贴。", "Copied to clipboard. Paste in the target AI window."));
+            }
             else
             {
                 _historyWindow.HideForQuickAction();

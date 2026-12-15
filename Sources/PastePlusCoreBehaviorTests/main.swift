@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import ImageIO
+import PastePlusAgentWire
 import PastePlusCore
 import SQLite3
 import UniformTypeIdentifiers
@@ -9,7 +10,7 @@ import UniformTypeIdentifiers
 @main
 struct PastePlusCoreBehaviorTests {
     @MainActor
-    static func main() throws {
+    static func main() async throws {
         AppLocalization.setPreference(.zhHans)
         if CommandLine.arguments.contains("--clipboard-source-data") {
             try clipboardSourceDataRoundTripsWithoutFlattening()
@@ -224,6 +225,7 @@ struct PastePlusCoreBehaviorTests {
         screenRecordConcurrencyAllowsScreenshotAndExcludesRecordChrome()
         try wave1SqliteOcrIndexAndSettingsRoundTrip()
         wave1TextTransformsAndPasteQueue()
+        try await wave2AgentEcosystemAndWireProtocol()
         #if PASTEPLUS_DEBUG_TOOLS
         launchOptionsParsingAndSafetyGuards()
         debugDataDirectoryPolicyProtectsProductionData()
@@ -11003,5 +11005,131 @@ extension PastePlusCoreBehaviorTests {
         expectEqual(queue.advance()?.id, r3.id)
         expectEqual(queue.advance()?.id, r2.id)
         expectFalse(queue.isActive)
+    }
+
+    @MainActor
+    private static func wave2AgentEcosystemAndWireProtocol() async throws {
+        // 1. AgentRegistry & path reference formatting
+        let customAgent = AgentDescriptor(
+            id: "custom-coder",
+            displayName: "Custom Coder",
+            cliCommandNames: ["coder"],
+            capabilities: [.acceptsCLIPathReference],
+            pathReferenceStyle: .atPrefix,
+            isBuiltIn: false,
+            isEnabled: true
+        )
+        let disabledOverride = AgentDescriptor(
+            id: "claude-desktop",
+            displayName: "Should Not Override",
+            isBuiltIn: false,
+            isEnabled: false
+        )
+        let merged = AgentRegistry.mergedDescriptors(custom: [customAgent, disabledOverride])
+        expectTrue(merged.contains(where: { $0.id == "custom-coder" }))
+        expectEqual(AgentRegistry.descriptor(id: "claude-desktop", custom: [disabledOverride])?.displayName, "Claude")
+        expectEqual(AgentPathReferenceStyle.atPrefix.format(path: "/tmp/a b.png"), "@\"/tmp/a b.png\" ")
+        expectEqual(AgentPathReferenceStyle.markdownImage.format(path: "/tmp/shot.png"), "![image](/tmp/shot.png)")
+
+        // 2. ModelEndpointPolicy
+        switch ModelEndpointPolicy.normalizeEndpoint("http://api.example.com/v1") {
+        case .failure(.insecureScheme):
+            break
+        default:
+            expectTrue(false, "Expected insecure remote URL rejection")
+        }
+        switch ModelEndpointPolicy.normalizeEndpoint("http://127.0.0.1:11434/v1") {
+        case .success(let url):
+            expectEqual(url.absoluteString, "http://127.0.0.1:11434/v1/chat/completions")
+        case .failure:
+            expectTrue(false, "Expected loopback HTTP endpoint to succeed")
+        }
+        expectEqual(
+            ModelEndpointPolicy.deriveModelsURL(from: "https://api.openai.com/v1")?.absoluteString,
+            "https://api.openai.com/v1/models"
+        )
+        let modelsPayload = Data(#"{"data":[{"id":"gpt-4.1-mini"},{"id":"deepseek-chat"}]}"#.utf8)
+        expectEqual(ModelEndpointPolicy.parseModelIdentifiers(from: modelsPayload), ["deepseek-chat", "gpt-4.1-mini"])
+
+        // 3. PersistentSettings Wave 2 + QuickAction.sendToPreferredAgent round-trip
+        var settings = AppSettings()
+        settings.preferredOutboundAgentID = "codex-cli"
+        settings.agentImageMaxPixelEdge = 9000 // clamps to 4096
+        settings.enableAgentCLI = true
+        settings.customAgentDescriptors = [customAgent]
+        settings.agentEndpoints = [
+            ModelEndpointConfiguration(
+                id: "ep1",
+                name: "Local Ollama",
+                baseURL: "http://127.0.0.1:11434/v1",
+                modelIdentifier: "qwen2.5:7b"
+            )
+        ]
+        settings.activeAgentProviderID = "ep1"
+        settings.sendImageToAgent = false
+        settings.hasAcceptedRemoteAgentPrivacyNotice = true
+        settings.quickActions = [
+            QuickActionBinding(action: .sendToPreferredAgent, source: .image, position: 1, hotKey: .unset)
+        ]
+        let encoded = try JSONEncoder().encode(PersistentSettings(settings: settings))
+        let decoded = try JSONDecoder().decode(PersistentSettings.self, from: encoded).domainSettings
+        expectEqual(decoded.preferredOutboundAgentID, "codex-cli")
+        expectEqual(decoded.agentImageMaxPixelEdge, 4096)
+        expectTrue(decoded.enableAgentCLI)
+        expectEqual(decoded.customAgentDescriptors.count, 1)
+        expectEqual(decoded.agentEndpoints.first?.modelIdentifier, "qwen2.5:7b")
+        expectEqual(decoded.activeAgentProviderID, "ep1")
+        expectFalse(decoded.sendImageToAgent)
+        expectTrue(decoded.hasAcceptedRemoteAgentPrivacyNotice)
+        expectEqual(decoded.quickActions.first?.action, .sendToPreferredAgent)
+
+        // 4. PastePlusAgentWire socket fallback + MCP dispatcher round-trip
+        let resolvedDefault = AgentWireSocketPath.resolve(environment: [:])
+        expectTrue(resolvedDefault.path.utf8.count < AgentWireConstants.maxUnixSocketPathBytes)
+
+        final class MockSurface: AgentActionSurface {
+            let surfaceID = "mock.canvas"
+            let surfaceInstructions = "Annotate mock scene."
+            let toolDefinitions = [
+                AgentToolDefinition(
+                    name: "add_box",
+                    summary: "Draw box",
+                    inputJSONSchema: "{\"type\":\"object\"}",
+                    isReadOnly: false
+                )
+            ]
+            var calls = 0
+            func currentSceneContext() -> AgentSceneContext {
+                AgentSceneContext(surfaceID: surfaceID, imageSize: [100, 100])
+            }
+            func invoke(tool: String, argumentsJSON: String) async throws -> AgentToolOutput {
+                calls += 1
+                return AgentToolOutput(text: "ok:\(tool)", didMutate: true)
+            }
+        }
+
+        struct StubMCPDispatcher: MCPToolDispatching {
+            let surface: MockSurface
+            func listTools() async throws -> [AgentMCPToolDescriptor] {
+                [AgentMCPToolDescriptor(name: "pasteplus_status", description: "Status", inputSchema: .object(["type": .string("object")]))]
+            }
+            func callTool(name: String, arguments: [String: AgentWireJSON]) async throws -> AgentMCPToolResult {
+                if name == "boom" { throw NSError(domain: "test", code: 9, userInfo: [NSLocalizedDescriptionKey: "boom"]) }
+                return .text("ran:\(name)")
+            }
+        }
+
+        let mockSurface = MockSurface()
+        let out = try await mockSurface.invoke(tool: "add_box", argumentsJSON: "{}")
+        expectTrue(out.didMutate)
+        expectEqual(mockSurface.calls, 1)
+
+        let server = AgentMCPServer(dispatcher: StubMCPDispatcher(surface: mockSurface), serverName: "PastePlus", serverVersion: "1.0.0")
+        let initResp = await server.handleLine(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}"#)
+        expectTrue(initResp?.contains("2025-11-25") == true)
+        let toolsResp = await server.handleLine(#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#)
+        expectTrue(toolsResp?.contains("pasteplus_status") == true)
+        let errResp = await server.handleLine(#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"boom","arguments":{}}}"#)
+        expectTrue(errResp?.contains("\"isError\":true") == true)
     }
 }

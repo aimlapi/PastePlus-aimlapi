@@ -5,12 +5,14 @@ public enum QuickAction: String, Codable, CaseIterable, Sendable {
     case paste
     case pin
     case download
+    case sendToPreferredAgent
 
     public var title: String {
         switch self {
         case .paste: L("粘贴", "Paste")
         case .pin: L("钉图", "Pin")
         case .download: L("下载", "Save")
+        case .sendToPreferredAgent: L("发送到 AI", "Send to AI")
         }
     }
 }

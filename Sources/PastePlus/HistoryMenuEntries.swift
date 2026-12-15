@@ -151,6 +151,7 @@ extension HistoryPanelViewModel {
             }
             entries.append(.submenu(L("文本处理", "Text Actions"), symbol: "wand.and.stars", transformEntries))
         }
+        entries.append(agentSubmenu(for: record))
         entries.append(.separator)
         if let groupID, let group = appState.group(id: groupID) {
             entries.append(.action(L("移出「\(group.name)」", "Remove from \"\(group.name)\""), symbol: "minus.square") { [weak self] in
@@ -161,6 +162,45 @@ extension HistoryPanelViewModel {
             self?.deleteRecord(record)
         })
         return entries
+    }
+
+    private func agentSubmenu(for record: ClipboardRecord) -> HistoryMenuEntry {
+        let custom = appState.settings.customAgentDescriptors
+        let preferredID = appState.settings.preferredOutboundAgentID
+        var subEntries: [HistoryMenuEntry] = []
+
+        if let preferred = AgentRegistry.descriptor(id: preferredID, custom: custom) {
+            subEntries.append(.action(L("发送到默认（\(preferred.displayName)）", "Send to Default (\(preferred.displayName))"), symbol: "paperplane") { [weak self] in
+                self?.sendRecordToAgent(record, agentID: preferred.id)
+            })
+        }
+
+        let desktopAgents = AgentOutboundService.installedDesktopAgents(custom: custom)
+            .filter { $0.id != preferredID }
+        for agent in desktopAgents {
+            subEntries.append(.action(L("发送到 \(agent.displayName)", "Send to \(agent.displayName)"), symbol: "sparkles") { [weak self] in
+                self?.sendRecordToAgent(record, agentID: agent.id)
+            })
+        }
+
+        let cliAgents = AgentOutboundService.installedCLIAgents(custom: custom)
+        let cliTargets = cliAgents.isEmpty
+            ? AgentRegistry.mergedDescriptors(custom: custom)
+                .filter { $0.capabilities.contains(.acceptsCLIPathReference) }
+                .prefix(3)
+                .map { ($0, URL(fileURLWithPath: "/usr/bin/\($0.cliCommandNames.first ?? $0.id)")) }
+            : cliAgents
+
+        if !cliTargets.isEmpty {
+            subEntries.append(.separator)
+            for (agent, _) in cliTargets {
+                subEntries.append(.action(L("复制 \(agent.displayName) 引用 (@path)", "Copy \(agent.displayName) Reference (@path)"), symbol: "terminal") { [weak self] in
+                    self?.copyRecordCLIReference(record, agentID: agent.id)
+                })
+            }
+        }
+
+        return .submenu(L("发送到 AI", "Send to AI"), symbol: "sparkles", subEntries)
     }
 }
 

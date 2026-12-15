@@ -376,6 +376,7 @@ final class ScreenshotCaptureController: ObservableObject {
 
     // OCR / Live Text
     @Published private(set) var isOCRPresented = false
+    @Published var isAgentDockPresented = false
     @Published private(set) var ocrState: ScreenshotOCRState = .idle
     @Published private(set) var ocrResult: ScreenshotOCRResult?
     @Published private(set) var translationRequest: ScreenshotTranslationRequest?
@@ -534,7 +535,7 @@ final class ScreenshotCaptureController: ObservableObject {
 
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
-    var isEditingText: Bool { textDraft != nil }
+    var isEditingText: Bool { textDraft != nil || isAgentDockPresented }
     var isTextTool: Bool { annotationTool == .text }
     var isMosaicTool: Bool { annotationTool == .mosaic }
     var isHighlighterTool: Bool { annotationTool == .highlighter }
@@ -703,7 +704,8 @@ final class ScreenshotCaptureController: ObservableObject {
         case resizeNESW
     }
 
-    private weak var appState: AppState?
+    weak var appState: AppState?
+    private var agentUndoBaseSnapshot: [ScreenshotAnnotation]?
     private var panel: ScreenshotOverlayPanel?
     private var overlayPanels: [ScreenshotOverlayPanel] = []
     /// 保存对话框独占交互，阻止快捷键重开截图或修改待保存选区。
@@ -1119,6 +1121,8 @@ final class ScreenshotCaptureController: ObservableObject {
             leaveClickThroughScrollingChrome(restoreAnnotating: false)
         }
         dismissRecordPopover()
+        isAgentDockPresented = false
+        agentUndoBaseSnapshot = nil
         tearDownSession()
     }
 
@@ -2017,6 +2021,8 @@ final class ScreenshotCaptureController: ObservableObject {
             stopColorPicker(copy: false)
         }
         dismissRecordPopover()
+        isAgentDockPresented = false
+        agentUndoBaseSnapshot = nil
         statusMessage = nil
         shouldAutoTranslateAfterOCR = false
 
@@ -2041,6 +2047,8 @@ final class ScreenshotCaptureController: ObservableObject {
             stopColorPicker(copy: false)
         }
         dismissRecordPopover()
+        isAgentDockPresented = false
+        agentUndoBaseSnapshot = nil
         statusMessage = nil
 
         if ocrSelection != selection {
@@ -2435,6 +2443,8 @@ final class ScreenshotCaptureController: ObservableObject {
         guard commitTextDraft() else { return }
         closeOCR()
         dismissRecordPopover()
+        isAgentDockPresented = false
+        agentUndoBaseSnapshot = nil
         isPickingColor = true
         dragSession = nil
         draftAnnotation = nil
@@ -2605,6 +2615,8 @@ final class ScreenshotCaptureController: ObservableObject {
     func setToolbarDragging(_ dragging: Bool) {
         if dragging && showRecordPopover {
             dismissRecordPopover()
+        isAgentDockPresented = false
+        agentUndoBaseSnapshot = nil
         }
         guard isDraggingToolbar != dragging else { return }
         isDraggingToolbar = dragging
@@ -3206,6 +3218,8 @@ final class ScreenshotCaptureController: ObservableObject {
         if showRecordPopover {
             if event.keyCode == 53 {
                 dismissRecordPopover()
+        isAgentDockPresented = false
+        agentUndoBaseSnapshot = nil
                 return true
             }
             return false
@@ -3254,6 +3268,24 @@ final class ScreenshotCaptureController: ObservableObject {
                 return true
             }
             return false
+        }
+
+        // ⌘K: toggle AI canvas assistant dock (and Esc closes it when active).
+        if phase == .annotating,
+           textDraft == nil,
+           flags.contains(.command),
+           !flags.contains(.option),
+           !flags.contains(.control),
+           !flags.contains(.shift),
+           event.charactersIgnoringModifiers?.lowercased() == "k" {
+            guard !event.isARepeat else { return true }
+            toggleAgentDock()
+            return true
+        }
+
+        if isAgentDockPresented && event.keyCode == 53 {
+            isAgentDockPresented = false
+            return true
         }
 
         // 其余文本输入保留原生快捷键。
@@ -3653,6 +3685,8 @@ final class ScreenshotCaptureController: ObservableObject {
             return
         }
         dismissRecordPopover()
+        isAgentDockPresented = false
+        agentUndoBaseSnapshot = nil
         if isOCRPresented { closeOCR() }
         if isPickingColor { stopColorPicker(copy: false) }
         guard commitTextDraft() else { return }
@@ -4075,6 +4109,8 @@ final class ScreenshotCaptureController: ObservableObject {
             return
         }
         dismissRecordPopover()
+        isAgentDockPresented = false
+        agentUndoBaseSnapshot = nil
         recordDraft.durationSeconds = ScreenRecordSettings.clampDuration(
             recordDraft.durationSeconds,
             format: recordDraft.exportFormat
@@ -5490,6 +5526,66 @@ final class ScreenshotCaptureController: ObservableObject {
         persistActiveRegionState()
     }
 
+    // MARK: - AI Canvas Assistant Dock
+
+    func toggleAgentDock() {
+        guard phase == .annotating, selection != nil else { return }
+        guard commitTextDraft() else { return }
+        if isPickingColor {
+            stopColorPicker(copy: false)
+        }
+        dismissRecordPopover()
+        isAgentDockPresented.toggle()
+        if isAgentDockPresented {
+            setCursor(.arrow)
+        }
+    }
+
+    func makeAgentSurfaceContext() -> (croppedImage: CGImage?, croppedPNGData: Data?, selection: ScreenshotRect)? {
+        guard let selection,
+              let snapshot = currentRenderSnapshot(),
+              let cropped = Self.cropImage(snapshot: snapshot) else {
+            return nil
+        }
+        let pngData = ImageExportEncoder.encode(cropped, format: .png)
+        return (cropped, pngData, selection)
+    }
+
+    func beginAgentUndoTransaction() {
+        agentUndoBaseSnapshot = annotations
+    }
+
+    func appendAgentAnnotation(_ annotation: ScreenshotAnnotation) {
+        annotations.append(annotation)
+        persistActiveRegionState()
+    }
+
+    @discardableResult
+    func removeAgentCreatedAnnotations(ids: Set<UUID>) -> Int {
+        guard !ids.isEmpty else { return 0 }
+        let before = annotations.count
+        annotations.removeAll { ids.contains($0.id) }
+        let removed = before - annotations.count
+        if removed > 0 {
+            persistActiveRegionState()
+        }
+        return removed
+    }
+
+    func commitAgentUndoTransaction() {
+        defer { agentUndoBaseSnapshot = nil }
+        guard let base = agentUndoBaseSnapshot, base != annotations else { return }
+        undoStack.append(base)
+        if undoStack.count > 50 {
+            undoStack.removeFirst(undoStack.count - 50)
+        }
+        redoStack.removeAll()
+    }
+
+    func rollbackEmptyAgentUndoTransaction() {
+        agentUndoBaseSnapshot = nil
+    }
+
     private func recomputeNumberedTextBounds(in selection: ScreenshotRect) {
         for index in annotations.indices
         where annotations[index].kind == .text && annotations[index].sequenceNumber != nil {
@@ -6898,6 +6994,8 @@ final class ScreenshotCaptureController: ObservableObject {
         invalidateOCRCache()
         removeMonitors()
         dismissRecordPopover()
+        isAgentDockPresented = false
+        agentUndoBaseSnapshot = nil
         recordFramePanel?.orderOut(nil)
         recordFramePanel?.close()
         recordFramePanel = nil

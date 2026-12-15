@@ -116,6 +116,7 @@ CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 FRAMEWORKS_DIR="$CONTENTS_DIR/Frameworks"
+HELPERS_DIR="$CONTENTS_DIR/Helpers"
 SOURCE_RESOURCES_DIR="$ROOT_DIR/Resources"
 ENTITLEMENTS="$ROOT_DIR/Config/entitlements.plist"
 UPDATE_FEED_URL="${PASTEPLUS_UPDATE_FEED_URL:-https://akang.store/pasteplus/updates/appcast.xml}"
@@ -156,7 +157,7 @@ BIN_PATH="$(swift build "${SWIFT_BUILD_ARGS[@]}" --show-bin-path)"
 swift "$ROOT_DIR/Scripts/generate-app-icon.swift"
 
 rm -rf "$APP_DIR"
-mkdir -p "$MACOS_DIR" "$RESOURCES_DIR" "$FRAMEWORKS_DIR"
+mkdir -p "$MACOS_DIR" "$RESOURCES_DIR" "$FRAMEWORKS_DIR" "$HELPERS_DIR"
 cp "$BIN_PATH/$PRODUCT_NAME" "$MACOS_DIR/$PRODUCT_NAME"
 # 自调试代码（控制通道、演示数据、自截图）只能出现在调试版：正式包里查到就中止，调试版里查不到也中止。
 DEBUG_TOOLS_MARKERS='LocalControlServer|ControlPlaneRouter|SelfCaptureEngine|DemoSeedBuilder|PASTEPLUS_CONTROL_PLANE'
@@ -308,6 +309,29 @@ $UPDATE_PLIST_KEYS
 </plist>
 PLIST
 
+swift build "${SWIFT_BUILD_ARGS[@]}" --product pasteplus
+cp "$BIN_PATH/pasteplus" "$HELPERS_DIR/pasteplus"
+AGENT_DEBUG_HITS="$(strings -a "$HELPERS_DIR/pasteplus" | grep -Ec "$DEBUG_TOOLS_MARKERS" || true)"
+if [[ "$AGENT_DEBUG_HITS" -gt 0 && "$DEBUG_TOOLS" != 1 ]]; then
+    echo "Release pasteplus helper unexpectedly contains self-debug tools; refusing to package." >&2
+    exit 1
+fi
+while IFS= read -r toolchain_rpath; do
+    xcrun install_name_tool -delete_rpath "$toolchain_rpath" "$HELPERS_DIR/pasteplus"
+done < <(
+    otool -l "$HELPERS_DIR/pasteplus" | awk '
+        $1 == "cmd" && $2 == "LC_RPATH" {
+            getline; getline
+            sub(/^[ \t]*path /, "")
+            sub(/ \(offset [0-9]+\)$/, "")
+            if ($0 ~ /\.xctoolchain\//) print
+        }
+    ' | sort -u
+)
+if [[ "$DEBUG_TOOLS" != 1 ]]; then
+    xcrun strip "$HELPERS_DIR/pasteplus"
+fi
+
 if [[ "$ADHOC" == 1 ]]; then
     echo "==> Code signing ad-hoc (community local build, official update feed disabled)"
     SIGN_ARGS=(--force --deep --sign -)
@@ -316,6 +340,7 @@ if [[ "$ADHOC" == 1 ]]; then
     fi
     FRAMEWORK_SIGN_ARGS=(--force --deep --sign -)
     codesign "${FRAMEWORK_SIGN_ARGS[@]}" "$FRAMEWORKS_DIR/Sparkle.framework"
+    codesign --force --sign - "$HELPERS_DIR/pasteplus"
     codesign "${SIGN_ARGS[@]}" "$APP_DIR"
     codesign --verify --deep --strict "$APP_DIR"
 elif [[ -n "$SELF_SIGNED_IDENTITY" ]]; then
@@ -326,6 +351,7 @@ elif [[ -n "$SELF_SIGNED_IDENTITY" ]]; then
     fi
     FRAMEWORK_SIGN_ARGS=(--force --deep --sign "$SELF_SIGNED_IDENTITY" --timestamp=none)
     codesign "${FRAMEWORK_SIGN_ARGS[@]}" "$FRAMEWORKS_DIR/Sparkle.framework"
+    codesign --force --sign "$SELF_SIGNED_IDENTITY" --timestamp=none "$HELPERS_DIR/pasteplus"
     codesign "${SIGN_ARGS[@]}" "$APP_DIR"
     codesign --verify --deep --strict "$APP_DIR"
     if ! codesign -dvv "$APP_DIR" 2>&1 | grep -Fx "Authority=$SELF_SIGNED_IDENTITY" >/dev/null; then
@@ -340,6 +366,7 @@ else
     fi
     FRAMEWORK_SIGN_ARGS=(--force --deep --sign "$SIGNING_IDENTITY" --options runtime --timestamp)
     codesign "${FRAMEWORK_SIGN_ARGS[@]}" "$FRAMEWORKS_DIR/Sparkle.framework"
+    codesign --force --sign "$SIGNING_IDENTITY" --options runtime --timestamp "$HELPERS_DIR/pasteplus"
     codesign "${SIGN_ARGS[@]}" "$APP_DIR"
     # 验证实际产物的 Apple 证书链及指定身份。
     codesign --verify --deep --strict \

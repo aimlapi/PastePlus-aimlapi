@@ -8,6 +8,7 @@ public enum SettingsGuidanceSection: String, Codable, CaseIterable, Hashable, Se
     case history
     case screenshot
     case recording
+    case agents
     case permissions
     case diagnostics
 }
