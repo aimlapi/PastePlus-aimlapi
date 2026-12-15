@@ -790,10 +790,11 @@ final class AppState: ObservableObject {
         if previous.soundFeedback != next.soundFeedback {
             SoundFeedbackManager.shared.updateSettings(next.soundFeedback)
         }
+        settings = next
+        // 索引器按当前设置判断能否开工，必须在新设置生效之后再通知，否则打开开关也不会开始识别。
         if previous.indexClipboardImagesWithOCR != next.indexClipboardImagesWithOCR {
             imageOCRIndexer.setEnabled(next.indexClipboardImagesWithOCR)
         }
-        settings = next
         scheduleSettingsSave()
         onSettingsChanged?(AppSettingsChange(previous: previous, next: settings), settings)
     }
