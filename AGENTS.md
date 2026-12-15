@@ -52,8 +52,9 @@ The local control plane (`--control-plane`), demo data (`--demo-seed`), self-cap
 ## Testing & Commit Guidelines
 
 - Use a new branch and dedicated `git worktree` by default for new tasks and bug fixes (do not develop directly on `main`).
+- **Require confirmation before merging into `main`**: unless a release plan that explicitly authorizes merging has already been confirmed in advance, keep completed features and fixes on their development branch and dedicated `git worktree` awaiting user review — never merge back into `main` without confirmation.
 - Add focused regression tests for changed core behavior.
 - Use Conventional Commit subjects (`feat:`, `fix:`, `test:`, `docs:`, `chore:`).
 - Keep generated bundles, local databases, `.env`, and diagnostic logs out of commits.
-- Clean up merged branches immediately: once a branch is merged into `main`, remove its linked `git worktree` (after confirming clean status) and delete the merged local branch (`git branch -d <branch>`, and the remote branch if pushed).
+- Clean up merged branches immediately: once an approved branch is merged into `main`, remove its linked `git worktree` (after confirming clean status) and delete the merged local branch (`git branch -d <branch>`, and the remote branch if pushed).
 - External contributions are subject to the CLA in `CONTRIBUTING.md`.

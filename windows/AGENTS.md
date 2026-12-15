@@ -42,7 +42,8 @@
 ## 提交
 
 - 开发新任务和修复 bug 默认新建分支并在独立 `git worktree` 中处理（不要直接在 `main` 上开发）。
+- **合并回 `main` 前必须经过用户确认**：除非已经提前明确确认了发版计划，否则功能与修复完成后必须保留在开发分支和对应 `git worktree` 上等待审核确认，不得擅自合并回 `main`。
 - 完成一个明确的需求并通过检查后就提交，只提交本次相关的改动。
 - 提交信息用 Conventional Commit，范围写 `windows`：`feat(windows): …`、`fix(windows): …`、`docs(windows): …`。
 - 不提交生成目录（`bin/`、`obj/`、`dist/`）、截图、本地数据库和日志。推送前先确认用户授权。
-- 分支合并回 `main` 后**必须立即清理**：确认工作区干净后移除对应的 `git worktree`，并删除已合并的本地分支（`git branch -d <branch>`；若已推送远端分支也一并清理）。
+- 获准合并回 `main` 后**必须立即清理**：确认工作区干净后移除对应的 `git worktree`，并删除已合并的本地分支（`git branch -d <branch>`；若已推送远端分支也一并清理）。
