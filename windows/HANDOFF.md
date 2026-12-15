@@ -169,7 +169,7 @@
     - **原因**：只要显示器开着 HDR，`HdrScreenCapture` 就把整帧 scRGB 按 0.8 拐点压缩，SDR 白（归一化 1.0）被压到 0.9，编码后是 243，比 sRGB 231 更亮的浅色也一起变暗；画面里其实没有 HDR 内容时也一样。
     - **做法**：新增 `HdrToneMapper.ConvertCapturedFrameToBgra8`：先用 `CountHighlightPixelsRgba16F` 统计亮度超过 1.01 倍 SDR 白的像素（`Vector128` 按位模式两像素一组预筛，只对可疑像素算亮度，NaN / 负值 / Alpha / 行尾填充不计），至少占整帧 0.1%（`ShouldToneMap`）才按 0.8 拐点压缩；否则用 `SdrPassthroughKnee`（1.0）原样还原，SDR 白保持 255，个别超出的像素按最大分量等比缩回白色。`ClampKnee` 上限由 0.999 放宽到 1.0。设置「HDR 色调映射」说明改用 mac 同一句文案；`HdrScreenCapture` 每次抓帧记一行日志（高光像素数、是否压缩）。
     - **性能**：mac 上 Release 实测 3840×2160、200 nits 的纯 SDR 帧，高光统计 2.5 ms；统计加原样还原共 14.8 ms，原来整帧压缩 31.6 ms。
-    - **验证状态**：macOS 上 `bash windows/scripts/check-on-mac.sh` 全部通过（`PastePlus.Tests` **793/793**，新增 11 条定向回归测试，并用两种变异（按最大分量计数、始终压缩）确认新测试会失败；`PastePlus.Windows.sln` 与 `PastePlus.MediaChecks` 0 错误、0 代码告警，NuGet 仍有既有的 `Microsoft.DotNet.ILCompiler 10.0.10` NU1903 公告）；Windows x64 打包：待 `gh workflow run windows-x64-package.yml --ref fix/windows-hdr-sdr-white`；HDR 显示器实机抓帧（SDR 白 255、HDR 视频高光压缩）待有 HDR 屏的 Windows 机器确认。
+    - **验证状态**：macOS 上 `bash windows/scripts/check-on-mac.sh` 全部通过（`PastePlus.Tests` **793/793**，新增 11 条定向回归测试，并用两种变异（按最大分量计数、始终压缩）确认新测试会失败；`PastePlus.Windows.sln` 与 `PastePlus.MediaChecks` 0 错误、0 代码告警，NuGet 仍有既有的 `Microsoft.DotNet.ILCompiler 10.0.10` NU1903 公告）；Windows x64 打包与 CI 冒烟测试通过（`gh workflow run windows-x64-package.yml --ref fix/windows-hdr-sdr-white`，run `49446146089`，提交 `96a3d19`，产物在该 run 的 Artifacts）；HDR 显示器实机抓帧（SDR 白 255、HDR 视频高光压缩）待有 HDR 屏的 Windows 机器确认。
 
 界面规格（字号、间距、圆角、配色、动效、交互、文案和取舍原则）整理在 [DESIGN.md](DESIGN.md)，数值来自 mac Swift 源码；
 两者不一致时以 mac 源码为准并修正 DESIGN.md。文末有 Swift ↔ C# 文件对照。
