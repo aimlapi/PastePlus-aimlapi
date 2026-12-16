@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import PastePlusCore
 import SwiftUI
 
@@ -31,12 +32,15 @@ private struct AgentSettingsSectionView: View {
     @State private var customAgentCLICommand = ""
     @State private var customAgentRefStyle: AgentPathReferenceStyle = .atPrefix
 
+    @State private var installedAgentIDs: Set<String> = []
+    @State private var isRuntimeListening = false
+    @State private var authorizedCallerCount = 0
+    @State private var installedProbeTask: Task<Void, Never>?
+    @State private var localScanTask: Task<Void, Never>?
+    @State private var endpointTestTask: Task<Void, Never>?
+
     private var mergedAgents: [AgentDescriptor] {
         AgentRegistry.mergedDescriptors(custom: appState.settings.customAgentDescriptors)
-    }
-
-    private var authorizedCallerCount: Int {
-        AgentRuntimeHost.shared.authorizedCallerPaths.count
     }
 
     var body: some View {
@@ -44,6 +48,18 @@ private struct AgentSettingsSectionView: View {
             outboundGroup
             endpointsGroup
             cliMCPGroup
+        }
+        .onAppear {
+            refreshRuntimeStatus()
+            refreshInstalledAgents()
+        }
+        .onChange(of: appState.settings.customAgentDescriptors) { _, _ in
+            refreshInstalledAgents()
+        }
+        .onDisappear {
+            installedProbeTask?.cancel()
+            localScanTask?.cancel()
+            endpointTestTask?.cancel()
         }
     }
 
@@ -63,8 +79,7 @@ private struct AgentSettingsSectionView: View {
                     set: { newValue in appState.updateSettings { $0.preferredOutboundAgentID = newValue } }
                 )) {
                     ForEach(mergedAgents) { descriptor in
-                        let installed = AgentOutboundService.applicationURL(for: descriptor) != nil
-                            || AgentOutboundService.executableURL(for: descriptor) != nil
+                        let installed = installedAgentIDs.contains(descriptor.id)
                         Text(installed ? "\(descriptor.displayName) · \(L("已安装", "Installed"))" : descriptor.displayName)
                             .tag(descriptor.id)
                     }
@@ -130,7 +145,7 @@ private struct AgentSettingsSectionView: View {
                     HStack {
                         Picker(L("路径引用格式", "Path Reference"), selection: $customAgentRefStyle) {
                             Text("@path").tag(AgentPathReferenceStyle.atPrefix)
-                            Text("Quoted path").tag(AgentPathReferenceStyle.plainQuotedPath)
+                            Text(L("带引号路径", "Quoted path")).tag(AgentPathReferenceStyle.plainQuotedPath)
                             Text("Markdown ![](path)").tag(AgentPathReferenceStyle.markdownImage)
                         }
                         .frame(maxWidth: 260)
@@ -269,14 +284,14 @@ private struct AgentSettingsSectionView: View {
                         TextField(L("名称", "Name"), text: $draftEndpointName)
                             .textFieldStyle(.roundedBorder)
                         Picker("", selection: $draftEndpointProtocol) {
-                            Text("OpenAI 兼容").tag(ModelProtocolKind.openAICompatible)
+                            Text(L("OpenAI 兼容", "OpenAI-Compatible")).tag(ModelProtocolKind.openAICompatible)
                             Text("Anthropic").tag(ModelProtocolKind.anthropicMessages)
                         }
                         .labelsHidden()
                         .frame(width: 145)
                     }
 
-                    TextField("API Base URL (e.g. https://api.openai.com/v1)", text: $draftEndpointURL)
+                    TextField(L("API 地址（如 https://api.openai.com/v1）", "API Base URL (e.g. https://api.openai.com/v1)"), text: $draftEndpointURL)
                         .textFieldStyle(.roundedBorder)
 
                     HStack(spacing: 8) {
@@ -334,7 +349,7 @@ private struct AgentSettingsSectionView: View {
         ) {
             SettingsRow(
                 title: L("启用本机 CLI / MCP 服务", "Enable Local CLI & MCP Service"),
-                detail: AgentRuntimeHost.shared.isListening
+                detail: isRuntimeListening
                     ? L("状态：运行中（0600 本机 Socket）", "Status: Listening (0600 local socket)")
                     : L("状态：已关闭", "Status: Stopped")
             ) {
@@ -343,6 +358,7 @@ private struct AgentSettingsSectionView: View {
                     set: { enabled in
                         appState.updateSettings { $0.enableAgentCLI = enabled }
                         AgentRuntimeHost.shared.refreshSocketState(enableCLI: enabled)
+                        refreshRuntimeStatus()
                     }
                 ))
             }
@@ -386,6 +402,7 @@ private struct AgentSettingsSectionView: View {
                 ) {
                     Button(L("全部撤销", "Reset All")) {
                         AgentRuntimeHost.shared.resetAuthorizedCallers()
+                        refreshRuntimeStatus()
                     }
                     .buttonStyle(CapsuleActionButtonStyle(isProminent: false))
                 }
@@ -477,7 +494,7 @@ private struct AgentSettingsSectionView: View {
         let name = draftEndpointName.trimmingCharacters(in: .whitespacesAndNewlines)
         let config = ModelEndpointConfiguration(
             id: editingEndpointID,
-            name: name.isEmpty ? "Custom AI" : name,
+            name: name.isEmpty ? L("自定义 AI", "Custom AI") : name,
             baseURL: draftEndpointURL.trimmingCharacters(in: .whitespacesAndNewlines),
             modelIdentifier: draftEndpointModel.trimmingCharacters(in: .whitespacesAndNewlines),
             protocolKind: draftEndpointProtocol
@@ -488,9 +505,7 @@ private struct AgentSettingsSectionView: View {
 
     private func upsertEndpoint(_ config: ModelEndpointConfiguration, apiKey: String) {
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedKey.isEmpty {
-            _ = AgentKeychainStore.saveAPIKey(trimmedKey, account: ModelEndpointPolicy.credentialKey(for: config))
-        }
+        _ = AgentKeychainStore.saveAPIKey(trimmedKey, account: ModelEndpointPolicy.credentialKey(for: config))
         appState.updateSettings { settings in
             if let existingIdx = settings.agentEndpoints.firstIndex(where: { $0.id == config.id }) {
                 settings.agentEndpoints[existingIdx] = config
@@ -503,11 +518,37 @@ private struct AgentSettingsSectionView: View {
         }
     }
 
+    private func refreshRuntimeStatus() {
+        isRuntimeListening = AgentRuntimeHost.shared.isListening
+        authorizedCallerCount = AgentRuntimeHost.shared.authorizedCallerPaths.count
+    }
+
+    private func refreshInstalledAgents() {
+        installedProbeTask?.cancel()
+        let descriptors = mergedAgents
+        let custom = appState.settings.customAgentDescriptors
+        var desktopIDs = Set<String>()
+        for descriptor in descriptors where AgentOutboundService.applicationURL(for: descriptor) != nil {
+            desktopIDs.insert(descriptor.id)
+        }
+        installedAgentIDs = desktopIDs
+        installedProbeTask = Task {
+            let cliIDs = await Task.detached(priority: .utility) {
+                Set(AgentOutboundService.installedCLIAgents(custom: custom).map(\.descriptor.id))
+            }.value
+            guard !Task.isCancelled else { return }
+            installedAgentIDs = desktopIDs.union(cliIDs)
+        }
+    }
+
     private func scanLocalModels() {
+        localScanTask?.cancel()
         isScanningLocal = true
-        Task { @MainActor in
-            localDiscoveryResults = await ModelChatClient.shared.probeLocalLoopbackServices()
-            isScanningLocal = false
+        localScanTask = Task { @MainActor in
+            defer { isScanningLocal = false }
+            let discovered = await ModelChatClient.shared.probeLocalLoopbackServices()
+            guard !Task.isCancelled else { return }
+            localDiscoveryResults = discovered
         }
     }
 
@@ -529,15 +570,18 @@ private struct AgentSettingsSectionView: View {
             break
         }
 
+        endpointTestTask?.cancel()
         isTestingEndpoint = true
         endpointTestStatus = nil
-        Task { @MainActor in
+        let keySnapshot = draftEndpointAPIKey
+        endpointTestTask = Task { @MainActor in
             defer { isTestingEndpoint = false }
             do {
                 let models = try await ModelChatClient.shared.fetchModels(
                     for: tempConfig,
-                    apiKeyOverride: draftEndpointAPIKey
+                    apiKeyOverride: keySnapshot
                 )
+                guard !Task.isCancelled else { return }
                 fetchedModels = models
                 if draftEndpointModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                    let first = models.first {
@@ -552,8 +596,20 @@ private struct AgentSettingsSectionView: View {
         }
     }
 
+    private func bundledHelperExecutableURL() -> URL? {
+        let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/pasteplus")
+        if FileManager.default.isExecutableFile(atPath: bundled.path) {
+            return bundled
+        }
+        if let sibling = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("pasteplus"),
+           FileManager.default.isExecutableFile(atPath: sibling.path) {
+            return sibling
+        }
+        return nil
+    }
+
     private func installCLISymlink() {
-        guard let helperURL = HeadlessCLIAgentRunner.resolveMCPHelperURL() else {
+        guard let helperURL = bundledHelperExecutableURL() else {
             cliInstallMessage = L("未在包内找到 `pasteplus` 可执行文件，请先打包运行。", "Bundled `pasteplus` helper was not found inside the app bundle.")
             return
         }
@@ -561,7 +617,8 @@ private struct AgentSettingsSectionView: View {
         let target = binDir.appendingPathComponent("pasteplus")
         do {
             try FileManager.default.createDirectory(at: binDir, withIntermediateDirectories: true)
-            if FileManager.default.fileExists(atPath: target.path) {
+            var st = stat()
+            if Darwin.lstat(target.path, &st) == 0 {
                 try FileManager.default.removeItem(at: target)
             }
             try FileManager.default.createSymbolicLink(at: target, withDestinationURL: helperURL)
@@ -572,17 +629,22 @@ private struct AgentSettingsSectionView: View {
     }
 
     private func copyMCPConfigSnippet() {
-        let binPath = HeadlessCLIAgentRunner.resolveMCPHelperURL()?.path ?? "pasteplus"
-        let json = """
-        {
-          "mcpServers": {
-            "pasteplus": {
-              "command": "\(binPath)",
-              "args": ["mcp"]
-            }
-          }
+        let binPath = bundledHelperExecutableURL()?.path ?? HeadlessCLIAgentRunner.resolveMCPHelperURL()?.path ?? "pasteplus"
+        let payload: [String: Any] = [
+            "mcpServers": [
+                "pasteplus": [
+                    "command": binPath,
+                    "args": ["mcp"]
+                ]
+            ]
+        ]
+        guard let data = try? JSONSerialization.data(
+            withJSONObject: payload,
+            options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        ),
+              let json = String(data: data, encoding: .utf8) else {
+            return
         }
-        """
         _ = ClipboardCoordinator.shared.writeString(json, policy: .ignore)
         cliInstallMessage = L("已复制标准 MCP JSON 配置（可直接贴入 Claude / Cursor / Codex）。", "Copied standard MCP JSON snippet to clipboard.")
     }

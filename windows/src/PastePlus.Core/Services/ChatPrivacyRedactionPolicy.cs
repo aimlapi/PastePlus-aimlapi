@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace PastePlus.Core.Services;
 
 /// <summary>
@@ -16,12 +18,16 @@ public readonly record struct ScreenshotNormalizedBox(double X, double Y, double
 
     public ScreenshotNormalizedBox Clamped()
     {
-        double w = Math.Max(0, Width);
-        double h = Math.Max(0, Height);
-        double left = Math.Clamp(X, 0, 1);
-        double top = Math.Clamp(Y, 0, 1);
-        double right = Math.Clamp(X + w, left, 1);
-        double bottom = Math.Clamp(Y + h, top, 1);
+        double x = double.IsFinite(X) ? X : 0;
+        double y = double.IsFinite(Y) ? Y : 0;
+        double w = double.IsFinite(Width) ? Math.Max(0, Width) : 0;
+        double h = double.IsFinite(Height) ? Math.Max(0, Height) : 0;
+        double left = Math.Clamp(x, 0, 1);
+        double top = Math.Clamp(y, 0, 1);
+        double rightRaw = x + w;
+        double bottomRaw = y + h;
+        double right = double.IsFinite(rightRaw) ? Math.Clamp(rightRaw, left, 1) : (w > 0 ? 1 : left);
+        double bottom = double.IsFinite(bottomRaw) ? Math.Clamp(bottomRaw, top, 1) : (h > 0 ? 1 : top);
         return new ScreenshotNormalizedBox(left, top, right - left, bottom - top);
     }
 
@@ -99,6 +105,16 @@ public static class ChatPrivacyRedactionPolicy
         "菜单", "详情", "回复", "转发", "删除", "复制", "选择", "设置",
         "聊天", "消息",
     };
+
+    private static readonly char[] DateSeparators = ['-', '/', '.'];
+
+    private static readonly char[] NavTrimChars =
+    [
+        '<', '>', '‹', '›', '«', '»', '×', '✕', '✓', '⋯', '…', '.', ' ', '\t', '\r', '\n',
+        '-', '_', '(', ')', '[', ']', '【', '】', ':',
+    ];
+
+    private static readonly char[] TimestampTrimChars = ['[', ']', '(', ')', '（', '）', ' ', '\t', '\r', '\n'];
 
     private static readonly string[] KnownTimeAffixes =
     [
@@ -276,13 +292,13 @@ public static class ChatPrivacyRedactionPolicy
 
     private static bool IsGenericUINavigationLabel(string text)
     {
-        var normalized = text.Trim().Trim('<', '>', '‹', '›', '«', '»', '×', '✕', '✓', '⋯', '…', '.', ' ', '-', '_', '(', ')', '[', ']', '【', '】', ':');
+        var normalized = text.Trim().Trim(NavTrimChars);
         return normalized.Length == 0 || GenericNavigationLabels.Contains(normalized);
     }
 
     private static bool IsTimestampOrStatusOrClock(string text)
     {
-        var trimmed = text.Trim().Trim('[', ']', '(', ')', '（', '）', ' ');
+        var trimmed = text.Trim().Trim(TimestampTrimChars);
         if (trimmed.Length == 0) return true;
         var lowered = trimmed.ToLowerInvariant();
         if (StatusBarTokens.Contains(lowered) || RelativeDateTokens.Contains(lowered) || IsBatteryPercent(lowered))
@@ -306,7 +322,10 @@ public static class ChatPrivacyRedactionPolicy
     {
         if (!text.EndsWith('%') || text.Length < 2 || text.Length > 4)
             return false;
-        return int.TryParse(text.AsSpan(0, text.Length - 1), out int value) && value is >= 0 and <= 100;
+        var digits = text.AsSpan(0, text.Length - 1);
+        if (!IsAsciiDigits(digits))
+            return false;
+        return int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out int value) && value is >= 0 and <= 100;
     }
 
     private static bool IsTimeOrDateOrRelativeToken(string token)
@@ -349,11 +368,16 @@ public static class ChatPrivacyRedactionPolicy
         if (parts.Length is not (2 or 3)) return false;
         if (parts[0].Length is < 1 or > 2 || parts[1].Length != 2) return false;
         if (!IsAsciiDigits(parts[0]) || !IsAsciiDigits(parts[1])) return false;
-        if (!int.TryParse(parts[0], out int hour) || !int.TryParse(parts[1], out int minute)) return false;
+        if (!int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out int hour)
+            || !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out int minute))
+            return false;
         if (hour is < 0 or > 23 || minute is < 0 or > 59) return false;
         if (parts.Length == 3)
         {
-            if (parts[2].Length != 2 || !IsAsciiDigits(parts[2]) || !int.TryParse(parts[2], out int second) || second is < 0 or > 59)
+            if (parts[2].Length != 2
+                || !IsAsciiDigits(parts[2])
+                || !int.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out int second)
+                || second is < 0 or > 59)
                 return false;
         }
         return true;
@@ -361,7 +385,7 @@ public static class ChatPrivacyRedactionPolicy
 
     private static bool IsDatePattern(string token)
     {
-        foreach (var sep in new[] { '-', '/', '.' })
+        foreach (var sep in DateSeparators)
         {
             var parts = token.Split(sep);
             if (parts.Length == 3
@@ -369,7 +393,8 @@ public static class ChatPrivacyRedactionPolicy
                 && parts[1].Length is >= 1 and <= 2
                 && parts[2].Length is >= 1 and <= 2
                 && IsAsciiDigits(parts[0]) && IsAsciiDigits(parts[1]) && IsAsciiDigits(parts[2])
-                && int.TryParse(parts[1], out int m3) && int.TryParse(parts[2], out int d3)
+                && int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out int m3)
+                && int.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out int d3)
                 && m3 is >= 1 and <= 12 && d3 is >= 1 and <= 31)
                 return true;
 
@@ -377,7 +402,8 @@ public static class ChatPrivacyRedactionPolicy
                 && parts[0].Length is >= 1 and <= 2
                 && parts[1].Length is >= 1 and <= 2
                 && IsAsciiDigits(parts[0]) && IsAsciiDigits(parts[1])
-                && int.TryParse(parts[0], out int m2) && int.TryParse(parts[1], out int d2)
+                && int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out int m2)
+                && int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out int d2)
                 && m2 is >= 1 and <= 12 && d2 is >= 1 and <= 31)
                 return true;
         }
@@ -395,7 +421,7 @@ public static class ChatPrivacyRedactionPolicy
         return false;
     }
 
-    private static bool IsAsciiDigits(string text)
+    private static bool IsAsciiDigits(ReadOnlySpan<char> text)
     {
         if (text.Length == 0) return false;
         foreach (char ch in text)

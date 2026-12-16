@@ -1699,7 +1699,7 @@ public sealed partial class HistoryWindow : Window
             if (agents.Count > 0)
             {
                 var sendAiSub = new MenuFlyoutSubItem { Text = L("发送到 AI", "Send to AI"), Icon = new FontIcon { Glyph = Icons.Export } };
-                foreach (var agent in agents.Take(10))
+                foreach (var agent in agents)
                 {
                     var capturedAgent = agent;
                     sendAiSub.Items.Add(MenuItem(capturedAgent.DisplayName, Icons.Paste, () => SendRecordToAgentAsync(record, capturedAgent)));

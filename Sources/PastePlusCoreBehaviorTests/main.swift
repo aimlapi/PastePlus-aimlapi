@@ -228,6 +228,7 @@ struct PastePlusCoreBehaviorTests {
         try await wave2AgentEcosystemAndWireProtocol()
         try wave3BackdropPrivacyStructuredOcrAndTranslation()
         wave4LongImagePagePlanner()
+        try wave2To4AuditRegressions()
         #if PASTEPLUS_DEBUG_TOOLS
         launchOptionsParsingAndSafetyGuards()
         debugDataDirectoryPolicyProtectsProductionData()
@@ -11280,5 +11281,229 @@ extension PastePlusCoreBehaviorTests {
         expectTrue(energies[30] > 0.5, "high-contrast text-like band should yield high row energy")
         expectEqual(energies[5], 0.0, "flat whitespace row should have zero energy")
         expectEqual(energies[80], 0.0, "flat whitespace row below band should have zero energy")
+    }
+
+    private static func wave2To4AuditRegressions() throws {
+        // 1. StructuredOCRFormatter: CSV RFC 4180 quoting, multiline expansion, and NaN/Infinity safety
+        let csvBlocks = [
+            StructuredOCRBlock(text: "Name", x: 0.10, y: 0.10, width: 0.12, height: 0.03),
+            StructuredOCRBlock(text: "Notes", x: 0.40, y: 0.10, width: 0.16, height: 0.03),
+            StructuredOCRBlock(text: "City", x: 0.72, y: 0.10, width: 0.10, height: 0.03),
+            StructuredOCRBlock(text: "Alice, Jr.", x: 0.10, y: 0.16, width: 0.16, height: 0.03),
+            StructuredOCRBlock(text: "Says \"Hi\"", x: 0.40, y: 0.16, width: 0.16, height: 0.03),
+            StructuredOCRBlock(text: "Tokyo", x: 0.72, y: 0.16, width: 0.12, height: 0.03),
+            StructuredOCRBlock(text: "Bob\nCarol", x: 0.10, y: 0.22, width: 0.12, height: 0.06),
+            StructuredOCRBlock(text: "A, B", x: 0.40, y: 0.22, width: 0.12, height: 0.03),
+            StructuredOCRBlock(text: "NYC", x: 0.72, y: 0.22, width: 0.10, height: 0.03),
+            StructuredOCRBlock(text: "NaNCell", x: .nan, y: 0.16, width: 0.10, height: 0.03),
+            StructuredOCRBlock(text: "InfCell", x: 0.40, y: .infinity, width: 0.10, height: 0.03),
+            StructuredOCRBlock(text: "ValidAfterInf", x: 0.40, y: 0.25, width: .infinity, height: .nan)
+        ]
+        let csv = StructuredOCRFormatter.formatTable(csvBlocks, format: .csv)
+        expectTrue(csv.contains("\"Alice, Jr.\""), "CSV should quote cells containing commas")
+        expectTrue(csv.contains("\"Says \"\"Hi\"\"\""), "CSV should escape embedded double quotes per RFC 4180")
+        expectTrue(csv.contains("\"A, B\""), "CSV should quote comma cell alongside multiline expansion")
+        expectFalse(csv.contains("NaNCell"), "NaN x coordinate block should be filtered")
+        expectFalse(csv.contains("InfCell"), "Infinity y coordinate block should be filtered")
+        expectTrue(csv.contains("ValidAfterInf"), "Finite x/y with non-finite width/height should survive with clamped 0 size")
+
+        let clusteredWithNonFinite = StructuredOCRFormatter.clusterRows([
+            StructuredOCRBlock(text: "Bad", x: .nan, y: 0.1, width: 0.1, height: 0.03),
+            StructuredOCRBlock(text: "Good", x: 0.1, y: 0.1, width: .infinity, height: .nan)
+        ])
+        expectEqual(clusteredWithNonFinite.count, 1)
+        expectEqual(clusteredWithNonFinite[0].map(\.text), ["Good"])
+        expectEqual(clusteredWithNonFinite[0][0].width, 0)
+        expectEqual(clusteredWithNonFinite[0][0].height, 0)
+
+        let codeWithExtremeCoords = StructuredOCRFormatter.formatCode([
+            StructuredOCRBlock(text: "let a = 1", x: 0.10, y: 0.10, width: 0.10, height: 0.03),
+            StructuredOCRBlock(text: "let b = 2", x: 1e6, y: 0.15, width: 0.10, height: 0.03),
+            StructuredOCRBlock(text: "let c = 3", x: 0.10, y: 0.20, width: 0.10, height: 0.03),
+            StructuredOCRBlock(text: "bad", x: .nan, y: 0.25, width: 0.10, height: 0.03)
+        ])
+        expectTrue(codeWithExtremeCoords.contains("let b = 2"))
+        expectFalse(codeWithExtremeCoords.contains("bad"))
+
+        // 2. LongImagePagePlanner: empty/mismatched rowEnergies, non-finite params, stride bounds, ultra-tall images
+        let emptyEnergySlices = LongImagePagePlanner.planPages(
+            imageWidth: 600,
+            imageHeight: 2400,
+            rowEnergies: [],
+            aspect: .threeByFour
+        )
+        expectTrue(emptyEnergySlices.count >= 3)
+        expectEqual(emptyEnergySlices.first?.startY, 0)
+        expectEqual(emptyEnergySlices.last?.endY, 2400)
+
+        let mismatchedEnergySlices = LongImagePagePlanner.planPages(
+            imageWidth: 600,
+            imageHeight: 2400,
+            rowEnergies: [0.2, 0.8],
+            aspect: .threeByFour,
+            searchWindowFraction: .nan,
+            minimumSliceHeightFraction: .infinity
+        )
+        expectTrue(mismatchedEnergySlices.count >= 3)
+        expectEqual(mismatchedEnergySlices.first?.startY, 0)
+        expectEqual(mismatchedEnergySlices.last?.endY, 2400)
+
+        var noisyEnergies = [Double](repeating: 0.5, count: 2400)
+        noisyEnergies[795] = .nan
+        noisyEnergies[800] = .infinity
+        let nanEnergySlices = LongImagePagePlanner.planPages(
+            imageWidth: 600,
+            imageHeight: 2400,
+            rowEnergies: noisyEnergies,
+            aspect: .threeByFour,
+            searchWindowFraction: -.infinity,
+            minimumSliceHeightFraction: .nan
+        )
+        expectEqual(nanEnergySlices.first?.startY, 0)
+        expectEqual(nanEnergySlices.last?.endY, 2400)
+
+        let shortBuf = [UInt8](repeating: 255, count: 16)
+        shortBuf.withUnsafeBufferPointer { buf in
+            expectEqual(LongImagePagePlanner.computeRowEnergyProfile(pixels: buf, width: 8, height: 4, bytesPerRow: 16), [])
+            expectEqual(LongImagePagePlanner.computeRowEnergyProfile(pixels: buf, width: 4, height: 4, bytesPerRow: 0), [])
+            expectEqual(LongImagePagePlanner.computeRowEnergyProfile(pixels: buf, width: 4, height: 4, bytesPerRow: -16), [])
+            expectEqual(LongImagePagePlanner.computeRowEnergyProfile(pixels: buf, width: 4, height: 4, bytesPerRow: 16), [])
+        }
+
+        let ultraTallSlices = LongImagePagePlanner.planPages(
+            imageWidth: 100,
+            imageHeight: 25_000,
+            rowEnergies: [Double](repeating: 0.3, count: 25_000),
+            aspect: .nineBySixteen
+        )
+        expectTrue(ultraTallSlices.count > 100)
+        expectEqual(ultraTallSlices.first?.startY, 0)
+        expectEqual(ultraTallSlices.last?.endY, 25_000)
+        for idx in 1..<ultraTallSlices.count {
+            expectTrue(ultraTallSlices[idx - 1].height > 0)
+            expectEqual(ultraTallSlices[idx].startY, ultraTallSlices[idx - 1].endY)
+        }
+
+        // 3. PersistentSettings / QuickAction: lossy array decode, unknown backdrop/chrome fallback, non-finite safety
+        let validQuickID = UUID().uuidString
+        let invalidActionID = UUID().uuidString
+        let invalidPosID = UUID().uuidString
+        let lossySettingsJSON = Data("""
+        {
+          "schemaVersion": 1,
+          "isMonitoringPaused": true,
+          "quickActions": [
+            {"id":"\(validQuickID)","action":"sendToPreferredAgent","source":"image","position":2,"hotKey":{"keyCode":0,"modifierFlags":0}},
+            {"id":"\(invalidActionID)","action":"unknownFutureAction","source":"all","position":1,"hotKey":{"keyCode":0,"modifierFlags":0}},
+            {"id":"\(invalidPosID)","action":"paste","source":"all","position":9,"hotKey":{"keyCode":0,"modifierFlags":0}},
+            "corrupt-item"
+          ],
+          "customAgentDescriptors": [
+            {"id":"valid-agent","displayName":"Valid Agent","macosBundleIdentifiers":[],"macosAppNames":[],"windowsExecutableHints":[],"cliCommandNames":["valid"],"capabilities":4,"pathReferenceStyle":"atPrefix","isBuiltIn":false,"isEnabled":true},
+            {"id":"missing-name"},
+            123
+          ],
+          "agentEndpoints": [
+            {"id":"ep-valid","name":"Local","baseURL":"http://127.0.0.1:11434/v1","modelIdentifier":"qwen2.5","protocolKind":"openAICompatible"},
+            {"id":"ep-corrupt","name":42},
+            false
+          ],
+          "screenshotStyle": {
+            "backdropPreset": "unknownFutureBackdrop",
+            "windowChrome": "unknownFutureChrome"
+          }
+        }
+        """.utf8)
+        let decodedLossy = try JSONDecoder().decode(PersistentSettings.self, from: lossySettingsJSON).domainSettings
+        expectTrue(decodedLossy.isMonitoringPaused)
+        expectEqual(decodedLossy.quickActions.count, 1)
+        expectEqual(decodedLossy.quickActions.first?.id.uuidString, validQuickID)
+        expectEqual(decodedLossy.quickActions.first?.action, .sendToPreferredAgent)
+        expectEqual(decodedLossy.customAgentDescriptors.map(\.id), ["valid-agent"])
+        expectEqual(decodedLossy.agentEndpoints.map(\.id), ["ep-valid"])
+        expectEqual(decodedLossy.screenshotStyle.backdropPreset, .none)
+        expectEqual(decodedLossy.screenshotStyle.windowChrome, .none)
+
+        let nonFiniteStyle = ScreenshotStyle(
+            cornerRadius: .nan,
+            shadowBlur: .infinity,
+            contentPadding: -.infinity,
+            strokeWidthNormalized: .nan,
+            textFontNormalized: .infinity,
+            mosaicBlockSize: .nan,
+            rectangleCornerRadius: .infinity,
+            highlighterOpacity: .nan
+        )
+        expectEqual(nonFiniteStyle.cornerRadius, 0)
+        expectEqual(nonFiniteStyle.shadowBlur, 18)
+        expectEqual(nonFiniteStyle.contentPadding, 24)
+        expectEqual(nonFiniteStyle.strokeWidthNormalized, ScreenshotStyle.defaultStrokeWidthNormalized)
+        expectEqual(nonFiniteStyle.textFontNormalized, ScreenshotStyle.defaultTextFontNormalized)
+        expectEqual(nonFiniteStyle.mosaicBlockSize, ScreenshotStyle.defaultMosaicBlockSize)
+        expectEqual(nonFiniteStyle.rectangleCornerRadius, 0)
+        expectEqual(nonFiniteStyle.highlighterOpacity, ScreenshotStyle.defaultHighlighterOpacity)
+
+        let clampedBox = ScreenshotNormalizedBox(x: .nan, y: -.infinity, width: .infinity, height: .nan).clamped()
+        expectEqual(clampedBox, ScreenshotNormalizedBox(x: 0, y: 0, width: 0, height: 0))
+
+        // 4. ModelEndpointPolicy: Anthropic deriveModelsURL, scalar error fallback, empty userinfo, loopback host checks
+        expectEqual(
+            ModelEndpointPolicy.deriveModelsURL(from: "https://api.anthropic.com/v1", protocolKind: .anthropicMessages)?.absoluteString,
+            "https://api.anthropic.com/v1/models"
+        )
+        expectEqual(
+            ModelEndpointPolicy.deriveModelsURL(from: "https://api.anthropic.com/v1/messages", protocolKind: .anthropicMessages)?.absoluteString,
+            "https://api.anthropic.com/v1/models"
+        )
+        expectEqual(
+            ModelEndpointPolicy.extractErrorMessage(from: Data(#"{"error":"rate_limit","message":"Too many requests"}"#.utf8)),
+            "Too many requests"
+        )
+        expectEqual(
+            ModelEndpointPolicy.extractErrorMessage(from: Data(#"{"error":{"message":400},"detail":"Bad input"}"#.utf8)),
+            "Bad input"
+        )
+        switch ModelEndpointPolicy.normalizeEndpoint("https://@api.openai.com/v1") {
+        case .failure(.embeddedCredentials):
+            break
+        default:
+            expectTrue(false, "Expected empty-userinfo URL to fail with embeddedCredentials")
+        }
+        expectTrue(ModelEndpointPolicy.isLoopbackHost("localhost"))
+        expectTrue(ModelEndpointPolicy.isLoopbackHost("127.0.0.1"))
+        expectTrue(ModelEndpointPolicy.isLoopbackHost("::1"))
+        expectTrue(ModelEndpointPolicy.isLoopbackHost("[::1]"))
+        expectFalse(ModelEndpointPolicy.isLoopbackHost("127.0.0.2"))
+        expectFalse(ModelEndpointPolicy.isLoopbackHost("api.openai.com"))
+
+        // 5. ChatPrivacyRedactionPolicy: NaN/Infinity clamping, "+5%" rejection, \t inside bracketed nav/timestamp tokens
+        let redactionInputs: [ChatOCRTextBox] = [
+            ChatOCRTextBox(text: "NaNGhost", box: ScreenshotNormalizedBox(x: .nan, y: 0.03, width: 0.20, height: 0.04)),
+            ChatOCRTextBox(text: "85%", box: ScreenshotNormalizedBox(x: 0.30, y: 0.03, width: 0.10, height: 0.04)),
+            ChatOCRTextBox(text: "[ \t14:35\t ]", box: ScreenshotNormalizedBox(x: 0.45, y: 0.03, width: 0.14, height: 0.04)),
+            ChatOCRTextBox(text: "[ \tBack\t ]", box: ScreenshotNormalizedBox(x: 0.15, y: 0.03, width: 0.10, height: 0.04)),
+            ChatOCRTextBox(text: "+5%", box: ScreenshotNormalizedBox(x: 0.62, y: 0.03, width: 0.10, height: 0.04)),
+            ChatOCRTextBox(text: "-5%", box: ScreenshotNormalizedBox(x: 0.74, y: 0.03, width: 0.10, height: 0.04))
+        ]
+        let edgeRedactions = ChatPrivacyRedactionPolicy.planRedactions(
+            faces: [ScreenshotNormalizedBox(x: .nan, y: .infinity, width: 0.05, height: 0.05)],
+            avatarCandidates: [],
+            textBoxes: redactionInputs
+        )
+        expectTrue(edgeRedactions.contains(where: { $0.minX >= 0.60 && $0.maxX <= 0.74 }))
+        expectTrue(edgeRedactions.contains(where: { $0.minX >= 0.72 && $0.maxX <= 0.86 }))
+        expectFalse(edgeRedactions.contains(where: { $0.minX >= 0.28 && $0.maxX <= 0.42 }))
+        expectFalse(edgeRedactions.contains(where: { $0.minX >= 0.43 && $0.maxX <= 0.60 }))
+        expectFalse(edgeRedactions.contains(where: { $0.minX >= 0.13 && $0.maxX <= 0.27 }))
+
+        // 6. Headless adapter ID parity check
+        let headlessIDs = Set(
+            AgentRegistry.builtInDescriptors
+                .filter { $0.capabilities.contains(.supportsHeadlessExecution) }
+                .map(\.id)
+        )
+        for expectedID in ["claude-code-cli", "codex-cli", "antigravity-cli", "gemini-cli", "opencode-cli", "qwen-cli", "kimi-cli"] {
+            expectTrue(headlessIDs.contains(expectedID), "Expected built-in headless descriptor '\(expectedID)'")
+        }
     }
 }

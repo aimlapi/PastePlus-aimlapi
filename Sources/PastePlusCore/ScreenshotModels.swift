@@ -160,22 +160,28 @@ public struct ScreenshotStyle: Equatable, Sendable, Codable {
         backdropPreset: ScreenshotBackdropPreset = .none,
         windowChrome: ScreenshotWindowChrome = .none
     ) {
-        self.cornerRadius = min(max(cornerRadius, 0), 200)
+        self.cornerRadius = cornerRadius.isFinite ? min(max(cornerRadius, 0), 200) : 0
         self.shadowEnabled = shadowEnabled
-        self.shadowBlur = min(max(shadowBlur, 0), 60)
-        self.contentPadding = min(max(contentPadding, 0), 120)
-        self.strokeWidthNormalized = min(
-            max(strokeWidthNormalized, Self.strokeWidthRange.lowerBound),
-            Self.strokeWidthRange.upperBound
-        )
-        self.textFontNormalized = min(
-            max(textFontNormalized, Self.textFontRange.lowerBound),
-            Self.textFontRange.upperBound
-        )
-        self.mosaicBlockSize = min(
-            max(mosaicBlockSize, Self.mosaicBlockSizeRange.lowerBound),
-            Self.mosaicBlockSizeRange.upperBound
-        )
+        self.shadowBlur = shadowBlur.isFinite ? min(max(shadowBlur, 0), 60) : 18
+        self.contentPadding = contentPadding.isFinite ? min(max(contentPadding, 0), 120) : 24
+        self.strokeWidthNormalized = strokeWidthNormalized.isFinite
+            ? min(
+                max(strokeWidthNormalized, Self.strokeWidthRange.lowerBound),
+                Self.strokeWidthRange.upperBound
+            )
+            : Self.defaultStrokeWidthNormalized
+        self.textFontNormalized = textFontNormalized.isFinite
+            ? min(
+                max(textFontNormalized, Self.textFontRange.lowerBound),
+                Self.textFontRange.upperBound
+            )
+            : Self.defaultTextFontNormalized
+        self.mosaicBlockSize = mosaicBlockSize.isFinite
+            ? min(
+                max(mosaicBlockSize, Self.mosaicBlockSizeRange.lowerBound),
+                Self.mosaicBlockSizeRange.upperBound
+            )
+            : Self.defaultMosaicBlockSize
         self.numberedTextEnabled = numberedTextEnabled
         self.renumberNumberedTextOnDelete = renumberNumberedTextOnDelete
         self.arrowCurved = arrowCurved
@@ -565,14 +571,18 @@ public struct ScreenshotToolSizes: Equatable, Sendable, Codable {
     public var textFontNormalized: Double
 
     public init(strokeWidthNormalized: Double, textFontNormalized: Double) {
-        self.strokeWidthNormalized = min(
-            max(strokeWidthNormalized, ScreenshotStyle.strokeWidthRange.lowerBound),
-            ScreenshotStyle.strokeWidthRange.upperBound
-        )
-        self.textFontNormalized = min(
-            max(textFontNormalized, ScreenshotStyle.textFontRange.lowerBound),
-            ScreenshotStyle.textFontRange.upperBound
-        )
+        self.strokeWidthNormalized = strokeWidthNormalized.isFinite
+            ? min(
+                max(strokeWidthNormalized, ScreenshotStyle.strokeWidthRange.lowerBound),
+                ScreenshotStyle.strokeWidthRange.upperBound
+            )
+            : ScreenshotStyle.defaultStrokeWidthNormalized
+        self.textFontNormalized = textFontNormalized.isFinite
+            ? min(
+                max(textFontNormalized, ScreenshotStyle.textFontRange.lowerBound),
+                ScreenshotStyle.textFontRange.upperBound
+            )
+            : ScreenshotStyle.defaultTextFontNormalized
     }
 
     public init(from decoder: Decoder) throws {

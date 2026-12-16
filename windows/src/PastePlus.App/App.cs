@@ -648,7 +648,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
             {
                 _historyWindow.HideForQuickAction();
                 var agent = AgentOutboundService.ResolvePreferredAgent(_settings.Current);
-                var notice = await AgentOutboundService.SendToAgentAsync(record, agent, _history, _clipboard, _pasteTarget);
+                var notice = await AgentOutboundService.SendToAgentAsync(record, agent, _history, _clipboard, _pasteTarget, _settings.Current.AgentImageMaxPixelEdge);
                 _notifier.Show("PastePlus", notice);
             }
             else
@@ -1101,18 +1101,27 @@ public sealed partial class App : Application, IXamlMetadataProvider
             _notifier.Show("PastePlus", L("顺序粘贴队列已为空。", "The paste queue is empty."));
             return;
         }
-        var target = _lastExternalTarget;
-        var outcome = await _history.PasteAsync(next, target);
-        int remaining = _pasteQueue.RemainingCount;
-        if (outcome == PastePlus.Core.Platform.PasteOutcome.CopiedOnly)
+        var target = _pasteTarget.CaptureForeground();
+        if (target.IsEmpty) target = _lastExternalTarget;
+        try
         {
-            _notifier.Show("PastePlus", remaining > 0
-                ? L($"已复制排队项（剩余 {remaining} 项），请手动粘贴。", $"Copied queued item ({remaining} remaining). Paste manually.")
-                : L("已复制最后一项排队内容，请手动粘贴。", "Copied the final queued item. Paste manually."));
+            var outcome = await _history.PasteAsync(next, target);
+            int remaining = _pasteQueue.RemainingCount;
+            if (outcome == PastePlus.Core.Platform.PasteOutcome.CopiedOnly)
+            {
+                _notifier.Show("PastePlus", remaining > 0
+                    ? L($"已复制排队项（剩余 {remaining} 项），请手动粘贴。", $"Copied queued item ({remaining} remaining). Paste manually.")
+                    : L("已复制最后一项排队内容，请手动粘贴。", "Copied the final queued item. Paste manually."));
+            }
+            else if (remaining == 0)
+            {
+                _notifier.Show("PastePlus", L("队列中的全部内容已粘贴完成。", "Finished pasting all items in the queue."));
+            }
         }
-        else if (remaining == 0)
+        catch (Exception error)
         {
-            _notifier.Show("PastePlus", L("队列中的全部内容已粘贴完成。", "Finished pasting all items in the queue."));
+            Log.Error("顺序粘贴失败", error);
+            _notifier.Show("PastePlus", L("无法粘贴队列内容，请检查记录文件和目标应用。", "Unable to paste queued item. Check the item file and target app."));
         }
     }
 
@@ -1424,6 +1433,8 @@ public sealed partial class App : Application, IXamlMetadataProvider
         catch (Exception error) { Log.Error("停止卡顿检测失败", error); }
         try { _updates?.Dispose(); }
         catch (Exception error) { Log.Error("关闭更新服务失败", error); }
+        try { _ocrIndexer?.Dispose(); }
+        catch (Exception error) { Log.Error("停止后台图片 OCR 索引失败", error); }
         try { OcrService.Shutdown(); }
         catch (Exception error) { Log.Error("关闭离线识别服务失败", error); }
         try { _history.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(2)); }

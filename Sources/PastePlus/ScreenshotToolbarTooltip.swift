@@ -180,7 +180,7 @@ struct ScreenshotToolbarTooltipContent: Equatable {
                 title: L("翻译文字", "Translate Text"),
                 detail: isTranslationAvailable
                     ? L("识别并翻译选区内的文字", "Recognize and translate text in selection")
-                    : L("系统翻译需要 macOS 15 或更高版本", "Translation requires macOS 15 or later"),
+                    : L("系统翻译需要 macOS 15+，或在「设置 → 截图」选择模型端点", "Requires macOS 15+ or a model endpoint in Settings → Screenshot"),
                 shortcut: isTranslationAvailable ? hotKeys.translate : nil
             )
         case .aiAssistant:

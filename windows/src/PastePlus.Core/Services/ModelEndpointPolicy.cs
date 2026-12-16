@@ -81,14 +81,14 @@ public static class ModelEndpointPolicy
             return false;
         }
 
-        if (!string.IsNullOrEmpty(uri.UserInfo))
+        if (!string.IsNullOrEmpty(uri.UserInfo) || HasAuthorityAtSign(trimmed))
         {
             error = L("模型地址不能包含用户名或密码。", "Endpoint URL cannot include a username or password.");
             return false;
         }
 
         var isHttps = string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
-        var isLocalHttp = string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && uri.IsLoopback;
+        var isLocalHttp = string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && IsLoopbackHost(uri.Host);
         if (!isHttps && !isLocalHttp)
         {
             error = L("模型地址必须使用 HTTPS（本机地址 localhost / 127.0.0.1 除外）。", "Endpoint URL must use HTTPS (except local loopback addresses).");
@@ -105,8 +105,34 @@ public static class ModelEndpointPolicy
         return true;
     }
 
+    public static bool IsLoopbackHost(string? rawHost)
+    {
+        if (string.IsNullOrWhiteSpace(rawHost))
+            return false;
+        var host = rawHost.Trim().Trim('[', ']');
+        return host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+            || host.Equals("127.0.0.1", StringComparison.Ordinal)
+            || host.Equals("::1", StringComparison.Ordinal);
+    }
+
     /// <summary>用于凭据存储索引的稳定服务键（按主机与端口区分）。</summary>
-    public static string CredentialKey(Uri uri) => uri.Authority;
+    public static string CredentialKey(Uri uri)
+    {
+        if (uri is null || !uri.IsAbsoluteUri || string.IsNullOrEmpty(uri.Host))
+            return string.Empty;
+        return uri.Authority;
+    }
+
+    /// <summary>根据模型配置生成凭据存储键（优先绑定配置 ID，再回退到规范化主机键）。</summary>
+    public static string CredentialKey(ModelEndpointConfiguration config)
+    {
+        var trimmedId = config.Id?.Trim() ?? string.Empty;
+        if (trimmedId.Length > 0)
+            return $"endpoint.{trimmedId}";
+        if (TryNormalize(config.BaseUrl, config.ProtocolKind, out var uri, out _) && uri is not null)
+            return CredentialKey(uri);
+        return config.BaseUrl ?? string.Empty;
+    }
 
     /// <summary>根据规范化后的对话接口地址推导模型列表地址（/models）。</summary>
     public static bool TryDeriveModelsEndpoint(Uri chatEndpoint, out Uri? modelsEndpoint)
@@ -150,8 +176,13 @@ public static class ModelEndpointPolicy
         if (string.IsNullOrWhiteSpace(body)) return [];
         try
         {
-            var root = JsonNode.Parse(body);
-            var array = root?["data"] as JsonArray ?? root?["models"] as JsonArray;
+            if (JsonNode.Parse(body) is not JsonObject root)
+                return [];
+            JsonArray? array = null;
+            if (root.TryGetPropertyValue("data", out var dataNode) && dataNode is JsonArray dataArray)
+                array = dataArray;
+            else if (root.TryGetPropertyValue("models", out var modelsNode) && modelsNode is JsonArray modelsArray)
+                array = modelsArray;
             if (array is null || array.Count == 0) return [];
 
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -168,7 +199,11 @@ public static class ModelEndpointPolicy
                 if (!string.IsNullOrEmpty(id) && seen.Add(id))
                     ids.Add(id);
             }
-            ids.Sort(StringComparer.OrdinalIgnoreCase);
+            ids.Sort(static (lhs, rhs) =>
+            {
+                var cmp = StringComparer.OrdinalIgnoreCase.Compare(lhs, rhs);
+                return cmp != 0 ? cmp : StringComparer.Ordinal.Compare(lhs, rhs);
+            });
             return ids;
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException or FormatException)
@@ -183,10 +218,12 @@ public static class ModelEndpointPolicy
         if (string.IsNullOrWhiteSpace(body)) return null;
         try
         {
-            var node = JsonNode.Parse(body);
-            var message = node?["error"]?["message"]?.GetValue<string>()
-                ?? node?["message"]?.GetValue<string>()
-                ?? node?["detail"]?.GetValue<string>();
+            if (JsonNode.Parse(body) is not JsonObject obj)
+                return null;
+            string? message = null;
+            if (obj.TryGetPropertyValue("error", out var errorNode) && errorNode is JsonObject errorObj)
+                message = TryReadString(errorObj, "message");
+            message ??= TryReadString(obj, "message") ?? TryReadString(obj, "detail");
             if (string.IsNullOrWhiteSpace(message)) return null;
             var compact = message.ReplaceLineEndings(" ").Trim();
             return compact.Length > 240 ? compact[..240] + "…" : compact;
@@ -195,6 +232,17 @@ public static class ModelEndpointPolicy
         {
             return null;
         }
+    }
+
+    private static bool HasAuthorityAtSign(string rawUrl)
+    {
+        var schemeSep = rawUrl.IndexOf("://", StringComparison.Ordinal);
+        if (schemeSep < 0)
+            return false;
+        var afterScheme = rawUrl[(schemeSep + 3)..];
+        var authorityEnd = afterScheme.IndexOfAny(['/', '?', '#']);
+        var authority = authorityEnd >= 0 ? afterScheme[..authorityEnd] : afterScheme;
+        return authority.Contains('@');
     }
 
     private static string? TryReadString(JsonObject obj, string property)

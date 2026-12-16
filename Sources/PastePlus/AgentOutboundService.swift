@@ -9,6 +9,7 @@ enum AgentOutboundError: LocalizedError {
     case agentNotFound(String)
     case applicationNotInstalled(String)
     case imageExportFailed
+    case pasteDeliveryFailed(String)
 
     var errorDescription: String? {
         switch self {
@@ -20,6 +21,8 @@ enum AgentOutboundError: LocalizedError {
             return L("未在本机找到桌面应用「\(name)」。", "Desktop app \"\(name)\" was not found on this Mac.")
         case .imageExportFailed:
             return L("无法导出用于 AI 的图片。", "Unable to export the image for AI.")
+        case let .pasteDeliveryFailed(name):
+            return L("无法将内容粘贴到「\(name)」。", "Failed to paste content into \"\(name)\".")
         }
     }
 }
@@ -152,27 +155,38 @@ enum AgentOutboundService {
             return
         }
 
+        guard record.kind == .image, let imagePath = record.imagePath else {
+            deliverRecordToDesktopApp(record, descriptor: descriptor, completion: completion)
+            return
+        }
+
         let maxEdge = appState.settings.agentImageMaxPixelEdge
-        let preparedRecord: ClipboardRecord
-        if record.kind == .image,
-           let path = record.imagePath,
-           let rawData = try? Data(contentsOf: URL(fileURLWithPath: path)) {
-            let downscaled = Self.downscalePNGIfNeeded(rawData, maxPixelEdge: maxEdge)
-            if downscaled != rawData,
-               let tempRecord = try? ClipboardRecordFactory.record(
-                   from: .image(data: downscaled, fileExtension: "png", pasteboardData: nil),
-                   limits: appState.settings.historyLimits
-               ) {
-                // Persist temporary PNG file if needed, or copy raw image data via ClipboardCoordinator.
-                preparedRecord = recordForTransientImage(downscaled, base: tempRecord) ?? record
+        let limits = appState.settings.historyLimits
+        Task.detached(priority: .userInitiated) {
+            let preparedRecord: ClipboardRecord
+            if let rawData = try? Data(contentsOf: URL(fileURLWithPath: imagePath)) {
+                let downscaled = Self.downscalePNGIfNeeded(rawData, maxPixelEdge: maxEdge)
+                if downscaled != rawData {
+                    let ext = Self.inferredImageExtension(for: downscaled)
+                    if let tempRecord = try? ClipboardRecordFactory.record(
+                        from: .image(data: downscaled, fileExtension: ext, pasteboardData: nil),
+                        limits: limits
+                    ) {
+                        preparedRecord = Self.recordForTransientImage(downscaled, base: tempRecord, fileExtension: ext) ?? record
+                    } else {
+                        preparedRecord = record
+                    }
+                } else {
+                    preparedRecord = record
+                }
             } else {
                 preparedRecord = record
             }
-        } else {
-            preparedRecord = record
-        }
 
-        deliverRecordToDesktopApp(preparedRecord, descriptor: descriptor, completion: completion)
+            await MainActor.run {
+                deliverRecordToDesktopApp(preparedRecord, descriptor: descriptor, completion: completion)
+            }
+        }
     }
 
     static func sendImageData(
@@ -188,21 +202,52 @@ enum AgentOutboundService {
         }
 
         let maxEdge = appState.settings.agentImageMaxPixelEdge
-        let optimizedData = downscalePNGIfNeeded(pngData, maxPixelEdge: maxEdge)
-        guard !descriptor.capabilities.contains(.acceptsImagePaste) else {
-            guard let baseRecord = try? ClipboardRecordFactory.record(
-                from: .image(data: optimizedData, fileExtension: "png", pasteboardData: nil),
-                limits: appState.settings.historyLimits
-            ),
-            let record = recordForTransientImage(optimizedData, base: baseRecord) else {
-                completion(.failure(AgentOutboundError.imageExportFailed))
+        let limits = appState.settings.historyLimits
+        let acceptsImagePaste = descriptor.capabilities.contains(.acceptsImagePaste)
+
+        Task.detached(priority: .userInitiated) {
+            let optimizedData = Self.downscalePNGIfNeeded(pngData, maxPixelEdge: maxEdge)
+            let ext = Self.inferredImageExtension(for: optimizedData)
+
+            if acceptsImagePaste {
+                let prepared: ClipboardRecord?
+                if let baseRecord = try? ClipboardRecordFactory.record(
+                    from: .image(data: optimizedData, fileExtension: ext, pasteboardData: nil),
+                    limits: limits
+                ) {
+                    prepared = Self.recordForTransientImage(optimizedData, base: baseRecord, fileExtension: ext)
+                } else {
+                    prepared = nil
+                }
+
+                await MainActor.run {
+                    guard let record = prepared else {
+                        completion(.failure(AgentOutboundError.imageExportFailed))
+                        return
+                    }
+                    deliverRecordToDesktopApp(record, descriptor: descriptor, completion: completion)
+                }
                 return
             }
-            deliverRecordToDesktopApp(record, descriptor: descriptor, completion: completion)
-            return
-        }
 
-        completion(copyCLIReference(forImageData: optimizedData, agentID: agentID, appState: appState))
+            guard let exportedURL = Self.writeExportImageFile(optimizedData, prefix: "capture", fileExtension: ext) else {
+                await MainActor.run {
+                    completion(.failure(AgentOutboundError.imageExportFailed))
+                }
+                return
+            }
+
+            let formatted = descriptor.pathReferenceStyle.format(path: exportedURL.path)
+            let displayName = descriptor.displayName
+            let fileName = exportedURL.lastPathComponent
+            await MainActor.run {
+                _ = ClipboardCoordinator.shared.writeString(formatted, policy: .ignore)
+                completion(.success(L(
+                    "已复制 \(displayName) 路径引用：\(fileName)",
+                    "Copied \(displayName) path reference: \(fileName)"
+                )))
+            }
+        }
     }
 
     static func copyCLIReference(
@@ -288,7 +333,7 @@ enum AgentOutboundService {
                         "Copied and focused \(descriptor.displayName). Press ⌘V to paste."
                     )))
                 case .writeFailed, .activationFailed:
-                    completion(.failure(AgentOutboundError.emptyPayload))
+                    completion(.failure(AgentOutboundError.pasteDeliveryFailed(descriptor.displayName)))
                 }
             }
             return
@@ -323,15 +368,29 @@ enum AgentOutboundService {
                             "Opened \(descriptor.displayName) and copied content. Press ⌘V to paste."
                         )))
                     case .writeFailed, .activationFailed:
-                        completion(.failure(AgentOutboundError.emptyPayload))
+                        completion(.failure(AgentOutboundError.pasteDeliveryFailed(descriptor.displayName)))
                     }
                 }
             }
         }
     }
 
-    private static func recordForTransientImage(_ pngData: Data, base: ClipboardRecord) -> ClipboardRecord? {
-        guard let fileURL = exportPNGFile(pngData, maxPixelEdge: 4096, prefix: "send") else {
+    nonisolated private static func inferredImageExtension(for data: Data) -> String {
+        if data.count >= 3 {
+            let bytes = [UInt8](data.prefix(3))
+            if bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+                return "jpg"
+            }
+        }
+        return "png"
+    }
+
+    nonisolated private static func recordForTransientImage(
+        _ imageData: Data,
+        base: ClipboardRecord,
+        fileExtension: String
+    ) -> ClipboardRecord? {
+        guard let fileURL = writeExportImageFile(imageData, prefix: "send", fileExtension: fileExtension) else {
             return nil
         }
         var updated = base
@@ -339,25 +398,34 @@ enum AgentOutboundService {
         return updated
     }
 
-    nonisolated static func exportPNGFile(_ data: Data, maxPixelEdge: Int, prefix: String) -> URL? {
+    nonisolated private static func writeExportImageFile(
+        _ data: Data,
+        prefix: String,
+        fileExtension: String
+    ) -> URL? {
         let dir = exportsDirectoryURL
-        pruneExpiredExports(in: dir)
+        scheduleExportPruning(in: dir)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let scaled = downscalePNGIfNeeded(data, maxPixelEdge: maxPixelEdge)
         let stamp = Int(Date().timeIntervalSince1970)
         let shortID = UUID().uuidString.prefix(8).lowercased()
-        let fileURL = dir.appendingPathComponent("\(prefix)-\(stamp)-\(shortID).png")
+        let fileURL = dir.appendingPathComponent("\(prefix)-\(stamp)-\(shortID).\(fileExtension)")
         do {
-            try scaled.write(to: fileURL, options: [.atomic])
+            try data.write(to: fileURL, options: [.atomic])
             return fileURL
         } catch {
             return nil
         }
     }
 
+    nonisolated static func exportPNGFile(_ data: Data, maxPixelEdge: Int, prefix: String) -> URL? {
+        let scaled = downscalePNGIfNeeded(data, maxPixelEdge: maxPixelEdge)
+        let ext = inferredImageExtension(for: scaled)
+        return writeExportImageFile(scaled, prefix: prefix, fileExtension: ext)
+    }
+
     nonisolated private static func exportTextFile(_ text: String, prefix: String) -> URL? {
         let dir = exportsDirectoryURL
-        pruneExpiredExports(in: dir)
+        scheduleExportPruning(in: dir)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let stamp = Int(Date().timeIntervalSince1970)
         let shortID = UUID().uuidString.prefix(8).lowercased()
@@ -367,6 +435,12 @@ enum AgentOutboundService {
             return fileURL
         } catch {
             return nil
+        }
+    }
+
+    nonisolated private static func scheduleExportPruning(in directory: URL) {
+        DispatchQueue.global(qos: .utility).async {
+            pruneExpiredExports(in: directory)
         }
     }
 
@@ -394,29 +468,38 @@ enum AgentOutboundService {
         let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
         let width = (props?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
         let height = (props?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
+        let orientation = (props?[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
         let maxDimension = max(width, height)
-        let isPNG = UTType.png.identifier == (CGImageSourceGetType(source) as String?)
-        if isPNG, maxDimension > 0, maxDimension <= limit {
+        let sourceType = CGImageSourceGetType(source) as String?
+        let isPNGOrJPEG = sourceType == UTType.png.identifier || sourceType == UTType.jpeg.identifier
+
+        if isPNGOrJPEG, orientation == 1, maxDimension > 0, maxDimension <= limit {
             return data
         }
 
+        let effectiveMax = maxDimension > 0 ? min(maxDimension, limit) : limit
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: limit,
+            kCGImageSourceThumbnailMaxPixelSize: effectiveMax,
             kCGImageSourceCreateThumbnailWithTransform: true
         ]
-        let cgImage: CGImage?
-        if maxDimension > limit {
-            cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-        } else {
-            cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil)
-        }
-        guard let image = cgImage,
-              let output = CFDataCreateMutable(nil, 0),
-              let dest = CGImageDestinationCreateWithData(output, UTType.png.identifier as CFString, 1, nil) else {
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
             return data
         }
-        CGImageDestinationAddImage(dest, image, nil)
+
+        let targetUTI: CFString = (sourceType == UTType.jpeg.identifier)
+            ? (UTType.jpeg.identifier as CFString)
+            : (UTType.png.identifier as CFString)
+        guard let output = CFDataCreateMutable(nil, 0),
+              let dest = CGImageDestinationCreateWithData(output, targetUTI, 1, nil) else {
+            return data
+        }
+        if targetUTI == (UTType.jpeg.identifier as CFString) {
+            let destProps: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.9]
+            CGImageDestinationAddImage(dest, image, destProps as CFDictionary)
+        } else {
+            CGImageDestinationAddImage(dest, image, nil)
+        }
         guard CGImageDestinationFinalize(dest) else {
             return data
         }

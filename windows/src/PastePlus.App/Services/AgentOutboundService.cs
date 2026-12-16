@@ -1,11 +1,15 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using PastePlus.Core.Diagnostics;
 using PastePlus.Core.Models;
 using PastePlus.Core.Platform;
 using PastePlus.Core.Services;
 using PastePlus.Core.Settings;
+using PastePlus.Native.Capture;
 using PastePlus.Native.Clipboard;
+using Windows.Graphics.Imaging;
+using Windows.Storage.Streams;
 using Path = System.IO.Path;
 
 namespace PastePlus.App.Services;
@@ -15,27 +19,29 @@ namespace PastePlus.App.Services;
 /// </summary>
 internal static class AgentOutboundService
 {
+    private const int GwlExStyle = -20;
+    private const nint WsExToolWindow = 0x00000080;
+    private const uint GwHwndNext = 2;
+    private const uint GwOwner = 4;
+    private const int SwRestore = 9;
+    private const int DefaultMaxImagePixelEdge = 1600;
     private static readonly TimeSpan ExportTtl = TimeSpan.FromHours(24);
 
     public static string ExportsDirectory => Path.Combine(Path.GetTempPath(), "PastePlus", "AgentExports");
 
     public static IReadOnlyList<AgentDescriptor> EnabledAgents(AppSettings settings)
     {
-        var merged = AgentRegistry.MergedDescriptors(settings.CustomAgentDescriptors)
-            .Where(a => a.IsEnabled)
-            .ToList();
+        var preferredId = settings.PreferredOutboundAgentID;
+        var enabled = AgentRegistry.MergedDescriptors(settings.CustomAgentDescriptors)
+            .Where(a => a.IsEnabled);
 
-        if (!string.IsNullOrWhiteSpace(settings.PreferredOutboundAgentID))
+        if (!string.IsNullOrWhiteSpace(preferredId))
         {
-            merged.Sort((a, b) =>
-            {
-                bool aPref = string.Equals(a.Id, settings.PreferredOutboundAgentID, StringComparison.OrdinalIgnoreCase);
-                bool bPref = string.Equals(b.Id, settings.PreferredOutboundAgentID, StringComparison.OrdinalIgnoreCase);
-                if (aPref != bPref) return aPref ? -1 : 1;
-                return 0;
-            });
+            return enabled
+                .OrderByDescending(a => string.Equals(a.Id, preferredId, StringComparison.OrdinalIgnoreCase))
+                .ToList();
         }
-        return merged;
+        return enabled.ToList();
     }
 
     public static AgentDescriptor ResolvePreferredAgent(AppSettings settings)
@@ -49,9 +55,10 @@ internal static class AgentOutboundService
         ClipboardRecord record,
         HistoryService history,
         WindowsClipboard clipboard,
-        AgentPathReferenceStyle style = AgentPathReferenceStyle.AtPrefix)
+        AgentPathReferenceStyle style = AgentPathReferenceStyle.AtPrefix,
+        int maxImagePixelEdge = DefaultMaxImagePixelEdge)
     {
-        string path = await MaterializeRecordAsync(record, history).ConfigureAwait(true);
+        string path = await MaterializeRecordAsync(record, history, maxImagePixelEdge).ConfigureAwait(true);
         string formatted = style.Format(path);
         clipboard.WriteText(formatted);
         return formatted;
@@ -61,12 +68,14 @@ internal static class AgentOutboundService
     public static async Task<string> CopyCliPathReferenceFromPngAsync(
         byte[] png,
         WindowsClipboard clipboard,
-        AgentPathReferenceStyle style = AgentPathReferenceStyle.AtPrefix)
+        AgentPathReferenceStyle style = AgentPathReferenceStyle.AtPrefix,
+        int maxImagePixelEdge = DefaultMaxImagePixelEdge)
     {
         if (png is null || png.Length == 0)
             throw new InvalidOperationException(L("没有可导出的图片数据。", "No image data to export."));
 
-        string path = await WriteExportBytesAsync(png, ".png").ConfigureAwait(true);
+        var (exportBytes, ext, _) = await DownscaleImageIfNeededAsync(png, ".png", maxImagePixelEdge).ConfigureAwait(true);
+        string path = await WriteExportBytesAsync(exportBytes, ext).ConfigureAwait(true);
         string formatted = style.Format(path);
         clipboard.WriteText(formatted);
         return formatted;
@@ -78,20 +87,35 @@ internal static class AgentOutboundService
         AgentDescriptor agent,
         HistoryService history,
         WindowsClipboard clipboard,
-        IPasteTarget pasteTarget)
+        IPasteTarget pasteTarget,
+        int maxImagePixelEdge = DefaultMaxImagePixelEdge)
     {
         bool supportsDesktopPaste = agent.Capabilities.HasFlag(AgentCapabilities.AcceptsImagePaste)
             || agent.Capabilities.HasFlag(AgentCapabilities.AcceptsTextPaste);
 
         if (agent.Capabilities.HasFlag(AgentCapabilities.AcceptsCliPathReference) && !supportsDesktopPaste)
         {
-            await CopyCliPathReferenceAsync(record, history, clipboard, agent.PathReferenceStyle).ConfigureAwait(true);
+            await CopyCliPathReferenceAsync(record, history, clipboard, agent.PathReferenceStyle, maxImagePixelEdge).ConfigureAwait(true);
             return L($"已复制 {agent.DisplayName} 引用路径（可直接粘贴到终端）。", $"Copied {agent.DisplayName} path reference.");
         }
 
-        await history.CopyAsync(record).ConfigureAwait(true);
-        if (FindRunningWindow(agent) is { } window)
+        if (record.Kind == ClipboardKind.Image)
         {
+            var downscaledPng = await DownscaleRecordImageIfNeededAsync(record, history, maxImagePixelEdge).ConfigureAwait(true);
+            if (downscaledPng is not null)
+                await clipboard.WriteImageAsync(downscaledPng).ConfigureAwait(true);
+            else
+                await history.CopyAsync(record).ConfigureAwait(true);
+        }
+        else
+        {
+            await history.CopyAsync(record).ConfigureAwait(true);
+        }
+
+        if (await Task.Run(() => FindRunningWindow(agent)).ConfigureAwait(true) is { } window)
+        {
+            if (IsIconic(window.Value))
+                ShowWindow(window.Value, SwRestore);
             var outcome = await pasteTarget.PasteIntoAsync(window).ConfigureAwait(true);
             if (outcome == PasteOutcome.Pasted)
                 return L($"已发送到 {agent.DisplayName}。", $"Sent to {agent.DisplayName}.");
@@ -106,20 +130,27 @@ internal static class AgentOutboundService
         AgentDescriptor agent,
         Func<byte[], Task> copyPng,
         WindowsClipboard clipboard,
-        IPasteTarget pasteTarget)
+        IPasteTarget pasteTarget,
+        int maxImagePixelEdge = DefaultMaxImagePixelEdge)
     {
+        if (png is null || png.Length == 0)
+            throw new InvalidOperationException(L("没有可导出的图片数据。", "No image data to export."));
+
         bool supportsDesktopPaste = agent.Capabilities.HasFlag(AgentCapabilities.AcceptsImagePaste)
             || agent.Capabilities.HasFlag(AgentCapabilities.AcceptsTextPaste);
 
         if (agent.Capabilities.HasFlag(AgentCapabilities.AcceptsCliPathReference) && !supportsDesktopPaste)
         {
-            await CopyCliPathReferenceFromPngAsync(png, clipboard, agent.PathReferenceStyle).ConfigureAwait(true);
+            await CopyCliPathReferenceFromPngAsync(png, clipboard, agent.PathReferenceStyle, maxImagePixelEdge).ConfigureAwait(true);
             return L($"已复制 {agent.DisplayName} 引用路径（可直接粘贴到终端）。", $"Copied {agent.DisplayName} path reference.");
         }
 
-        await copyPng(png).ConfigureAwait(true);
-        if (FindRunningWindow(agent) is { } window)
+        var (exportBytes, _, _) = await DownscaleImageIfNeededAsync(png, ".png", maxImagePixelEdge).ConfigureAwait(true);
+        await copyPng(exportBytes).ConfigureAwait(true);
+        if (await Task.Run(() => FindRunningWindow(agent)).ConfigureAwait(true) is { } window)
         {
+            if (IsIconic(window.Value))
+                ShowWindow(window.Value, SwRestore);
             var outcome = await pasteTarget.PasteIntoAsync(window).ConfigureAwait(true);
             if (outcome == PasteOutcome.Pasted)
                 return L($"已发送到 {agent.DisplayName}。", $"Sent to {agent.DisplayName}.");
@@ -130,50 +161,130 @@ internal static class AgentOutboundService
 
     private static WindowHandle? FindRunningWindow(AgentDescriptor agent)
     {
+        var candidatePids = new HashSet<uint>();
         foreach (var hint in agent.WindowsExecutableHints)
         {
             var processName = Path.GetFileNameWithoutExtension(hint);
             if (string.IsNullOrWhiteSpace(processName)) continue;
 
+            Process[] processes = [];
             try
             {
-                foreach (var process in Process.GetProcessesByName(processName))
+                processes = Process.GetProcessesByName(processName);
+                nint visibleMainWindow = 0;
+                foreach (var process in processes)
                 {
                     try
                     {
-                        if (process.MainWindowHandle != 0)
-                            return new WindowHandle(process.MainWindowHandle);
+                        candidatePids.Add((uint)process.Id);
+                        if (visibleMainWindow == 0)
+                        {
+                            var mainHwnd = process.MainWindowHandle;
+                            if (mainHwnd != 0 && IsWindowVisible(mainHwnd))
+                                visibleMainWindow = mainHwnd;
+                        }
                     }
-                    finally
+                    catch
                     {
-                        process.Dispose();
                     }
                 }
+                if (visibleMainWindow != 0)
+                    return new WindowHandle(visibleMainWindow);
             }
             catch (Exception error)
             {
                 Log.Warn($"查找 AI 窗口失败（{processName}）：{error.Message}");
             }
+            finally
+            {
+                foreach (var process in processes)
+                {
+                    try { process.Dispose(); }
+                    catch { }
+                }
+            }
         }
-        return null;
+
+        if (candidatePids.Count == 0)
+            return null;
+
+        nint matched = FindVisibleWindowForPids(candidatePids);
+        return matched != 0 ? new WindowHandle(matched) : null;
     }
 
-    private static async Task<string> MaterializeRecordAsync(ClipboardRecord record, HistoryService history)
+    private static nint FindVisibleWindowForPids(HashSet<uint> candidatePids)
     {
-        if (record.Kind == ClipboardKind.File && record.FilePaths.Length > 0)
+        nint fallback = 0;
+        var current = GetTopWindow(0);
+        int guard = 0;
+        while (current != 0 && guard++ < 8192)
         {
-            return record.FilePaths[0];
+            if (IsWindowVisible(current))
+            {
+                _ = GetWindowThreadProcessId(current, out var pid);
+                if (candidatePids.Contains(pid))
+                {
+                    bool isOwned = GetWindow(current, GwOwner) != 0;
+                    bool isToolWindow = (GetWindowLongPtrW(current, GwlExStyle) & WsExToolWindow) != 0;
+                    if (!isOwned && !isToolWindow)
+                        return current;
+                    if (fallback == 0)
+                        fallback = current;
+                }
+            }
+            current = GetWindow(current, GwHwndNext);
+        }
+        return fallback;
+    }
+
+    private static async Task<byte[]?> DownscaleRecordImageIfNeededAsync(ClipboardRecord record, HistoryService history, int maxImagePixelEdge)
+    {
+        var sourcePath = history.ImageFilePath(record);
+        if (sourcePath is null)
+            throw new FileNotFoundException(L("图片文件已不存在。", "Image file no longer exists."));
+
+        var bytes = await Task.Run(async () =>
+        {
+            if (!File.Exists(sourcePath))
+                throw new FileNotFoundException(L("图片文件已不存在。", "Image file no longer exists."), sourcePath);
+            return await File.ReadAllBytesAsync(sourcePath).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+
+        var (scaledBytes, _, changed) = await DownscaleImageIfNeededAsync(bytes, Path.GetExtension(sourcePath), maxImagePixelEdge).ConfigureAwait(false);
+        return changed ? scaledBytes : null;
+    }
+
+    private static async Task<string> MaterializeRecordAsync(ClipboardRecord record, HistoryService history, int maxImagePixelEdge)
+    {
+        if (record.Kind == ClipboardKind.File)
+        {
+            if (record.FilePaths.Length == 0)
+                throw new FileNotFoundException(L("文件路径已不存在。", "File path no longer exists."));
+
+            var firstPath = record.FilePaths[0];
+            bool exists = await Task.Run(() => File.Exists(firstPath) || Directory.Exists(firstPath)).ConfigureAwait(false);
+            if (!exists)
+                throw new FileNotFoundException(L("文件或文件夹已不存在。", "File or folder no longer exists."), firstPath);
+
+            return firstPath;
         }
 
         if (record.Kind == ClipboardKind.Image)
         {
             var sourcePath = history.ImageFilePath(record);
-            if (sourcePath is null || !File.Exists(sourcePath))
+            if (sourcePath is null)
                 throw new FileNotFoundException(L("图片文件已不存在。", "Image file no longer exists."));
+
+            var bytes = await Task.Run(async () =>
+            {
+                if (!File.Exists(sourcePath))
+                    throw new FileNotFoundException(L("图片文件已不存在。", "Image file no longer exists."), sourcePath);
+                return await File.ReadAllBytesAsync(sourcePath).ConfigureAwait(false);
+            }).ConfigureAwait(false);
+
             var ext = Path.GetExtension(sourcePath);
-            if (string.IsNullOrWhiteSpace(ext)) ext = ".png";
-            var bytes = await File.ReadAllBytesAsync(sourcePath).ConfigureAwait(false);
-            return await WriteExportBytesAsync(bytes, ext).ConfigureAwait(false);
+            var (exportBytes, exportExt, _) = await DownscaleImageIfNeededAsync(bytes, ext, maxImagePixelEdge).ConfigureAwait(false);
+            return await WriteExportBytesAsync(exportBytes, exportExt).ConfigureAwait(false);
         }
 
         var text = record.Text ?? record.UrlString ?? record.Preview;
@@ -183,17 +294,79 @@ internal static class AgentOutboundService
         return await WriteExportBytesAsync(Encoding.UTF8.GetBytes(text), ".txt").ConfigureAwait(false);
     }
 
-    private static async Task<string> WriteExportBytesAsync(byte[] bytes, string extension)
+    private static async Task<(byte[] Bytes, string Extension, bool Changed)> DownscaleImageIfNeededAsync(
+        byte[] bytes,
+        string? originalExtension,
+        int maxPixelEdge)
     {
-        var dir = ExportsDirectory;
-        Directory.CreateDirectory(dir);
-        PruneExpiredExports(dir);
+        int limit = Math.Clamp(maxPixelEdge, 640, 4096);
+        var normalizedExt = string.IsNullOrWhiteSpace(originalExtension) ? ".png" : originalExtension;
 
-        var shortId = Guid.NewGuid().ToString("N")[..8];
-        var fileName = $"pasteplus-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}-{shortId}{extension}";
-        var fullPath = Path.Combine(dir, fileName);
-        await File.WriteAllBytesAsync(fullPath, bytes).ConfigureAwait(false);
-        return fullPath;
+        return await Task.Run(async () =>
+        {
+            try
+            {
+                using var stream = new InMemoryRandomAccessStream();
+                using (var writer = new DataWriter(stream.GetOutputStreamAt(0)))
+                {
+                    writer.WriteBytes(bytes);
+                    await writer.StoreAsync();
+                    writer.DetachStream();
+                }
+                stream.Seek(0);
+
+                var decoder = await BitmapDecoder.CreateAsync(stream);
+                uint orientedWidth = decoder.OrientedPixelWidth;
+                uint orientedHeight = decoder.OrientedPixelHeight;
+                uint maxDim = Math.Max(orientedWidth, orientedHeight);
+                if (orientedWidth == 0 || orientedHeight == 0 || maxDim <= (uint)limit)
+                    return (bytes, normalizedExt, false);
+
+                double scale = limit / (double)maxDim;
+                var transform = new BitmapTransform
+                {
+                    ScaledWidth = Math.Max(1, (uint)Math.Round(decoder.PixelWidth * scale)),
+                    ScaledHeight = Math.Max(1, (uint)Math.Round(decoder.PixelHeight * scale)),
+                    InterpolationMode = BitmapInterpolationMode.Fant,
+                };
+
+                using var bitmap = await decoder.GetSoftwareBitmapAsync(
+                    BitmapPixelFormat.Bgra8,
+                    BitmapAlphaMode.Straight,
+                    transform,
+                    ExifOrientationMode.RespectExifOrientation,
+                    ColorManagementMode.ColorManageToSRgb);
+
+                var buffer = new Windows.Storage.Streams.Buffer((uint)checked(bitmap.PixelWidth * bitmap.PixelHeight * 4));
+                bitmap.CopyToBuffer(buffer);
+                using var reader = DataReader.FromBuffer(buffer);
+                var pixels = new byte[buffer.Length];
+                reader.ReadBytes(pixels);
+                var pngBytes = await PixelImages.EncodeAsync(pixels, bitmap.PixelWidth, bitmap.PixelHeight).ConfigureAwait(false);
+                return (pngBytes, ".png", true);
+            }
+            catch (Exception error)
+            {
+                Log.Warn($"AI 导出图片缩放失败，将使用原图：{error.Message}");
+                return (bytes, normalizedExt, false);
+            }
+        }).ConfigureAwait(false);
+    }
+
+    private static Task<string> WriteExportBytesAsync(byte[] bytes, string extension)
+    {
+        return Task.Run(async () =>
+        {
+            var dir = ExportsDirectory;
+            Directory.CreateDirectory(dir);
+            PruneExpiredExports(dir);
+
+            var shortId = Guid.NewGuid().ToString("N")[..8];
+            var fileName = $"pasteplus-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}-{shortId}{extension}";
+            var fullPath = Path.Combine(dir, fileName);
+            await File.WriteAllBytesAsync(fullPath, bytes).ConfigureAwait(false);
+            return fullPath;
+        });
     }
 
     private static void PruneExpiredExports(string dir)
@@ -217,4 +390,31 @@ internal static class AgentOutboundService
         {
         }
     }
+
+    private static bool IsWindowVisible(nint hWnd) => NativeIsWindowVisible(hWnd) != 0;
+
+    private static bool IsIconic(nint hWnd) => NativeIsIconic(hWnd) != 0;
+
+    private static void ShowWindow(nint hWnd, int nCmdShow) => _ = NativeShowWindow(hWnd, nCmdShow);
+
+    [DllImport("user32.dll", EntryPoint = "IsWindowVisible", ExactSpelling = true)]
+    private static extern int NativeIsWindowVisible(nint hWnd);
+
+    [DllImport("user32.dll", EntryPoint = "IsIconic", ExactSpelling = true)]
+    private static extern int NativeIsIconic(nint hWnd);
+
+    [DllImport("user32.dll", EntryPoint = "ShowWindow", ExactSpelling = true)]
+    private static extern int NativeShowWindow(nint hWnd, int nCmdShow);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern nint GetTopWindow(nint hWnd);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern nint GetWindow(nint hWnd, uint uCmd);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern uint GetWindowThreadProcessId(nint hWnd, out uint lpdwProcessId);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern nint GetWindowLongPtrW(nint hWnd, int nIndex);
 }

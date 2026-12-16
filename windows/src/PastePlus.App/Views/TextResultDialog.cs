@@ -238,9 +238,11 @@ internal static class TextResultDialog
             statusRow.Children.Add(progressRing);
             statusRow.Children.Add(status);
 
-            using var dialogCts = new CancellationTokenSource();
+            var dialogCts = new CancellationTokenSource();
             var cancelToken = dialogCts.Token;
             var closed = false;
+            Task? recognitionTask = null;
+            Task? translationTask = null;
 
             restoreOriginal.Click += (_, _) =>
             {
@@ -292,13 +294,19 @@ internal static class TextResultDialog
                     && string.IsNullOrWhiteSpace(key.Password)
                     && !(TranslationEndpointPolicy.TryNormalize(endpoint.Text, out var probe, out _) && probe is { IsLoopback: true }))
                 {
-                    SetConfigExpanded(true);
-                    status.Text = L("请先填写 API Key（填写后点「保存配置」或直接点「翻译」）。", "Enter an API key first (then click Save Settings or Translate).");
-                    EnsureForeground();
-                    key.Focus(FocusState.Programmatic);
+                    if (!closed)
+                    {
+                        editor.IsReadOnly = false;
+                        translate.IsEnabled = true;
+                        SetConfigExpanded(true);
+                        status.Text = L("请先填写 API Key（填写后点「保存配置」或直接点「翻译」）。", "Enter an API key first (then click Save Settings or Translate).");
+                        EnsureForeground();
+                        key.Focus(FocusState.Programmatic);
+                    }
                     return;
                 }
 
+                editor.IsReadOnly = true;
                 translate.IsEnabled = false;
                 status.Text = L("正在翻译…", "Translating...");
                 try
@@ -331,11 +339,20 @@ internal static class TextResultDialog
                 }
                 finally
                 {
-                    if (!closed) translate.IsEnabled = true;
+                    if (!closed)
+                    {
+                        editor.IsReadOnly = false;
+                        translate.IsEnabled = true;
+                    }
                 }
             }
 
-            translate.Click += async (_, _) => await RunTranslationAsync();
+            translate.Click += async (_, _) =>
+            {
+                var task = RunTranslationAsync();
+                translationTask = task;
+                await task;
+            };
 
             IReadOnlyList<StructuredOcrBlock> EffectiveBlocks()
             {
@@ -417,7 +434,12 @@ internal static class TextResultDialog
                 EnsureForeground();
                 editor.Focus(FocusState.Programmatic);
             };
-            dialog.Closed += (_, _) => { closed = true; dialogCts.Cancel(); };
+            dialog.Closed += (_, _) =>
+            {
+                closed = true;
+                try { dialogCts.Cancel(); }
+                catch (ObjectDisposedException) { }
+            };
 
             async Task RunRecognitionAsync()
             {
@@ -462,12 +484,13 @@ internal static class TextResultDialog
                     recognizing = false;
                     if (!closed)
                     {
+                        bool willAutoTranslate = autoTranslate && recognitionSucceeded && !string.IsNullOrWhiteSpace(originalText);
                         progressRing.IsActive = false;
                         progressRing.Visibility = Visibility.Collapsed;
-                        editor.IsReadOnly = false;
+                        editor.IsReadOnly = willAutoTranslate;
                         editor.PlaceholderText = "";
                         dialog.IsPrimaryButtonEnabled = true;
-                        translate.IsEnabled = true;
+                        translate.IsEnabled = !willAutoTranslate;
                         saveText.IsEnabled = true;
                         copyMarkdownTable.IsEnabled = true;
                         copyTsvTable.IsEnabled = true;
@@ -477,16 +500,43 @@ internal static class TextResultDialog
 
                 if (autoTranslate && recognitionSucceeded && !closed && !string.IsNullOrWhiteSpace(editor.Text))
                 {
-                    await RunTranslationAsync();
+                    var task = RunTranslationAsync();
+                    translationTask = task;
+                    await task;
                 }
             }
 
-            _ = RunRecognitionAsync();
-            EnsureForeground();
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary && !recognizing)
+            try
             {
-                try { await copyText(editor.Text); }
-                catch (Exception error) { Log.Error("复制识别文字失败", error); }
+                recognitionTask = RunRecognitionAsync();
+                EnsureForeground();
+                if (await dialog.ShowAsync() == ContentDialogResult.Primary && !recognizing)
+                {
+                    try { await copyText(editor.Text); }
+                    catch (Exception error) { Log.Error("复制识别文字失败", error); }
+                }
+            }
+            finally
+            {
+                closed = true;
+                try { dialogCts.Cancel(); }
+                catch (ObjectDisposedException) { }
+
+                var pending = new List<Task>(2);
+                if (recognitionTask is not null && !recognitionTask.IsCompleted) pending.Add(recognitionTask);
+                if (translationTask is not null && !translationTask.IsCompleted) pending.Add(translationTask);
+                if (pending.Count == 0)
+                {
+                    dialogCts.Dispose();
+                }
+                else
+                {
+                    _ = Task.WhenAll(pending).ContinueWith(
+                        _ => dialogCts.Dispose(),
+                        CancellationToken.None,
+                        TaskContinuationOptions.ExecuteSynchronously,
+                        TaskScheduler.Default);
+                }
             }
         }
         finally

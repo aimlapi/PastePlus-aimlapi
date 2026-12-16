@@ -10,6 +10,22 @@ enum ScreenshotInPlaceTranslationRenderer {
         blocks: [StructuredOCRBlock],
         translatedLines: [String]
     ) -> (image: NSImage, pngData: Data)? {
+        guard let rendered = renderCGImage(
+            cropped: cropped,
+            blocks: blocks,
+            translatedLines: translatedLines
+        ) else {
+            return nil
+        }
+        let size = NSSize(width: rendered.cgImage.width, height: rendered.cgImage.height)
+        return (NSImage(cgImage: rendered.cgImage, size: size), rendered.pngData)
+    }
+
+    static func renderCGImage(
+        cropped: CGImage,
+        blocks: [StructuredOCRBlock],
+        translatedLines: [String]
+    ) -> (cgImage: CGImage, pngData: Data)? {
         guard cropped.width > 0,
               cropped.height > 0,
               !blocks.isEmpty,
@@ -106,7 +122,7 @@ enum ScreenshotInPlaceTranslationRenderer {
               let pngData = ImageExportEncoder.encode(outCG, format: .png) else {
             return nil
         }
-        return (NSImage(cgImage: outCG, size: NSSize(width: width, height: height)), pngData)
+        return (outCG, pngData)
     }
 
     private static func drawFittedText(
@@ -159,8 +175,6 @@ enum ScreenshotInPlaceTranslationRenderer {
         ) else {
             return pixels
         }
-        cg.translateBy(x: 0, y: CGFloat(side))
-        cg.scaleBy(x: 1, y: -1)
         cg.interpolationQuality = .low
         cg.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
         return pixels
@@ -186,16 +200,22 @@ enum ScreenshotInPlaceTranslationRenderer {
         var totalR = 0.0
         var totalG = 0.0
         var totalB = 0.0
+        var validCount = 0.0
         for (px, py) in samplePoints {
             let idx = (py * side + px) * 4
-            totalR += Double(thumbnailPixels[idx]) / 255.0
-            totalG += Double(thumbnailPixels[idx + 1]) / 255.0
-            totalB += Double(thumbnailPixels[idx + 2]) / 255.0
+            let a = Double(thumbnailPixels[idx + 3]) / 255.0
+            guard a > 0.01 else { continue }
+            totalR += min(1.0, (Double(thumbnailPixels[idx]) / 255.0) / a)
+            totalG += min(1.0, (Double(thumbnailPixels[idx + 1]) / 255.0) / a)
+            totalB += min(1.0, (Double(thumbnailPixels[idx + 2]) / 255.0) / a)
+            validCount += 1
         }
-        let count = Double(samplePoints.count)
-        let r = totalR / count
-        let g = totalG / count
-        let b = totalB / count
+        guard validCount > 0 else {
+            return (NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 1.0), 1.0)
+        }
+        let r = totalR / validCount
+        let g = totalG / validCount
+        let b = totalB / validCount
         let lum = 0.299 * r + 0.587 * g + 0.114 * b
         return (NSColor(srgbRed: r, green: g, blue: b, alpha: 1.0), lum)
     }

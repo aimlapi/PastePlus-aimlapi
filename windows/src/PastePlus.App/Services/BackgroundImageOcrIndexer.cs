@@ -1,4 +1,5 @@
 using PastePlus.Core.Diagnostics;
+using PastePlus.Core.Models;
 using PastePlus.Core.Records;
 using PastePlus.Core.Services;
 using PastePlus.Core.Storage;
@@ -10,12 +11,16 @@ namespace PastePlus.App.Services;
 /// </summary>
 internal sealed class BackgroundImageOcrIndexer : IDisposable
 {
+    private const long MaxImageFileBytes = 50L * 1024 * 1024;
     private readonly HistoryStore _store;
     private readonly HistoryService _history;
     private readonly SettingsService _settings;
-    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly Lock _sync = new();
     private readonly CancellationTokenSource _shutdown = new();
-    private int _disposed;
+    private Task? _activeTask;
+    private bool _running;
+    private bool _dirty;
+    private bool _disposed;
 
     public BackgroundImageOcrIndexer(HistoryStore store, HistoryService history, SettingsService settings)
     {
@@ -26,74 +31,70 @@ internal sealed class BackgroundImageOcrIndexer : IDisposable
 
     public void Trigger(TimeSpan? delay = null)
     {
-        if (Volatile.Read(ref _disposed) != 0 || !_settings.Current.IndexClipboardImagesWithOcr)
+        if (!_settings.Current.IndexClipboardImagesWithOcr)
             return;
 
-        _ = Task.Run(async () =>
+        CancellationToken token;
+        lock (_sync)
         {
-            var token = _shutdown.Token;
-            if (delay is { } wait && wait > TimeSpan.Zero)
+            if (_disposed)
+                return;
+
+            _dirty = true;
+            if (_running)
+                return;
+
+            try
+            {
+                token = _shutdown.Token;
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
+
+            if (token.IsCancellationRequested)
+                return;
+
+            _running = true;
+            _activeTask = Task.Run(() => RunLoopAsync(delay, token));
+        }
+    }
+
+    private async Task RunLoopAsync(TimeSpan? initialDelay, CancellationToken token)
+    {
+        try
+        {
+            if (initialDelay is { } wait && wait > TimeSpan.Zero)
             {
                 await Task.Delay(wait, token).ConfigureAwait(false);
             }
-            await DrainOnceAsync(token).ConfigureAwait(false);
-        });
-    }
 
-    private async Task DrainOnceAsync(CancellationToken token)
-    {
-        if (!await _gate.WaitAsync(0, token).ConfigureAwait(false))
-            return;
-
-        try
-        {
-            while (!token.IsCancellationRequested && _settings.Current.IndexClipboardImagesWithOcr)
+            while (true)
             {
-                var pending = _store.FetchUnindexedImages(6);
-                if (pending.Count == 0)
-                    break;
-
-                bool indexedAnyText = false;
-                foreach (var record in pending)
+                lock (_sync)
                 {
-                    if (token.IsCancellationRequested || !_settings.Current.IndexClipboardImagesWithOcr)
+                    if (_disposed || token.IsCancellationRequested || !_settings.Current.IndexClipboardImagesWithOcr)
+                    {
+                        _dirty = false;
                         break;
-
-                    string? text = null;
-                    try
-                    {
-                        var path = _history.ImageFilePath(record);
-                        if (path is not null && File.Exists(path))
-                        {
-                            var bytes = await File.ReadAllBytesAsync(path, token).ConfigureAwait(false);
-                            if (bytes.Length > 0)
-                            {
-                                text = (await OcrService.RecognizeAsync(bytes).ConfigureAwait(false)).Trim();
-                            }
-                        }
                     }
-                    catch (OperationCanceledException) when (token.IsCancellationRequested)
-                    {
-                        throw;
-                    }
-                    catch (Exception error)
-                    {
-                        Log.Warn($"后台图片 OCR 索引跳过（{record.Id:N}）：{error.Message}");
-                    }
-
-                    // 即使未识别出文字也写入时间戳，避免同一张纯图重复扫描。
-                    _store.UpdateImageOcrText(record.Id, text, DateTimeOffset.UtcNow);
-                    if (!string.IsNullOrWhiteSpace(text))
-                        indexedAnyText = true;
+                    _dirty = false;
                 }
 
-                if (indexedAnyText)
-                    _history.NotifyStoreUpdated();
+                await DrainOnceAsync(token).ConfigureAwait(false);
 
-                await Task.Delay(80, token).ConfigureAwait(false);
+                lock (_sync)
+                {
+                    if (!_dirty || _disposed || token.IsCancellationRequested || !_settings.Current.IndexClipboardImagesWithOcr)
+                        break;
+                }
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (ObjectDisposedException)
         {
         }
         catch (Exception error)
@@ -102,17 +103,119 @@ internal sealed class BackgroundImageOcrIndexer : IDisposable
         }
         finally
         {
-            _gate.Release();
+            lock (_sync)
+            {
+                _running = false;
+                _activeTask = null;
+            }
+        }
+    }
+
+    private async Task DrainOnceAsync(CancellationToken token)
+    {
+        while (!token.IsCancellationRequested && _settings.Current.IndexClipboardImagesWithOcr)
+        {
+            IReadOnlyList<ClipboardRecord> pending;
+            try
+            {
+                pending = _store.FetchUnindexedImages(6);
+            }
+            catch (ObjectDisposedException)
+            {
+                break;
+            }
+
+            if (pending.Count == 0)
+                break;
+
+            bool indexedAnyText = false;
+            foreach (var record in pending)
+            {
+                if (token.IsCancellationRequested || !_settings.Current.IndexClipboardImagesWithOcr)
+                    break;
+
+                string? text = null;
+                try
+                {
+                    var path = _history.ImageFilePath(record);
+                    if (path is not null && File.Exists(path))
+                    {
+                        var info = new FileInfo(path);
+                        if (info.Length > 0 && info.Length <= MaxImageFileBytes)
+                        {
+                            var bytes = await File.ReadAllBytesAsync(path, token).ConfigureAwait(false);
+                            if (bytes.Length > 0 && !token.IsCancellationRequested)
+                            {
+                                text = (await OcrService.RecognizeAsync(bytes).ConfigureAwait(false)).Trim();
+                            }
+                        }
+                        else if (info.Length > MaxImageFileBytes)
+                        {
+                            Log.Info($"后台图片 OCR 索引跳过超大图片（{record.Id:N}）：{info.Length} bytes");
+                        }
+                    }
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (ObjectDisposedException)
+                {
+                    return;
+                }
+                catch (Exception error)
+                {
+                    Log.Warn($"后台图片 OCR 索引跳过（{record.Id:N}）：{error.Message}");
+                }
+
+                if (token.IsCancellationRequested)
+                    break;
+
+                // 即使未识别出文字也写入时间戳，避免同一张纯图重复扫描。
+                try
+                {
+                    _store.UpdateImageOcrText(record.Id, text, DateTimeOffset.UtcNow);
+                }
+                catch (ObjectDisposedException)
+                {
+                    return;
+                }
+
+                if (!string.IsNullOrWhiteSpace(text))
+                    indexedAnyText = true;
+            }
+
+            if (indexedAnyText && !token.IsCancellationRequested)
+                _history.NotifyStoreUpdated();
+
+            await Task.Delay(80, token).ConfigureAwait(false);
         }
     }
 
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
-            return;
-        try { _shutdown.Cancel(); }
-        catch (ObjectDisposedException) { }
-        _shutdown.Dispose();
-        _gate.Dispose();
+        Task? active;
+        lock (_sync)
+        {
+            if (_disposed)
+                return;
+            _disposed = true;
+            _dirty = false;
+            active = _activeTask;
+            try { _shutdown.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
+
+        if (active is not null)
+        {
+            try { active.Wait(TimeSpan.FromSeconds(2)); }
+            catch (AggregateException) { }
+            catch (ObjectDisposedException) { }
+        }
+
+        if (active is null || active.IsCompleted)
+        {
+            _shutdown.Dispose();
+        }
     }
 }

@@ -53,10 +53,10 @@ enum ScreenshotChatPrivacyRedactor {
             let padX = vb.width * 0.25
             let padY = vb.height * 0.25
             return ScreenshotNormalizedBox(
-                x: max(0, Double(vb.minX - padX)),
-                y: max(0, Double(minY - padY)),
-                width: min(1, Double(vb.width + padX * 2)),
-                height: min(1, Double(vb.height + padY * 2))
+                x: Double(vb.minX - padX),
+                y: Double(minY - padY),
+                width: Double(vb.width + padX * 2),
+                height: Double(vb.height + padY * 2)
             ).clamped()
         }
     }
@@ -79,9 +79,6 @@ enum ScreenshotChatPrivacyRedactor {
         ) else {
             return []
         }
-        // 翻转 Y 使其与左上角原点一致，方便直接映射归一化坐标。
-        cg.translateBy(x: 0, y: CGFloat(gridH))
-        cg.scaleBy(x: 1, y: -1)
         cg.interpolationQuality = .medium
         cg.draw(image, in: CGRect(x: 0, y: 0, width: gridW, height: gridH))
 

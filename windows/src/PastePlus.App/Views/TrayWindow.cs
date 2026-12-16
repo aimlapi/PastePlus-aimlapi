@@ -1081,7 +1081,7 @@ internal sealed class TrayWindow : Window
             if (agents.Count > 0)
             {
                 var sendAiSub = new MenuFlyoutSubItem { Text = L("发送到 AI", "Send to AI"), Icon = new FontIcon { Glyph = Icons.Export } };
-                foreach (var agent in agents.Take(10))
+                foreach (var agent in agents)
                 {
                     var capturedAgent = agent;
                     sendAiSub.Items.Add(MenuItem(capturedAgent.DisplayName, Icons.Paste, () => SendRecordToAgentAsync(record, capturedAgent)));
@@ -1136,14 +1136,20 @@ internal sealed class TrayWindow : Window
             if (text.Length == 0)
             {
                 var path = _history.ImageFilePath(record);
-                if (path is null || !File.Exists(path))
+                var bytes = path is null
+                    ? null
+                    : await Task.Run(async () => File.Exists(path) ? await File.ReadAllBytesAsync(path).ConfigureAwait(false) : null);
+                if (bytes is null)
                 {
                     if (!_destroying) ShowBanner(L("图片文件已不存在", "Image file no longer exists"), Icons.Warning, _palette.Danger);
                     return;
                 }
-                var bytes = await File.ReadAllBytesAsync(path);
                 text = (await OcrService.RecognizeAsync(bytes)).Trim();
-                await Task.Run(() => _store.UpdateImageOcrText(record.Id, text, DateTimeOffset.UtcNow));
+                await Task.Run(() =>
+                {
+                    _store.UpdateImageOcrText(record.Id, text, DateTimeOffset.UtcNow);
+                    _history.NotifyStoreUpdated();
+                });
             }
             if (_destroying) return;
             if (text.Length == 0)
@@ -1186,7 +1192,7 @@ internal sealed class TrayWindow : Window
         try
         {
             Hide();
-            var notice = await AgentOutboundService.SendToAgentAsync(record, agent, _history, _clipboard, _pasteTarget);
+            var notice = await AgentOutboundService.SendToAgentAsync(record, agent, _history, _clipboard, _pasteTarget, _settings.Current.AgentImageMaxPixelEdge);
             if (!_destroying) Notice?.Invoke(this, notice);
         }
         catch (Exception error)
@@ -1201,7 +1207,7 @@ internal sealed class TrayWindow : Window
         if (_destroying || _clipboard is null) return;
         try
         {
-            await AgentOutboundService.CopyCliPathReferenceAsync(record, _history, _clipboard);
+            await AgentOutboundService.CopyCliPathReferenceAsync(record, _history, _clipboard, maxImagePixelEdge: _settings.Current.AgentImageMaxPixelEdge);
             if (!_destroying) ShowBanner(L("已复制 CLI 引用 (@path)", "Copied CLI reference (@path)"), Icons.Copy, _palette.Success);
         }
         catch (Exception error)

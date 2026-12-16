@@ -476,6 +476,14 @@ public sealed partial class HistoryWindow
             }
             ScheduleToolbarCollapse();
             DrainPendingReload();
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!_destroying && AppWindow.IsVisible && !_contextMenuOpen && !_toolbarMenuOpen
+                    && _groupEditor is null && _deleteDialog is null && _folderGrid?.IsOpen != true)
+                {
+                    FocusInput();
+                }
+            });
         };
         _toolbarMenuOpen = true;
         _activeToolbarMenu = menu;
@@ -611,8 +619,20 @@ public sealed partial class HistoryWindow
         var max = Math.Max(start, end);
         for (var i = min; i <= max; i++)
         {
-            if (_items[i] is HistoryCard hc) CheckRecord(hc.Record, targetId);
+            if (_items[i] is HistoryCard hc && _multiSelectedRecords.ContainsKey(hc.Id))
+            {
+                _multiSelection.Remove(hc.Id);
+            }
         }
+        for (var i = min; i <= max; i++)
+        {
+            if (_items[i] is HistoryCard hc)
+            {
+                _multiSelectedRecords[hc.Id] = hc.Record;
+                _multiSelection.Add(hc.Id);
+            }
+        }
+        _selectionAnchorId = targetId;
     }
 
     private bool MultiSelectionFavoritesAll => _multiSelection.Any(id => _multiSelectedRecords.TryGetValue(id, out var r) && !r.IsFavorite);

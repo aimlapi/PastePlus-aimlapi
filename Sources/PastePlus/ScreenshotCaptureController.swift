@@ -521,7 +521,10 @@ final class ScreenshotCaptureController: ObservableObject {
     private var imageRenderTask: Task<Void, Never>?
     private var savePrerenderTask: Task<Data?, Never>?
     private var ocrTask: Task<Void, Never>?
-    private var captureSessionID = UUID()
+    private var translationTask: Task<Void, Never>?
+    private var translationRenderTask: Task<Void, Never>?
+    private var agentDockTask: Task<Void, Never>?
+    private(set) var captureSessionID = UUID()
     /// Single-flight state coalescing repeated screenshot triggers while capture is in progress.
     private var captureFlight = ScreenshotCaptureFlightState()
     private var captureTask: Task<Void, Never>?
@@ -1137,6 +1140,8 @@ final class ScreenshotCaptureController: ObservableObject {
             leaveClickThroughScrollingChrome(restoreAnnotating: false)
         }
         dismissRecordPopover()
+        agentDockTask?.cancel()
+        agentDockTask = nil
         isAgentDockPresented = false
         agentUndoBaseSnapshot = nil
         tearDownSession()
@@ -1368,6 +1373,7 @@ final class ScreenshotCaptureController: ObservableObject {
                 pinStyle.contentPadding = 0
                 pinStyle.shadowEnabled = false
                 pinStyle.backdropPreset = .none
+                pinStyle.windowChrome = .none
                 let renderPinStyle = pinStyle
                 let pinResult: PinRenderResult? = await Task.detached(priority: .userInitiated) {
                     autoreleasepool {
@@ -1566,6 +1572,7 @@ final class ScreenshotCaptureController: ObservableObject {
     func copyAndClose() {
         guard phase == .annotating, activeSavePanel == nil else { return }
         guard commitTextDraft() else { return }
+        cancelAgentDockTask()
         guard let snapshot = currentRenderSnapshot() else {
             statusMessage = L("导出图片失败。", "Failed to export image.")
             return
@@ -1628,6 +1635,7 @@ final class ScreenshotCaptureController: ObservableObject {
             return
         }
         guard commitTextDraft() else { return }
+        cancelAgentDockTask()
         guard let selection else {
             statusMessage = L("导出图片失败。", "Failed to export image.")
             return
@@ -1637,6 +1645,7 @@ final class ScreenshotCaptureController: ObservableObject {
         pinStyle.contentPadding = 0
         pinStyle.shadowEnabled = false
         pinStyle.backdropPreset = .none
+        pinStyle.windowChrome = .none
         guard let snapshot = currentRenderSnapshot(style: pinStyle) else {
             statusMessage = L("导出图片失败。", "Failed to export image.")
             return
@@ -1864,6 +1873,7 @@ final class ScreenshotCaptureController: ObservableObject {
 
     private func saveEditedPinAndClose() {
         guard commitTextDraft() else { return }
+        cancelAgentDockTask()
         guard let pinID = editingPinID,
               let baseImage = editingBaseCGImage,
               let selection else {
@@ -1874,6 +1884,7 @@ final class ScreenshotCaptureController: ObservableObject {
         pinStyle.contentPadding = 0
         pinStyle.shadowEnabled = false
         pinStyle.backdropPreset = .none
+        pinStyle.windowChrome = .none
         let renderPinStyle = pinStyle
         let wrappedBase = ScreenshotStoredImage(image: baseImage)
         let updatedAnnotations = annotations + (draftAnnotation.map { [$0] } ?? [])
@@ -1951,6 +1962,7 @@ final class ScreenshotCaptureController: ObservableObject {
     func download() {
         guard phase == .annotating, activeSavePanel == nil else { return }
         guard commitTextDraft() else { return }
+        cancelAgentDockTask()
         guard let snapshot = currentRenderSnapshot() else {
             statusMessage = L("导出图片失败。", "Failed to export image.")
             return
@@ -2041,7 +2053,6 @@ final class ScreenshotCaptureController: ObservableObject {
         }
         dismissRecordPopover()
         isAgentDockPresented = false
-        agentUndoBaseSnapshot = nil
         statusMessage = nil
         shouldAutoTranslateAfterOCR = false
 
@@ -2067,7 +2078,6 @@ final class ScreenshotCaptureController: ObservableObject {
         }
         dismissRecordPopover()
         isAgentDockPresented = false
-        agentUndoBaseSnapshot = nil
         statusMessage = nil
 
         if ocrSelection != selection {
@@ -2096,6 +2106,10 @@ final class ScreenshotCaptureController: ObservableObject {
     func closeOCR() {
         shouldAutoTranslateAfterOCR = false
         isOCRPresented = false
+        translationTask?.cancel()
+        translationTask = nil
+        translationRenderTask?.cancel()
+        translationRenderTask = nil
         if case .translating = translationState {
             translationRequest = nil
             translationState = .idle
@@ -2243,19 +2257,46 @@ final class ScreenshotCaptureController: ObservableObject {
                !output.segments.isEmpty,
                let blocks = ocrResult?.blocks,
                !blocks.isEmpty,
-               let snapshot = currentRenderSnapshot(),
-               let cropped = Self.cropImage(snapshot: snapshot) {
+               let snapshot = currentRenderSnapshot() {
                 let translatedLines = output.segments.map(\.translatedText)
-                if let rendered = ScreenshotInPlaceTranslationRenderer.render(
-                    cropped: cropped,
-                    blocks: blocks,
-                    translatedLines: translatedLines
-                ) {
-                    translatedOverlayImage = rendered.image
-                    translatedOverlayPNGData = rendered.pngData
+                let sessionID = captureSessionID
+                translationRenderTask?.cancel()
+                translationRenderTask = Task { @MainActor [weak self] in
+                    let work = Task.detached(priority: .userInitiated) { () -> (cgImage: CGImage, pngData: Data)? in
+                        autoreleasepool {
+                            guard !Task.isCancelled,
+                                  let cropped = Self.cropImage(snapshot: snapshot) else {
+                                return nil
+                            }
+                            guard !Task.isCancelled else { return nil }
+                            return ScreenshotInPlaceTranslationRenderer.renderCGImage(
+                                cropped: cropped,
+                                blocks: blocks,
+                                translatedLines: translatedLines
+                            )
+                        }
+                    }
+                    let rendered = await withTaskCancellationHandler {
+                        await work.value
+                    } onCancel: {
+                        work.cancel()
+                    }
+                    guard let self,
+                          !Task.isCancelled,
+                          self.captureSessionID == sessionID,
+                          self.translationRequest?.id == requestID else { return }
+                    self.translationRenderTask = nil
+                    guard let rendered else { return }
+                    self.translatedOverlayImage = NSImage(
+                        cgImage: rendered.cgImage,
+                        size: NSSize(width: rendered.cgImage.width, height: rendered.cgImage.height)
+                    )
+                    self.translatedOverlayPNGData = rendered.pngData
                 }
             }
         case let .failure(error):
+            translationRenderTask?.cancel()
+            translationRenderTask = nil
             translationResult = nil
             translatedOverlayImage = nil
             translatedOverlayPNGData = nil
@@ -2282,6 +2323,39 @@ final class ScreenshotCaptureController: ObservableObject {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
 
+        if case let .modelEndpoint(endpoint) = provider,
+           let appState,
+           !appState.settings.hasAcceptedRemoteAgentPrivacyNotice,
+           let url = URL(string: endpoint.baseURL),
+           let host = url.host,
+           !ModelEndpointPolicy.isLoopbackHost(host) {
+            let sessionID = captureSessionID
+            let restoreOverlay = suspendOverlayForModalDialog()
+            let alert = NSAlert()
+            alert.alertStyle = .informational
+            alert.messageText = L(
+                "首次使用远程模型翻译隐私提示",
+                "Remote Model Translation Privacy Notice"
+            )
+            alert.informativeText = L(
+                "即将把截图识别到的文字发送到你配置的远程模型「\(endpoint.name)」（\(host)）进行翻译。你可以在「设置 → 截图」切换为系统离线翻译或本机 Ollama。",
+                "OCR text from this capture will be sent to your configured remote endpoint \"\(endpoint.name)\" (\(host)) for translation. You can switch to System Translation or local Ollama in Settings → Screenshot."
+            )
+            alert.addButton(withTitle: L("了解并继续", "Continue"))
+            alert.addButton(withTitle: L("取消", "Cancel"))
+            let response = alert.runModal()
+            restoreOverlay()
+            guard captureSessionID == sessionID, phase == .annotating else { return }
+            guard response == .alertFirstButtonReturn else {
+                translationState = .failed(L(
+                    "已取消远程模型翻译：尚未确认远程隐私提示。",
+                    "Remote translation canceled: privacy notice not accepted."
+                ))
+                return
+            }
+            appState.updateSettings { $0.hasAcceptedRemoteAgentPrivacyNotice = true }
+        }
+
         let segments: [ScreenshotTranslationSegment]
         if scope == .fullTranscript,
            let blocks = ocrResult?.blocks,
@@ -2291,6 +2365,11 @@ final class ScreenshotCaptureController: ObservableObject {
         } else {
             segments = []
         }
+
+        translationTask?.cancel()
+        translationTask = nil
+        translationRenderTask?.cancel()
+        translationRenderTask = nil
 
         let request = ScreenshotTranslationRequest(
             text: text,
@@ -2309,7 +2388,7 @@ final class ScreenshotCaptureController: ObservableObject {
             let sourceTexts = segments.isEmpty ? [text] : segments.map(\.sourceText)
             let pair = request.pair
             let sessionID = captureSessionID
-            Task { @MainActor [weak self] in
+            translationTask = Task { @MainActor [weak self] in
                 do {
                     let translated = try await ModelChatClient.shared.translateTexts(
                         sourceTexts,
@@ -2317,7 +2396,11 @@ final class ScreenshotCaptureController: ObservableObject {
                         targetLanguage: pair.target.identifier,
                         endpoint: endpoint
                     )
-                    guard let self, self.captureSessionID == sessionID else { return }
+                    guard let self,
+                          !Task.isCancelled,
+                          self.captureSessionID == sessionID,
+                          self.translationRequest?.id == request.id else { return }
+                    self.translationTask = nil
                     let mappedSegments: [ScreenshotTranslatedSegment] = segments.enumerated().map { idx, seg in
                         let target = idx < translated.count ? translated[idx] : seg.sourceText
                         return ScreenshotTranslatedSegment(id: seg.id, sourceText: seg.sourceText, translatedText: target)
@@ -2334,8 +2417,14 @@ final class ScreenshotCaptureController: ObservableObject {
                         segments: mappedSegments
                     )
                     self.finishTranslation(requestID: request.id, result: .success(output))
+                } catch is CancellationError {
+                    return
                 } catch {
-                    guard let self, self.captureSessionID == sessionID else { return }
+                    guard let self,
+                          !Task.isCancelled,
+                          self.captureSessionID == sessionID,
+                          self.translationRequest?.id == request.id else { return }
+                    self.translationTask = nil
                     self.finishTranslation(requestID: request.id, result: .failure(error))
                 }
             }
@@ -2414,6 +2503,10 @@ final class ScreenshotCaptureController: ObservableObject {
     private func invalidateOCRCache() {
         ocrTask?.cancel()
         ocrTask = nil
+        translationTask?.cancel()
+        translationTask = nil
+        translationRenderTask?.cancel()
+        translationRenderTask = nil
         ocrRequestID = UUID()
         ocrSelection = nil
         ocrResult = nil
@@ -2625,7 +2718,6 @@ final class ScreenshotCaptureController: ObservableObject {
         closeOCR()
         dismissRecordPopover()
         isAgentDockPresented = false
-        agentUndoBaseSnapshot = nil
         isPickingColor = true
         dragSession = nil
         draftAnnotation = nil
@@ -2796,8 +2888,7 @@ final class ScreenshotCaptureController: ObservableObject {
     func setToolbarDragging(_ dragging: Bool) {
         if dragging && showRecordPopover {
             dismissRecordPopover()
-        isAgentDockPresented = false
-        agentUndoBaseSnapshot = nil
+            isAgentDockPresented = false
         }
         guard isDraggingToolbar != dragging else { return }
         isDraggingToolbar = dragging
@@ -3399,8 +3490,7 @@ final class ScreenshotCaptureController: ObservableObject {
         if showRecordPopover {
             if event.keyCode == 53 {
                 dismissRecordPopover()
-        isAgentDockPresented = false
-        agentUndoBaseSnapshot = nil
+                isAgentDockPresented = false
                 return true
             }
             return false
@@ -3866,8 +3956,8 @@ final class ScreenshotCaptureController: ObservableObject {
             return
         }
         dismissRecordPopover()
+        cancelAgentDockTask()
         isAgentDockPresented = false
-        agentUndoBaseSnapshot = nil
         if isOCRPresented { closeOCR() }
         if isPickingColor { stopColorPicker(copy: false) }
         guard commitTextDraft() else { return }
@@ -3899,7 +3989,7 @@ final class ScreenshotCaptureController: ObservableObject {
 
         let session = ScrollingCaptureSession()
         scrollingSession = session
-        Task { @MainActor in
+        Task { @MainActor [weak self] in
             do {
                 try await session.start(
                     selection: selection,
@@ -3941,7 +4031,7 @@ final class ScreenshotCaptureController: ObservableObject {
                     }
                 )
             } catch {
-                guard self.scrollingSessionID == sessionID else { return }
+                guard let self, self.scrollingSessionID == sessionID else { return }
                 self.failScrollingCapture(message: error.localizedDescription)
             }
         }
@@ -3964,7 +4054,8 @@ final class ScreenshotCaptureController: ObservableObject {
         statusMessage = L("正在拼接长图…", "Stitching long screenshot…")
         refreshScrollingChrome()
 
-        Task { @MainActor in
+        Task { @MainActor [weak self] in
+            guard let self else { return }
             let stitchResult = await self.scrollingSession?.stop(export: true)
             guard self.scrollingSessionID == sessionID else { return }
             self.scrollingSession = nil
@@ -4003,7 +4094,8 @@ final class ScreenshotCaptureController: ObservableObject {
 
     private func failScrollingCapture(message: String) {
         scrollingSessionID = UUID()
-        Task { @MainActor in
+        Task { @MainActor [weak self] in
+            guard let self else { return }
             _ = await self.scrollingSession?.stop(export: false)
             self.scrollingSession = nil
             self.restorePreScrollSession(message: message)
@@ -4290,8 +4382,8 @@ final class ScreenshotCaptureController: ObservableObject {
             return
         }
         dismissRecordPopover()
+        cancelAgentDockTask()
         isAgentDockPresented = false
-        agentUndoBaseSnapshot = nil
         recordDraft.durationSeconds = ScreenRecordSettings.clampDuration(
             recordDraft.durationSeconds,
             format: recordDraft.exportFormat
@@ -5722,6 +5814,25 @@ final class ScreenshotCaptureController: ObservableObject {
         }
     }
 
+    func isAgentSessionActive(_ sessionID: UUID) -> Bool {
+        phase == .annotating && captureSessionID == sessionID
+    }
+
+    func registerAgentDockTask(_ task: Task<Void, Never>) {
+        agentDockTask?.cancel()
+        agentDockTask = task
+    }
+
+    func cancelAgentDockTask() {
+        agentDockTask?.cancel()
+        agentDockTask = nil
+        if phase == .annotating {
+            commitAgentUndoTransaction()
+        } else {
+            agentUndoBaseSnapshot = nil
+        }
+    }
+
     func makeAgentSurfaceContext() -> (croppedImage: CGImage?, croppedPNGData: Data?, selection: ScreenshotRect)? {
         guard let selection,
               let snapshot = currentRenderSnapshot(),
@@ -5733,17 +5844,26 @@ final class ScreenshotCaptureController: ObservableObject {
     }
 
     func beginAgentUndoTransaction() {
-        agentUndoBaseSnapshot = annotations
+        if agentUndoBaseSnapshot == nil {
+            agentUndoBaseSnapshot = annotations
+        }
     }
 
-    func appendAgentAnnotation(_ annotation: ScreenshotAnnotation) {
+    func appendAgentAnnotation(_ annotation: ScreenshotAnnotation, sessionID: UUID? = nil) {
+        if let sessionID, !isAgentSessionActive(sessionID) {
+            return
+        }
+        guard phase == .annotating else { return }
         annotations.append(annotation)
         persistActiveRegionState()
     }
 
     @discardableResult
-    func removeAgentCreatedAnnotations(ids: Set<UUID>) -> Int {
-        guard !ids.isEmpty else { return 0 }
+    func removeAgentCreatedAnnotations(ids: Set<UUID>, sessionID: UUID? = nil) -> Int {
+        if let sessionID, !isAgentSessionActive(sessionID) {
+            return 0
+        }
+        guard phase == .annotating, !ids.isEmpty else { return 0 }
         let before = annotations.count
         annotations.removeAll { ids.contains($0.id) }
         let removed = before - annotations.count
@@ -5753,7 +5873,11 @@ final class ScreenshotCaptureController: ObservableObject {
         return removed
     }
 
-    func commitAgentUndoTransaction() {
+    func commitAgentUndoTransaction(sessionID: UUID? = nil) {
+        if let sessionID, !isAgentSessionActive(sessionID) {
+            return
+        }
+        agentDockTask = nil
         defer { agentUndoBaseSnapshot = nil }
         guard let base = agentUndoBaseSnapshot, base != annotations else { return }
         undoStack.append(base)
@@ -5763,7 +5887,11 @@ final class ScreenshotCaptureController: ObservableObject {
         redoStack.removeAll()
     }
 
-    func rollbackEmptyAgentUndoTransaction() {
+    func rollbackEmptyAgentUndoTransaction(sessionID: UUID? = nil) {
+        if let sessionID, !isAgentSessionActive(sessionID) {
+            return
+        }
+        agentDockTask = nil
         agentUndoBaseSnapshot = nil
     }
 
@@ -7179,6 +7307,8 @@ final class ScreenshotCaptureController: ObservableObject {
         invalidateOCRCache()
         removeMonitors()
         dismissRecordPopover()
+        agentDockTask?.cancel()
+        agentDockTask = nil
         isAgentDockPresented = false
         agentUndoBaseSnapshot = nil
         recordFramePanel?.orderOut(nil)

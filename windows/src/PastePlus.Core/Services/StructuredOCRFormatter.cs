@@ -36,6 +36,9 @@ public enum StructuredTableFormat
 /// </summary>
 public static class StructuredOcrFormatter
 {
+    private const int MaxIndentSpaces = 256;
+    private const int MaxGapSpaces = 256;
+
     private readonly record struct TableCell(
         string Text,
         double X,
@@ -100,7 +103,7 @@ public static class StructuredOcrFormatter
         var nonEmpty = new List<StructuredOcrBlock>(blocks.Count);
         foreach (var block in blocks)
         {
-            if (!string.IsNullOrWhiteSpace(block.Text))
+            if (!string.IsNullOrWhiteSpace(block.Text) && IsFiniteBox(block))
                 nonEmpty.Add(block);
         }
 
@@ -369,14 +372,17 @@ public static class StructuredOcrFormatter
 
             var first = row[0];
             var deltaX = Math.Max(0, first.X - minCodeX);
-            var rawSpaces = deltaX / charWidth;
-            var spatialIndent = (int)Math.Round(rawSpaces / 2.0, MidpointRounding.AwayFromZero) * 2;
+            var rawSpaces = charWidth > 0 ? deltaX / charWidth : 0.0;
+            var rawIndent = double.IsFinite(rawSpaces)
+                ? Math.Round(rawSpaces / 2.0, MidpointRounding.AwayFromZero) * 2.0
+                : 0.0;
+            var spatialIndent = (int)Math.Clamp(rawIndent, 0.0, MaxIndentSpaces);
 
             var stripBaseline = strippedInlineIndices is not null && strippedInlineIndices.Contains(rowIdx)
                 ? baselineLeadingSpaces
                 : 0;
             var leadingInText = Math.Max(0, CountLeadingSpaces(first.Text) - stripBaseline);
-            var totalIndent = Math.Max(0, spatialIndent) + leadingInText;
+            var totalIndent = Math.Clamp(spatialIndent + Math.Min(leadingInText, MaxIndentSpaces), 0, MaxIndentSpaces);
 
             if (totalIndent > 0)
                 sb.Append(' ', totalIndent);
@@ -390,7 +396,10 @@ public static class StructuredOcrFormatter
                 var gap = curr.X - prev.MaxX;
                 if (gap > charWidth * 1.5)
                 {
-                    var spaces = Math.Max(1, (int)Math.Round(gap / charWidth, MidpointRounding.AwayFromZero));
+                    var rawGapSpaces = charWidth > 0 ? Math.Round(gap / charWidth, MidpointRounding.AwayFromZero) : 1.0;
+                    var spaces = double.IsFinite(rawGapSpaces)
+                        ? (int)Math.Clamp(rawGapSpaces, 1.0, MaxGapSpaces)
+                        : 1;
                     sb.Append(' ', spaces);
                 }
                 else
@@ -413,6 +422,12 @@ public static class StructuredOcrFormatter
         });
     }
 
+    private static bool IsFiniteBox(StructuredOcrBlock block) =>
+        double.IsFinite(block.X)
+        && double.IsFinite(block.Y)
+        && double.IsFinite(block.Width)
+        && double.IsFinite(block.Height);
+
     private static List<StructuredOcrBlock> ExpandMultilineBlocks(
         IReadOnlyList<StructuredOcrBlock> blocks,
         bool preserveLeadingSpaces = false)
@@ -420,6 +435,9 @@ public static class StructuredOcrFormatter
         var result = new List<StructuredOcrBlock>(blocks.Count);
         foreach (var block in blocks)
         {
+            if (!IsFiniteBox(block))
+                continue;
+
             if (block.Text.IndexOfAny(['\n', '\r']) < 0)
             {
                 result.Add(block);
@@ -1134,7 +1152,7 @@ public static class StructuredOcrFormatter
         values.Sort();
         var mid = values.Count / 2;
         return values.Count % 2 == 0
-            ? (values[mid - 1] + values[mid]) * 0.5
+            ? values[mid - 1] * 0.5 + values[mid] * 0.5
             : values[mid];
     }
 

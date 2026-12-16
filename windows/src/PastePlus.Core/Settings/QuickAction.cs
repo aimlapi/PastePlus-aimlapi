@@ -41,5 +41,5 @@ public sealed record QuickActionBinding
             _ => HistoryFilter.All,
         },
         FavoritesOnly: Source == QuickActionSource.Favorites,
-        Offset: Position - 1, Limit: 1);
+        Offset: Math.Clamp(Position, 1, 5) - 1, Limit: 1);
 }

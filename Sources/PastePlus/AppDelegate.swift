@@ -88,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         clipboardCoordinator.configure(appState: appState)
         PasteQueueController.shared.configure(appState: appState, externalApplicationTracker: externalApplicationTracker)
         ScreenshotPinBoard.shared.configure(appState: appState)
+        InstalledAgentMenuCache.shared.refreshIfNeeded(custom: appState.settings.customAgentDescriptors)
         AgentRuntimeHost.shared.configure(
             appState: appState,
             launchedByCLI: CommandLine.arguments.contains("--launched-by-cli")
@@ -98,7 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                self?.showSettingsPanel()
+                self?.openAgentSettings()
             }
         }
         ScreenshotPinBoard.shared.onEditPinRequested = { [weak self] pinID, payload, pinFrame, screen in
@@ -898,6 +899,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.historyPanel?.setMouseEventsEnabled(true)
             }
         }
+    }
+
+    private func openAgentSettings() {
+        if settingsPanel?.isVisible != true {
+            SettingsPanelNavigation.pendingSection = .agents
+        }
+        showSettingsPanel()
     }
 
     private func showSettingsPanel() {

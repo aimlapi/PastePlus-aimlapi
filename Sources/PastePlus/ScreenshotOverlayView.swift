@@ -2873,7 +2873,7 @@ struct ScreenshotOverlayView: View {
             .help(
                 controller.isTranslationAvailable
                     ? L("将 OCR 全文翻译为简体中文", "將 OCR 全文翻譯為繁體中文", "Translate OCR text to English")
-                    : L("系统翻译需要 macOS 15 或更高版本", "Translation requires macOS 15 or later")
+                    : L("系统翻译需要 macOS 15+，或在「设置 → 截图」选择模型端点", "Requires macOS 15+ or a model endpoint in Settings → Screenshot")
             )
 
             Menu {

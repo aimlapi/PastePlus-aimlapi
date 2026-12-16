@@ -173,14 +173,20 @@ public sealed partial class HistoryWindow
             if (text.Length == 0)
             {
                 var path = _history.ImageFilePath(record);
-                if (path is null || !File.Exists(path))
+                var bytes = path is null
+                    ? null
+                    : await Task.Run(async () => File.Exists(path) ? await File.ReadAllBytesAsync(path).ConfigureAwait(false) : null);
+                if (bytes is null)
                 {
                     if (!_destroying) ShowBanner(L("图片文件已不存在", "Image file no longer exists"), Icons.Warning, _palette.Danger);
                     return;
                 }
-                var bytes = await File.ReadAllBytesAsync(path);
                 text = (await OcrService.RecognizeAsync(bytes)).Trim();
-                await Task.Run(() => _store.UpdateImageOcrText(record.Id, text, DateTimeOffset.UtcNow));
+                await Task.Run(() =>
+                {
+                    _store.UpdateImageOcrText(record.Id, text, DateTimeOffset.UtcNow);
+                    _history.NotifyStoreUpdated();
+                });
             }
             if (_destroying) return;
             if (text.Length == 0)
@@ -222,7 +228,14 @@ public sealed partial class HistoryWindow
         if (_destroying || _clipboard is null) return;
         try
         {
-            var notice = await AgentOutboundService.SendToAgentAsync(record, agent, _history, _clipboard, _pasteTarget);
+            HideForQuickAction();
+            var notice = await AgentOutboundService.SendToAgentAsync(
+                record,
+                agent,
+                _history,
+                _clipboard,
+                _pasteTarget,
+                _settings.Current.AgentImageMaxPixelEdge);
             if (!_destroying)
             {
                 if (AppWindow.IsVisible) ShowBanner(notice, Icons.Export, _palette.Success);
@@ -232,7 +245,12 @@ public sealed partial class HistoryWindow
         catch (Exception error)
         {
             Log.Error("发送到 AI 失败", error);
-            if (!_destroying) ShowBanner(L($"发送到 {agent.DisplayName} 失败：{error.Message}", $"Failed to send to {agent.DisplayName}: {error.Message}"), Icons.Warning, _palette.Danger);
+            if (!_destroying)
+            {
+                var message = L($"发送到 {agent.DisplayName} 失败：{error.Message}", $"Failed to send to {agent.DisplayName}: {error.Message}");
+                if (AppWindow.IsVisible) ShowBanner(message, Icons.Warning, _palette.Danger);
+                else Notice?.Invoke(this, message);
+            }
         }
     }
 
@@ -241,13 +259,27 @@ public sealed partial class HistoryWindow
         if (_destroying || _clipboard is null) return;
         try
         {
-            await AgentOutboundService.CopyCliPathReferenceAsync(record, _history, _clipboard);
-            if (!_destroying) ShowBanner(L("已复制 CLI 引用 (@path)", "Copied CLI reference (@path)"), Icons.Copy, _palette.Success);
+            await AgentOutboundService.CopyCliPathReferenceAsync(
+                record,
+                _history,
+                _clipboard,
+                maxImagePixelEdge: _settings.Current.AgentImageMaxPixelEdge);
+            if (!_destroying)
+            {
+                var message = L("已复制 CLI 引用 (@path)", "Copied CLI reference (@path)");
+                if (AppWindow.IsVisible) ShowBanner(message, Icons.Copy, _palette.Success);
+                else Notice?.Invoke(this, message);
+            }
         }
         catch (Exception error)
         {
             Log.Error("复制 CLI 引用失败", error);
-            if (!_destroying) ShowBanner(L($"复制 CLI 引用失败：{error.Message}", $"Failed to copy CLI reference: {error.Message}"), Icons.Warning, _palette.Danger);
+            if (!_destroying)
+            {
+                var message = L($"复制 CLI 引用失败：{error.Message}", $"Failed to copy CLI reference: {error.Message}");
+                if (AppWindow.IsVisible) ShowBanner(message, Icons.Warning, _palette.Danger);
+                else Notice?.Invoke(this, message);
+            }
         }
     }
 }

@@ -186,7 +186,7 @@ struct ScreenshotLiveTextOverlay: NSViewRepresentable {
 
             let title = translationAvailable
                 ? L("在 PastePlus 中翻译为简体中文", "在 PastePlus 中翻譯為繁體中文", "Translate to English in PastePlus")
-                : L("英译中需要 macOS 15 或更高版本", "Translation requires macOS 15 or later")
+                : L("翻译需要 macOS 15+，或在「设置 → 截图」选择模型端点", "Requires macOS 15+ or a model endpoint in Settings → Screenshot")
             let item = NSMenuItem(
                 title: title,
                 action: #selector(translateSelectedText(_:)),

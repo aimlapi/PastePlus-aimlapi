@@ -17,33 +17,46 @@ final class ScreenshotCanvasAgentSurface: AgentActionSurface {
     """
 
     private weak var controller: ScreenshotCaptureController?
+    private let sessionID: UUID
+    private let croppedImage: CGImage?
     private let sceneSize: [Double]
-    private var cachedTextItems: [AgentSceneTextItem]
+    private var cachedTextItems: [AgentSceneTextItem] = []
+    private var didComputeOCR = false
     private var aiCreatedAnnotationIDs: Set<UUID> = []
 
     init(
         controller: ScreenshotCaptureController,
         croppedImage: CGImage?,
-        selection: ScreenshotRect
+        selection: ScreenshotRect,
+        sessionID: UUID? = nil
     ) {
         self.controller = controller
+        self.sessionID = sessionID ?? controller.captureSessionID
+        self.croppedImage = croppedImage
         self.sceneSize = [max(1, Double(selection.width)), max(1, Double(selection.height))]
-        if let croppedImage {
-            let boxes = AgentRuntimeHost.recognizeTextBoxes(in: croppedImage)
-            self.cachedTextItems = boxes.enumerated().map { idx, entry in
-                AgentSceneTextItem(
-                    id: "t\(idx)",
-                    text: entry.text,
-                    rect: [
-                        Double(entry.box.minX),
-                        Double(entry.box.minY),
-                        Double(entry.box.width),
-                        Double(entry.box.height)
-                    ]
-                )
-            }
-        } else {
-            self.cachedTextItems = []
+    }
+
+    func ensureOCRReady() async {
+        guard !didComputeOCR else { return }
+        didComputeOCR = true
+        guard let croppedImage else { return }
+        struct SendableCGImage: @unchecked Sendable { let image: CGImage }
+        let stored = SendableCGImage(image: croppedImage)
+        let boxes = await Task.detached(priority: .userInitiated) {
+            AgentRuntimeHost.recognizeTextBoxes(in: stored.image)
+        }.value
+        guard !Task.isCancelled else { return }
+        self.cachedTextItems = boxes.enumerated().map { idx, entry in
+            AgentSceneTextItem(
+                id: "t\(idx)",
+                text: entry.text,
+                rect: [
+                    Double(entry.box.minX),
+                    Double(entry.box.minY),
+                    Double(entry.box.width),
+                    Double(entry.box.height)
+                ]
+            )
         }
     }
 
@@ -131,7 +144,7 @@ final class ScreenshotCanvasAgentSurface: AgentActionSurface {
     }
 
     func invoke(tool: String, argumentsJSON: String) async throws -> AgentToolOutput {
-        guard let controller else {
+        guard let controller, controller.isAgentSessionActive(sessionID) else {
             return AgentToolOutput(text: "Screenshot overlay closed.", isError: true)
         }
         let args = parseArgs(argumentsJSON)
@@ -158,7 +171,8 @@ final class ScreenshotCanvasAgentSurface: AgentActionSurface {
             guard let rect = resolveRect(args: args) else {
                 return AgentToolOutput(text: "No matching targetText or valid rect found.", isError: true)
             }
-            let opacity = (args["opacity"] as? Double) ?? 0.35
+            let rawOpacity = parseFiniteDouble(args["opacity"]) ?? 0.35
+            let opacity = min(0.7, max(0.2, rawOpacity))
             let ann = ScreenshotAnnotation(
                 kind: .highlighter,
                 startX: rect[0],
@@ -216,17 +230,17 @@ final class ScreenshotCanvasAgentSurface: AgentActionSurface {
             return AgentToolOutput(text: "Applied \(added) mosaic redaction(s).", didMutate: true)
 
         case "add_step_stamp":
-            let stepNum = (args["number"] as? Int) ?? 1
+            let stepNum = max(1, (args["number"] as? Int) ?? 1)
             let x: Double
             let y: Double
             if let rect = resolveRect(args: args) {
                 x = max(0.02, min(0.98, rect[0] - 0.02))
-                y = rect[1] + rect[3] * 0.5
-            } else if let rawX = args["x"] as? Double, let rawY = args["y"] as? Double {
-                x = rawX
-                y = rawY
+                y = clampedUnit(rect[1] + rect[3] * 0.5)
+            } else if let rawX = parseFiniteDouble(args["x"]), let rawY = parseFiniteDouble(args["y"]) {
+                x = clampedUnit(rawX)
+                y = clampedUnit(rawY)
             } else {
-                return AgentToolOutput(text: "Provide targetText or x/y coordinates.", isError: true)
+                return AgentToolOutput(text: "Provide targetText or finite x/y coordinates.", isError: true)
             }
             let ann = ScreenshotAnnotation(
                 kind: .stepStamp,
@@ -242,16 +256,16 @@ final class ScreenshotCanvasAgentSurface: AgentActionSurface {
             return AgentToolOutput(text: "Added step #\(stepNum).", didMutate: true)
 
         case "add_arrow":
-            guard let fromArr = args["from"] as? [Double], fromArr.count >= 2,
-                  let toArr = args["to"] as? [Double], toArr.count >= 2 else {
-                return AgentToolOutput(text: "from and to must be [x,y] arrays.", isError: true)
+            guard let fromArr = parseNumericPair(args["from"]),
+                  let toArr = parseNumericPair(args["to"]) else {
+                return AgentToolOutput(text: "from and to must be finite [x,y] arrays.", isError: true)
             }
             let ann = ScreenshotAnnotation(
                 kind: .arrow,
-                startX: fromArr[0],
-                startY: fromArr[1],
-                endX: toArr[0],
-                endY: toArr[1],
+                startX: clampedUnit(fromArr[0]),
+                startY: clampedUnit(fromArr[1]),
+                endX: clampedUnit(toArr[0]),
+                endY: clampedUnit(toArr[1]),
                 lineWidthNormalized: 0.008,
                 color: color
             )
@@ -269,8 +283,14 @@ final class ScreenshotCanvasAgentSurface: AgentActionSurface {
                 x = max(0.02, min(0.9, rect[0]))
                 y = max(0.02, rect[1] - 0.045)
             } else {
-                x = (args["x"] as? Double) ?? 0.1
-                y = (args["y"] as? Double) ?? 0.1
+                if args["x"] != nil && parseFiniteDouble(args["x"]) == nil {
+                    return AgentToolOutput(text: "x coordinate must be finite.", isError: true)
+                }
+                if args["y"] != nil && parseFiniteDouble(args["y"]) == nil {
+                    return AgentToolOutput(text: "y coordinate must be finite.", isError: true)
+                }
+                x = min(0.92, clampedUnit(parseFiniteDouble(args["x"]) ?? 0.1))
+                y = min(0.96, clampedUnit(parseFiniteDouble(args["y"]) ?? 0.1))
             }
             let w = min(0.45, max(0.08, Double(rawText.count) * 0.012))
             let ann = ScreenshotAnnotation(
@@ -287,7 +307,7 @@ final class ScreenshotCanvasAgentSurface: AgentActionSurface {
             return AgentToolOutput(text: "Added callout.", didMutate: true)
 
         case "clear_ai_annotations":
-            let removed = controller.removeAgentCreatedAnnotations(ids: aiCreatedAnnotationIDs)
+            let removed = controller.removeAgentCreatedAnnotations(ids: aiCreatedAnnotationIDs, sessionID: sessionID)
             aiCreatedAnnotationIDs.removeAll()
             return AgentToolOutput(text: "Cleared \(removed) AI annotation(s).", didMutate: removed > 0)
 
@@ -297,8 +317,9 @@ final class ScreenshotCanvasAgentSurface: AgentActionSurface {
     }
 
     private func appendAnnotation(_ annotation: ScreenshotAnnotation, to controller: ScreenshotCaptureController) {
+        guard controller.isAgentSessionActive(sessionID) else { return }
         aiCreatedAnnotationIDs.insert(annotation.id)
-        controller.appendAgentAnnotation(annotation)
+        controller.appendAgentAnnotation(annotation, sessionID: sessionID)
     }
 
     private func parseArgs(_ raw: String) -> [String: Any] {
@@ -324,15 +345,51 @@ final class ScreenshotCanvasAgentSurface: AgentActionSurface {
         return parseNumericRect(args["rect"])
     }
 
-    private func parseNumericRect(_ value: Any?) -> [Double]? {
-        if let arr = value as? [Double], arr.count >= 4 {
-            return [arr[0], arr[1], max(0.01, arr[2]), max(0.01, arr[3])]
+    private func clampedUnit(_ value: Double) -> Double {
+        min(1.0, max(0.0, value))
+    }
+
+    private func parseFiniteDouble(_ value: Any?) -> Double? {
+        if let num = value as? Double, num.isFinite {
+            return num
         }
-        if let arr = value as? [NSNumber], arr.count >= 4 {
-            let vals = arr.map(\.doubleValue)
-            return [vals[0], vals[1], max(0.01, vals[2]), max(0.01, vals[3])]
+        if let num = value as? NSNumber {
+            let d = num.doubleValue
+            return d.isFinite ? d : nil
         }
         return nil
+    }
+
+    private func parseNumericPair(_ value: Any?) -> [Double]? {
+        let vals: [Double]
+        if let arr = value as? [Double], arr.count >= 2 {
+            vals = [arr[0], arr[1]]
+        } else if let arr = value as? [NSNumber], arr.count >= 2 {
+            vals = [arr[0].doubleValue, arr[1].doubleValue]
+        } else {
+            return nil
+        }
+        guard vals[0].isFinite, vals[1].isFinite else { return nil }
+        return vals
+    }
+
+    private func parseNumericRect(_ value: Any?) -> [Double]? {
+        let vals: [Double]
+        if let arr = value as? [Double], arr.count >= 4 {
+            vals = Array(arr.prefix(4))
+        } else if let arr = value as? [NSNumber], arr.count >= 4 {
+            vals = arr.prefix(4).map(\.doubleValue)
+        } else {
+            return nil
+        }
+        guard vals.allSatisfy(\.isFinite), vals[2] > 0, vals[3] > 0 else {
+            return nil
+        }
+        let minX = min(0.99, clampedUnit(vals[0]))
+        let minY = min(0.99, clampedUnit(vals[1]))
+        let maxX = min(1.0, max(minX + 0.01, clampedUnit(vals[0] + vals[2])))
+        let maxY = min(1.0, max(minY + 0.01, clampedUnit(vals[1] + vals[3])))
+        return [minX, minY, maxX - minX, maxY - minY]
     }
 
     private func resolveColor(_ raw: String?) -> ScreenshotAnnotationColor {
@@ -378,12 +435,13 @@ struct ScreenshotAgentPromptDockView: View {
     @State private var feedbackIsError = false
     @State private var selectedChoiceID: String = ""
     @State private var pendingPrivacyEndpoint: ModelEndpointConfiguration?
+    @State private var cachedHeadlessAgents: [AgentDescriptor] = []
+    @State private var activeTask: Task<Void, Never>?
     @FocusState private var promptFocused: Bool
 
     private var availableChoices: [CanvasAgentRunnerChoice] {
         var list = appState.settings.agentEndpoints.map { CanvasAgentRunnerChoice.endpoint($0) }
-        let headless = HeadlessCLIAgentRunner.availableHeadlessAgents(custom: appState.settings.customAgentDescriptors)
-        list.append(contentsOf: headless.map { CanvasAgentRunnerChoice.headlessCLI($0.descriptor) })
+        list.append(contentsOf: cachedHeadlessAgents.map { CanvasAgentRunnerChoice.headlessCLI($0) })
         return list
     }
 
@@ -535,6 +593,25 @@ struct ScreenshotAgentPromptDockView: View {
         )
         .onAppear {
             promptFocused = true
+            refreshHeadlessChoices()
+        }
+        .onChange(of: appState.settings.customAgentDescriptors) { _, _ in
+            refreshHeadlessChoices()
+        }
+        .onDisappear {
+            activeTask?.cancel()
+            activeTask = nil
+        }
+    }
+
+    private func refreshHeadlessChoices() {
+        let custom = appState.settings.customAgentDescriptors
+        Task {
+            let discovered = await Task.detached(priority: .utility) {
+                HeadlessCLIAgentRunner.availableHeadlessAgents(custom: custom).map(\.descriptor)
+            }.value
+            guard !Task.isCancelled else { return }
+            cachedHeadlessAgents = discovered
         }
     }
 
@@ -552,13 +629,21 @@ struct ScreenshotAgentPromptDockView: View {
             return
         }
 
+        let sessionID = controller.captureSessionID
+        guard controller.isAgentSessionActive(sessionID) else { return }
+
         isRunning = true
         feedbackMessage = nil
         feedbackIsError = false
+        activeTask?.cancel()
 
-        Task { @MainActor in
-            defer { isRunning = false }
-            guard let context = controller.makeAgentSurfaceContext() else {
+        let task = Task { @MainActor in
+            defer {
+                activeTask = nil
+                isRunning = false
+            }
+            guard controller.isAgentSessionActive(sessionID),
+                  let context = controller.makeAgentSurfaceContext() else {
                 feedbackIsError = true
                 feedbackMessage = L("请先框选截图区域。", "Select a screenshot region first.")
                 return
@@ -568,28 +653,42 @@ struct ScreenshotAgentPromptDockView: View {
             let surface = ScreenshotCanvasAgentSurface(
                 controller: controller,
                 croppedImage: context.croppedImage,
-                selection: context.selection
+                selection: context.selection,
+                sessionID: sessionID
             )
+            await surface.ensureOCRReady()
+
+            guard !Task.isCancelled, controller.isAgentSessionActive(sessionID) else {
+                controller.rollbackEmptyAgentUndoTransaction(sessionID: sessionID)
+                return
+            }
 
             do {
                 switch choice {
                 case let .endpoint(config):
-                    let imageData: Data? = appState.settings.sendImageToAgent
-                        ? context.croppedPNGData.map {
-                            AgentOutboundService.downscalePNGIfNeeded(
-                                $0,
-                                maxPixelEdge: appState.settings.agentImageMaxPixelEdge
-                            )
-                        }
-                        : nil
+                    let maxEdge = appState.settings.agentImageMaxPixelEdge
+                    let sendImage = appState.settings.sendImageToAgent
+                    let imageData: Data?
+                    if sendImage, let rawPNG = context.croppedPNGData {
+                        imageData = await Task.detached(priority: .userInitiated) {
+                            AgentOutboundService.downscalePNGIfNeeded(rawPNG, maxPixelEdge: maxEdge)
+                        }.value
+                    } else {
+                        imageData = nil
+                    }
+                    guard !Task.isCancelled, controller.isAgentSessionActive(sessionID) else {
+                        controller.rollbackEmptyAgentUndoTransaction(sessionID: sessionID)
+                        return
+                    }
                     let summary = try await ModelChatClient.shared.runSurfaceTask(
                         surface: surface,
                         userPrompt: trimmed,
                         endpoint: config,
-                        sendImage: appState.settings.sendImageToAgent,
+                        sendImage: sendImage,
                         imageData: imageData
                     )
-                    controller.commitAgentUndoTransaction()
+                    guard controller.isAgentSessionActive(sessionID) else { return }
+                    controller.commitAgentUndoTransaction(sessionID: sessionID)
                     feedbackIsError = false
                     feedbackMessage = summary.assistantMessage
 
@@ -600,15 +699,24 @@ struct ScreenshotAgentPromptDockView: View {
                         surface: surface,
                         customAgents: appState.settings.customAgentDescriptors
                     )
-                    controller.commitAgentUndoTransaction()
+                    guard controller.isAgentSessionActive(sessionID) else { return }
+                    controller.commitAgentUndoTransaction(sessionID: sessionID)
                     feedbackIsError = false
                     feedbackMessage = reply
                 }
+            } catch is CancellationError {
+                if controller.isAgentSessionActive(sessionID) {
+                    controller.commitAgentUndoTransaction(sessionID: sessionID)
+                }
             } catch {
-                controller.rollbackEmptyAgentUndoTransaction()
-                feedbackIsError = true
-                feedbackMessage = error.localizedDescription
+                if controller.isAgentSessionActive(sessionID) {
+                    controller.rollbackEmptyAgentUndoTransaction(sessionID: sessionID)
+                    feedbackIsError = true
+                    feedbackMessage = error.localizedDescription
+                }
             }
         }
+        activeTask = task
+        controller.registerAgentDockTask(task)
     }
 }

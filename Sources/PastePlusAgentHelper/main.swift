@@ -1,3 +1,4 @@
+import AppKit
 import Darwin
 import Foundation
 import PastePlusAgentWire
@@ -25,7 +26,7 @@ enum CLIError: Error, LocalizedError {
     }
 }
 
-struct GlobalOptions {
+struct GlobalOptions: Sendable {
     var jsonOutput = false
     var noLaunch = false
     var token: String?
@@ -136,6 +137,28 @@ enum AppLauncher {
         }
         return "1.0.0"
     }
+
+    static func bundleIdentifier(appBundleURL: URL?) -> String {
+        if let appBundleURL {
+            let plistURL = appBundleURL.appendingPathComponent("Contents/Info.plist")
+            if let data = try? Data(contentsOf: plistURL),
+               let dict = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+               let identifier = dict["CFBundleIdentifier"] as? String,
+               !identifier.isEmpty {
+                return identifier
+            }
+        }
+        return AgentWireConstants.appBundleIdentifier
+    }
+
+    static func isAppAlreadyRunning(appBundleURL: URL?) -> Bool {
+        let primaryID = bundleIdentifier(appBundleURL: appBundleURL)
+        let candidateIDs = Set([primaryID, AgentWireConstants.appBundleIdentifier])
+        return candidateIDs.contains { bundleID in
+            NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+                .contains { !$0.isTerminated }
+        }
+    }
 }
 
 // MARK: - Wire Transport & MCP Dispatcher
@@ -144,6 +167,7 @@ struct SocketMCPToolDispatcher: MCPToolDispatching {
     let client: AgentWireSocketClient
     let token: String?
     let callerExecutable: String
+    let options: GlobalOptions
 
     func listTools() async throws -> [AgentMCPToolDescriptor] {
         let request = AgentWireRequest(
@@ -190,6 +214,7 @@ struct SocketMCPToolDispatcher: MCPToolDispatching {
                     "query": .object(["type": .string("string")]),
                     "kind": .object(["type": .string("string")]),
                     "favorites": .object(["type": .string("boolean")]),
+                    "redact": .object(["type": .string("boolean")]),
                     "limit": .object(["type": .string("integer")])
                 ])
             ])
@@ -295,7 +320,7 @@ struct SocketMCPToolDispatcher: MCPToolDispatching {
             ]
         )
 
-        let response = try client.send(request)
+        let response = try sendWithAutoLaunch(request: request, client: client, options: options)
         if let error = response.error {
             throw error
         }
@@ -368,11 +393,33 @@ func extractGlobalOptions(from rawArgs: [String]) throws -> (GlobalOptions, [Str
     options.token = ProcessInfo.processInfo.environment[AgentWireConstants.tokenEnv]
         .flatMap { $0.isEmpty ? nil : $0 }
 
+    let subcommandValueFlags: Set<String> = [
+        "--kind", "--limit", "--text", "--file", "--group",
+        "--app", "--id", "--title", "-o", "--output",
+        "--rect", "--step", "--box", "--redact", "--arrow"
+    ]
+
     var remaining: [String] = []
     var stream = ArgStream(rawArgs)
 
     while let raw = stream.next() {
+        if raw == "--" {
+            remaining.append(raw)
+            while let rest = stream.next() {
+                remaining.append(rest)
+            }
+            break
+        }
+
         let (flag, inlineValue) = splitFlagEquals(raw)
+        if subcommandValueFlags.contains(flag) {
+            remaining.append(raw)
+            if inlineValue == nil, let value = stream.next() {
+                remaining.append(value)
+            }
+            continue
+        }
+
         switch flag {
         case "--json":
             options.jsonOutput = true
@@ -380,7 +427,7 @@ func extractGlobalOptions(from rawArgs: [String]) throws -> (GlobalOptions, [Str
             options.noLaunch = true
         case "-h", "--help":
             options.showHelp = true
-        case "--version":
+        case "--version" where remaining.isEmpty:
             options.showVersion = true
         case "--token":
             options.token = try takeValue(flag: flag, inlineValue: inlineValue, stream: &stream)
@@ -629,8 +676,8 @@ func parseCaptureCommand(_ args: [String]) throws -> ParsedCommand {
             switch flag {
             case "--id":
                 let val = try takeValue(flag: flag, inlineValue: inlineValue, stream: &stream)
-                guard let parsed = Int(val) else {
-                    throw CLIError.usage("Invalid window --id '\(val)'")
+                guard let parsed = Int(val), parsed > 0, UInt32(exactly: parsed) != nil else {
+                    throw CLIError.usage("Invalid window --id '\(val)'. Expected a positive 32-bit integer.")
                 }
                 windowID = parsed
             case "--app":
@@ -861,6 +908,11 @@ func sendWithAutoLaunch(
         }
 
         let appBundleURL = AppLauncher.resolveSiblingAppBundleURL()
+        if options.socketPath == nil && AppLauncher.isAppAlreadyRunning(appBundleURL: appBundleURL) {
+            throw CLIError.runtime(
+                "PastePlus is already running, but its local CLI & MCP socket is disabled. Enable it in PastePlus Settings → AI & Agents."
+            )
+        }
         try AppLauncher.launchAppInBackground(appBundleURL: appBundleURL)
 
         let deadline = Date().addingTimeInterval(options.launchTimeout)
@@ -1090,6 +1142,7 @@ GLOBAL OPTIONS:
 // MARK: - Main Entry Point
 
 func runCLI() async -> Int32 {
+    Darwin.signal(SIGPIPE, SIG_IGN)
     let rawArgs = Array(CommandLine.arguments.dropFirst())
     var jsonMode = false
 
@@ -1130,7 +1183,8 @@ func runCLI() async -> Int32 {
             let dispatcher = SocketMCPToolDispatcher(
                 client: client,
                 token: options.token,
-                callerExecutable: callerExecutable
+                callerExecutable: callerExecutable,
+                options: options
             )
             let server = AgentMCPServer(
                 dispatcher: dispatcher,

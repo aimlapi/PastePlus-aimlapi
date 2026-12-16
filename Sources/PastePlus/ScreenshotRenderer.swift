@@ -1042,13 +1042,45 @@ enum ScreenshotRenderer {
         let cardHeight = contentHeight + chromeHeightPixels
         let canvasWidth = cardWidth + scaledPadding * 2
         let canvasHeight = cardHeight + scaledPadding * 2
-        guard canvasWidth > 0, canvasHeight > 0,
-              let rep = makeBitmap(width: canvasWidth, height: canvasHeight) else {
+        guard canvasWidth > 0, canvasHeight > 0 else {
             return nil
         }
 
+        let opaqueJPEGContext: CGContext?
+        let alphaBitmap: NSBitmapImageRep?
+        if format == .jpeg {
+            let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+            guard let cgContext = CGContext(
+                data: nil,
+                width: canvasWidth,
+                height: canvasHeight,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: colorSpace,
+                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue
+            ) else {
+                return nil
+            }
+            opaqueJPEGContext = cgContext
+            alphaBitmap = nil
+        } else {
+            guard let rep = makeBitmap(width: canvasWidth, height: canvasHeight) else {
+                return nil
+            }
+            opaqueJPEGContext = nil
+            alphaBitmap = rep
+        }
+
         NSGraphicsContext.saveGraphicsState()
-        guard let context = NSGraphicsContext(bitmapImageRep: rep) else {
+        let context: NSGraphicsContext?
+        if let opaqueJPEGContext {
+            context = NSGraphicsContext(cgContext: opaqueJPEGContext, flipped: false)
+        } else if let alphaBitmap {
+            context = NSGraphicsContext(bitmapImageRep: alphaBitmap)
+        } else {
+            context = nil
+        }
+        guard let context else {
             NSGraphicsContext.restoreGraphicsState()
             return nil
         }
@@ -1060,7 +1092,12 @@ enum ScreenshotRenderer {
         cg.setFlatness(0.1)
 
         let canvasBounds = CGRect(x: 0, y: 0, width: canvasWidth, height: canvasHeight)
-        cg.clear(canvasBounds)
+        if format == .jpeg {
+            cg.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+            cg.fill(canvasBounds)
+        } else {
+            cg.clear(canvasBounds)
+        }
 
         if style.backdropPreset != .none {
             drawBackdropGradient(
@@ -1138,7 +1175,12 @@ enum ScreenshotRenderer {
         cg.restoreGState()
 
         NSGraphicsContext.restoreGraphicsState()
-        return encode(rep: rep, format: format)
+        if let opaqueJPEGContext {
+            guard let cgImage = opaqueJPEGContext.makeImage() else { return nil }
+            return ImageExportEncoder.encode(cgImage, format: .jpeg)
+        }
+        guard let alphaBitmap else { return nil }
+        return encode(rep: alphaBitmap, format: format)
     }
 
     private static func drawBackdropGradient(
@@ -1209,9 +1251,9 @@ enum ScreenshotRenderer {
                 let idx = (y * side + x) * 4
                 let a = Double(pixels[idx + 3]) / 255.0
                 guard a > 0.1 else { continue }
-                sumR += Double(pixels[idx]) / 255.0
-                sumG += Double(pixels[idx + 1]) / 255.0
-                sumB += Double(pixels[idx + 2]) / 255.0
+                sumR += min(1.0, (Double(pixels[idx]) / 255.0) / a)
+                sumG += min(1.0, (Double(pixels[idx + 1]) / 255.0) / a)
+                sumB += min(1.0, (Double(pixels[idx + 2]) / 255.0) / a)
                 count += 1
             }
         }

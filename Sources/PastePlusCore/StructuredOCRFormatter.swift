@@ -75,7 +75,9 @@ public enum StructuredOCRFormatter {
 
     /// Clusters OCR blocks into visual rows sorted top-to-bottom, with each row sorted left-to-right.
     public static func clusterRows(_ blocks: [StructuredOCRBlock]) -> [[StructuredOCRBlock]] {
-        let nonEmpty = blocks.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let nonEmpty = sanitizeBlocks(blocks).filter {
+            !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
         guard !nonEmpty.isEmpty else { return [] }
 
         let sorted = nonEmpty.sorted { lhs, rhs in
@@ -283,8 +285,8 @@ public enum StructuredOCRFormatter {
 
             let first = row[0]
             let deltaX = max(0, first.x - minCodeX)
-            let rawSpaces = deltaX / charWidth
-            let spatialIndent = Int((rawSpaces / 2.0).rounded()) * 2
+            let rawSpaces = min(deltaX / charWidth, 1000)
+            let spatialIndent = rawSpaces.isFinite ? Int((rawSpaces / 2.0).rounded()) * 2 : 0
 
             let stripBaseline = strippedInlineIndices.contains(rowIdx) ? baselineLeadingSpaces : 0
             let leadingInText = max(0, countLeadingSpaces(first.text) - stripBaseline)
@@ -298,7 +300,8 @@ public enum StructuredOCRFormatter {
                 let curr = row[idx]
                 let gap = curr.x - prev.maxX
                 if gap > charWidth * 1.5 {
-                    let spaces = max(1, Int((gap / charWidth).rounded()))
+                    let rawGapSpaces = min(gap / charWidth, 1000)
+                    let spaces = rawGapSpaces.isFinite ? max(1, Int(rawGapSpaces.rounded())) : 1
                     line += String(repeating: " ", count: spaces)
                 } else {
                     line += " "
@@ -314,14 +317,30 @@ public enum StructuredOCRFormatter {
 
     // MARK: - Multiline & Table Helpers
 
+    private static func sanitizeBlocks(_ blocks: [StructuredOCRBlock]) -> [StructuredOCRBlock] {
+        blocks.compactMap { block in
+            guard block.x.isFinite, block.y.isFinite else { return nil }
+            let safeWidth = block.width.isFinite ? max(0, block.width) : 0
+            let safeHeight = block.height.isFinite ? max(0, block.height) : 0
+            return StructuredOCRBlock(
+                text: block.text,
+                x: block.x,
+                y: block.y,
+                width: safeWidth,
+                height: safeHeight
+            )
+        }
+    }
+
     private static func expandMultilineBlocks(
         _ blocks: [StructuredOCRBlock],
         preserveLeadingSpaces: Bool = false
     ) -> [StructuredOCRBlock] {
+        let sanitized = sanitizeBlocks(blocks)
         var result: [StructuredOCRBlock] = []
-        result.reserveCapacity(blocks.count)
+        result.reserveCapacity(sanitized.count)
 
-        for block in blocks {
+        for block in sanitized {
             if !block.text.contains("\n") && !block.text.contains("\r") {
                 result.append(block)
                 continue
@@ -836,8 +855,9 @@ public enum StructuredOCRFormatter {
     }
 
     private static func median(_ values: [Double]) -> Double? {
-        guard !values.isEmpty else { return nil }
-        let sorted = values.sorted()
+        let finite = values.filter(\.isFinite)
+        guard !finite.isEmpty else { return nil }
+        let sorted = finite.sorted()
         let mid = sorted.count / 2
         if sorted.count.isMultiple(of: 2) {
             return (sorted[mid - 1] + sorted[mid]) * 0.5

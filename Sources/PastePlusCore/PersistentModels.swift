@@ -446,7 +446,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         favoriteItemHotKeys = HotKey.normalizedFavoriteItemHotKeys(
             try container.decodeIfPresent([HotKey].self, forKey: .favoriteItemHotKeys) ?? HotKey.favoriteItemDefaults
         )
-        quickActions = try container.decodeIfPresent([QuickActionBinding].self, forKey: .quickActions)
+        quickActions = container.decodeLossyArrayIfPresent(QuickActionBinding.self, forKey: .quickActions)
             ?? QuickActionBinding.migrating(history: historyItemHotKeys, favorites: favoriteItemHotKeys)
         guard Set(quickActions.map(\.id)).count == quickActions.count else {
             throw DecodingError.dataCorruptedError(
@@ -595,12 +595,18 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         }
         indexClipboardImagesWithOCR = (try? container.decodeIfPresent(Bool.self, forKey: .indexClipboardImagesWithOCR)) ?? true
         pasteQueueNextHotKey = (try? container.decodeIfPresent(HotKey.self, forKey: .pasteQueueNextHotKey)) ?? .unset
-        customAgentDescriptors = (try? container.decodeIfPresent([AgentDescriptor].self, forKey: .customAgentDescriptors)) ?? []
+        customAgentDescriptors = container.decodeLossyArrayIfPresent(
+            AgentDescriptor.self,
+            forKey: .customAgentDescriptors
+        ) ?? []
         preferredOutboundAgentID = (try? container.decodeIfPresent(String.self, forKey: .preferredOutboundAgentID)) ?? "claude-desktop"
         let decodedEdge = (try? container.decodeIfPresent(Int.self, forKey: .agentImageMaxPixelEdge)) ?? 1600
         agentImageMaxPixelEdge = min(max(decodedEdge, 640), 4096)
         enableAgentCLI = (try? container.decodeIfPresent(Bool.self, forKey: .enableAgentCLI)) ?? false
-        agentEndpoints = (try? container.decodeIfPresent([ModelEndpointConfiguration].self, forKey: .agentEndpoints)) ?? []
+        agentEndpoints = container.decodeLossyArrayIfPresent(
+            ModelEndpointConfiguration.self,
+            forKey: .agentEndpoints
+        ) ?? []
         activeAgentProviderID = (try? container.decodeIfPresent(String.self, forKey: .activeAgentProviderID)) ?? ""
         sendImageToAgent = (try? container.decodeIfPresent(Bool.self, forKey: .sendImageToAgent)) ?? true
         hasAcceptedRemoteAgentPrivacyNotice = (try? container.decodeIfPresent(Bool.self, forKey: .hasAcceptedRemoteAgentPrivacyNotice)) ?? false
@@ -793,5 +799,41 @@ public enum ImageExportFormat: String, Codable, Sendable, CaseIterable, Equatabl
         case .jpeg: return normalized == "jpeg" || normalized == "jpg"
         case .heic: return normalized == "heic"
         }
+    }
+}
+
+private struct DiscardedDecodableElement: Decodable {
+    init(from decoder: Decoder) throws {}
+}
+
+private extension KeyedDecodingContainer {
+    func decodeLossyArrayIfPresent<Element: Decodable>(
+        _ type: Element.Type,
+        forKey key: Key
+    ) -> [Element]? {
+        guard contains(key) else { return nil }
+        if (try? decodeNil(forKey: key)) == true {
+            return nil
+        }
+        guard var unkeyed = try? nestedUnkeyedContainer(forKey: key) else {
+            return nil
+        }
+        var items: [Element] = []
+        while !unkeyed.isAtEnd {
+            let previousIndex = unkeyed.currentIndex
+            if (try? unkeyed.decodeNil()) == true {
+                if unkeyed.currentIndex == previousIndex { break }
+                continue
+            }
+            if let item = try? unkeyed.decode(Element.self) {
+                items.append(item)
+            } else {
+                _ = try? unkeyed.decode(DiscardedDecodableElement.self)
+            }
+            if unkeyed.currentIndex == previousIndex {
+                break
+            }
+        }
+        return items
     }
 }

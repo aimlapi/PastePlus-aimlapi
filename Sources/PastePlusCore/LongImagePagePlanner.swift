@@ -85,16 +85,15 @@ public enum LongImagePagePlanner {
         }
 
         let sampleStride = max(1, width / 256)
+        let sampleCount = (width + sampleStride - 1) / sampleStride
         var rawEnergies = [Double](repeating: 0, count: height)
-        var previousRowLuma = [Double]()
-        previousRowLuma.reserveCapacity((width + sampleStride - 1) / sampleStride)
+        var previousRowLuma = [Double](repeating: 0, count: sampleCount)
+        var currentRowLuma = [Double](repeating: 0, count: sampleCount)
 
         let inv255Quarter = 0.25 / 255.0
 
         for y in 0..<height {
             let rowBase = y * bytesPerRow
-            var currentRowLuma = [Double]()
-            currentRowLuma.reserveCapacity((width + sampleStride - 1) / sampleStride)
 
             var rowMin = 1.0
             var rowMax = 0.0
@@ -110,7 +109,7 @@ public enum LongImagePagePlanner {
             while x < width {
                 let idx = rowBase + x * 4
                 let luma = (Double(pixels[idx]) + 2.0 * Double(pixels[idx + 1]) + Double(pixels[idx + 2])) * inv255Quarter
-                currentRowLuma.append(luma)
+                currentRowLuma[colIndex] = luma
                 if luma < rowMin { rowMin = luma }
                 if luma > rowMax { rowMax = luma }
 
@@ -121,7 +120,7 @@ public enum LongImagePagePlanner {
                 prevX = luma
                 hasPrevX = true
 
-                if y > 0, colIndex < previousRowLuma.count {
+                if y > 0 {
                     vertDiffSum += abs(luma - previousRowLuma[colIndex])
                     vertSamples += 1
                 }
@@ -134,7 +133,7 @@ public enum LongImagePagePlanner {
             let meanVert = vertSamples > 0 ? vertDiffSum / Double(vertSamples) : 0
             let rowRange = max(0, rowMax - rowMin)
             rawEnergies[y] = meanHoriz + 0.5 * meanVert + 0.35 * rowRange
-            previousRowLuma = currentRowLuma
+            swap(&previousRowLuma, &currentRowLuma)
         }
 
         // 3 行平滑滤波，削弱单像素噪点，突显连续留白带
@@ -175,8 +174,10 @@ public enum LongImagePagePlanner {
             return [LongImagePageSlice(index: 0, startY: 0, height: imageHeight)]
         }
 
-        let windowFraction = min(max(searchWindowFraction, 0.02), 0.45)
-        let minSliceFraction = min(max(minimumSliceHeightFraction, 0.15), 0.85)
+        let safeWindowFraction = searchWindowFraction.isFinite ? searchWindowFraction : 0.18
+        let safeMinSliceFraction = minimumSliceHeightFraction.isFinite ? minimumSliceHeightFraction : 0.35
+        let windowFraction = min(max(safeWindowFraction, 0.02), 0.45)
+        let minSliceFraction = min(max(safeMinSliceFraction, 0.15), 0.85)
         let searchRadius = max(8, Int((Double(targetH) * windowFraction).rounded()))
         let minSlice = min(targetH, max(32, Int((Double(targetH) * minSliceFraction).rounded())))
 
@@ -240,8 +241,11 @@ public enum LongImagePagePlanner {
         var sum = 0.0
         var count = 0
         for idx in low...high {
-            sum += rowEnergies[idx]
-            count += 1
+            let energy = rowEnergies[idx]
+            if energy.isFinite {
+                sum += energy
+                count += 1
+            }
         }
         return count > 0 ? sum / Double(count) : 0
     }

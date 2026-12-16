@@ -1184,7 +1184,7 @@ internal sealed class PinWindow : Window
             if (agents.Count > 0)
             {
                 var sendAiSub = new MenuFlyoutSubItem { Text = L("发送到 AI", "Send to AI"), Icon = new FontIcon { Glyph = Icons.Export } };
-                foreach (var agent in agents.Take(10))
+                foreach (var agent in agents)
                 {
                     var capturedAgent = agent;
                     sendAiSub.Items.Add(MenuItem(capturedAgent.DisplayName, Icons.Paste, () => SendPinToAgentAsync(liveRecord, capturedAgent)));
@@ -1341,22 +1341,33 @@ internal sealed class PinWindow : Window
         _working = true;
         try
         {
+            var maxEdge = _services.Settings.Current.AgentImageMaxPixelEdge;
             string notice;
             if (liveRecord is not null && !_usesRenderedPngForExport)
             {
-                notice = await AgentOutboundService.SendToAgentAsync(liveRecord, agent, _services.History, _services.Clipboard, _services.PasteTarget);
+                try
+                {
+                    notice = await AgentOutboundService.SendToAgentAsync(liveRecord, agent, _services.History, _services.Clipboard, _services.PasteTarget, maxEdge);
+                }
+                catch (FileNotFoundException) when (_isImage)
+                {
+                    var png = await EnsurePngAsync();
+                    notice = await AgentOutboundService.SendPngToAgentAsync(png, agent, _services.CopyPng, _services.Clipboard, _services.PasteTarget, maxEdge);
+                }
             }
             else
             {
                 var png = await EnsurePngAsync();
-                notice = await AgentOutboundService.SendPngToAgentAsync(png, agent, _services.CopyPng, _services.Clipboard, _services.PasteTarget);
+                notice = await AgentOutboundService.SendPngToAgentAsync(png, agent, _services.CopyPng, _services.Clipboard, _services.PasteTarget, maxEdge);
             }
+            if (_closed) return;
             _services.Notice(notice);
         }
         catch (Exception error)
         {
             Log.Error("钉图发送到 AI 失败", error);
-            _services.Notice(L($"发送到 {agent.DisplayName} 失败：{error.Message}", $"Failed to send to {agent.DisplayName}: {error.Message}"));
+            if (!_closed)
+                _services.Notice(L($"发送到 {agent.DisplayName} 失败：{error.Message}", $"Failed to send to {agent.DisplayName}: {error.Message}"));
         }
         finally
         {
@@ -1370,21 +1381,32 @@ internal sealed class PinWindow : Window
         _working = true;
         try
         {
+            var maxEdge = _services.Settings.Current.AgentImageMaxPixelEdge;
             if (liveRecord is not null && !_usesRenderedPngForExport)
             {
-                await AgentOutboundService.CopyCliPathReferenceAsync(liveRecord, _services.History, _services.Clipboard);
+                try
+                {
+                    await AgentOutboundService.CopyCliPathReferenceAsync(liveRecord, _services.History, _services.Clipboard, maxImagePixelEdge: maxEdge);
+                }
+                catch (FileNotFoundException) when (_isImage)
+                {
+                    var png = await EnsurePngAsync();
+                    await AgentOutboundService.CopyCliPathReferenceFromPngAsync(png, _services.Clipboard, maxImagePixelEdge: maxEdge);
+                }
             }
             else
             {
                 var png = await EnsurePngAsync();
-                await AgentOutboundService.CopyCliPathReferenceFromPngAsync(png, _services.Clipboard);
+                await AgentOutboundService.CopyCliPathReferenceFromPngAsync(png, _services.Clipboard, maxImagePixelEdge: maxEdge);
             }
+            if (_closed) return;
             _services.Notice(L("已复制 CLI 引用 (@path)", "Copied CLI reference (@path)"));
         }
         catch (Exception error)
         {
             Log.Error("钉图复制 CLI 引用失败", error);
-            _services.Notice(L($"复制 CLI 引用失败：{error.Message}", $"Failed to copy CLI reference: {error.Message}"));
+            if (!_closed)
+                _services.Notice(L($"复制 CLI 引用失败：{error.Message}", $"Failed to copy CLI reference: {error.Message}"));
         }
         finally
         {

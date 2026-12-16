@@ -100,11 +100,7 @@ public enum AgentWireJSON: Codable, Equatable, Hashable, Sendable {
         case .int(let value):
             return value
         case .double(let value):
-            guard value.isFinite, value.rounded(.towardZero) == value,
-                  value >= Double(Int.min), value <= Double(Int.max) else {
-                return nil
-            }
-            return Int(value)
+            return Int(exactly: value)
         default:
             return nil
         }
@@ -372,6 +368,52 @@ public enum AgentWireSocketPath {
         return URL(fileURLWithPath: "/tmp", isDirectory: true)
             .appendingPathComponent(dirName, isDirectory: true)
             .appendingPathComponent(AgentWireConstants.socketFileName)
+    }
+
+    /// Creates or validates the socket parent directory, verifying via `lstat` that it is a real
+    /// directory (not a symlink) owned by the current UID with `0700` permissions.
+    public static func ensureSecureSocketDirectory(at dirURL: URL, uid: uid_t = getuid()) -> Bool {
+        let dirPath = dirURL.path
+        var st = stat()
+        if Darwin.lstat(dirPath, &st) != 0 {
+            guard errno == ENOENT else {
+                return false
+            }
+            let parentURL = dirURL.deletingLastPathComponent()
+            do {
+                try FileManager.default.createDirectory(
+                    at: parentURL,
+                    withIntermediateDirectories: true
+                )
+            } catch {
+                return false
+            }
+            if Darwin.mkdir(dirPath, 0o700) != 0 && errno != EEXIST {
+                return false
+            }
+            guard Darwin.lstat(dirPath, &st) == 0 else {
+                return false
+            }
+        }
+
+        guard (st.st_mode & S_IFMT) == S_IFDIR, st.st_uid == uid else {
+            return false
+        }
+
+        if (st.st_mode & 0o777) != 0o700 {
+            guard Darwin.chmod(dirPath, 0o700) == 0 else {
+                return false
+            }
+            var verified = stat()
+            guard Darwin.lstat(dirPath, &verified) == 0,
+                  (verified.st_mode & S_IFMT) == S_IFDIR,
+                  verified.st_uid == uid,
+                  (verified.st_mode & 0o777) == 0o700 else {
+                return false
+            }
+        }
+
+        return true
     }
 }
 
@@ -774,44 +816,95 @@ public struct AgentMCPServer: Sendable {
     }
 
     public func runStdioLoop() async {
-        let stdin = FileHandle.standardInput
-        let stdout = FileHandle.standardOutput
+        let maxInputLineBytes = 8 * 1024 * 1024
         var buffer = Data()
+        var chunk = [UInt8](repeating: 0, count: 16 * 1024)
+        var discardingOversizedLine = false
 
         while true {
-            let chunk = stdin.availableData
-            if chunk.isEmpty {
-                break
+            let count = chunk.withUnsafeMutableBytes { rawBuffer -> Int in
+                guard let base = rawBuffer.baseAddress else { return -1 }
+                return Darwin.read(STDIN_FILENO, base, rawBuffer.count)
             }
-            buffer.append(chunk)
 
-            while let newlineIdx = buffer.firstIndex(of: 0x0A) {
-                var lineData = buffer[..<newlineIdx]
-                if lineData.last == 0x0D {
-                    lineData = lineData.dropLast()
-                }
-                buffer.removeSubrange(...newlineIdx)
-
-                guard let line = String(data: lineData, encoding: .utf8) else {
-                    if let errorLine = encodeResponse(
-                        .failure(id: nil, code: AgentWireError.parseError, message: "Invalid UTF-8 input")
-                    ) {
-                        writeLine(errorLine, to: stdout)
+            if count > 0 {
+                let slice = chunk[0..<count]
+                if discardingOversizedLine {
+                    if let newlineIdx = slice.firstIndex(of: 0x0A) {
+                        discardingOversizedLine = false
+                        let nextStart = slice.index(after: newlineIdx)
+                        if nextStart < slice.endIndex {
+                            buffer.append(contentsOf: slice[nextStart...])
+                        }
                     }
                     continue
                 }
 
-                if let reply = await handleLine(line) {
-                    writeLine(reply, to: stdout)
+                buffer.append(contentsOf: slice)
+                while let newlineIdx = buffer.firstIndex(of: 0x0A) {
+                    var lineData = buffer[..<newlineIdx]
+                    if lineData.last == 0x0D {
+                        lineData = lineData.dropLast()
+                    }
+                    buffer.removeSubrange(...newlineIdx)
+
+                    if lineData.count > maxInputLineBytes {
+                        if let errorLine = encodeResponse(
+                            .failure(id: nil, code: AgentWireError.invalidRequest, message: "Request exceeded maximum size.")
+                        ) {
+                            writeLineToStdout(errorLine)
+                        }
+                        continue
+                    }
+
+                    guard let line = String(data: lineData, encoding: .utf8) else {
+                        if let errorLine = encodeResponse(
+                            .failure(id: nil, code: AgentWireError.parseError, message: "Invalid UTF-8 input")
+                        ) {
+                            writeLineToStdout(errorLine)
+                        }
+                        continue
+                    }
+
+                    if let reply = await handleLine(line) {
+                        writeLineToStdout(reply)
+                    }
                 }
+
+                if buffer.count > maxInputLineBytes {
+                    buffer.removeAll(keepingCapacity: false)
+                    discardingOversizedLine = true
+                    if let errorLine = encodeResponse(
+                        .failure(id: nil, code: AgentWireError.invalidRequest, message: "Request exceeded maximum size.")
+                    ) {
+                        writeLineToStdout(errorLine)
+                    }
+                }
+                continue
             }
+
+            if count == 0 {
+                break
+            }
+
+            let err = errno
+            if err == EINTR {
+                continue
+            }
+            if err == EAGAIN || err == EWOULDBLOCK {
+                var pfd = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
+                _ = Darwin.poll(&pfd, 1, 100)
+                continue
+            }
+            break
         }
 
-        if !buffer.isEmpty {
+        if !discardingOversizedLine && !buffer.isEmpty {
             let trailing = buffer.last == 0x0D ? buffer.dropLast() : buffer[...]
-            if let line = String(data: trailing, encoding: .utf8),
+            if trailing.count <= maxInputLineBytes,
+               let line = String(data: trailing, encoding: .utf8),
                let reply = await handleLine(line) {
-                writeLine(reply, to: stdout)
+                writeLineToStdout(reply)
             }
         }
     }
@@ -853,11 +946,21 @@ public struct AgentMCPServer: Sendable {
             )
         }
 
-        let params = root["params"]?.objectValue ?? [:]
-
         // Notifications do not have an `id` and must not receive a JSON-RPC reply.
         if method == "notifications/initialized" || id == nil || method.hasPrefix("notifications/") {
             return nil
+        }
+
+        let params: [String: AgentWireJSON]
+        if let rawParams = root["params"], !rawParams.isNull {
+            guard let dict = rawParams.objectValue else {
+                return encodeResponse(
+                    .failure(id: id, code: AgentWireError.invalidParams, message: "'params' must be a JSON object")
+                )
+            }
+            params = dict
+        } else {
+            params = [:]
         }
 
         switch method {
@@ -953,9 +1056,27 @@ public struct AgentMCPServer: Sendable {
         return String(data: data, encoding: .utf8)
     }
 
-    private func writeLine(_ line: String, to handle: FileHandle) {
+    private func writeLineToStdout(_ line: String) {
         guard var data = line.data(using: .utf8) else { return }
         data.append(0x0A)
-        try? handle.write(contentsOf: data)
+        var offset = 0
+        data.withUnsafeBytes { rawBuffer in
+            guard let base = rawBuffer.baseAddress else { return }
+            while offset < data.count {
+                let written = Darwin.write(STDOUT_FILENO, base.advanced(by: offset), data.count - offset)
+                if written > 0 {
+                    offset += written
+                } else if written < 0 && errno == EINTR {
+                    continue
+                } else if written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) {
+                    var pfd = pollfd(fd: STDOUT_FILENO, events: Int16(POLLOUT), revents: 0)
+                    if Darwin.poll(&pfd, 1, 1000) <= 0 {
+                        break
+                    }
+                } else {
+                    break
+                }
+            }
+        }
     }
 }

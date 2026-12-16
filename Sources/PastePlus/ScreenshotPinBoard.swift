@@ -54,6 +54,7 @@ final class ScreenshotPinBoard: ObservableObject {
 
     func configure(appState: AppState) {
         self.appState = appState
+        InstalledAgentMenuCache.shared.refreshIfNeeded(custom: appState.settings.customAgentDescriptors)
     }
 
     /// Pre-flight capacity check so screenshot pinning does not insert a history item when the board is full.
@@ -334,6 +335,8 @@ final class ScreenshotPinBoard: ObservableObject {
         var pinStyle = rec.style
         pinStyle.contentPadding = 0
         pinStyle.shadowEnabled = false
+        pinStyle.backdropPreset = .none
+        pinStyle.windowChrome = .none
         let renderStyle = pinStyle
         let annotations = rec.annotations
         let pngData = await Task.detached(priority: .userInitiated) {
@@ -1789,14 +1792,15 @@ final class PinnedScreenshotWindow: NSPanel {
                 self?.sendPinToAgent(preferred.id, liveRecord: liveRecord)
             })
         }
-        let desktops = AgentOutboundService.installedDesktopAgents(custom: custom).filter { $0.id != preferredID }
+        let cachedAgents = InstalledAgentMenuCache.shared.snapshot(custom: custom)
+        let desktops = cachedAgents.desktopAgents.filter { $0.id != preferredID }
         for agent in desktops {
             subEntries.append(.action(L("发送到 \(agent.displayName)", "Send to \(agent.displayName)"), symbol: "sparkles") { [weak self] in
                 self?.sendPinToAgent(agent.id, liveRecord: liveRecord)
             })
         }
 
-        let cliAgents = AgentOutboundService.installedCLIAgents(custom: custom)
+        let cliAgents = cachedAgents.cliAgents
         let cliTargets = cliAgents.isEmpty
             ? AgentRegistry.mergedDescriptors(custom: custom)
                 .filter { $0.capabilities.contains(.acceptsCLIPathReference) }

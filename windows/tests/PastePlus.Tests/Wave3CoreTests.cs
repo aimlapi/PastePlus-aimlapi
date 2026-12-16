@@ -215,4 +215,37 @@ public sealed class Wave3CoreTests
         Assert.Equal("macosDark", decoded.ScreenshotWindowChrome);
         Assert.Equal("ep-deepseek", decoded.ScreenshotTranslationProviderID);
     }
+
+    [Fact]
+    public void StructuredOcrFormatterFiltersNonFiniteAndClampsExtremeCoordinates()
+    {
+        var tableBlocks = new List<StructuredOcrBlock>
+        {
+            new("ColA", 0.10, 0.10, 0.12, 0.03),
+            new("ColB", 0.50, 0.10, 0.12, 0.03),
+            new("Val1", 0.10, 0.16, 0.12, 0.03),
+            new("Val2", 0.50, 0.16, 0.12, 0.03),
+            new("NaNX", double.NaN, 0.16, 0.12, 0.03),
+            new("InfW", 0.10, 0.22, double.PositiveInfinity, 0.03),
+            new("NaNH", 0.50, 0.22, 0.12, double.NaN),
+        };
+        var csv = StructuredOcrFormatter.FormatTable(tableBlocks, StructuredTableFormat.Csv);
+        Assert.DoesNotContain("NaNX", csv);
+        Assert.DoesNotContain("InfW", csv);
+        Assert.DoesNotContain("NaNH", csv);
+        Assert.Contains("Val1,Val2", csv);
+
+        var codeBlocks = new List<StructuredOcrBlock>
+        {
+            new("var a = 1;", 0.10, 0.10, 0.10, 0.03),
+            new("var b = 2;", 1e6, 0.15, 0.10, 0.03),
+            new("var c = 3;", 0.10, 0.20, 0.10, 0.03),
+            new("bad", double.NaN, 0.25, 0.10, 0.03),
+        };
+        var formatted = StructuredOcrFormatter.FormatCode(codeBlocks);
+        Assert.Contains("var b = 2;", formatted);
+        Assert.DoesNotContain("bad", formatted);
+        var lines = formatted.Split('\n');
+        Assert.True(lines[1].Length <= 300);
+    }
 }

@@ -82,7 +82,9 @@ enum ModelChatClientError: LocalizedError {
     case missingAPIKey(String)
     case httpError(Int, String)
     case malformedResponse
+    case responseTooLarge
     case emptyTranslationResult
+    case translationCountMismatch(Int, Int)
 
     var errorDescription: String? {
         switch self {
@@ -98,8 +100,12 @@ enum ModelChatClientError: LocalizedError {
                 : L("模型服务返回 HTTP \(code)：\(detail)", "Model endpoint returned HTTP \(code): \(detail)")
         case .malformedResponse:
             return L("无法解析模型返回的结果格式。", "Could not parse the response returned by the model endpoint.")
+        case .responseTooLarge:
+            return L("模型返回内容超出大小限制。", "Model response exceeded the maximum allowed size.")
         case .emptyTranslationResult:
             return L("模型未返回有效翻译文本。", "The model returned an empty translation result.")
+        case let .translationCountMismatch(expected, actual):
+            return L("模型返回的译文行数（\(actual)）与原文（\(expected)）不一致。", "Model returned \(actual) translated lines, expected \(expected).")
         }
     }
 }
@@ -118,21 +124,48 @@ struct DiscoveredLocalModelService: Identifiable, Equatable, Sendable {
     let models: [String]
 }
 
+private final class RedirectBlockingSessionDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        // Reject all HTTP redirects to prevent SSRF, TLS downgrade, or credential forwarding.
+        completionHandler(nil)
+    }
+}
+
 // MARK: - Unified HTTP Model Client
 
 final class ModelChatClient: Sendable {
     static let shared = ModelChatClient()
+    private static let maxResponseBytes = 16 * 1024 * 1024
 
     private let session: URLSession
+    private let redirectDelegate: RedirectBlockingSessionDelegate?
+    private let ownsSession: Bool
 
     init(session: URLSession? = nil) {
         if let session {
             self.session = session
+            self.redirectDelegate = nil
+            self.ownsSession = false
         } else {
             let config = URLSessionConfiguration.ephemeral
             config.timeoutIntervalForRequest = 35
             config.timeoutIntervalForResource = 60
-            self.session = URLSession(configuration: config)
+            let delegate = RedirectBlockingSessionDelegate()
+            self.redirectDelegate = delegate
+            self.session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+            self.ownsSession = true
+        }
+    }
+
+    deinit {
+        if ownsSession {
+            session.finishTasksAndInvalidate()
         }
     }
 
@@ -156,8 +189,7 @@ final class ModelChatClient: Sendable {
                     }
                     var request = URLRequest(url: modelsURL)
                     request.timeoutInterval = 1.0
-                    guard let (data, response) = try? await self.session.data(for: request),
-                          let http = response as? HTTPURLResponse,
+                    guard let (data, http) = try? await self.performRequest(request, maxBytes: 4 * 1024 * 1024),
                           (200..<300).contains(http.statusCode) else {
                         return nil
                     }
@@ -184,7 +216,10 @@ final class ModelChatClient: Sendable {
         for configuration: ModelEndpointConfiguration,
         apiKeyOverride: String? = nil
     ) async throws -> [String] {
-        guard let modelsURL = ModelEndpointPolicy.deriveModelsURL(from: configuration.baseURL) else {
+        guard let modelsURL = ModelEndpointPolicy.deriveModelsURL(
+            from: configuration.baseURL,
+            protocolKind: configuration.protocolKind
+        ) else {
             throw ModelEndpointValidationError.invalidURL
         }
         var request = URLRequest(url: modelsURL)
@@ -195,10 +230,7 @@ final class ModelChatClient: Sendable {
             applyAuthHeaders(to: &request, protocolKind: configuration.protocolKind, apiKey: key)
         }
 
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw ModelChatClientError.malformedResponse
-        }
+        let (data, http) = try await performRequest(request)
         guard (200..<300).contains(http.statusCode) else {
             let detail = ModelEndpointPolicy.extractErrorMessage(from: data) ?? ""
             throw ModelChatClientError.httpError(http.statusCode, detail)
@@ -246,7 +278,9 @@ final class ModelChatClient: Sendable {
         \(sceneSummaryJSON)
         """
 
-        // Prefer native tool-calling unless explicitly disabled, with automatic JSON-plan fallback on HTTP 400/422.
+        // Prefer native tool-calling unless explicitly disabled, with automatic JSON-plan fallback on HTTP 400/422
+        // only when no canvas mutations have occurred yet.
+        let mutationTracker = ToolMutationTracker()
         if endpoint.supportsTools != false && !toolDefs.isEmpty {
             do {
                 return try await runWithNativeTools(
@@ -258,9 +292,13 @@ final class ModelChatClient: Sendable {
                     userPrompt: userPrompt,
                     toolDefinitions: toolDefs,
                     imageData: includeImage ? imageData : nil,
-                    surface: surface
+                    surface: surface,
+                    mutationTracker: mutationTracker
                 )
-            } catch let ModelChatClientError.httpError(code, _) where code == 400 || code == 422 {
+            } catch let ModelChatClientError.httpError(code, detail) where code == 400 || code == 422 {
+                if mutationTracker.didMutate {
+                    throw ModelChatClientError.httpError(code, detail)
+                }
                 // Fall back cleanly to JSON-plan mode when an OpenAI-compatible gateway rejects `tools`.
             }
         }
@@ -304,31 +342,50 @@ final class ModelChatClient: Sendable {
             throw ModelChatClientError.missingAPIKey(endpoint.name)
         }
 
-        let inputPayload: [String: Any] = [
-            "sourceLanguage": sourceLanguage,
-            "targetLanguage": targetLanguage,
-            "items": texts
-        ]
-        let inputJSON = String(data: try JSONSerialization.data(withJSONObject: inputPayload), encoding: .utf8) ?? "{}"
-        let system = "You are a precise UI/document translator. Translate each string in `items` into \(targetLanguage) while preserving array length and order. Return strict JSON object: {\"translations\": [\"...\"]}. Do not wrap in markdown fences."
-        let contentText = try await singleTextCompletion(
-            endpointURL: endpointURL,
-            protocolKind: endpoint.protocolKind,
-            modelID: modelID,
-            apiKey: apiKey,
-            systemPrompt: system,
-            userPrompt: inputJSON,
-            imageData: nil
-        )
-        guard let parsed = parseJSONObject(from: contentText),
-              let translations = parsed["translations"] as? [String],
-              !translations.isEmpty else {
-            throw ModelChatClientError.emptyTranslationResult
+        let batchSize = 25
+        let system = "You are a precise UI/document translator. Translate each string in `items` into \(targetLanguage) while preserving exact array length and order. Return strict JSON object: {\"translations\": [\"...\"]}. Do not wrap in markdown fences."
+        var allTranslations: [String] = []
+        allTranslations.reserveCapacity(texts.count)
+
+        var start = 0
+        while start < texts.count {
+            let end = min(start + batchSize, texts.count)
+            let batch = Array(texts[start..<end])
+            let inputPayload: [String: Any] = [
+                "sourceLanguage": sourceLanguage,
+                "targetLanguage": targetLanguage,
+                "items": batch
+            ]
+            let inputJSON = String(data: try JSONSerialization.data(withJSONObject: inputPayload), encoding: .utf8) ?? "{}"
+            let contentText = try await singleTextCompletion(
+                endpointURL: endpointURL,
+                protocolKind: endpoint.protocolKind,
+                modelID: modelID,
+                apiKey: apiKey,
+                systemPrompt: system,
+                userPrompt: inputJSON,
+                imageData: nil
+            )
+            guard let parsed = parseJSONObject(from: contentText),
+                  let translations = parsed["translations"] as? [String],
+                  !translations.isEmpty else {
+                throw ModelChatClientError.emptyTranslationResult
+            }
+            guard translations.count == batch.count else {
+                throw ModelChatClientError.translationCountMismatch(batch.count, translations.count)
+            }
+            allTranslations.append(contentsOf: translations)
+            start = end
         }
-        return translations
+        return allTranslations
     }
 
     // MARK: - Native Tool-Calling Loop
+
+    @MainActor
+    private final class ToolMutationTracker {
+        var didMutate = false
+    }
 
     @MainActor
     private func runWithNativeTools(
@@ -340,7 +397,8 @@ final class ModelChatClient: Sendable {
         userPrompt: String,
         toolDefinitions: [AgentToolDefinition],
         imageData: Data?,
-        surface: AgentActionSurface
+        surface: AgentActionSurface,
+        mutationTracker: ToolMutationTracker
     ) async throws -> AgentSurfaceExecutionSummary {
         switch protocolKind {
         case .openAICompatible:
@@ -352,7 +410,8 @@ final class ModelChatClient: Sendable {
                 userPrompt: userPrompt,
                 toolDefinitions: toolDefinitions,
                 imageData: imageData,
-                surface: surface
+                surface: surface,
+                mutationTracker: mutationTracker
             )
         case .anthropicMessages:
             return try await runAnthropicNativeToolLoop(
@@ -363,7 +422,8 @@ final class ModelChatClient: Sendable {
                 userPrompt: userPrompt,
                 toolDefinitions: toolDefinitions,
                 imageData: imageData,
-                surface: surface
+                surface: surface,
+                mutationTracker: mutationTracker
             )
         }
     }
@@ -377,7 +437,8 @@ final class ModelChatClient: Sendable {
         userPrompt: String,
         toolDefinitions: [AgentToolDefinition],
         imageData: Data?,
-        surface: AgentActionSurface
+        surface: AgentActionSurface,
+        mutationTracker: ToolMutationTracker
     ) async throws -> AgentSurfaceExecutionSummary {
         var userContent: Any = userPrompt
         if let imageData {
@@ -423,7 +484,8 @@ final class ModelChatClient: Sendable {
                 throw ModelChatClientError.malformedResponse
             }
 
-            let textReply = (message["content"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let textReply = extractOpenAIMessageText(from: message)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard let toolCalls = message["tool_calls"] as? [[String: Any]], !toolCalls.isEmpty else {
                 return AgentSurfaceExecutionSummary(
                     assistantMessage: textReply.isEmpty ? L("已完成画面标注处理。", "Completed screenshot updates.") : textReply,
@@ -439,23 +501,32 @@ final class ModelChatClient: Sendable {
             messages.append(assistantTurn)
 
             for call in toolCalls {
-                if appliedToolCount >= maxCalls {
-                    break
-                }
                 let callID = (call["id"] as? String) ?? UUID().uuidString
+                if appliedToolCount >= maxCalls {
+                    messages.append([
+                        "role": "tool",
+                        "tool_call_id": callID,
+                        "content": "Tool call limit (\(maxCalls)) reached."
+                    ])
+                    continue
+                }
                 let fn = call["function"] as? [String: Any]
                 let toolName = (fn?["name"] as? String) ?? ""
-                let argsJSON = (fn?["arguments"] as? String) ?? "{}"
+                let argsJSON = encodeArgumentsJSON(fn?["arguments"])
 
                 let output = try await surface.invoke(tool: toolName, argumentsJSON: argsJSON)
                 if output.didMutate && !output.isError {
                     appliedToolCount += 1
+                    mutationTracker.didMutate = true
                 }
                 messages.append([
                     "role": "tool",
                     "tool_call_id": callID,
                     "content": output.text
                 ])
+            }
+            if appliedToolCount >= maxCalls {
+                break
             }
         }
 
@@ -475,7 +546,8 @@ final class ModelChatClient: Sendable {
         userPrompt: String,
         toolDefinitions: [AgentToolDefinition],
         imageData: Data?,
-        surface: AgentActionSurface
+        surface: AgentActionSurface,
+        mutationTracker: ToolMutationTracker
     ) async throws -> AgentSurfaceExecutionSummary {
         var userBlocks: [[String: Any]] = []
         if let imageData {
@@ -509,7 +581,7 @@ final class ModelChatClient: Sendable {
         for _ in 0..<maxTurns {
             let body: [String: Any] = [
                 "model": modelID,
-                "max_tokens": 1600,
+                "max_tokens": 4096,
                 "system": systemPrompt,
                 "messages": messages,
                 "tools": toolsJSON
@@ -543,8 +615,16 @@ final class ModelChatClient: Sendable {
 
             var toolResults: [[String: Any]] = []
             for block in toolUseBlocks {
-                if appliedToolCount >= maxCalls { break }
                 let toolUseID = (block["id"] as? String) ?? UUID().uuidString
+                if appliedToolCount >= maxCalls {
+                    toolResults.append([
+                        "type": "tool_result",
+                        "tool_use_id": toolUseID,
+                        "content": "Tool call limit (\(maxCalls)) reached.",
+                        "is_error": true
+                    ])
+                    continue
+                }
                 let name = (block["name"] as? String) ?? ""
                 let inputObj = block["input"] as? [String: Any] ?? [:]
                 let argsData = (try? JSONSerialization.data(withJSONObject: inputObj)) ?? Data("{}".utf8)
@@ -553,6 +633,7 @@ final class ModelChatClient: Sendable {
                 let output = try await surface.invoke(tool: name, argumentsJSON: argsString)
                 if output.didMutate && !output.isError {
                     appliedToolCount += 1
+                    mutationTracker.didMutate = true
                 }
                 toolResults.append([
                     "type": "tool_result",
@@ -562,6 +643,9 @@ final class ModelChatClient: Sendable {
                 ])
             }
             messages.append(["role": "user", "content": toolResults])
+            if appliedToolCount >= maxCalls {
+                break
+            }
         }
 
         return AgentSurfaceExecutionSummary(
@@ -669,7 +753,7 @@ final class ModelChatClient: Sendable {
             let json = try await postJSON(url: endpointURL, protocolKind: .openAICompatible, apiKey: apiKey, body: body)
             guard let choices = json["choices"] as? [[String: Any]],
                   let message = choices.first?["message"] as? [String: Any],
-                  let text = message["content"] as? String else {
+                  let text = extractOpenAIMessageText(from: message) else {
                 throw ModelChatClientError.malformedResponse
             }
             return text
@@ -689,7 +773,7 @@ final class ModelChatClient: Sendable {
             userBlocks.append(["type": "text", "text": userPrompt])
             let body: [String: Any] = [
                 "model": modelID,
-                "max_tokens": 1600,
+                "max_tokens": 4096,
                 "system": systemPrompt,
                 "messages": [["role": "user", "content": userBlocks]]
             ]
@@ -719,10 +803,7 @@ final class ModelChatClient: Sendable {
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw ModelChatClientError.malformedResponse
-        }
+        let (data, http) = try await performRequest(request)
         guard (200..<300).contains(http.statusCode) else {
             let detail = ModelEndpointPolicy.extractErrorMessage(from: data) ?? ""
             throw ModelChatClientError.httpError(http.statusCode, detail)
@@ -768,15 +849,117 @@ final class ModelChatClient: Sendable {
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 
+    private func performRequest(_ request: URLRequest, maxBytes: Int = maxResponseBytes) async throws -> (Data, HTTPURLResponse) {
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw ModelChatClientError.malformedResponse
+        }
+        if http.expectedContentLength > Int64(maxBytes) {
+            throw ModelChatClientError.responseTooLarge
+        }
+        var data = Data()
+        if http.expectedContentLength > 0 {
+            data.reserveCapacity(min(Int(http.expectedContentLength), maxBytes))
+        }
+        for try await byte in bytes {
+            if data.count >= maxBytes {
+                throw ModelChatClientError.responseTooLarge
+            }
+            data.append(byte)
+        }
+        return (data, http)
+    }
+
+    private func extractOpenAIMessageText(from message: [String: Any]) -> String? {
+        if let text = message["content"] as? String {
+            return text
+        }
+        if let parts = message["content"] as? [[String: Any]] {
+            let chunks = parts.compactMap { part -> String? in
+                if let text = part["text"] as? String, !text.isEmpty {
+                    return text
+                }
+                if let textObj = part["text"] as? [String: Any],
+                   let value = textObj["value"] as? String,
+                   !value.isEmpty {
+                    return value
+                }
+                return nil
+            }
+            if !chunks.isEmpty {
+                return chunks.joined(separator: "\n")
+            }
+        }
+        return nil
+    }
+
+    private func encodeArgumentsJSON(_ rawArguments: Any?) -> String {
+        if let str = rawArguments as? String {
+            return str
+        }
+        if let dict = rawArguments as? [String: Any],
+           let data = try? JSONSerialization.data(withJSONObject: dict),
+           let str = String(data: data, encoding: .utf8) {
+            return str
+        }
+        return "{}"
+    }
+
     private func parseJSONObject(from raw: String) -> [String: Any]? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if let direct = parseJSONDictionary(trimmed) {
             return direct
         }
-        if let start = trimmed.firstIndex(of: "{"),
-           let end = trimmed.lastIndex(of: "}"),
-           start < end {
-            return parseJSONDictionary(String(trimmed[start...end]))
+
+        // Strip markdown fences if present (e.g. ```json ... ```).
+        if let fenceStart = trimmed.range(of: "```") {
+            let afterOpening = trimmed[fenceStart.upperBound...]
+            let contentStart = afterOpening.firstIndex(of: "\n").map { afterOpening.index(after: $0) } ?? afterOpening.startIndex
+            if let fenceEnd = trimmed[contentStart...].range(of: "```") {
+                let inner = String(trimmed[contentStart..<fenceEnd.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if let parsed = parseJSONDictionary(inner) {
+                    return parsed
+                }
+            }
+        }
+
+        // Scan balanced top-level `{ ... }` objects, respecting JSON strings and escapes.
+        var depth = 0
+        var inString = false
+        var escaped = false
+        var objectStart: String.Index?
+
+        var idx = trimmed.startIndex
+        while idx < trimmed.endIndex {
+            let ch = trimmed[idx]
+            if inString {
+                if escaped {
+                    escaped = false
+                } else if ch == "\\" {
+                    escaped = true
+                } else if ch == "\"" {
+                    inString = false
+                }
+            } else {
+                if ch == "\"" {
+                    inString = true
+                } else if ch == "{" {
+                    if depth == 0 {
+                        objectStart = idx
+                    }
+                    depth += 1
+                } else if ch == "}" && depth > 0 {
+                    depth -= 1
+                    if depth == 0, let start = objectStart {
+                        let candidate = String(trimmed[start...idx])
+                        if let parsed = parseJSONDictionary(candidate) {
+                            return parsed
+                        }
+                        objectStart = nil
+                    }
+                }
+            }
+            idx = trimmed.index(after: idx)
         }
         return nil
     }

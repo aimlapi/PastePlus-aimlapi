@@ -136,6 +136,8 @@ struct SettingsPanelView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("pasteplus.openAgentSettings"))) { _ in
+            SettingsPanelNavigation.pendingSection = nil
+            searchQuery = ""
             selectedSection = .agents
         }
         .onChange(of: selectedSection) { oldSection, newSection in
@@ -559,6 +561,11 @@ struct SettingsPanelView: View {
     }
 
     private func syncWindowOpenState() {
+        if let pending = SettingsPanelNavigation.pendingSection {
+            SettingsPanelNavigation.pendingSection = nil
+            searchQuery = ""
+            selectedSection = pending
+        }
         syncShortcutDraftsFromSettings()
         historyDraft = appState.settings.historyLimits
         loadHistoryDraftFields()
@@ -701,6 +708,11 @@ enum SettingsSidebarGroup: CaseIterable, Identifiable {
         case .system: [.permissions, .diagnostics]
         }
     }
+}
+
+@MainActor
+enum SettingsPanelNavigation {
+    static var pendingSection: SettingsSection?
 }
 
 enum SettingsSection: CaseIterable, Identifiable {

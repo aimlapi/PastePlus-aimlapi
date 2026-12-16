@@ -175,7 +175,8 @@ extension HistoryPanelViewModel {
             })
         }
 
-        let desktopAgents = AgentOutboundService.installedDesktopAgents(custom: custom)
+        let cachedAgents = InstalledAgentMenuCache.shared.snapshot(custom: custom)
+        let desktopAgents = cachedAgents.desktopAgents
             .filter { $0.id != preferredID }
         for agent in desktopAgents {
             subEntries.append(.action(L("发送到 \(agent.displayName)", "Send to \(agent.displayName)"), symbol: "sparkles") { [weak self] in
@@ -183,7 +184,7 @@ extension HistoryPanelViewModel {
             })
         }
 
-        let cliAgents = AgentOutboundService.installedCLIAgents(custom: custom)
+        let cliAgents = cachedAgents.cliAgents
         let cliTargets = cliAgents.isEmpty
             ? AgentRegistry.mergedDescriptors(custom: custom)
                 .filter { $0.capabilities.contains(.acceptsCLIPathReference) }
@@ -312,5 +313,90 @@ struct HistoryMenuContent: View {
         } else {
             Text(entry.title)
         }
+    }
+}
+
+/// Caches desktop and CLI agent discovery off `@MainActor` so context-menu construction
+/// never blocks the UI thread scanning `/Applications` or `PATH`.
+@MainActor
+final class InstalledAgentMenuCache {
+    static let shared = InstalledAgentMenuCache()
+
+    private var cachedCustomDescriptors: [AgentDescriptor]?
+    private var cachedDesktopAgents: [AgentDescriptor] = []
+    private var cachedCLIAgents: [(descriptor: AgentDescriptor, executableURL: URL)] = []
+    private var lastRefreshedAt: Date = .distantPast
+    private var refreshTask: Task<Void, Never>?
+    private let cacheTTL: TimeInterval = 30
+
+    private init() {}
+
+    func snapshot(custom: [AgentDescriptor]) -> (
+        desktopAgents: [AgentDescriptor],
+        cliAgents: [(descriptor: AgentDescriptor, executableURL: URL)]
+    ) {
+        refreshIfNeeded(custom: custom)
+        if cachedCustomDescriptors == custom {
+            return (cachedDesktopAgents, cachedCLIAgents)
+        }
+        let validIDs = Set(AgentRegistry.mergedDescriptors(custom: custom).map(\.id))
+        return (
+            cachedDesktopAgents.filter { validIDs.contains($0.id) },
+            cachedCLIAgents.filter { validIDs.contains($0.descriptor.id) }
+        )
+    }
+
+    func refreshIfNeeded(custom: [AgentDescriptor], force: Bool = false) {
+        let now = Date()
+        let isStale = cachedCustomDescriptors != custom
+            || force
+            || now.timeIntervalSince(lastRefreshedAt) >= cacheTTL
+        guard isStale, refreshTask == nil else { return }
+
+        let targetCustom = custom
+        refreshTask = Task { @MainActor [weak self] in
+            let discovered = await Task.detached(priority: .utility) {
+                Self.probeInstalledAgents(custom: targetCustom)
+            }.value
+            guard let self else { return }
+            self.refreshTask = nil
+            self.cachedCustomDescriptors = targetCustom
+            self.cachedDesktopAgents = discovered.desktops
+            self.cachedCLIAgents = discovered.clis
+            self.lastRefreshedAt = Date()
+        }
+    }
+
+    private nonisolated static func probeInstalledAgents(custom: [AgentDescriptor]) -> (
+        desktops: [AgentDescriptor],
+        clis: [(descriptor: AgentDescriptor, executableURL: URL)]
+    ) {
+        let merged = AgentRegistry.mergedDescriptors(custom: custom)
+        let appDirs = [
+            URL(fileURLWithPath: "/Applications", isDirectory: true),
+            FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications", isDirectory: true)
+        ]
+        let fm = FileManager.default
+        let desktops = merged.filter { descriptor in
+            let supportsPaste = descriptor.capabilities.contains(.acceptsImagePaste)
+                || descriptor.capabilities.contains(.acceptsTextPaste)
+            guard supportsPaste else { return false }
+            for bundleID in descriptor.macosBundleIdentifiers where !bundleID.isEmpty {
+                if NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) != nil {
+                    return true
+                }
+            }
+            for appName in descriptor.macosAppNames where !appName.isEmpty {
+                let normalized = appName.hasSuffix(".app") ? appName : "\(appName).app"
+                for dir in appDirs {
+                    if fm.fileExists(atPath: dir.appendingPathComponent(normalized, isDirectory: true).path) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+        let clis = AgentOutboundService.installedCLIAgents(custom: custom)
+        return (desktops, clis)
     }
 }

@@ -53,12 +53,15 @@ struct CollagePanelView: View {
     /// Smart Long-Image Pager state.
     @State private var workspaceMode: CollageWorkspaceMode = .grid
     @State private var pagerSourceImage: CollageSlotImage?
+    @State private var pagerSourcePixelSize: CGSize?
     @State private var pagerAspect: LongImagePageAspectRatio = .threeByFour
     @State private var pagerAnalysis: CollageRenderer.LongImagePagerAnalysis?
     @State private var selectedPagerSliceIndex: Int = 0
     @State private var isAnalyzingPager = false
     @State private var isDropTargetedPager = false
     @State private var pagerAnalyzeTask: Task<Void, Never>?
+    @State private var pagerAnalysisToken: UInt64 = 0
+    @State private var defaultPagerPickTask: Task<Void, Never>?
 
     static let slotDragPrefix = "collage-slot:"
 
@@ -267,6 +270,9 @@ struct CollagePanelView: View {
             renderTask = nil
             pagerAnalyzeTask?.cancel()
             pagerAnalyzeTask = nil
+            defaultPagerPickTask?.cancel()
+            defaultPagerPickTask = nil
+            isAnalyzingPager = false
             statusTask?.cancel()
             statusTask = nil
         }
@@ -777,7 +783,7 @@ struct CollagePanelView: View {
                         if let analysis = pagerAnalysis, analysis.pixelWidth > 0 {
                             return artWidth * CGFloat(analysis.pixelHeight) / CGFloat(analysis.pixelWidth)
                         }
-                        if let size = ImagePreviewCache.pixelSize(at: source.path), size.width > 0 {
+                        if let size = pagerSourcePixelSize, size.width > 0 {
                             return artWidth * CGFloat(size.height) / CGFloat(size.width)
                         }
                         return max(artWidth * 1.4, (aspectHeight ?? 480) * 0.6)
@@ -1247,45 +1253,72 @@ struct CollagePanelView: View {
 
     private func ensureDefaultPagerSource() {
         if pagerSourceImage != nil {
-            if pagerAnalysis == nil {
+            if pagerAnalysis == nil && !isAnalyzingPager {
                 schedulePagerAnalysis()
             }
             return
         }
         if let selectedSlotID, let existing = slotImages[selectedSlotID] {
             pagerSourceImage = existing
+            pagerSourcePixelSize = nil
             schedulePagerAnalysis()
             return
         }
         if let firstAssigned = slotImages.sorted(by: { $0.key < $1.key }).first?.value {
             pagerSourceImage = firstAssigned
+            pagerSourcePixelSize = nil
             schedulePagerAnalysis()
             return
         }
-        // Pick the tallest recent image from clipboard history if available.
-        var bestRecord: ClipboardRecord?
-        var bestAspectRatio = 0.0
-        for record in imageRecords.prefix(24) {
-            guard let path = record.imagePath,
-                  let size = ImagePreviewCache.pixelSize(at: path),
-                  size.width > 0 else {
-                continue
-            }
-            let aspect = Double(size.height) / Double(size.width)
-            if bestRecord == nil || aspect > bestAspectRatio {
-                bestRecord = record
-                bestAspectRatio = aspect
-            }
+        let candidates: [(id: UUID, path: String)] = imageRecords.prefix(24).compactMap { record in
+            record.imagePath.map { (record.id, $0) }
         }
-        if let record = bestRecord ?? imageRecords.first, let path = record.imagePath {
-            pagerSourceImage = CollageSlotImage(recordID: record.id, path: path)
+        guard !candidates.isEmpty else { return }
+
+        defaultPagerPickTask?.cancel()
+        defaultPagerPickTask = Task { @MainActor in
+            let work = Task.detached(priority: .userInitiated) { () -> (id: UUID, path: String, size: CGSize?)? in
+                var best: (id: UUID, path: String, size: CGSize?)?
+                var bestAspectRatio = 0.0
+                for candidate in candidates {
+                    if Task.isCancelled { return nil }
+                    guard let rawSize = ImagePreviewCache.pixelSize(at: candidate.path),
+                          rawSize.width > 0 else {
+                        continue
+                    }
+                    let cgSize = CGSize(width: rawSize.width, height: rawSize.height)
+                    let aspect = Double(rawSize.height) / Double(rawSize.width)
+                    if best == nil || aspect > bestAspectRatio {
+                        best = (candidate.id, candidate.path, cgSize)
+                        bestAspectRatio = aspect
+                    }
+                }
+                if let best {
+                    return best
+                }
+                guard let fallback = candidates.first else { return nil }
+                return (fallback.id, fallback.path, nil)
+            }
+            let picked = await withTaskCancellationHandler {
+                await work.value
+            } onCancel: {
+                work.cancel()
+            }
+            guard !Task.isCancelled, pagerSourceImage == nil, let picked else { return }
+            defaultPagerPickTask = nil
+            pagerSourceImage = CollageSlotImage(recordID: picked.id, path: picked.path)
+            pagerSourcePixelSize = picked.size
+            selectedPagerSliceIndex = 0
             schedulePagerAnalysis()
         }
     }
 
     private func selectPagerRecord(_ record: ClipboardRecord) {
         guard let path = record.imagePath else { return }
+        defaultPagerPickTask?.cancel()
+        defaultPagerPickTask = nil
         pagerSourceImage = CollageSlotImage(recordID: record.id, path: path)
+        pagerSourcePixelSize = nil
         selectedPagerSliceIndex = 0
         schedulePagerAnalysis()
     }
@@ -1300,7 +1333,10 @@ struct CollagePanelView: View {
         guard panel.runModal() == .OK, let url = panel.url else {
             return
         }
+        defaultPagerPickTask?.cancel()
+        defaultPagerPickTask = nil
         pagerSourceImage = CollageSlotImage(recordID: nil, path: url.path)
+        pagerSourcePixelSize = nil
         selectedPagerSliceIndex = 0
         schedulePagerAnalysis()
     }
@@ -1312,14 +1348,20 @@ struct CollagePanelView: View {
                 if let recordID = UUID(uuidString: raw),
                    let record = imageRecords.first(where: { $0.id == recordID }),
                    let path = record.imagePath {
+                    defaultPagerPickTask?.cancel()
+                    defaultPagerPickTask = nil
                     pagerSourceImage = CollageSlotImage(recordID: recordID, path: path)
+                    pagerSourcePixelSize = nil
                     selectedPagerSliceIndex = 0
                     schedulePagerAnalysis()
                     return
                 }
             case let .file(url):
                 if let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image) {
+                    defaultPagerPickTask?.cancel()
+                    defaultPagerPickTask = nil
                     pagerSourceImage = CollageSlotImage(recordID: nil, path: url.path)
+                    pagerSourcePixelSize = nil
                     selectedPagerSliceIndex = 0
                     schedulePagerAnalysis()
                     return
@@ -1332,8 +1374,15 @@ struct CollagePanelView: View {
     private func schedulePagerAnalysis() {
         pagerAnalyzeTask?.cancel()
         pagerAnalyzeTask = nil
+        pagerAnalysisToken &+= 1
+        let token = pagerAnalysisToken
+        let sourceChanged = pagerAnalysis?.path != pagerSourceImage?.path
+        pagerAnalysis = nil
+        if sourceChanged {
+            selectedPagerSliceIndex = 0
+        }
         guard let source = pagerSourceImage else {
-            pagerAnalysis = nil
+            pagerSourcePixelSize = nil
             isAnalyzingPager = false
             return
         }
@@ -1341,14 +1390,29 @@ struct CollagePanelView: View {
         let aspect = pagerAspect
         isAnalyzingPager = true
         pagerAnalyzeTask = Task { @MainActor in
-            let analysis = await Task.detached(priority: .userInitiated) {
-                CollageRenderer.analyzeLongImagePages(at: path, aspect: aspect)
-            }.value
-            guard !Task.isCancelled else { return }
+            let work = Task.detached(priority: .userInitiated) { () -> (analysis: CollageRenderer.LongImagePagerAnalysis?, pixelSize: CGSize?) in
+                guard !Task.isCancelled else { return (nil, nil) }
+                let rawSize = ImagePreviewCache.pixelSize(at: path).map {
+                    CGSize(width: $0.width, height: $0.height)
+                }
+                let analysis = CollageRenderer.analyzeLongImagePages(at: path, aspect: aspect)
+                return (analysis, rawSize)
+            }
+            let outcome = await withTaskCancellationHandler {
+                await work.value
+            } onCancel: {
+                work.cancel()
+            }
+            guard !Task.isCancelled, pagerAnalysisToken == token else { return }
             isAnalyzingPager = false
             pagerAnalyzeTask = nil
-            pagerAnalysis = analysis
-            if let count = analysis?.slices.count, count > 0 {
+            pagerAnalysis = outcome.analysis
+            if let analysis = outcome.analysis {
+                pagerSourcePixelSize = CGSize(width: analysis.pixelWidth, height: analysis.pixelHeight)
+            } else {
+                pagerSourcePixelSize = outcome.pixelSize
+            }
+            if let count = outcome.analysis?.slices.count, count > 0 {
                 selectedPagerSliceIndex = min(max(selectedPagerSliceIndex, 0), count - 1)
             } else {
                 selectedPagerSliceIndex = 0
@@ -1362,6 +1426,7 @@ struct CollagePanelView: View {
 
     private func copyPagerSlice(at sliceIndex: Int) {
         guard !isRendering,
+              !isAnalyzingPager,
               let source = pagerSourceImage,
               let analysis = pagerAnalysis,
               analysis.slices.contains(where: { $0.index == sliceIndex }) else {
@@ -1397,6 +1462,7 @@ struct CollagePanelView: View {
 
     private func exportAllPagerSlices() {
         guard !isRendering,
+              !isAnalyzingPager,
               let source = pagerSourceImage,
               let analysis = pagerAnalysis,
               !analysis.slices.isEmpty else {
@@ -1425,30 +1491,45 @@ struct CollagePanelView: View {
 
         Task { @MainActor in
             let exported = await Task.detached(priority: .userInitiated) { () -> Int in
-                guard let items = CollageRenderer.exportLongImageSlices(
+                let fm = FileManager.default
+                var uniquePrefix = basePrefix
+                var suffix = 2
+                while slices.contains(where: { slice in
+                    let candidateName = String(
+                        format: "%@-P%02d.%@",
+                        uniquePrefix,
+                        slice.pageNumber,
+                        exportFormat.pathExtension
+                    )
+                    return fm.fileExists(atPath: folderURL.appendingPathComponent(candidateName).path)
+                }) {
+                    uniquePrefix = "\(basePrefix)-\(suffix)"
+                    suffix += 1
+                }
+
+                var writtenURLs: [URL] = []
+                let ok = CollageRenderer.exportLongImageSlices(
                     at: path,
                     slices: slices,
                     format: exportFormat
-                ) else {
-                    return -1
-                }
-                var written = 0
-                for item in items {
+                ) { slice, data in
                     let filename = String(
                         format: "%@-P%02d.%@",
-                        basePrefix,
-                        item.slice.pageNumber,
+                        uniquePrefix,
+                        slice.pageNumber,
                         exportFormat.pathExtension
                     )
                     let targetURL = folderURL.appendingPathComponent(filename)
-                    do {
-                        try item.data.write(to: targetURL, options: .atomic)
-                        written += 1
-                    } catch {
-                        return -1
-                    }
+                    try data.write(to: targetURL, options: .atomic)
+                    writtenURLs.append(targetURL)
                 }
-                return written
+                if !ok {
+                    for url in writtenURLs {
+                        try? fm.removeItem(at: url)
+                    }
+                    return -1
+                }
+                return writtenURLs.count
             }.value
             isRendering = false
             if exported > 0 {
@@ -1603,6 +1684,7 @@ struct CollagePanelView: View {
             switch event.keyCode {
             case 8: // C
                 if workspaceMode == .longPager {
+                    guard !isAnalyzingPager, pagerAnalysis != nil else { return true }
                     copySelectedPagerSlice()
                 } else {
                     copyCollage()
@@ -1610,6 +1692,7 @@ struct CollagePanelView: View {
                 return true
             case 1: // S
                 if workspaceMode == .longPager {
+                    guard !isAnalyzingPager, pagerAnalysis != nil else { return true }
                     exportAllPagerSlices()
                 } else {
                     exportCollage()
@@ -1626,11 +1709,11 @@ struct CollagePanelView: View {
         if workspaceMode == .longPager {
             switch event.keyCode {
             case 125, 124: // ↓ / → next slice
-                guard let count = pagerAnalysis?.slices.count, count > 0 else { return false }
+                guard !isAnalyzingPager, let count = pagerAnalysis?.slices.count, count > 0 else { return false }
                 selectedPagerSliceIndex = (selectedPagerSliceIndex + 1) % count
                 return true
             case 126, 123: // ↑ / ← previous slice
-                guard let count = pagerAnalysis?.slices.count, count > 0 else { return false }
+                guard !isAnalyzingPager, let count = pagerAnalysis?.slices.count, count > 0 else { return false }
                 selectedPagerSliceIndex = (selectedPagerSliceIndex - 1 + count) % count
                 return true
             case 53: // escape

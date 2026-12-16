@@ -225,19 +225,61 @@ enum CollageRenderer {
         let slices: [LongImagePageSlice]
     }
 
+    private static func orientedCGImage(
+        from source: CGImageSource,
+        maxPixelSize: Int? = nil
+    ) -> (cgImage: CGImage, pixelWidth: Int, pixelHeight: Int)? {
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let orientation = (properties?[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+        let rawWidth = (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
+        let rawHeight = (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
+        let isTransposed = (5...8).contains(orientation)
+        let fullWidth = isTransposed ? rawHeight : rawWidth
+        let fullHeight = isTransposed ? rawWidth : rawHeight
+        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+
+        if fullWidth > 0, fullHeight > 0 {
+            let maxFullEdge = max(fullWidth, fullHeight)
+            let needsTransformOrCap = orientation != 1 || (maxPixelSize.map { maxFullEdge > $0 } ?? false)
+            if needsTransformOrCap {
+                let targetMax = maxPixelSize.map { min(maxFullEdge, $0) } ?? maxFullEdge
+                let thumbOptions: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceShouldCache: false,
+                    kCGImageSourceThumbnailMaxPixelSize: max(1, targetMax)
+                ]
+                if let oriented = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary) {
+                    return (oriented, fullWidth, fullHeight)
+                }
+            }
+            if let cgImage = CGImageSourceCreateImageAtIndex(source, 0, sourceOptions as CFDictionary) {
+                return (cgImage, fullWidth, fullHeight)
+            }
+        }
+
+        guard let cgImage = CGImageSourceCreateImageAtIndex(source, 0, sourceOptions as CFDictionary) else {
+            return nil
+        }
+        return (cgImage, max(1, cgImage.width), max(1, cgImage.height))
+    }
+
     static func analyzeLongImagePages(
         at path: String,
         aspect: LongImagePageAspectRatio
     ) -> LongImagePagerAnalysis? {
+        guard !Task.isCancelled else { return nil }
         let url = URL(fileURLWithPath: path)
         let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
         guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions as CFDictionary),
-              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, sourceOptions as CFDictionary) else {
+              let decoded = orientedCGImage(from: source, maxPixelSize: 16_384) else {
             return nil
         }
+        guard !Task.isCancelled else { return nil }
 
-        let pixelWidth = max(1, cgImage.width)
-        let pixelHeight = max(1, cgImage.height)
+        let cgImage = decoded.cgImage
+        let pixelWidth = max(1, decoded.pixelWidth)
+        let pixelHeight = max(1, decoded.pixelHeight)
         let analysisWidth = min(pixelWidth, 256)
         let analysisHeight = min(pixelHeight, 16_384)
         let bytesPerRow = analysisWidth * 4
@@ -263,7 +305,7 @@ enum CollageRenderer {
             context.draw(cgImage, in: CGRect(x: 0, y: 0, width: analysisWidth, height: analysisHeight))
             return true
         }
-        guard rendered else {
+        guard rendered, !Task.isCancelled else {
             return nil
         }
 
@@ -297,10 +339,17 @@ enum CollageRenderer {
             var previousEnd = 0
             for (index, slice) in sampledSlices.enumerated() {
                 let startY = index == 0 ? 0 : previousEnd
-                let endY = index == sampledSlices.count - 1
-                    ? pixelHeight
-                    : min(pixelHeight, max(startY + 1, Int((Double(slice.endY) / scaleY).rounded())))
-                remapped.append(LongImagePageSlice(index: index, startY: startY, height: endY - startY))
+                if startY >= pixelHeight { break }
+                let endY: Int
+                if index == sampledSlices.count - 1 {
+                    endY = pixelHeight
+                } else {
+                    let remainingNonFinal = sampledSlices.count - 1 - index
+                    let maxAllowedEnd = max(startY + 1, pixelHeight - remainingNonFinal)
+                    let scaledEnd = Int((Double(slice.endY) / scaleY).rounded())
+                    endY = min(maxAllowedEnd, max(startY + 1, scaledEnd))
+                }
+                remapped.append(LongImagePageSlice(index: remapped.count, startY: startY, height: endY - startY))
                 previousEnd = endY
             }
             finalSlices = remapped
@@ -321,54 +370,82 @@ enum CollageRenderer {
         format: ImageExportFormat,
         onlyIndex: Int? = nil
     ) -> [(slice: LongImagePageSlice, data: Data)]? {
+        var results: [(slice: LongImagePageSlice, data: Data)] = []
+        let ok = exportLongImageSlices(
+            at: path,
+            slices: slices,
+            format: format,
+            onlyIndex: onlyIndex
+        ) { slice, data in
+            results.append((slice: slice, data: data))
+        }
+        return ok ? results : nil
+    }
+
+    static func exportLongImageSlices(
+        at path: String,
+        slices: [LongImagePageSlice],
+        format: ImageExportFormat,
+        onlyIndex: Int? = nil,
+        onSlice: (LongImagePageSlice, Data) throws -> Void
+    ) -> Bool {
         guard !slices.isEmpty else {
-            return nil
+            return false
         }
         let url = URL(fileURLWithPath: path)
         let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
         guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions as CFDictionary),
-              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, sourceOptions as CFDictionary) else {
-            return nil
+              let decoded = orientedCGImage(from: source, maxPixelSize: nil) else {
+            return false
         }
+        let cgImage = decoded.cgImage
 
         let targetSlices: [LongImagePageSlice]
         if let onlyIndex {
             guard let matched = slices.first(where: { $0.index == onlyIndex }) else {
-                return nil
+                return false
             }
             targetSlices = [matched]
         } else {
             targetSlices = slices
         }
 
-        var results: [(slice: LongImagePageSlice, data: Data)] = []
-        results.reserveCapacity(targetSlices.count)
-
         for slice in targetSlices {
-            let clampedStart = min(max(slice.startY, 0), max(0, cgImage.height - 1))
-            let clampedHeight = min(max(slice.height, 1), cgImage.height - clampedStart)
-            let cropRect = CGRect(x: 0, y: clampedStart, width: cgImage.width, height: clampedHeight)
-            guard let cropped = cgImage.cropping(to: cropRect) else {
-                return nil
-            }
-
-            let outputImage: CGImage
-            if format == .jpeg && ImageExportEncoder.hasAlpha(cropped) {
-                guard let opaque = flattenOntoWhite(cropped) else {
-                    return nil
+            guard !Task.isCancelled else { return false }
+            let success: Bool = autoreleasepool {
+                let clampedStart = min(max(slice.startY, 0), max(0, cgImage.height - 1))
+                let clampedHeight = min(max(slice.height, 1), cgImage.height - clampedStart)
+                let cropRect = CGRect(x: 0, y: clampedStart, width: cgImage.width, height: clampedHeight)
+                guard let cropped = cgImage.cropping(to: cropRect) else {
+                    return false
                 }
-                outputImage = opaque
-            } else {
-                outputImage = cropped
-            }
 
-            guard let data = ImageExportEncoder.encode(outputImage, format: format) else {
-                return nil
+                let outputImage: CGImage
+                if format == .jpeg && ImageExportEncoder.hasAlpha(cropped) {
+                    guard let opaque = flattenOntoWhite(cropped) else {
+                        return false
+                    }
+                    outputImage = opaque
+                } else {
+                    outputImage = cropped
+                }
+
+                guard let data = ImageExportEncoder.encode(outputImage, format: format) else {
+                    return false
+                }
+                do {
+                    try onSlice(slice, data)
+                    return true
+                } catch {
+                    return false
+                }
             }
-            results.append((slice: slice, data: data))
+            if !success {
+                return false
+            }
         }
 
-        return results
+        return true
     }
 
     private static func flattenOntoWhite(_ image: CGImage) -> CGImage? {

@@ -109,11 +109,7 @@ public static class OcrService
                     Log.Info($"离线识别：{OcrPackLayout.Label(variant)}");
                     var decoded = await PixelImages.DecodeAsync(png).ConfigureAwait(false);
                     if (decoded.Width <= 0 || decoded.Height <= 0) return ("", []);
-                    var offlineText = await Task.Run(() => RecognizeOfflineDecoded(decoded.Pixels, decoded.Width, decoded.Height, variant)).ConfigureAwait(false);
-                    IReadOnlyList<StructuredOcrBlock> offlineBlocks = string.IsNullOrWhiteSpace(offlineText)
-                        ? []
-                        : [new StructuredOcrBlock(offlineText, 0, 0, 1, 1)];
-                    return (offlineText, offlineBlocks);
+                    return await Task.Run(() => RecognizeOfflineDetailedDecoded(decoded.Pixels, decoded.Width, decoded.Height, variant)).ConfigureAwait(false);
                 }
                 catch (Exception error)
                 {
@@ -128,21 +124,58 @@ public static class OcrService
         return await PixelImages.RecognizeDetailedAsync(png).ConfigureAwait(false);
     }
 
-    private static string RecognizeOfflineDecoded(byte[] bgra, int width, int height, OcrModelVariant variant)
+    private static (string Text, IReadOnlyList<StructuredOcrBlock> Blocks) RecognizeOfflineDetailedDecoded(
+        byte[] bgra,
+        int width,
+        int height,
+        OcrModelVariant variant)
     {
         // 整个识别都在锁里：空闲计时器要释放引擎，必须等这次识别结束，不能在用着的时候 Dispose。
+        IReadOnlyList<PpOcrDetailedLine> detailedLines;
         lock (Gate)
         {
             var engine = EnsureEngine(variant);
             try
             {
-                return engine.Recognize(bgra, width, height, width * 4);
+                detailedLines = engine.RecognizeDetailed(bgra, width, height, checked(width * 4));
             }
             finally
             {
                 ScheduleIdleRelease();
             }
         }
+
+        if (detailedLines.Count == 0)
+            return ("", []);
+
+        double imgW = Math.Max(1, width);
+        double imgH = Math.Max(1, height);
+        var lines = new List<string>(detailedLines.Count);
+        var blocks = new List<StructuredOcrBlock>(detailedLines.Count);
+
+        for (int i = 0; i < detailedLines.Count; i++)
+        {
+            var line = detailedLines[i];
+            if (string.IsNullOrEmpty(line.Text))
+                continue;
+
+            lines.Add(line.Text);
+            if (string.IsNullOrWhiteSpace(line.Text))
+                continue;
+
+            double minX = Math.Clamp(line.MinX / imgW, 0, 1);
+            double minY = Math.Clamp(line.MinY / imgH, 0, 1);
+            double maxX = Math.Clamp(line.MaxX / imgW, 0, 1);
+            double maxY = Math.Clamp(line.MaxY / imgH, 0, 1);
+            blocks.Add(new StructuredOcrBlock(
+                line.Text,
+                minX,
+                minY,
+                Math.Max(0, maxX - minX),
+                Math.Max(0, maxY - minY)));
+        }
+
+        return (string.Join(Environment.NewLine, lines), blocks);
     }
 
     private static PpOcrEngine EnsureEngine(OcrModelVariant variant)

@@ -46,7 +46,7 @@ public static class LongImagePageAspectRatioExtensions
             LongImagePageAspectRatio.OneByOne => 1.0,
             _ => 4.0 / 3.0,
         };
-        return Math.Max(1, (int)Math.Round(clampedWidth * ratio, MidpointRounding.AwayFromZero));
+        return Math.Max(1, (int)Math.Min(int.MaxValue, Math.Round(clampedWidth * ratio, MidpointRounding.AwayFromZero)));
     }
 }
 
@@ -74,7 +74,7 @@ public static class LongImagePagePlanner
         int height,
         int bytesPerRow)
     {
-        if (width <= 0 || height <= 0 || bytesPerRow < width * 4)
+        if (width <= 0 || height <= 0 || bytesPerRow <= 0 || (long)bytesPerRow < (long)width * 4)
             return [];
 
         long requiredBytes = (long)(height - 1) * bytesPerRow + (long)width * 4;
@@ -133,7 +133,7 @@ public static class LongImagePagePlanner
             double rowRange = Math.Max(0.0, rowMax - rowMin);
             rawEnergies[y] = meanHoriz + 0.5 * meanVert + 0.35 * rowRange;
 
-            currLuma.AsSpan(0, colIndex).CopyTo(prevLuma);
+            (prevLuma, currLuma) = (currLuma, prevLuma);
             prevCount = colIndex;
         }
 
@@ -173,13 +173,13 @@ public static class LongImagePagePlanner
             return [];
 
         int targetH = Math.Max(64, aspect.HeightForWidth(imageWidth));
-        if (imageHeight <= (int)Math.Round(targetH * 1.12, MidpointRounding.AwayFromZero))
+        if (imageHeight <= Math.Round(targetH * 1.12, MidpointRounding.AwayFromZero))
             return [new LongImagePageSlice(0, 0, imageHeight)];
 
-        double windowFraction = Math.Clamp(searchWindowFraction, 0.02, 0.45);
-        double minSliceFraction = Math.Clamp(minimumSliceHeightFraction, 0.15, 0.85);
-        int searchRadius = Math.Max(8, (int)Math.Round(targetH * windowFraction, MidpointRounding.AwayFromZero));
-        int minSlice = Math.Min(targetH, Math.Max(32, (int)Math.Round(targetH * minSliceFraction, MidpointRounding.AwayFromZero)));
+        double windowFraction = Math.Clamp(double.IsFinite(searchWindowFraction) ? searchWindowFraction : 0.18, 0.02, 0.45);
+        double minSliceFraction = Math.Clamp(double.IsFinite(minimumSliceHeightFraction) ? minimumSliceHeightFraction : 0.35, 0.15, 0.85);
+        int searchRadius = Math.Max(8, (int)Math.Min(int.MaxValue, Math.Round(targetH * windowFraction, MidpointRounding.AwayFromZero)));
+        int minSlice = Math.Min(targetH, Math.Max(32, (int)Math.Min(int.MaxValue, Math.Round(targetH * minSliceFraction, MidpointRounding.AwayFromZero))));
 
         var slices = new List<LongImagePageSlice>();
         int currentY = 0;
@@ -188,17 +188,17 @@ public static class LongImagePagePlanner
         while (currentY < imageHeight)
         {
             int remaining = imageHeight - currentY;
-            if (remaining <= (int)Math.Round(targetH * (1.0 + windowFraction), MidpointRounding.AwayFromZero) || remaining <= minSlice)
+            if (remaining <= Math.Round(targetH * (1.0 + windowFraction), MidpointRounding.AwayFromZero) || remaining <= minSlice)
             {
                 slices.Add(new LongImagePageSlice(pageIndex, currentY, remaining));
                 break;
             }
 
-            int nominalCut = currentY + targetH;
-            int minCut = Math.Max(currentY + minSlice, nominalCut - searchRadius);
+            int nominalCut = (int)Math.Min(int.MaxValue, (long)currentY + targetH);
+            int minCut = (int)Math.Min(int.MaxValue, Math.Max((long)currentY + minSlice, (long)nominalCut - searchRadius));
             int maxRemaining = Math.Max(minSlice, remaining);
             int maxCutByTail = imageHeight - Math.Min(minSlice, maxRemaining);
-            int maxCut = Math.Min(maxCutByTail, nominalCut + searchRadius);
+            int maxCut = (int)Math.Min(maxCutByTail, (long)nominalCut + searchRadius);
 
             int cutY;
             if (maxCut <= minCut)
@@ -216,7 +216,7 @@ public static class LongImagePagePlanner
                     double energy = LocalBandEnergy(rowEnergies, y, imageHeight);
                     double distancePenalty = 0.015 * Math.Abs(y - nominalCut) / radiusDenom;
                     double score = energy + distancePenalty;
-                    if (score < bestScore)
+                    if (double.IsFinite(score) && score < bestScore)
                     {
                         bestScore = score;
                         bestY = y;
@@ -251,8 +251,12 @@ public static class LongImagePagePlanner
         int count = 0;
         for (int i = low; i <= high; i++)
         {
-            sum += rowEnergies[i];
-            count++;
+            double sample = rowEnergies[i];
+            if (double.IsFinite(sample))
+            {
+                sum += sample;
+                count++;
+            }
         }
         return count > 0 ? sum / count : 0.0;
     }

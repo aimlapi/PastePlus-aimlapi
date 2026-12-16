@@ -16,6 +16,7 @@ namespace PastePlus.Core.Settings;
 public static class SettingsCodec
 {
     public const int SchemaVersion = 1;
+    private static readonly JsonObject EmptyJsonObject = new();
 
     public static JsonObject Parse(byte[]? payload)
     {
@@ -44,6 +45,7 @@ public static class SettingsCodec
         var defaults = new AppSettings();
         var limits = DecodeLimits(root["historyLimits"] as JsonObject);
         var screenshot = root["screenshotStyle"] as JsonObject;
+        var screenshotNode = screenshot ?? EmptyJsonObject;
         var recording = root["screenRecordSettings"] as JsonObject ?? new JsonObject();
         var recordGif = ReadString(recording, "exportFormat") == "gif";
         var (themeStyle, themePalettes, themeStyleOpacity, themeStyleSolidity) = DecodeTwoLayerTheme(root);
@@ -89,13 +91,12 @@ public static class SettingsCodec
             ScreenshotNumberedAnnotations = screenshot is not null && ReadBool(screenshot, "numberedTextEnabled") == true,
             ScreenshotAnnotationColor = Presentation.AnnotationColors.Decode(screenshot is null ? null : ReadString(screenshot, "annotationColor")) ?? Presentation.AnnotationColors.Default,
             ScreenshotCustomColor = Presentation.AnnotationColors.Decode(screenshot is null ? null : ReadString(screenshot, "customAnnotationColor")),
-            ScreenshotRectangleCornerRadius = screenshot?["rectangleCornerRadius"] is JsonValue radius && radius.TryGetValue(out double value) && double.IsFinite(value)
-                ? Math.Clamp(value, 0, 40) : 0,
-            ScreenshotOutputRadius = ReadDouble(screenshot ?? new(), "cornerRadius", 0, 0, 200),
-            ScreenshotPadding = (int)ReadDouble(screenshot ?? new(), "contentPadding", 24, 0, 120),
+            ScreenshotRectangleCornerRadius = ReadDoubleFlexible(screenshotNode, "rectangleCornerRadius", 0, 0, 40),
+            ScreenshotOutputRadius = ReadDouble(screenshotNode, "cornerRadius", 0, 0, 200),
+            ScreenshotPadding = (int)ReadDouble(screenshotNode, "contentPadding", 24, 0, 120),
             ScreenshotShadow = screenshot is not null && ReadBool(screenshot, "shadowEnabled") == true,
             ScreenshotMemory = ReadBool(root, "screenshotMemoryEnabled") ?? true,
-            ScreenshotRenumber = ReadBool(screenshot ?? new(), "renumberNumberedTextOnDelete") ?? true,
+            ScreenshotRenumber = ReadBool(screenshotNode, "renumberNumberedTextOnDelete") ?? true,
             ScreenshotHdrToneMapping = screenshot is null ? defaults.ScreenshotHdrToneMapping : ReadBool(screenshot, "hdrToneMappingEnabled") ?? defaults.ScreenshotHdrToneMapping,
             ScreenshotCaptureOccludedWindows = screenshot is not null && ReadBool(screenshot, "captureOccludedWindows") == true,
             ScreenshotElementSnapDelayMs = DecodeElementSnapDelayMs(screenshot),
@@ -113,8 +114,8 @@ public static class SettingsCodec
             ScreenshotBackground = (uint)Math.Clamp(ReadLong(root, "windowsScreenshotBackground") ?? 0, 0, uint.MaxValue),
             ScreenshotStrokeSize = ReadDouble(root, "windowsScreenshotStrokeSize", 4.8, 1, 20),
             ScreenshotTextSize = ReadDouble(root, "windowsScreenshotTextSize", 18, 10, 72),
-            ScreenshotBackdropPreset = ReadNonEmptyString(screenshot ?? new(), "backdropPreset") ?? defaults.ScreenshotBackdropPreset,
-            ScreenshotWindowChrome = ReadNonEmptyString(screenshot ?? new(), "windowChrome") ?? defaults.ScreenshotWindowChrome,
+            ScreenshotBackdropPreset = DecodeBackdropPreset(ReadString(screenshotNode, "backdropPreset")),
+            ScreenshotWindowChrome = DecodeWindowChrome(ReadString(screenshotNode, "windowChrome")),
             TranslationEndpoint = ReadString(root, "translationEndpoint") ?? defaults.TranslationEndpoint,
             TranslationModel = ReadString(root, "translationModel") ?? defaults.TranslationModel,
             ScreenshotTranslationProviderID = ReadString(root, "screenshotTranslationProviderID")?.Trim() ?? defaults.ScreenshotTranslationProviderID,
@@ -225,8 +226,8 @@ public static class SettingsCodec
         screenshot["highlighterStyle"] = EncodeHighlighterStyle(settings.ScreenshotHighlighterStyle);
         screenshot["highlighterOpacity"] = Presentation.CaptureAnnotation.ClampHighlighterOpacity(settings.ScreenshotHighlighterOpacity);
         screenshot["eraserMode"] = EncodeEraserMode(settings.ScreenshotEraserMode);
-        screenshot["backdropPreset"] = string.IsNullOrWhiteSpace(settings.ScreenshotBackdropPreset) ? "none" : settings.ScreenshotBackdropPreset.Trim();
-        screenshot["windowChrome"] = string.IsNullOrWhiteSpace(settings.ScreenshotWindowChrome) ? "none" : settings.ScreenshotWindowChrome.Trim();
+        screenshot["backdropPreset"] = DecodeBackdropPreset(settings.ScreenshotBackdropPreset);
+        screenshot["windowChrome"] = DecodeWindowChrome(settings.ScreenshotWindowChrome);
         root["screenshotQuickPresets"] = EncodeQuickPresets(settings.ScreenshotQuickPresets);
         root["windowsScreenshotBackground"] = settings.ScreenshotBackground;
         root["windowsScreenshotStrokeSize"] = Math.Clamp(FiniteOr(settings.ScreenshotStrokeSize, 4.8), 1, 20);
@@ -291,7 +292,7 @@ public static class SettingsCodec
                 _ => binding.Action.ToString().ToLowerInvariant(),
             },
             ["source"] = binding.Source.ToString().ToLowerInvariant(),
-            ["position"] = binding.Position,
+            ["position"] = Math.Clamp(binding.Position, 1, 5),
             ["hotKey"] = EncodeHotKey(binding.HotKey),
         }).ToArray());
         EncodeGuidance(root, settings.Guidance);
@@ -476,6 +477,28 @@ public static class SettingsCodec
 
     private static string EncodeEraserMode(Presentation.EraserMode mode) =>
         mode == Presentation.EraserMode.RestoreMask ? "restoreMask" : "vector";
+
+    private static string DecodeBackdropPreset(string? value) => value?.Trim() switch
+    {
+        "none" => "none",
+        "autoDominant" => "autoDominant",
+        "arcticAurora" => "arcticAurora",
+        "midnightSlate" => "midnightSlate",
+        "warmSunset" => "warmSunset",
+        "mintBreeze" => "mintBreeze",
+        "graphiteStudio" => "graphiteStudio",
+        "paperCream" => "paperCream",
+        _ => "none",
+    };
+
+    private static string DecodeWindowChrome(string? value) => value?.Trim() switch
+    {
+        "none" => "none",
+        "macosLight" => "macosLight",
+        "macosDark" => "macosDark",
+        "minimalBar" => "minimalBar",
+        _ => "none",
+    };
 
     private static double ReadDoubleFlexible(JsonObject node, string key, double fallback, double minimum, double maximum)
     {
@@ -900,7 +923,13 @@ public static class SettingsCodec
     {
         if (values is null || values.Count == 0)
             return new JsonArray();
-        return new JsonArray(values.Select(item => (JsonNode)JsonValue.Create(item)!).ToArray());
+        var array = new JsonArray();
+        foreach (var item in values)
+        {
+            if (item is not null)
+                array.Add((JsonNode)JsonValue.Create(item)!);
+        }
+        return array;
     }
 
     private static AgentPathReferenceStyle DecodePathReferenceStyle(string? raw) => raw switch

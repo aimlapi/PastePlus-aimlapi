@@ -22,12 +22,14 @@ public struct ScreenshotNormalizedBox: Equatable, Codable, Sendable {
     public var midY: Double { y + height * 0.5 }
 
     public func clamped() -> ScreenshotNormalizedBox {
-        let nonNegativeWidth = max(0, width)
-        let nonNegativeHeight = max(0, height)
-        let left = min(max(x, 0), 1)
-        let top = min(max(y, 0), 1)
-        let right = min(max(x + nonNegativeWidth, left), 1)
-        let bottom = min(max(y + nonNegativeHeight, top), 1)
+        let safeX = x.isFinite ? x : 0
+        let safeY = y.isFinite ? y : 0
+        let safeWidth = width.isFinite ? max(0, width) : 0
+        let safeHeight = height.isFinite ? max(0, height) : 0
+        let left = min(max(safeX, 0), 1)
+        let top = min(max(safeY, 0), 1)
+        let right = min(max(safeX + safeWidth, left), 1)
+        let bottom = min(max(safeY + safeHeight, top), 1)
         return ScreenshotNormalizedBox(
             x: left,
             y: top,

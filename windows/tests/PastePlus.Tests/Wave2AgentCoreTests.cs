@@ -252,4 +252,136 @@ public sealed class Wave2AgentCoreTests
         Assert.Single(decoded.QuickActions);
         Assert.Equal(PastePlus.Core.Settings.QuickAction.SendToPreferredAgent, decoded.QuickActions[0].Action);
     }
+
+    [Fact]
+    public void ModelEndpointPolicyHandlesIpv6LoopbackEmptyUserInfoErrorFallbacksAndCredentialKeys()
+    {
+        Assert.True(ModelEndpointPolicy.IsLoopbackHost("::1"));
+        Assert.True(ModelEndpointPolicy.IsLoopbackHost("[::1]"));
+        Assert.False(ModelEndpointPolicy.IsLoopbackHost("127.0.0.2"));
+
+        Assert.True(ModelEndpointPolicy.TryNormalize("http://[::1]:11434/v1", out var ipv6Uri, out var ipv6Error), ipv6Error);
+        Assert.NotNull(ipv6Uri);
+        Assert.False(ModelEndpointPolicy.TryNormalize("http://127.0.0.2:11434/v1", out _, out _));
+        Assert.False(ModelEndpointPolicy.TryNormalize("https://@api.openai.com/v1", out _, out _));
+
+        Assert.Empty(ModelEndpointPolicy.ParseModelIds("[1, 2, 3]"));
+        Assert.Empty(ModelEndpointPolicy.ParseModelIds("\"scalar\""));
+
+        Assert.Equal("y", ModelEndpointPolicy.TryExtractErrorMessage("""{"error":"x","message":"y"}"""));
+        Assert.Equal("Bad", ModelEndpointPolicy.TryExtractErrorMessage("""{"error":{"message":400},"detail":"Bad"}"""));
+
+        Assert.Equal(string.Empty, ModelEndpointPolicy.CredentialKey(new Uri("/relative/path", UriKind.Relative)));
+        Assert.Equal(
+            "endpoint.ep-42",
+            ModelEndpointPolicy.CredentialKey(new ModelEndpointConfiguration(" ep-42 ", "Custom", "https://api.openai.com/v1", "gpt-4.1-mini")));
+        Assert.Equal(
+            "api.openai.com",
+            ModelEndpointPolicy.CredentialKey(new ModelEndpointConfiguration("   ", "Fallback", "https://api.openai.com/v1", "gpt-4.1-mini")));
+    }
+
+    [Fact]
+    public void SettingsCodecHandlesLegacyCorruptSubtreesLossyArraysFlexibleNumbersClampingAndUnknownKeys()
+    {
+        var minimal = PastePlus.Core.Settings.SettingsCodec.Decode(
+            PastePlus.Core.Settings.SettingsCodec.Parse("{\"schemaVersion\": 1}"u8.ToArray()));
+        Assert.Equal(new PastePlus.Core.Settings.AppSettings(), minimal);
+        Assert.Equal("none", minimal.ScreenshotBackdropPreset);
+        Assert.Equal("none", minimal.ScreenshotWindowChrome);
+
+        const string corruptPayload = """
+        {
+          "schemaVersion": 1,
+          "screenshotStyle": "corrupt",
+          "screenRecordSettings": 123,
+          "historyLimits": [],
+          "settingsGuidance": "bad",
+          "customAgentDescriptors": "not-array",
+          "agentEndpoints": 42,
+          "quickActions": "bad"
+        }
+        """;
+        var corruptDecoded = PastePlus.Core.Settings.SettingsCodec.Decode(
+            PastePlus.Core.Settings.SettingsCodec.Parse(System.Text.Encoding.UTF8.GetBytes(corruptPayload)));
+        Assert.Equal("none", corruptDecoded.ScreenshotBackdropPreset);
+        Assert.Equal("none", corruptDecoded.ScreenshotWindowChrome);
+        Assert.Empty(corruptDecoded.QuickActions);
+        Assert.Empty(corruptDecoded.CustomAgentDescriptors);
+        Assert.Empty(corruptDecoded.AgentEndpoints);
+
+        var validQuickId = Guid.NewGuid();
+        var lossyPayload = $$"""
+        {
+          "schemaVersion": 1,
+          "futureRootPlugin": { "enabled": true },
+          "screenshotStyle": {
+            "futureInnerKey": 42,
+            "backdropPreset": "unknownFutureBackdrop",
+            "windowChrome": "unknownFutureChrome",
+            "rectangleCornerRadius": 12
+          },
+          "quickActions": [
+            { "id": "{{validQuickId:D}}", "action": "sendToPreferredAgent", "source": "image", "position": 3, "hotKey": { "keyCode": 0, "modifierFlags": 0 } },
+            { "id": "{{Guid.NewGuid():D}}", "action": "unknownAction", "source": "all", "position": 1, "hotKey": { "keyCode": 0, "modifierFlags": 0 } },
+            { "id": "{{Guid.NewGuid():D}}", "action": "paste", "source": "all", "position": 0, "hotKey": { "keyCode": 0, "modifierFlags": 0 } },
+            { "id": "{{Guid.NewGuid():D}}", "action": "paste", "source": "all", "position": 6, "hotKey": { "keyCode": 0, "modifierFlags": 0 } },
+            "corrupt"
+          ],
+          "customAgentDescriptors": [
+            { "id": "agent-ok", "displayName": "Agent OK", "isBuiltIn": false, "isEnabled": true },
+            { "id": "missing-name" },
+            123
+          ],
+          "agentEndpoints": [
+            { "id": "ep-ok", "name": "Local", "baseURL": "http://127.0.0.1:11434/v1", "modelIdentifier": "qwen2.5" },
+            { "id": "ep-missing-url", "name": "Broken" },
+            false
+          ]
+        }
+        """;
+        var originalJson = PastePlus.Core.Settings.SettingsCodec.Parse(System.Text.Encoding.UTF8.GetBytes(lossyPayload));
+        var decodedLossy = PastePlus.Core.Settings.SettingsCodec.Decode(originalJson);
+        Assert.Equal("none", decodedLossy.ScreenshotBackdropPreset);
+        Assert.Equal("none", decodedLossy.ScreenshotWindowChrome);
+        Assert.Equal(12.0, decodedLossy.ScreenshotRectangleCornerRadius);
+        Assert.Single(decodedLossy.QuickActions);
+        Assert.Equal(validQuickId, decodedLossy.QuickActions[0].Id);
+        Assert.Single(decodedLossy.CustomAgentDescriptors);
+        Assert.Equal("agent-ok", decodedLossy.CustomAgentDescriptors[0].Id);
+        Assert.Single(decodedLossy.AgentEndpoints);
+        Assert.Equal("ep-ok", decodedLossy.AgentEndpoints[0].Id);
+
+        var updated = decodedLossy with
+        {
+            PreferredOutboundAgentID = "codex-cli",
+            ScreenshotTranslationProviderID = "ep-ok",
+            ScreenshotBackdropPreset = "badPreset",
+            ScreenshotWindowChrome = "badChrome",
+            QuickActions =
+            [
+                new PastePlus.Core.Settings.QuickActionBinding
+                {
+                    Action = PastePlus.Core.Settings.QuickAction.Paste,
+                    Source = PastePlus.Core.Settings.QuickActionSource.All,
+                    Position = 0,
+                },
+                new PastePlus.Core.Settings.QuickActionBinding
+                {
+                    Action = PastePlus.Core.Settings.QuickAction.Pin,
+                    Source = PastePlus.Core.Settings.QuickActionSource.Favorites,
+                    Position = 9,
+                },
+            ],
+        };
+        var saved = PastePlus.Core.Settings.SettingsCodec.Parse(
+            PastePlus.Core.Settings.SettingsCodec.Encode(updated, originalJson));
+        Assert.True(saved["futureRootPlugin"]!["enabled"]!.GetValue<bool>());
+        Assert.Equal(42, saved["screenshotStyle"]!["futureInnerKey"]!.GetValue<int>());
+        Assert.Equal("codex-cli", saved["preferredOutboundAgentID"]!.GetValue<string>());
+        Assert.Equal("ep-ok", saved["screenshotTranslationProviderID"]!.GetValue<string>());
+        Assert.Equal("none", saved["screenshotStyle"]!["backdropPreset"]!.GetValue<string>());
+        Assert.Equal("none", saved["screenshotStyle"]!["windowChrome"]!.GetValue<string>());
+        Assert.Equal(1, saved["quickActions"]![0]!["position"]!.GetValue<int>());
+        Assert.Equal(5, saved["quickActions"]![1]!["position"]!.GetValue<int>());
+    }
 }

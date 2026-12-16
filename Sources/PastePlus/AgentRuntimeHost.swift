@@ -18,6 +18,8 @@ final class AgentRuntimeHost: @unchecked Sendable {
 
     private static let authorizedCallersDefaultsKey = "local.pasteplus.authorizedAgentCallers"
     private static let maxRequestBytes = 8 * 1024 * 1024
+    private static let readTimeoutSeconds: TimeInterval = 10.0
+    private static let writeTimeoutSeconds: TimeInterval = 5.0
 
     private struct EphemeralSession {
         weak var surface: (any AgentActionSurface)?
@@ -30,19 +32,23 @@ final class AgentRuntimeHost: @unchecked Sendable {
         case deny
     }
 
+    private let lifecycleLock = NSLock()
     private let stateLock = NSLock()
     private let serverQueue = DispatchQueue(label: "local.pasteplus.agent-runtime-host", qos: .userInitiated)
     private var acceptSource: DispatchSourceRead?
     private var listenFD: Int32 = -1
     private var activeSocketURL: URL?
     private var startedByCLI = false
+    private var cachedEnableCLI = false
 
     private weak var appState: AppState?
     private var ephemeralSessions: [String: EphemeralSession] = [:]
     private var allowOnceCallers: Set<String> = []
     private var pendingPromptWaiters: [String: [CheckedContinuation<Bool, Never>]] = [:]
 
-    private init() {}
+    private init() {
+        Darwin.signal(SIGPIPE, SIG_IGN)
+    }
 
     var isListening: Bool {
         stateLock.withLock { listenFD >= 0 }
@@ -83,85 +89,115 @@ final class AgentRuntimeHost: @unchecked Sendable {
     }
 
     func revokeEphemeralToken(_ token: String) {
-        stateLock.withLock {
+        let enableCLI = stateLock.withLock { () -> Bool in
             _ = ephemeralSessions.removeValue(forKey: token)
+            return cachedEnableCLI
         }
+        refreshSocketState(enableCLI: enableCLI)
     }
 
     // MARK: - Lifecycle
 
     @MainActor
     func configure(appState: AppState, launchedByCLI: Bool) {
+        Darwin.signal(SIGPIPE, SIG_IGN)
+        let enableCLI = appState.settings.enableAgentCLI
         stateLock.withLock {
             self.appState = appState
+            self.cachedEnableCLI = enableCLI
             if launchedByCLI {
                 self.startedByCLI = true
             }
         }
-        refreshSocketState(enableCLI: appState.settings.enableAgentCLI)
+        refreshSocketState(enableCLI: enableCLI)
     }
 
     func refreshSocketState(enableCLI: Bool) {
-        let hasEphemeral = stateLock.withLock { !ephemeralSessions.isEmpty }
-        let shouldListen = enableCLI || startedByCLI || hasEphemeral
-        if shouldListen {
-            startListeningIfNeeded()
-        } else {
-            stopListening()
+        lifecycleLock.withLock {
+            let hasEphemeral = stateLock.withLock {
+                self.cachedEnableCLI = enableCLI
+                return !ephemeralSessions.isEmpty
+            }
+            let shouldListen = enableCLI || hasEphemeral
+            if shouldListen {
+                startListeningLocked()
+            } else {
+                stopListeningLocked()
+            }
         }
     }
 
     func ensureListeningForSession() {
-        startListeningIfNeeded()
+        lifecycleLock.withLock {
+            startListeningLocked()
+        }
     }
 
     func stopListening() {
+        lifecycleLock.withLock {
+            stopListeningLocked()
+        }
+    }
+
+    private func stopListeningLocked() {
         let oldSource: DispatchSourceRead?
         let oldFD: Int32
         let oldURL: URL?
+        let drainedWaiters: [String: [CheckedContinuation<Bool, Never>]]
         stateLock.lock()
         oldSource = acceptSource
         oldFD = listenFD
         oldURL = activeSocketURL
+        drainedWaiters = pendingPromptWaiters
         acceptSource = nil
         listenFD = -1
         activeSocketURL = nil
+        pendingPromptWaiters.removeAll()
         stateLock.unlock()
 
-        oldSource?.cancel()
-        if oldFD >= 0 {
+        for (_, waiters) in drainedWaiters {
+            for waiter in waiters {
+                waiter.resume(returning: false)
+            }
+        }
+
+        if let oldSource {
+            // `oldFD` is closed inside `source.setCancelHandler` so it never races active reads.
+            oldSource.cancel()
+        } else if oldFD >= 0 {
             Darwin.close(oldFD)
         }
         if let oldURL {
-            try? FileManager.default.removeItem(at: oldURL)
+            _ = Darwin.unlink(oldURL.path)
         }
     }
 
-    private func startListeningIfNeeded() {
+    private func startListeningLocked() {
         let alreadyListening = stateLock.withLock { listenFD >= 0 }
         if alreadyListening { return }
 
         let socketURL = AgentWireSocketPath.resolve()
         let dirURL = socketURL.deletingLastPathComponent()
-        do {
-            try FileManager.default.createDirectory(
-                at: dirURL,
-                withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700]
-            )
-            Darwin.chmod(dirURL.path, 0o700)
-        } catch {
-            DiagnosticLogger.warn(.launch, "AgentRuntimeHost failed to create socket directory: \(error.localizedDescription)")
+        guard AgentWireSocketPath.ensureSecureSocketDirectory(at: dirURL) else {
+            DiagnosticLogger.warn(.launch, "AgentRuntimeHost failed secure socket directory check at \(dirURL.path)")
             return
         }
 
-        if FileManager.default.fileExists(atPath: socketURL.path) {
-            try? FileManager.default.removeItem(at: socketURL)
+        var existingStat = stat()
+        if Darwin.lstat(socketURL.path, &existingStat) == 0 {
+            _ = Darwin.unlink(socketURL.path)
         }
 
         let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else {
             DiagnosticLogger.warn(.launch, "AgentRuntimeHost failed to create socket errno=\(errno)")
+            return
+        }
+
+        let flags = Darwin.fcntl(fd, F_GETFL, 0)
+        guard flags >= 0, Darwin.fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else {
+            Darwin.close(fd)
+            DiagnosticLogger.warn(.launch, "AgentRuntimeHost failed to set O_NONBLOCK on listen socket errno=\(errno)")
             return
         }
 
@@ -195,10 +231,15 @@ final class AgentRuntimeHost: @unchecked Sendable {
             return
         }
 
-        Darwin.chmod(socketURL.path, 0o600)
+        guard Darwin.chmod(socketURL.path, 0o600) == 0 else {
+            Darwin.close(fd)
+            _ = Darwin.unlink(socketURL.path)
+            DiagnosticLogger.warn(.launch, "AgentRuntimeHost chmod 0600 failed errno=\(errno)")
+            return
+        }
         guard Darwin.listen(fd, 32) == 0 else {
             Darwin.close(fd)
-            try? FileManager.default.removeItem(at: socketURL)
+            _ = Darwin.unlink(socketURL.path)
             DiagnosticLogger.warn(.launch, "AgentRuntimeHost listen failed errno=\(errno)")
             return
         }
@@ -206,6 +247,9 @@ final class AgentRuntimeHost: @unchecked Sendable {
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: serverQueue)
         source.setEventHandler { [weak self] in
             self?.acceptPendingConnections(listenFD: fd)
+        }
+        source.setCancelHandler {
+            Darwin.close(fd)
         }
         stateLock.withLock {
             self.listenFD = fd
@@ -225,10 +269,21 @@ final class AgentRuntimeHost: @unchecked Sendable {
                 }
             }
             if clientFD < 0 {
+                let err = errno
+                if err == EINTR {
+                    continue
+                }
+                if err == EAGAIN || err == EWOULDBLOCK {
+                    break
+                }
                 break
             }
             var one: Int32 = 1
-            Darwin.setsockopt(clientFD, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+            _ = Darwin.setsockopt(clientFD, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+            let flags = Darwin.fcntl(clientFD, F_GETFL, 0)
+            if flags >= 0 {
+                _ = Darwin.fcntl(clientFD, F_SETFL, flags | O_NONBLOCK)
+            }
 
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 guard let self else {
@@ -243,7 +298,12 @@ final class AgentRuntimeHost: @unchecked Sendable {
     // MARK: - Connection & Authorization
 
     private func handleConnection(clientFD: Int32) {
-        defer { Darwin.close(clientFD) }
+        var closeFDOnEarlyReturn = true
+        defer {
+            if closeFDOnEarlyReturn {
+                Darwin.close(clientFD)
+            }
+        }
 
         var peerUID: uid_t = 0
         var peerGID: gid_t = 0
@@ -255,9 +315,21 @@ final class AgentRuntimeHost: @unchecked Sendable {
             return
         }
 
-        guard let lineData = readLine(from: clientFD), !lineData.isEmpty else {
+        var peerPID: pid_t = 0
+        var pidLen = socklen_t(MemoryLayout<pid_t>.size)
+        guard Darwin.getsockopt(clientFD, SOL_LOCAL, LOCAL_PEERPID, &peerPID, &pidLen) == 0,
+              peerPID > 0 else {
             writeResponse(
-                .failure(code: AgentWireError.parseError, message: "Empty request payload."),
+                .failure(code: AgentWireError.forbidden, message: "Unable to verify peer PID."),
+                to: clientFD
+            )
+            return
+        }
+
+        guard let lineData = readLine(from: clientFD, timeoutSeconds: Self.readTimeoutSeconds),
+              !lineData.isEmpty else {
+            writeResponse(
+                .failure(code: AgentWireError.parseError, message: "Empty or timed-out request payload."),
                 to: clientFD
             )
             return
@@ -274,20 +346,17 @@ final class AgentRuntimeHost: @unchecked Sendable {
             return
         }
 
-        let sema = DispatchSemaphore(value: 0)
-        final class ResponseBox: @unchecked Sendable {
-            var value: AgentWireResponse = .failure(code: AgentWireError.internalError, message: "No response")
+        closeFDOnEarlyReturn = false
+        Task { [weak self] in
+            defer { Darwin.close(clientFD) }
+            guard let self else { return }
+            let response = await self.processRequest(request, peerPID: peerPID)
+            self.writeResponse(response, to: clientFD)
         }
-        let box = ResponseBox()
-        Task {
-            box.value = await self.processRequest(request)
-            sema.signal()
-        }
-        sema.wait()
-        writeResponse(box.value, to: clientFD)
     }
 
-    private func readLine(from fd: Int32) -> Data? {
+    private func readLine(from fd: Int32, timeoutSeconds: TimeInterval) -> Data? {
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
         var buffer = Data()
         var chunk = [UInt8](repeating: 0, count: 16 * 1024)
         while true {
@@ -306,11 +375,42 @@ final class AgentRuntimeHost: @unchecked Sendable {
                 }
             } else if count == 0 {
                 return buffer
-            } else if errno == EINTR {
-                continue
             } else {
+                let err = errno
+                if err == EINTR {
+                    if Date() >= deadline { return nil }
+                    continue
+                }
+                if err == EAGAIN || err == EWOULDBLOCK {
+                    guard waitSocket(fd: fd, events: Int16(POLLIN), deadline: deadline) else {
+                        return nil
+                    }
+                    continue
+                }
                 return nil
             }
+        }
+    }
+
+    private func waitSocket(fd: Int32, events: Int16, deadline: Date) -> Bool {
+        while true {
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining <= 0 {
+                return false
+            }
+            let timeoutMs = Int32(min(Double(Int32.max), max(1.0, (remaining * 1000.0).rounded(.up))))
+            var pfd = pollfd(fd: fd, events: events, revents: 0)
+            let ready = Darwin.poll(&pfd, 1, timeoutMs)
+            if ready > 0 {
+                return true
+            }
+            if ready == 0 {
+                return false
+            }
+            if errno == EINTR {
+                continue
+            }
+            return false
         }
     }
 
@@ -319,6 +419,7 @@ final class AgentRuntimeHost: @unchecked Sendable {
         encoder.outputFormatting = [.withoutEscapingSlashes]
         guard var data = try? encoder.encode(response) else { return }
         data.append(0x0A)
+        let deadline = Date().addingTimeInterval(Self.writeTimeoutSeconds)
         var offset = 0
         data.withUnsafeBytes { raw in
             guard let base = raw.baseAddress else { return }
@@ -327,7 +428,12 @@ final class AgentRuntimeHost: @unchecked Sendable {
                 if written > 0 {
                     offset += written
                 } else if written < 0 && errno == EINTR {
+                    if Date() >= deadline { break }
                     continue
+                } else if written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) {
+                    guard waitSocket(fd: fd, events: Int16(POLLOUT), deadline: deadline) else {
+                        break
+                    }
                 } else {
                     break
                 }
@@ -335,12 +441,12 @@ final class AgentRuntimeHost: @unchecked Sendable {
         }
     }
 
-    private func processRequest(_ request: AgentWireRequest) async -> AgentWireResponse {
+    private func processRequest(_ request: AgentWireRequest, peerPID: pid_t) async -> AgentWireResponse {
         guard let appState = stateLock.withLock({ self.appState }) else {
             return .failure(id: request.id, code: AgentWireError.internalError, message: "PastePlus runtime is still initializing.")
         }
 
-        let authResult = await authorize(request: request, appState: appState)
+        let authResult = await authorize(request: request, peerPID: peerPID, appState: appState)
         guard authResult.allowed else {
             return .failure(
                 id: request.id,
@@ -369,6 +475,7 @@ final class AgentRuntimeHost: @unchecked Sendable {
 
     private func authorize(
         request: AgentWireRequest,
+        peerPID: pid_t,
         appState: AppState
     ) async -> (allowed: Bool, ephemeralSurface: (any AgentActionSurface)?, reason: String?) {
         if let token = request.token?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -385,7 +492,7 @@ final class AgentRuntimeHost: @unchecked Sendable {
             return (false, nil, "CLI & MCP integration is disabled in PastePlus Settings → AI & Agents.")
         }
 
-        guard let resolvedPath = resolveCallerExecutable(request),
+        guard let resolvedPath = resolveCallerExecutable(peerPID: peerPID),
               let sha256 = executableSHA256Hex(atPath: resolvedPath) else {
             return (false, nil, "Could not verify calling executable identity.")
         }
@@ -413,21 +520,13 @@ final class AgentRuntimeHost: @unchecked Sendable {
         return (approved, nil, approved ? nil : "Caller denied by user.")
     }
 
-    private func resolveCallerExecutable(_ request: AgentWireRequest) -> String? {
-        if let pid = request.callerPID, pid > 0 {
-            var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-            let len = Darwin.proc_pidpath(pid, &buffer, UInt32(buffer.count))
-            if len > 0 {
-                let raw = String(decoding: Data(bytes: buffer, count: Int(len)), as: UTF8.self)
-                return URL(fileURLWithPath: raw).resolvingSymlinksInPath().path
-            }
-        }
-        if let raw = request.callerExecutable?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !raw.isEmpty {
-            let expanded = (raw as NSString).expandingTildeInPath
-            return URL(fileURLWithPath: expanded).resolvingSymlinksInPath().path
-        }
-        return nil
+    private func resolveCallerExecutable(peerPID: pid_t) -> String? {
+        guard peerPID > 0 else { return nil }
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        let len = Darwin.proc_pidpath(peerPID, &buffer, UInt32(buffer.count))
+        guard len > 0 else { return nil }
+        let raw = String(decoding: Data(bytes: buffer, count: Int(len)), as: UTF8.self)
+        return URL(fileURLWithPath: raw).resolvingSymlinksInPath().path
     }
 
     private func executableSHA256Hex(atPath path: String) -> String? {
@@ -556,7 +655,8 @@ final class AgentRuntimeHost: @unchecked Sendable {
     // MARK: - Global Methods Implementation
 
     private func handleStatus(appState: AppState) async -> AgentWireJSON {
-        await MainActor.run {
+        let currentSocketPath = stateLock.withLock { activeSocketURL?.path } ?? AgentWireSocketPath.resolve().path
+        return await MainActor.run {
             let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0"
             return .object([
                 "running": .bool(true),
@@ -565,7 +665,7 @@ final class AgentRuntimeHost: @unchecked Sendable {
                 "recordCount": .int(appState.historyTotalCount),
                 "groupCount": .int(appState.groups.count),
                 "screenRecordingGranted": .bool(CGPreflightScreenCaptureAccess()),
-                "socketPath": .string(activeSocketURL?.path ?? AgentWireSocketPath.resolve().path)
+                "socketPath": .string(currentSocketPath)
             ])
         }
     }
@@ -629,27 +729,31 @@ final class AgentRuntimeHost: @unchecked Sendable {
         let file = params["file"]?.stringValue
         let groupName = params["group"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        let inserted: ClipboardRecord? = try await MainActor.run {
-            let limits = appState.settings.historyLimits
-            if let text {
-                let record = try ClipboardRecordFactory.record(from: .text(text), limits: limits)
-                _ = ClipboardCoordinator.shared.writeRecord(record, policy: .ingestOnce(.text(text)))
-                return record
-            } else if let file {
-                let expanded = (file as NSString).expandingTildeInPath
-                guard FileManager.default.fileExists(atPath: expanded) else {
-                    throw AgentWireError(code: AgentWireError.invalidParams, message: "File does not exist: \(expanded)")
-                }
-                let record = try ClipboardRecordFactory.record(from: .files([expanded]), limits: limits)
-                _ = ClipboardCoordinator.shared.writeRecord(record, policy: .ingestOnce(.files([expanded])))
-                return record
-            } else {
-                throw AgentWireError(code: AgentWireError.invalidParams, message: "Provide either 'text' or 'file'.")
+        let payload: ClipboardPayload
+        if let text {
+            payload = .text(text)
+        } else if let file {
+            let expanded = (file as NSString).expandingTildeInPath
+            guard FileManager.default.fileExists(atPath: expanded) else {
+                throw AgentWireError(code: AgentWireError.invalidParams, message: "File does not exist: \(expanded)")
             }
+            payload = .files([expanded])
+        } else {
+            throw AgentWireError(code: AgentWireError.invalidParams, message: "Provide either 'text' or 'file'.")
         }
 
-        guard let inserted else {
-            throw AgentWireError(code: AgentWireError.internalError, message: "Failed to write clipboard item.")
+        let wroteToPasteboard: Bool = try await MainActor.run {
+            let limits = appState.settings.historyLimits
+            let previewRecord = try ClipboardRecordFactory.record(from: payload, limits: limits)
+            return ClipboardCoordinator.shared.writeRecord(previewRecord, policy: .ignore)
+        }
+
+        guard wroteToPasteboard else {
+            throw AgentWireError(code: AgentWireError.internalError, message: "Failed to write item to system pasteboard.")
+        }
+
+        guard let inserted = await appState.insertClipboardPayload(payload) else {
+            throw AgentWireError(code: AgentWireError.internalError, message: "Failed to persist clipboard item.")
         }
 
         if let groupName, !groupName.isEmpty {
@@ -728,7 +832,18 @@ final class AgentRuntimeHost: @unchecked Sendable {
         params: [String: AgentWireJSON],
         appState: AppState
     ) async throws -> AgentWireJSON {
-        let targetWID = params["windowID"]?.intValue.map { CGWindowID($0) }
+        var targetWID: CGWindowID?
+        if let rawWIDValue = params["windowID"], !rawWIDValue.isNull {
+            guard let rawWID = rawWIDValue.intValue,
+                  rawWID > 0,
+                  let exact = UInt32(exactly: rawWID) else {
+                throw AgentWireError(
+                    code: AgentWireError.invalidParams,
+                    message: "Invalid 'windowID': expected a positive 32-bit integer."
+                )
+            }
+            targetWID = exact
+        }
         let appQuery = params["app"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let titleQuery = params["title"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let captureOccluded = params["occluded"]?.boolValue ?? false
@@ -761,11 +876,19 @@ final class AgentRuntimeHost: @unchecked Sendable {
             throw AgentWireError(code: AgentWireError.invalidParams, message: "No matching window found for capture.")
         }
 
+        let targetDisplay = content.displays
+            .filter { $0.frame.intersects(scWindow.frame) }
+            .max(by: {
+                let a = $0.frame.intersection(scWindow.frame)
+                let b = $1.frame.intersection(scWindow.frame)
+                return (a.width * a.height) < (b.width * b.height)
+            })
         let filter = SCContentFilter(desktopIndependentWindow: scWindow)
         let config = SCStreamConfiguration()
         config.capturesAudio = false
         config.showsCursor = false
-        let scale = await MainActor.run { NSScreen.main?.backingScaleFactor ?? 2.0 }
+        let targetDisplayID = targetDisplay?.displayID
+        let scale = await MainActor.run { Self.backingScaleFactor(forDisplayID: targetDisplayID) }
         config.width = max(1, Int((scWindow.frame.width * scale).rounded()))
         config.height = max(1, Int((scWindow.frame.height * scale).rounded()))
         config.scalesToFit = false
@@ -825,7 +948,8 @@ final class AgentRuntimeHost: @unchecked Sendable {
         config.capturesAudio = false
         config.showsCursor = false
         config.sourceRect = localSourceRect
-        let scale = await MainActor.run { NSScreen.main?.backingScaleFactor ?? 2.0 }
+        let displayID = display.displayID
+        let scale = await MainActor.run { Self.backingScaleFactor(forDisplayID: displayID) }
         config.width = max(1, Int((intersection.width * scale).rounded()))
         config.height = max(1, Int((intersection.height * scale).rounded()))
 
@@ -862,7 +986,15 @@ final class AgentRuntimeHost: @unchecked Sendable {
         let styled = params["styled"]?.boolValue ?? false
         let requestedOutputPath = params["outputPath"]?.stringValue
 
-        let ocrBoxes = Self.recognizeTextBoxes(in: cgImage)
+        let needsOCR = rawItems.contains { item in
+            guard let kind = item["type"]?.stringValue?.lowercased(),
+                  kind == "step" || kind == "box" || kind == "redact" else {
+                return false
+            }
+            let target = item["targetText"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return !target.isEmpty
+        }
+        let ocrBoxes = needsOCR ? Self.recognizeTextBoxes(in: cgImage) : []
         let widthDouble = Double(cgImage.width)
         let heightDouble = Double(cgImage.height)
 
@@ -1131,10 +1263,32 @@ final class AgentRuntimeHost: @unchecked Sendable {
         return .object(dict)
     }
 
+    @MainActor
+    private static func backingScaleFactor(forDisplayID displayID: CGDirectDisplayID?) -> CGFloat {
+        if let displayID {
+            let key = NSDeviceDescriptionKey("NSScreenNumber")
+            if let screen = NSScreen.screens.first(where: {
+                ($0.deviceDescription[key] as? NSNumber)?.uint32Value == displayID
+            }) {
+                return max(1.0, screen.backingScaleFactor)
+            }
+        }
+        return max(1.0, NSScreen.main?.backingScaleFactor ?? 2.0)
+    }
+
     nonisolated static func recognizeTextBoxes(in image: CGImage) -> [(text: String, box: CGRect)] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
+        request.automaticallyDetectsLanguage = true
+        let desiredLanguages = ["zh-Hans", "zh-Hant", "en-US"]
+        if let supported = try? request.supportedRecognitionLanguages() {
+            let supportedSet = Set(supported)
+            let filtered = desiredLanguages.filter { supportedSet.contains($0) }
+            if !filtered.isEmpty {
+                request.recognitionLanguages = filtered
+            }
+        }
         let handler = VNImageRequestHandler(cgImage: image, options: [:])
         try? handler.perform([request])
         let observations = request.results ?? []
@@ -1164,6 +1318,7 @@ final class AgentRuntimeHost: @unchecked Sendable {
                     "query": .object(["type": .string("string")]),
                     "kind": .object(["type": .string("string")]),
                     "favorites": .object(["type": .string("boolean")]),
+                    "redact": .object(["type": .string("boolean")]),
                     "limit": .object(["type": .string("integer")])
                 ])
             ])
