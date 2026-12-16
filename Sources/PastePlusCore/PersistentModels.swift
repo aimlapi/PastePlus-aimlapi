@@ -593,7 +593,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
             settingsGuidance = SettingsGuidance()
             hasPersistedSettingsGuidance = false
         }
-        indexClipboardImagesWithOCR = (try? container.decodeIfPresent(Bool.self, forKey: .indexClipboardImagesWithOCR)) ?? true
+        indexClipboardImagesWithOCR = (try? container.decodeIfPresent(Bool.self, forKey: .indexClipboardImagesWithOCR)) ?? false
         pasteQueueNextHotKey = (try? container.decodeIfPresent(HotKey.self, forKey: .pasteQueueNextHotKey)) ?? .unset
         customAgentDescriptors = container.decodeLossyArrayIfPresent(
             AgentDescriptor.self,

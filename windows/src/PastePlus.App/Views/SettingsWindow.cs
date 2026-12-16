@@ -1900,7 +1900,7 @@ public sealed partial class SettingsWindow : Window
                 advanced.Children.Add(Group(L("显示与色彩", "Display & Color"), null,
                     Row(L("HDR 色调映射", "HDR Tone Mapping"), null,
                         Toggle(latest.ScreenshotHdrToneMapping, value => _settings.Update(settings => settings with { ScreenshotHdrToneMapping = value })),
-                        help: L("在开启 Windows HDR 的显示器上截图时，自动将高动态范围画面映射为标准 sRGB，避免过曝发白。", "Automatically tone-map HDR displays to standard sRGB during capture to prevent blown-out highlights."))));
+                        help: L("画面里有 HDR 视频或照片时平滑压缩高光，避免过曝，整张图会略暗；其他画面按原始像素截取。", "Compresses highlights when HDR video or photos are on screen, slightly darkening the shot; other screens are captured pixel-exact."))));
 
                 (CaptureTool Tool, string Title)[] toolChoices =
                 [

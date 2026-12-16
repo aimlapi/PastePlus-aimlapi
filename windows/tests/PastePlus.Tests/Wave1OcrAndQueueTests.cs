@@ -16,7 +16,7 @@ public sealed class Wave1OcrAndQueueTests : IDisposable
     public void Dispose() => _dir.Dispose();
 
     [Fact]
-    public void Version2DatabaseUpgradesToVersion3PreservingSevenTablesAndOcrSearch()
+    public void Version2DatabaseGainsOcrColumnsAndSearch()
     {
         var dbPath = _dir.File("legacy-v2.sqlite3");
         using (var raw = new SqliteConnection($"Data Source={dbPath};Pooling=False"))
@@ -60,23 +60,59 @@ public sealed class Wave1OcrAndQueueTests : IDisposable
     }
 
     [Fact]
+    public void OcrColumnsKeepSchemaVersionReadableByOlderBuilds()
+    {
+        var dbPath = _dir.File("schema.sqlite3");
+        var images = new ImageFileStore(_dir.File("Images"));
+        long UserVersion()
+        {
+            using var connection = new SqliteConnection($"Data Source={dbPath};Pooling=False");
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "PRAGMA user_version";
+            return (long)command.ExecuteScalar()!;
+        }
+        void SetUserVersion(int value)
+        {
+            using var connection = new SqliteConnection($"Data Source={dbPath};Pooling=False");
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = $"PRAGMA user_version = {value}";
+            command.ExecuteNonQuery();
+        }
+
+        // 新增的 OCR 列可空、只增不改，不升版本号，0.26.2 及更早的版本仍能打开同一个库。
+        using (HistoryStore.Open(dbPath, images, _clock)) { }
+        Assert.Equal(2L, UserVersion());
+
+        // 未发布的开发版写过 3：能打开，并写回 2。
+        SetUserVersion(3);
+        using (HistoryStore.Open(dbPath, images, _clock)) { }
+        Assert.Equal(2L, UserVersion());
+
+        // 真正更新的版本仍然拒绝打开。
+        SetUserVersion(4);
+        Assert.Throws<NotSupportedException>(() => HistoryStore.Open(dbPath, images, _clock).Dispose());
+    }
+
+    [Fact]
     public void SettingsCodecRoundTripsWave1FieldsWithDefaults()
     {
         var legacy = SettingsCodec.Decode(SettingsCodec.Parse("""{"schemaVersion":1}"""u8.ToArray()));
-        Assert.True(legacy.IndexClipboardImagesWithOcr);
+        Assert.False(legacy.IndexClipboardImagesWithOcr);
         Assert.Equal(HotKey.Unset, legacy.PasteQueueNextHotKey);
 
         var customKey = new HotKey(0x51, HotKey.ModControl | HotKey.ModAlt);
         var custom = new AppSettings
         {
-            IndexClipboardImagesWithOcr = false,
+            IndexClipboardImagesWithOcr = true,
             PasteQueueNextHotKey = customKey,
         };
         var encoded = SettingsCodec.Parse(SettingsCodec.Encode(custom));
         Assert.Equal(1, encoded["schemaVersion"]!.GetValue<int>());
-        Assert.False(encoded["indexClipboardImagesWithOCR"]!.GetValue<bool>());
+        Assert.True(encoded["indexClipboardImagesWithOCR"]!.GetValue<bool>());
         var decoded = SettingsCodec.Decode(encoded);
-        Assert.False(decoded.IndexClipboardImagesWithOcr);
+        Assert.True(decoded.IndexClipboardImagesWithOcr);
         Assert.Equal(customKey, decoded.PasteQueueNextHotKey);
     }
 
@@ -87,6 +123,11 @@ public sealed class Wave1OcrAndQueueTests : IDisposable
             ClipboardTextTransformKind.CleanTrackingUrl,
             "https://example.com/p?a=1&utm_medium=social&fbclid=xyz#top");
         Assert.Equal("https://example.com/p?a=1#top", cleaned?.Output);
+        // 其余参数保持原始编码：%2B 不能变成 +（服务器会当成空格）。
+        var encodedPlus = ClipboardTextTransforms.Apply(
+            ClipboardTextTransformKind.CleanTrackingUrl,
+            "https://example.com/s?q=c%2B%2B&utm_medium=y");
+        Assert.Equal("https://example.com/s?q=c%2B%2B", encodedPlus?.Output);
 
         var redacted = ClipboardTextTransforms.Apply(
             ClipboardTextTransformKind.RedactSecrets,
@@ -104,6 +145,12 @@ public sealed class Wave1OcrAndQueueTests : IDisposable
         var mini = ClipboardTextTransforms.Apply(ClipboardTextTransformKind.MinifyJson, pretty!.Output);
         Assert.Equal("""{"a":[2,3],"b":1}""", mini?.Output);
 
+        var hugeJson = "[" + string.Concat(Enumerable.Repeat("1,", ClipboardTextTransforms.MaximumMenuSourceBytes / 2)) + "1]";
+        var hugeRecord = new ClipboardRecord { Id = Guid.NewGuid(), Kind = ClipboardKind.Text, Preview = "[", Text = hugeJson, ContentHash = "huge", CreatedAt = _clock.GetUtcNow() };
+        Assert.Empty(ClipboardTextTransforms.AvailableTransforms(hugeRecord));
+        var smallRecord = hugeRecord with { Text = "[1, 2]", ContentHash = "small" };
+        Assert.Contains(ClipboardTextTransformKind.FormatJson, ClipboardTextTransforms.AvailableTransforms(smallRecord));
+
         var joined = ClipboardTextTransforms.Apply(ClipboardTextTransformKind.JoinLines, "第一行\n第二行\n\nhello\nworld");
         Assert.Equal("第一行第二行\n\nhello world", joined?.Output);
 
@@ -115,6 +162,8 @@ public sealed class Wave1OcrAndQueueTests : IDisposable
         Assert.Equal(r1.Id, queue.Advance()?.Id);
         queue.ToggleOrder();
         Assert.Equal(PasteQueueOrder.Lifo, queue.Order);
+        // 切换顺序不重置进度：仍是「2 / 3」（与 mac 一致）。
+        Assert.Equal(1, queue.Cursor);
         Assert.Equal(r3.Id, queue.Advance()?.Id);
         Assert.Equal(r2.Id, queue.Advance()?.Id);
         Assert.False(queue.IsActive);

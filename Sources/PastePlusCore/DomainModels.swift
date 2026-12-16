@@ -592,8 +592,8 @@ public struct AppSettings: Equatable, Sendable {
     public var lastHistoryTab: HistoryFilter? = nil
     /// 跨端同步的设置引导状态（新手卡、版本微横幅、角标已读）。
     public var settingsGuidance: SettingsGuidance = SettingsGuidance()
-    /// 剪贴板图片后台离线 OCR 索引开关（默认开启）。
-    public var indexClipboardImagesWithOCR: Bool = true
+    /// 剪贴板图片后台离线 OCR 索引开关（默认关闭：开启后才在后台识别并保存图中文字）。
+    public var indexClipboardImagesWithOCR: Bool = false
     /// 顺序粘贴队列粘贴下一条的全局快捷键（默认未分配）。
     public var pasteQueueNextHotKey: HotKey = .unset
     /// 自定义 AI Agent 注册条目（可扩展桌面端 AI 或 CLI 工具）。
@@ -809,7 +809,7 @@ public struct AppSettings: Equatable, Sendable {
         openTodoInHistoryPanel: Bool = false,
         lastHistoryTab: HistoryFilter? = nil,
         settingsGuidance: SettingsGuidance = SettingsGuidance(),
-        indexClipboardImagesWithOCR: Bool = true,
+        indexClipboardImagesWithOCR: Bool = false,
         pasteQueueNextHotKey: HotKey = .unset,
         customAgentDescriptors: [AgentDescriptor] = [],
         preferredOutboundAgentID: String = "claude-desktop",

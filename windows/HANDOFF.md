@@ -13,6 +13,7 @@
 - 「发送反馈」不能像 mac 用 Mail 自动附带日志：mailto 不支持附件，改为同时打开日志文件夹，由用户拖入。
 - 托盘面板 360×440，比 mac 菜单栏面板宽；左右键在文本 / 收藏 / 待办 / 二维码标签里仍切换标签（Windows 已有习惯），图片网格里移动选择。
 - 钉图反馈提示：mac 在钉图窗口内显示轻量自动消失 HUD 胶囊，Windows 沿用系统通知（`Notifier`），同时钉图菜单额外保留与 Windows 历史卡片一致的「加入拼图」入口，且新建收藏夹浮层通过临时放开 `SetWindowRgn` 客户区并包一层纯色半透明底板显示（不在 `TransparentBackdrop` 上使用 `RoundedShadow`）。
+- HDR 抓帧判断「画面里有没有 HDR 高光」：mac 以 Display P3 抓浮点帧、按最大分量判断，没有高光就用 Quartz 原始像素；Windows 抓的是 scRGB（sRGB 原色，P3 饱和色单个通道就会超过 SDR 白），按 Rec. 709 亮度判断，没有高光时用拐点 1.0 从 scRGB 原样还原，不回落 GDI（开着 HDR 时 GDI 抓帧的色彩未验证）。阈值与面积门槛两端一致（亮度 > 1.01 倍 SDR 白、至少占整帧 0.1%）。
 - 晾衣架重开与收藏夹拖拽：重新呼出晾衣架且搜索框非空时，Windows 会自动展开悬浮工具条（因 Windows 收起胶囊不含搜索框，与 `CanCollapseToolbar` 一致，区别于 macOS 始终展示 `PanelSearchField`）；从晾衣架收藏夹弹窗（`FolderGridWindow`）拖出卡片时，弹窗通过 `WS_EX_LAYERED | WS_EX_TRANSPARENT`（`LWA_ALPHA = 64`）变淡并点击穿透。
 
 
@@ -164,11 +165,23 @@
     - **边界缩放指针与贴边容差**：新增 `Core.Presentation.CaptureResizeHitTest`（对齐 macOS `ScreenshotSelectionResize.handle`），角点优先于四边，贴近屏幕物理边界（`≤ 2 DIP`）时内侧容差由 `8 DIP` 放宽至 `12 DIP`；在 `CaptureChrome` 新增 `CursorCanvas` / `CursorGrid`（按 `InputSystemCursorShape` 缓存并仅变化时更新 `ProtectedCursor`），`ScreenshotWindow` 补齐 8 方向双向缩放指针与 9×9 强调色圆点悬停高亮。
     - **工具栏收紧、三段式定位与拖拽避让**：新增 `Core.Presentation.CaptureToolbarPlacement`（对齐 macOS `ScreenshotToolbarPlacement`），工具栏宽度改按内容自适应（不再随大选区撑满整屏），按「选区外部下方 → 外部上方（尺寸标签自动避让）→ 选区内部底侧并保留 `26 DIP` 底部安全通道」自动落位；工具栏左侧新增 6 点拖拽把手（支持整条空白底板拖动、会话内位置记忆、双击复位，并随位置自适应切换 `ShowColorWheel` 色盘 `FlyoutPlacementMode.Bottom/Top`），仅当工具栏与选区相交时在拖拽选区或标注操作期间临时降至 `Opacity = 0.15` 并关闭命中拦截（松手立即恢复）。
     - **验证状态**：macOS 上 `bash windows/scripts/check-on-mac.sh` 全部通过（`PastePlus.Tests` **779/779**，新增 4 条定向回归测试；`PastePlus.Windows.sln` 与 `PastePlus.MediaChecks` 0 错误、0 代码告警），同步完成 macOS `swift run PastePlusCoreBehaviorTests` 与 `swift build --product PastePlus` 验证；Windows x64 打包及实机指针反馈、工具栏拖拽与全屏底边收缩交互待打包后在 Windows 上实机确认。
-32. **Waves 1–4 核心与桌面能力对齐（离线图片 OCR 索引、开发者文本工具、顺序粘贴队列、AI Agent 生态、结构化 OCR 与长图智能分页，分支 `feat/wave4-smart-pager-and-windows-parity`）**：
-    - **Wave 1（Core + App 接入）**：保持 7 表 `schemaVersion = 3` SQLite 不变，`HistoryStore.FetchUnindexedImages`/`UpdateImageOcrText` + `App.Services.BackgroundImageOcrIndexer` 实现后台离线图片文字索引与历史搜索（`SettingsWindow.Ocr.cs` 提供开关）；`HistoryWindow` 与 `TrayWindow` 右键菜单补齐「复制图中文字」「文本处理（6 项 `ClipboardTextTransforms`：去追踪链接参数、密钥脱敏、时间戳/ISO 转换、格式化 JSON、压缩 JSON、合并换行）」；`HistoryWindow.Groups` 多选栏补齐「顺序粘贴（FIFO/LIFO `PasteQueueState`）」与全局快捷键 `PasteQueueNextHotKey`。
+32. **开着 Windows HDR 截图整张发灰修复（与 macOS `fd1002a` 同步，分支 `fix/windows-hdr-sdr-white`）**：
+    - **原因**：只要显示器开着 HDR，`HdrScreenCapture` 就把整帧 scRGB 按 0.8 拐点压缩，SDR 白（归一化 1.0）被压到 0.9，编码后是 243，比 sRGB 231 更亮的浅色也一起变暗；画面里其实没有 HDR 内容时也一样。
+    - **做法**：新增 `HdrToneMapper.ConvertCapturedFrameToBgra8`：先用 `CountHighlightPixelsRgba16F` 统计亮度超过 1.01 倍 SDR 白的像素（`Vector128` 按位模式两像素一组预筛，只对可疑像素算亮度，NaN / 负值 / Alpha / 行尾填充不计），至少占整帧 0.1%（`ShouldToneMap`）才按 0.8 拐点压缩；否则用 `SdrPassthroughKnee`（1.0）原样还原，SDR 白保持 255，个别超出的像素按最大分量等比缩回白色。`ClampKnee` 上限由 0.999 放宽到 1.0。设置「HDR 色调映射」说明改用 mac 同一句文案；`HdrScreenCapture` 每次抓帧记一行日志（高光像素数、是否压缩）。
+    - **性能**：mac 上 Release 实测 3840×2160、200 nits 的纯 SDR 帧，高光统计 2.5 ms；统计加原样还原共 14.8 ms，原来整帧压缩 31.6 ms。
+    - **验证状态**：macOS 上 `bash windows/scripts/check-on-mac.sh` 全部通过（`PastePlus.Tests` **793/793**，新增 11 条定向回归测试，并用两种变异（按最大分量计数、始终压缩）确认新测试会失败；`PastePlus.Windows.sln` 与 `PastePlus.MediaChecks` 0 错误、0 代码告警，NuGet 仍有既有的 `Microsoft.DotNet.ILCompiler 10.0.10` NU1903 公告）；Windows x64 打包与 CI 冒烟测试通过（`gh workflow run windows-x64-package.yml --ref fix/windows-hdr-sdr-white`，run `49446146089`，提交 `96a3d19`，产物在该 run 的 Artifacts）；HDR 显示器实机抓帧（SDR 白 255、HDR 视频高光压缩）待有 HDR 屏的 Windows 机器确认。
+
+33. **图片 OCR 索引与顺序粘贴（wave1，`697cb9a`）审查修复（双端，分支 `fix/wave1-review-issues`）**：
+    - **库版本不升**：`ocr_text` / `ocr_indexed_at` 是可空新增列，`HistoryStore.SchemaVersion` 回到 2，每次打开按需补列；能读开发版写过的 3 并写回 2，4 及以上仍拒绝打开。原先升到 3 后，旧版本（含已发布的 `windows-v0.20.1`）会报「数据库版本更新」打不开历史。
+    - **默认关闭**：`IndexClipboardImagesWithOcr` 默认 `false`（与 mac 一致），用户开启后才在后台识别。Windows 目前只有存储层与 Core 代码，App 里还没有接 OCR 索引、文本处理和顺序粘贴入口。
+    - **与 mac 同步的小修**：`PasteQueueState.ToggleOrder` 只反转未贴部分，进度保持（不再从 1 重数）；`ClipboardTextTransforms.AvailableTransforms` 对超过 64 KB 的文本不提供处理（右键菜单要逐项试跑）。
+    - **验证状态**：macOS 上 `bash windows/scripts/check-on-mac.sh` 通过（`PastePlus.Tests` **794/794**，新增库版本回读测试、`%2B` 链接清理用例并改了默认值断言；解决方案与 `PastePlus.MediaChecks` 0 错误、0 代码告警）；Windows x64 打包与 CI 冒烟测试通过（`gh workflow run windows-x64-package.yml --ref fix/wave1-review-issues`，run `49450421216`，提交 `c9523d8`，产物在该 run 的 Artifacts）。
+
+34. **Waves 1–4 核心与桌面能力对齐 + 审计全量修复（离线图片 OCR 索引、开发者文本工具、顺序粘贴队列、AI Agent 生态、结构化 OCR 与长图智能分页，分支 `feat/wave4-smart-pager-and-windows-parity`）**：
+    - **Wave 1（Core + App 接入）**：保持 7 表 `schemaVersion = 2`（向下兼容回退）SQLite 不变，`HistoryStore.FetchUnindexedImages`/`UpdateImageOcrText` + `App.Services.BackgroundImageOcrIndexer` 实现后台离线图片文字索引与历史搜索（`SettingsWindow.Ocr.cs` 提供默认关闭开关）；`HistoryWindow` 与 `TrayWindow` 右键菜单补齐「复制图中文字」「文本处理（6 项 `ClipboardTextTransforms`：去追踪链接参数、密钥脱敏、时间戳/ISO 转换、格式化 JSON、压缩 JSON、合并换行）」；`HistoryWindow.Groups` 多选栏补齐「顺序粘贴（FIFO/LIFO `PasteQueueState`）」与全局快捷键 `PasteQueueNextHotKey`。
     - **Wave 2（AI Agent 出站与核心注册表）**：`Core.Services.AgentRegistry` 与 `ModelEndpointPolicy` 对齐 14 个内置桌面/CLI Agent、自定义描述符、8 个本地（Ollama `:11434` / LM Studio `:1234`）及云端预设；`App.Services.AgentOutboundService` 落地「发送到 AI」与「复制 CLI 引用 (`@path`)」并接入 `HistoryWindow`、`TrayWindow`、`PinWindow` 右键菜单及 `QuickAction.SendToPreferredAgent`。
-    - **Wave 3（结构化 OCR + 核心策略对齐）**：新增 `Core.Services.StructuredOcrFormatter`、`ChatPrivacyRedactionPolicy` 与 `ScreenshotStyle` Backdrop/WindowChrome 设置编解码；`PixelImages.RecognizeDetailedAsync` 与 `OcrService.RecognizeDetailedAsync` 返回词块坐标，并在 `TextResultDialog` 新增「复制 Markdown 表格」「复制 TSV」「去行号代码」按钮（自动检测表格行结构）。
-    - **Wave 4（长图智能分页）**：新增 `Core.Services.LongImagePagePlanner`（RGBA/BGRA 通道无关行能量统计与空白行谷底切分）及 `CollageWindow.Pager.cs`（「长图切页…」比例选择、预览与批量导出到指定目录）。
+    - **Wave 3（结构化 OCR + 核心策略对齐）**：新增 `Core.Services.StructuredOcrFormatter`、`ChatPrivacyRedactionPolicy` 与 `ScreenshotStyle` Backdrop/WindowChrome 设置编解码；`PixelImages.RecognizeDetailedAsync`、`PpOcrEngine.RecognizeDetailed` 与 `OcrService.RecognizeDetailedAsync` 返回词块坐标，并在 `TextResultDialog` 新增「复制 Markdown 表格」「复制 TSV」「去行号代码」按钮（自动检测表格行结构）。
+    - **Wave 4（长图智能分页与审计加固）**：新增 `Core.Services.LongImagePagePlanner`（RGBA/BGRA 通道无关行能量统计与空白行谷底切分）及 `CollageWindow.Pager.cs`（「长图切页…」比例选择、预览与批量导出到指定目录），并完成 Waves 2–4 多 Agent 审计全部并发、安全与性能缺陷修复。
     - **与 mac 的差异 / 待扩展项**：macOS 端额外提供基于 `AF_UNIX` `0600` 本地 Socket 的 `pasteplus` CLI / `pasteplus mcp` Server 与 `⌘K` 截图标注 AI 助手（`ScreenshotCanvasAgentSurface`）、截屏背景框与窗口顶栏（`ScreenshotRenderer`）、离线一键聊天隐私打码（`ScreenshotChatPrivacyRedactor`）与原地译文覆盖图；Windows 端目前完成了出站发送到 AI、`@path`、后台 OCR 索引、文本处理、顺序粘贴、结构化 OCR 与长图分页，其余本地 Socket 守护进程与图形合成渲染留待后续 Windows 专项按需跟进。
     - **验证状态**：通过 `bash windows/scripts/check-on-mac.sh` 检查全套 `PastePlus.Tests` 单元测试与 `PastePlus.Windows.sln` + `PastePlus.MediaChecks` 编译；Windows x64 实际安装包打包与真机 UI 交互验收待打包后确认。
 
@@ -230,6 +243,7 @@
 | 托盘气泡通知完全看不到 | 勿扰 / 专注模式下旧式 `NIF_INFO` 气泡直接被丢弃。改用 `AppNotificationManager`：**必须先订阅 `NotificationInvoked` 再 `Register`**；卸载钩子里 `UnregisterAll` |
 | 全新系统上更新签名校验失败（`libsodium` 加载不了） | NSec 的 libsodium.dll 依赖 VC++ 运行库。已换成纯托管的 BouncyCastle（密钥格式不变，有 RFC 8032 测试向量） |
 | 开机自启开关在 Debug 版和发布版显示不一致 | 判断依据是 Run 项里的 exe 路径。测试时两个 exe 混用会残留 Run 项，注意清理 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\PastePlus` |
+| 开着 Windows HDR 截图，整张图发灰（白色变成 243） | 「开着 HDR」不等于「画面里有 HDR 内容」，整帧走拐点压缩会把 SDR 白压暗。先统计亮度超过 SDR 白的高光像素，够多才压缩（`HdrToneMapper.ConvertCapturedFrameToBgra8`）；不要按最大分量判断，scRGB 里 P3 饱和色单个通道就超过 1.0 |
 | CsWin32 生成的 `IDXGIOutputDuplication.AcquireNextFrame` 一超时就抛异常 | `allowMarshaling:false` 下返回 HRESULT 的方法默认失败即抛。需要自己判断返回值的方法写进 `NativeMethods.json` 的 `comInterop.preserveSigMethods` |
 | 桌面复制在 CI runner、远程桌面、UAC 安全桌面或显卡重置时不可用 / 中途失效（`ACCESS_LOST`） | 先用 GDI 抓第一帧（桌面复制在画面变化前拿不到帧）；创建失败或连续失败几次，本次录屏整段改用 GDI（`ScreenGrabber`），录制不中断 |
 | 硬件 H.264 编码器能创建，写第一帧时失败 | 部分显卡驱动 / 没有显卡的机器上会这样。第一帧失败就关掉写入器，改用软件编码器重建（`ScreenRecorder`） |

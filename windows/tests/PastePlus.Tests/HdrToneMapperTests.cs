@@ -267,7 +267,7 @@ public class HdrToneMapperTests
         var invSdrScale = !double.IsFinite(sdrWhiteLevelNits) || sdrWhiteLevelNits <= 80.0
             ? 1f
             : (float)(1.0 / Math.Max(sdrWhiteLevelNits / 80.0, 1.0));
-        var clampedKnee = float.IsFinite(knee) ? Math.Clamp(knee, 0.01f, 0.999f) : HdrToneMapper.DefaultKnee;
+        var clampedKnee = float.IsFinite(knee) ? Math.Clamp(knee, 0.01f, HdrToneMapper.SdrPassthroughKnee) : HdrToneMapper.DefaultKnee;
 
         var r = Sanitize(rawR) * invSdrScale;
         var g = Sanitize(rawG) * invSdrScale;
@@ -376,7 +376,7 @@ public class HdrToneMapperTests
         for (var i = 0; i <= 4096; i++)
             probeValues.Add(i / 4096f);
 
-        float[] knees = [0.50f, HdrToneMapper.DefaultKnee, 0.95f, float.NaN, -1f, 2f];
+        float[] knees = [0.50f, HdrToneMapper.DefaultKnee, 0.95f, HdrToneMapper.SdrPassthroughKnee, float.NaN, -1f, 2f];
         double[] whiteLevels = [80.0, 200.0, 320.0, double.NaN];
 
         foreach (var whiteLevel in whiteLevels)
@@ -503,5 +503,195 @@ public class HdrToneMapperTests
                     Assert.Equal((byte)0xA5, paddedHalfDst[dstRowOffset + pad]);
             }
         }
+    }
+
+    // ---- 抓帧只在画面里真有 HDR 高光时才压缩（与 macOS 一致）----
+
+    private static byte[] BuildRgba16FFrame(
+        int width,
+        int height,
+        int strideBytes,
+        Half padding,
+        Func<int, int, (float R, float G, float B, float A)> pixel)
+    {
+        var minStride = width * 8;
+        var buffer = new byte[(height - 1) * strideBytes + minStride];
+        MemoryMarshal.Cast<byte, Half>(buffer.AsSpan()).Fill(padding);
+        for (var row = 0; row < height; row++)
+        {
+            var halves = MemoryMarshal.Cast<byte, Half>(buffer.AsSpan(row * strideBytes, minStride));
+            for (var col = 0; col < width; col++)
+            {
+                var (r, g, b, a) = pixel(row, col);
+                halves[col * 4] = (Half)r;
+                halves[col * 4 + 1] = (Half)g;
+                halves[col * 4 + 2] = (Half)b;
+                halves[col * 4 + 3] = (Half)a;
+            }
+        }
+        return buffer;
+    }
+
+    private static bool ReferenceIsHighlight(float r, float g, float b, double sdrWhiteLevelNits)
+    {
+        static float Sanitize(float v) =>
+            float.IsNaN(v) || v <= 0f ? 0f : float.IsPositiveInfinity(v) ? 65504f : v;
+
+        var threshold = HdrToneMapper.HighlightThresholdScale / HdrToneMapper.ComputeInverseSdrScale(sdrWhiteLevelNits);
+        var luminance = 0.2126f * Sanitize(r) + 0.7152f * Sanitize(g) + 0.0722f * Sanitize(b);
+        return luminance > threshold;
+    }
+
+    [Theory]
+    [InlineData(80.0)]
+    [InlineData(200.0)]
+    [InlineData(400.0)]
+    public void CapturedSdrFrameKeepsWhiteWithoutToneMapping(double sdrWhiteLevelNits)
+    {
+        // 回归：开着 Windows HDR、画面只有 SDR 内容时，旧实现整帧走拐点压缩，白色被压成 243。
+        var scale = (float)(sdrWhiteLevelNits / 80.0);
+        Assert.Equal(243, HdrToneMapper.ToneMapPixel(scale, scale, scale, sdrWhiteLevelNits).R);
+
+        // SDR 白、中灰，以及 P3 红 / 绿 / 黄：scRGB 里单个通道超过 SDR 白，但亮度没有，不能算高光。
+        (float R, float G, float B)[] samples =
+        [
+            (1f, 1f, 1f),
+            (0.2158605f, 0.2158605f, 0.2158605f),
+            (1.2249f, -0.0420f, -0.0197f),
+            (-0.2247f, 1.0419f, -0.0786f),
+            (1.0002f, 0.9999f, -0.0983f),
+        ];
+        const int width = 64;
+        const int height = 32;
+        var stride = width * 8 + 8;
+        var frame = BuildRgba16FFrame(width, height, stride, (Half)0f, (row, col) =>
+        {
+            var s = samples[(row + col) % samples.Length];
+            return (s.R * scale, s.G * scale, s.B * scale, 1f);
+        });
+        var output = new byte[width * height * 4];
+
+        var result = HdrToneMapper.ConvertCapturedFrameToBgra8(frame, stride, output, width * 4, width, height, sdrWhiteLevelNits);
+
+        Assert.False(result.ToneMapped);
+        Assert.Equal(0, result.HighlightPixels);
+        var passthrough = new byte[output.Length];
+        HdrToneMapper.ConvertRgba16FToBgra8(frame, stride, passthrough, width * 4, width, height, sdrWhiteLevelNits, HdrToneMapper.SdrPassthroughKnee);
+        Assert.Equal(passthrough, output);
+        Assert.Equal(new byte[] { 255, 255, 255, 255 }, output[0..4]);              // SDR 白
+        Assert.InRange((int)output[4], 127, 129);                      // sRGB 128 中灰
+        Assert.Equal(new byte[] { 0, 0, 255, 255 }, output[8..12]);                 // P3 红（BGRA）
+        Assert.Equal(new byte[] { 0, 255, 0, 255 }, output[12..16]);                // P3 绿
+        Assert.Equal(new byte[] { 0, 255, 255, 255 }, output[16..20]);              // P3 黄
+    }
+
+    [Theory]
+    [InlineData(80.0)]
+    [InlineData(200.0)]
+    public void CapturedFrameWithEnoughHdrHighlightsIsToneMapped(double sdrWhiteLevelNits)
+    {
+        var scale = (float)(sdrWhiteLevelNits / 80.0);
+        const int width = 64;
+        const int height = 32;
+        // 左上 8×8 是 3 倍 SDR 白的高光（64 px，占整帧 3.1%），其余是 SDR 白。
+        var frame = BuildRgba16FFrame(width, height, width * 8, (Half)0f, (row, col) =>
+            row < 8 && col < 8 ? (3f * scale, 3f * scale, 3f * scale, 1f) : (scale, scale, scale, 1f));
+        var output = new byte[width * height * 4];
+
+        var result = HdrToneMapper.ConvertCapturedFrameToBgra8(frame, width * 8, output, width * 4, width, height, sdrWhiteLevelNits);
+
+        Assert.True(result.ToneMapped);
+        Assert.Equal(64, result.HighlightPixels);
+        var toneMapped = new byte[output.Length];
+        HdrToneMapper.ConvertRgba16FToBgra8(frame, width * 8, toneMapped, width * 4, width, height, sdrWhiteLevelNits);
+        Assert.Equal(toneMapped, output);
+        // 有 HDR 内容时整帧压缩，SDR 白随之变暗（设置说明写明“整张图会略暗”）。
+        Assert.Equal(243, output[(height - 1) * width * 4]);
+        Assert.True(output[0] > 243);
+    }
+
+    [Fact]
+    public void StrayHighlightsAreClippedInsteadOfDimmingTheFrame()
+    {
+        const int width = 200;
+        const int height = 100; // 20,000 px：至少 20 个高光像素才压缩
+        var frame = BuildRgba16FFrame(width, height, width * 8, (Half)0f, (row, col) =>
+            row == 50 && col < 19 ? (4f, 4f, 4f, 1f) : (1f, 1f, 1f, 1f));
+        var output = new byte[width * height * 4];
+
+        var result = HdrToneMapper.ConvertCapturedFrameToBgra8(frame, width * 8, output, width * 4, width, height);
+
+        Assert.False(result.ToneMapped);
+        Assert.Equal(19, result.HighlightPixels);
+        Assert.Equal(new byte[] { 255, 255, 255, 255 }, output[0..4]);
+        Assert.Equal(new byte[] { 255, 255, 255, 255 }, output[(50 * width * 4)..((50 * width + 1) * 4)]);
+    }
+
+    [Fact]
+    public void HighlightCountIgnoresAlphaPaddingNanAndNegativeChannels()
+    {
+        // 奇数宽度同时走两像素一组的向量路径和单像素尾部；行尾填充区写满高光值，不能被计入。
+        (float R, float G, float B, float A)[] firstRow =
+        [
+            (1f, 1f, 1f, 8f),                      // 只有 Alpha 超阈值
+            (float.NaN, -4f, 0.5f, 1f),            // NaN 与负值
+            (1.02f, 1.02f, 1.02f, 1f),             // 高光
+            (float.PositiveInfinity, 0f, 0f, 1f),  // +Inf 按 65504 计亮度，算高光
+            (4f, 0f, 0f, 1f),                      // 饱和红，亮度仍低于 SDR 白
+        ];
+        const int width = 5;
+        const int height = 3;
+        var stride = width * 8 + 6;
+        var frame = BuildRgba16FFrame(width, height, stride, (Half)3f, (row, col) =>
+            row == 0 ? firstRow[col]
+            : row == 2 && col == width - 1 ? (2f, 2f, 2f, 1f)
+            : (0.5f, 0.5f, 0.5f, 1f));
+
+        Assert.Equal(3, HdrToneMapper.CountHighlightPixelsRgba16F(frame, stride, width, height));
+        Assert.Throws<ArgumentOutOfRangeException>(() => HdrToneMapper.CountHighlightPixelsRgba16F(frame, width * 8 - 2, width, height));
+        Assert.Throws<ArgumentException>(() => HdrToneMapper.CountHighlightPixelsRgba16F(frame, stride, width, height + 1));
+    }
+
+    [Theory]
+    [InlineData(80.0)]
+    [InlineData(200.0)]
+    [InlineData(400.0)]
+    public void HighlightCountMatchesLuminanceReference(double sdrWhiteLevelNits)
+    {
+        const int width = 257;
+        const int height = 67;
+        var stride = width * 8 + 10;
+        var random = new Random(20261215);
+        var scale = (float)(sdrWhiteLevelNits / 80.0);
+        float Channel()
+        {
+            var roll = random.Next(100);
+            if (roll == 0) return float.NaN;
+            if (roll == 1) return float.PositiveInfinity;
+            if (roll < 70) return (float)(random.NextDouble() * 1.05) * scale;
+            return (float)(random.NextDouble() * 4.5 - 0.5) * scale;
+        }
+
+        var expected = 0L;
+        var frame = BuildRgba16FFrame(width, height, stride, (Half)(5f * scale), (_, _) =>
+        {
+            var (r, g, b) = ((float)(Half)Channel(), (float)(Half)Channel(), (float)(Half)Channel());
+            if (ReferenceIsHighlight(r, g, b, sdrWhiteLevelNits))
+                expected++;
+            return (r, g, b, 1f);
+        });
+
+        Assert.True(expected > 0);
+        Assert.Equal(expected, HdrToneMapper.CountHighlightPixelsRgba16F(frame, stride, width, height, sdrWhiteLevelNits));
+    }
+
+    [Fact]
+    public void ToneMappingNeedsHighlightsOnAtLeastOneThousandthOfTheFrame()
+    {
+        Assert.False(HdrToneMapper.ShouldToneMap(8294, 3840, 2160));
+        Assert.True(HdrToneMapper.ShouldToneMap(8295, 3840, 2160));
+        Assert.True(HdrToneMapper.ShouldToneMap(1, 10, 10));
+        Assert.False(HdrToneMapper.ShouldToneMap(0, 10, 10));
+        Assert.False(HdrToneMapper.ShouldToneMap(5, 0, 10));
     }
 }

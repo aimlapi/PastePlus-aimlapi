@@ -289,22 +289,29 @@ final class DatabasePersistenceCoordinator: @unchecked Sendable {
 
     /// 按主键同步读取单条记录，供贴图右键菜单即时读取最新收藏状态与路径。
     func fetchRecord(id: UUID) -> ClipboardRecord? {
-        queue.sync {
-            guard let backend else { return nil }
-            switch backend {
-            case let .sqlite(store):
-                return (try? store.fetchRecord(id: id)).map(resolveSQLiteRecordPaths)
-            case let .json(store):
-                guard let database = try? currentJSON(store),
-                      let persistent = database.records.first(where: { $0.id == id }) else {
-                    return nil
-                }
-                var record = persistent.domainRecord
-                if let path = persistent.imagePath {
-                    record.imagePath = resolveStoredPath(path, under: AppPaths.imagesDirectory)
-                }
-                return record
+        queue.sync { fetchRecordOnQueue(id: id) }
+    }
+
+    /// 后台任务用：在持久化队列上读取，不阻塞主线程等队列。
+    func fetchRecordAsync(id: UUID) async -> ClipboardRecord? {
+        (try? await onQueue { [self] in fetchRecordOnQueue(id: id) }) ?? nil
+    }
+
+    private func fetchRecordOnQueue(id: UUID) -> ClipboardRecord? {
+        guard let backend else { return nil }
+        switch backend {
+        case let .sqlite(store):
+            return (try? store.fetchRecord(id: id)).map(resolveSQLiteRecordPaths)
+        case let .json(store):
+            guard let database = try? currentJSON(store),
+                  let persistent = database.records.first(where: { $0.id == id }) else {
+                return nil
             }
+            var record = persistent.domainRecord
+            if let path = persistent.imagePath {
+                record.imagePath = resolveStoredPath(path, under: AppPaths.imagesDirectory)
+            }
+            return record
         }
     }
 

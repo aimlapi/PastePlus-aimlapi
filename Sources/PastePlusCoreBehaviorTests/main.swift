@@ -225,6 +225,7 @@ struct PastePlusCoreBehaviorTests {
         screenRecordConcurrencyAllowsScreenshotAndExcludesRecordChrome()
         try wave1SqliteOcrIndexAndSettingsRoundTrip()
         wave1TextTransformsAndPasteQueue()
+        try ocrColumnsKeepSchemaVersionReadableByOlderBuilds()
         try await wave2AgentEcosystemAndWireProtocol()
         try wave3BackdropPrivacyStructuredOcrAndTranslation()
         wave4LongImagePagePlanner()
@@ -10953,24 +10954,77 @@ extension PastePlusCoreBehaviorTests {
         // Settings round-trip preserves schemaVersion = 1 and safe legacy defaults.
         let legacyJSON = Data(#"{"schemaVersion":1}"#.utf8)
         let decodedLegacy = try JSONDecoder().decode(PersistentSettings.self, from: legacyJSON).domainSettings
-        expectTrue(decodedLegacy.indexClipboardImagesWithOCR)
+        // 图片 OCR 默认关闭：老用户升级后不会自动在后台识别全部历史图片。
+        expectFalse(decodedLegacy.indexClipboardImagesWithOCR)
+        expectFalse(AppSettings().indexClipboardImagesWithOCR)
         expectEqual(decodedLegacy.pasteQueueNextHotKey, .unset)
 
         var custom = AppSettings()
-        custom.indexClipboardImagesWithOCR = false
+        custom.indexClipboardImagesWithOCR = true
         custom.pasteQueueNextHotKey = HotKey(keyCode: 9, modifierFlags: 0x0018_0000)
         let encoded = try JSONEncoder().encode(PersistentSettings(settings: custom))
         let roundTripped = try JSONDecoder().decode(PersistentSettings.self, from: encoded)
         expectEqual(roundTripped.schemaVersion, 1)
-        expectFalse(roundTripped.domainSettings.indexClipboardImagesWithOCR)
+        expectTrue(roundTripped.domainSettings.indexClipboardImagesWithOCR)
         expectEqual(roundTripped.domainSettings.pasteQueueNextHotKey, custom.pasteQueueNextHotKey)
         expectTrue(AppSettingsChange(previous: AppSettings(), next: custom).hotKeysChanged)
+    }
+
+    private static func ocrColumnsKeepSchemaVersionReadableByOlderBuilds() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PastePlusSchemaTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let imagesDir = tempDir.appendingPathComponent("Images", isDirectory: true)
+        let dbURL = tempDir.appendingPathComponent("schema.sqlite3")
+
+        func userVersion() -> Int32 {
+            var db: OpaquePointer?
+            guard sqlite3_open(dbURL.path, &db) == SQLITE_OK else { return -1 }
+            defer { sqlite3_close(db) }
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "PRAGMA user_version", -1, &statement, nil) == SQLITE_OK else { return -1 }
+            defer { sqlite3_finalize(statement) }
+            guard sqlite3_step(statement) == SQLITE_ROW else { return -1 }
+            return sqlite3_column_int(statement, 0)
+        }
+        func setUserVersion(_ value: Int) {
+            var db: OpaquePointer?
+            guard sqlite3_open(dbURL.path, &db) == SQLITE_OK else { return }
+            sqlite3_exec(db, "PRAGMA user_version = \(value)", nil, nil, nil)
+            sqlite3_close(db)
+        }
+        func openAndClose() throws {
+            let store = SQLiteDatabaseStore(databaseURL: dbURL, imageDirectory: imagesDir)
+            try store.open()
+            store.close()
+        }
+
+        // 新增的 OCR 列可空、只增不改，不升版本号，0.26.2 及更早的版本仍能打开同一个库。
+        try openAndClose()
+        expectEqual(userVersion(), 2)
+
+        // 未发布的开发版写过 3：能打开，并写回 2。
+        setUserVersion(3)
+        try openAndClose()
+        expectEqual(userVersion(), 2)
+
+        // 真正更新的版本仍然拒绝打开。
+        setUserVersion(4)
+        var rejected = false
+        do { try openAndClose() } catch { rejected = true }
+        expectTrue(rejected)
     }
 
     private static func wave1TextTransformsAndPasteQueue() {
         let dirtyURL = "https://example.com/post?id=42&utm_source=x&fbclid=abc123&spm=1.2#sec"
         let cleaned = ClipboardTextTransforms.apply(.cleanTrackingURL, to: dirtyURL)
         expectEqual(cleaned?.output, "https://example.com/post?id=42#sec")
+        // 其余参数保持原始编码：%2B 不能变成 +（服务器会当成空格）。
+        expectEqual(
+            ClipboardTextTransforms.apply(.cleanTrackingURL, to: "https://example.com/s?q=c%2B%2B&utm_medium=y")?.output,
+            "https://example.com/s?q=c%2B%2B"
+        )
 
         let secretInput = "Authorization: Bearer abcdef123456\napi_key=sk-proj1234567890abcdef"
         let redacted = ClipboardTextTransforms.apply(.redactSecrets, to: secretInput)
@@ -11005,9 +11059,20 @@ extension PastePlusCoreBehaviorTests {
         queue.toggleOrder()
         expectEqual(queue.order, .lifo)
         expectEqual(queue.currentRecord?.id, r3.id)
+        // 切换顺序不重置进度：仍是「2 / 3」。
+        expectEqual(queue.currentPositionOneBased, 2)
+        expectEqual(queue.totalCount, 3)
         expectEqual(queue.advance()?.id, r3.id)
         expectEqual(queue.advance()?.id, r2.id)
         expectFalse(queue.isActive)
+
+        // 右键菜单不为超大文本试跑处理，避免主线程卡顿。
+        let hugeJSON = "[" + String(repeating: "1,", count: ClipboardTextTransforms.maximumMenuSourceBytes / 2) + "1]"
+        let hugeRecord = ClipboardRecord(kind: .text, preview: "[", text: hugeJSON, contentHash: "huge-json", createdAt: Date())
+        expectTrue(ClipboardTextTransforms.availableTransforms(for: hugeRecord).isEmpty)
+        expectTrue(ClipboardTextTransforms.apply(.minifyJSON, to: hugeJSON) != nil || ClipboardTextTransforms.apply(.formatJSON, to: hugeJSON) != nil)
+        let smallRecord = ClipboardRecord(kind: .text, preview: "[", text: "[1, 2]", contentHash: "small-json", createdAt: Date())
+        expectTrue(ClipboardTextTransforms.availableTransforms(for: smallRecord).contains(.formatJSON))
     }
 
     @MainActor

@@ -56,9 +56,12 @@ public enum ClipboardTextTransforms {
         "oly_enc_id", "wickedid", "rb_clickid", "s_cid", "ref_src", "ref_url"
     ]
 
+    /// 右键菜单要在主线程上逐项试跑全部处理（正则、JSON 解析）；超过这个大小就不提供，避免右键时卡顿。
+    public static let maximumMenuSourceBytes = 64 * 1024
+
     public static func availableTransforms(for record: ClipboardRecord) -> [ClipboardTextTransformKind] {
         guard record.kind == .text || record.kind == .link else { return [] }
-        guard let source = sourceText(for: record) else { return [] }
+        guard let source = sourceText(for: record), source.utf8.count <= maximumMenuSourceBytes else { return [] }
         return ClipboardTextTransformKind.allCases.filter { canApply($0, to: source) }
     }
 
@@ -102,16 +105,17 @@ public enum ClipboardTextTransforms {
         guard var components = URLComponents(string: text),
               let scheme = components.scheme?.lowercased(),
               scheme == "http" || scheme == "https",
-              let items = components.queryItems,
+              let items = components.percentEncodedQueryItems,
               !items.isEmpty else {
             return nil
         }
 
-        let kept = items.filter { !isTrackingParameter($0.name) }
+        // 保留其余参数的原始编码：经 queryItems 解码再写回会把 %2B 变成 +，服务器会当成空格。
+        let kept = items.filter { !isTrackingParameter($0.name.removingPercentEncoding ?? $0.name) }
         guard kept.count < items.count else { return nil }
 
         let removedCount = items.count - kept.count
-        components.queryItems = kept.isEmpty ? nil : kept
+        components.percentEncodedQueryItems = kept.isEmpty ? nil : kept
         guard let cleaned = components.string, cleaned != text else { return nil }
         return ClipboardTextTransformResult(
             kind: .cleanTrackingURL,
@@ -222,6 +226,7 @@ public enum ClipboardTextTransforms {
             return nil
         }
         guard JSONSerialization.isValidJSONObject(object) else { return nil }
+        // JSONSerialization 不保留原键顺序；按键排序至少让输出固定，不改任何值。
         let options: JSONSerialization.WritingOptions = pretty
             ? [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
             : [.sortedKeys, .withoutEscapingSlashes]

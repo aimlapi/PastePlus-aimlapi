@@ -37,7 +37,7 @@ public sealed class HistoryStoreTests : IDisposable
     }
 
     [Fact]
-    public void SchemaMatchesMacVersion3()
+    public void SchemaMatchesMacVersion2()
     {
         using var connection = new SqliteConnection($"Data Source={_store.DatabasePath};Pooling=False");
         connection.Open();
@@ -51,7 +51,7 @@ public sealed class HistoryStoreTests : IDisposable
 
         using var version = connection.CreateCommand();
         version.CommandText = "PRAGMA user_version";
-        Assert.Equal(3L, version.ExecuteScalar());
+        Assert.Equal(2L, version.ExecuteScalar());
     }
 
     [Fact]

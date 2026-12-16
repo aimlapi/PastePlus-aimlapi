@@ -58,10 +58,14 @@ public static partial class ClipboardTextTransforms
         _ => null,
     };
 
+    public const int MaximumMenuSourceBytes = 64 * 1024;
+
     public static IReadOnlyList<ClipboardTextTransformKind> AvailableTransforms(ClipboardRecord record)
     {
         var source = SourceText(record);
         if (string.IsNullOrWhiteSpace(source)) return [];
+        // 菜单要逐项试跑全部处理；超过大小上限就不提供，避免右键时卡顿（与 mac 一致）。
+        if (System.Text.Encoding.UTF8.GetByteCount(source) > MaximumMenuSourceBytes) return [];
 
         var list = new List<ClipboardTextTransformKind>();
         foreach (var kind in Enum.GetValues<ClipboardTextTransformKind>())

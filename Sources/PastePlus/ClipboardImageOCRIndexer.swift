@@ -18,6 +18,11 @@ final class ClipboardImageOCRIndexer {
     private var pendingRecordIDs: [UUID] = []
     private var queuedIDSet: Set<UUID> = []
     private var didScheduleBackfill = false
+    /// 读不到或已不符合条件的记录：本次运行不再取，避免同一批记录被反复取出空转。
+    private var skippedRecordIDs: Set<UUID> = []
+    /// 写入失败后本次运行停止索引；否则同一张图会一直被重新识别。
+    private var isSuspendedAfterWriteFailure = false
+    private var indexedThisRun = 0
 
     init(persistence: DatabasePersistenceCoordinator) {
         self.persistence = persistence
@@ -35,15 +40,23 @@ final class ClipboardImageOCRIndexer {
         didScheduleBackfill = false
     }
 
+    /// 设置开启、数据库允许写入（迁移校验失败或库损坏时会暂停写入）且本次没有写入失败过，才做索引。
+    private var canIndex: Bool {
+        guard let appState else { return false }
+        return appState.settings.indexClipboardImagesWithOCR
+            && appState.persistenceWritesAllowed
+            && !isSuspendedAfterWriteFailure
+    }
+
     func scheduleBackfillIfEnabled() {
-        guard appState?.settings.indexClipboardImagesWithOCR == true else { return }
+        guard canIndex else { return }
         guard !didScheduleBackfill else { return }
         didScheduleBackfill = true
         enqueuePendingBatchFromStore()
     }
 
     func enqueue(record: ClipboardRecord) {
-        guard appState?.settings.indexClipboardImagesWithOCR == true else { return }
+        guard canIndex else { return }
         guard record.kind == .image, record.ocrIndexedAt == nil, record.imagePath != nil else { return }
         guard queuedIDSet.insert(record.id).inserted else { return }
         pendingRecordIDs.append(record.id)
@@ -53,6 +66,8 @@ final class ClipboardImageOCRIndexer {
     func setEnabled(_ enabled: Bool) {
         if enabled {
             didScheduleBackfill = false
+            isSuspendedAfterWriteFailure = false
+            skippedRecordIDs.removeAll()
             scheduleBackfillIfEnabled()
         } else {
             workerTask?.cancel()
@@ -63,12 +78,20 @@ final class ClipboardImageOCRIndexer {
     }
 
     private func enqueuePendingBatchFromStore() {
-        guard appState?.settings.indexClipboardImagesWithOCR == true else { return }
+        guard canIndex else { return }
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let unindexed = (try? await self.persistence.fetchUnindexedImageRecords(limit: Self.backfillBatchSize)) ?? []
+            let unindexed: [ClipboardRecord]
+            do {
+                unindexed = try await self.persistence.fetchUnindexedImageRecords(limit: Self.backfillBatchSize)
+            } catch {
+                DiagnosticLogger.warn(.persist, "image OCR backfill fetch failed: \(error.localizedDescription)")
+                return
+            }
+            DiagnosticLogger.info(.persist, "image OCR backfill start batch=\(unindexed.count)")
             guard !unindexed.isEmpty else { return }
-            for record in unindexed where self.queuedIDSet.insert(record.id).inserted {
+            for record in unindexed
+            where !self.skippedRecordIDs.contains(record.id) && self.queuedIDSet.insert(record.id).inserted {
                 self.pendingRecordIDs.append(record.id)
             }
             self.startWorkerIfNeeded()
@@ -87,17 +110,25 @@ final class ClipboardImageOCRIndexer {
     private func drainQueue() async {
         let preferredLocales = ScreenshotOCRService.defaultPreferredLocales
         while !Task.isCancelled {
-            guard appState?.settings.indexClipboardImagesWithOCR == true else {
+            guard canIndex else {
                 pendingRecordIDs.removeAll()
                 queuedIDSet.removeAll()
                 return
             }
             if pendingRecordIDs.isEmpty {
-                let nextBatch = (try? await persistence.fetchUnindexedImageRecords(limit: Self.backfillBatchSize)) ?? []
-                if nextBatch.isEmpty {
+                let nextBatch: [ClipboardRecord]
+                do {
+                    nextBatch = try await persistence.fetchUnindexedImageRecords(limit: Self.backfillBatchSize)
+                } catch {
+                    DiagnosticLogger.warn(.persist, "image OCR backfill fetch failed: \(error.localizedDescription)")
                     return
                 }
-                for record in nextBatch where queuedIDSet.insert(record.id).inserted {
+                if nextBatch.isEmpty {
+                    DiagnosticLogger.info(.persist, "image OCR backfill done indexed=\(indexedThisRun) skipped=\(skippedRecordIDs.count)")
+                    return
+                }
+                for record in nextBatch
+                where !skippedRecordIDs.contains(record.id) && queuedIDSet.insert(record.id).inserted {
                     pendingRecordIDs.append(record.id)
                 }
                 if pendingRecordIDs.isEmpty {
@@ -108,10 +139,12 @@ final class ClipboardImageOCRIndexer {
             let recordID = pendingRecordIDs.removeFirst()
             queuedIDSet.remove(recordID)
 
-            guard let record = persistence.fetchRecord(id: recordID),
+            guard let record = await persistence.fetchRecordAsync(id: recordID),
                   record.kind == .image,
                   record.ocrIndexedAt == nil,
                   let imagePath = record.imagePath else {
+                skippedRecordIDs.insert(recordID)
+                DiagnosticLogger.warn(.persist, "image OCR skipped id=\(recordID.uuidString) reason=unreadable")
                 continue
             }
 
@@ -125,8 +158,16 @@ final class ClipboardImageOCRIndexer {
             do {
                 try await persistence.updateImageOCRText(id: recordID, ocrText: recognizedText, indexedAt: indexedAt)
                 appState?.applyIndexedImageOCR(id: recordID, ocrText: recognizedText, indexedAt: indexedAt)
+                indexedThisRun += 1
+                if indexedThisRun % 50 == 0 {
+                    DiagnosticLogger.info(.persist, "image OCR backfill progress indexed=\(indexedThisRun)")
+                }
             } catch {
-                DiagnosticLogger.warn(.persist, "image OCR index failed id=\(recordID.uuidString): \(error.localizedDescription)")
+                DiagnosticLogger.warn(.persist, "image OCR index failed id=\(recordID.uuidString): \(error.localizedDescription); paused until relaunch")
+                isSuspendedAfterWriteFailure = true
+                pendingRecordIDs.removeAll()
+                queuedIDSet.removeAll()
+                return
             }
 
             // Yield briefly so background indexing never contends with foreground typing or scrolling.
