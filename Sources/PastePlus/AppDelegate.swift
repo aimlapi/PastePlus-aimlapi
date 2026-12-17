@@ -56,6 +56,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         DiagnosticLogger.info(.launch, "applicationDidFinishLaunching")
+        CrashDiagnosticsMonitor.shared.start(
+            version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev",
+            build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
+        )
         NSApplication.shared.setActivationPolicy(.accessory)
         installStandardEditMenu()
         let integrations = systemIntegrations
@@ -172,6 +176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        CrashDiagnosticsMonitor.shared.recordTerminationBegan()
         #if PASTEPLUS_DEBUG_TOOLS
         debugTools.stopControlPlane()
         #endif
@@ -184,6 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if PASTEPLUS_DEBUG_TOOLS
         debugTools.releaseInstanceLock()
         #endif
+        CrashDiagnosticsMonitor.shared.recordCleanExit()
     }
 
     private func configurePanels() {

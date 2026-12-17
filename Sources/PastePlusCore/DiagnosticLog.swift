@@ -19,6 +19,8 @@ public enum DiagnosticLogCategory: String, Sendable {
     case panel
     /// 更新检查、后台下载与自动安装。
     case update
+    /// 上次异常退出、系统崩溃报告与内存回收记录。
+    case crash
 }
 
 public enum DiagnosticLogPolicy {
@@ -159,7 +161,8 @@ public enum DiagnosticExportDocument {
         snapshot: DiagnosticExportSnapshot,
         rotatedLog: String?,
         currentLog: String?,
-        legacyLaunchLog: String?
+        legacyLaunchLog: String?,
+        crashReports: [[String]] = []
     ) -> String {
         var parts: [String] = [snapshot.headerText, ""]
 
@@ -176,6 +179,12 @@ public enum DiagnosticExportDocument {
             parts.append("")
             parts.append("=== log: \(DiagnosticLogPolicy.legacyLaunchFileName) (legacy) ===")
             parts.append(normalizedBody(legacyLaunchLog))
+        }
+
+        if !crashReports.isEmpty {
+            parts.append("")
+            parts.append("=== crash reports ===")
+            parts.append(crashReports.map { $0.joined(separator: "\n") }.joined(separator: "\n\n"))
         }
 
         return parts.joined(separator: "\n")

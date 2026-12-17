@@ -23,6 +23,10 @@ enum DiagnosticLogger {
         logsDirectory.appendingPathComponent(DiagnosticLogPolicy.rotatedFileName)
     }
 
+    static var sessionMarkerURL: URL {
+        logsDirectory.appendingPathComponent(DiagnosticSessionMarkerPolicy.fileName)
+    }
+
     static var legacyLaunchLogURL: URL {
         AppPaths.supportDirectory.appendingPathComponent(DiagnosticLogPolicy.legacyLaunchFileName)
     }
@@ -48,6 +52,40 @@ enum DiagnosticLogger {
         )
         queue.async {
             appendLine(line)
+        }
+    }
+
+    /// 同步写入：用于退出流程，保证进程结束前这一行已落盘。
+    static func logSync(_ level: DiagnosticLogLevel, _ category: DiagnosticLogCategory, _ message: String) {
+        let line = DiagnosticLogPolicy.formatLine(
+            date: Date(),
+            level: level,
+            category: category,
+            message: message
+        )
+        queue.sync {
+            appendLine(line)
+        }
+    }
+
+    static func readSessionMarker() -> DiagnosticSessionMarker? {
+        queue.sync {
+            guard let data = try? Data(contentsOf: sessionMarkerURL) else { return nil }
+            return DiagnosticSessionMarkerPolicy.decode(data)
+        }
+    }
+
+    static func writeSessionMarker(_ marker: DiagnosticSessionMarker) {
+        guard let data = DiagnosticSessionMarkerPolicy.encode(marker) else { return }
+        queue.async {
+            try? FileManager.default.createDirectory(at: logsDirectory, withIntermediateDirectories: true)
+            try? data.write(to: sessionMarkerURL, options: .atomic)
+        }
+    }
+
+    static func removeSessionMarker() {
+        queue.sync {
+            try? FileManager.default.removeItem(at: sessionMarkerURL)
         }
     }
 
@@ -100,12 +138,18 @@ enum DiagnosticLogger {
     }
 
     static func exportText(snapshot: DiagnosticExportSnapshot) -> String {
-        queue.sync {
+        let crashReports = CrashReportFiles.collect(
+            processName: ProcessInfo.processInfo.processName,
+            since: Date().addingTimeInterval(-CrashReportScanPolicy.initialLookback),
+            limit: CrashReportScanPolicy.maxReportsInExport
+        )
+        return queue.sync {
             DiagnosticExportDocument.assemble(
                 snapshot: snapshot,
                 rotatedLog: readIfPresent(rotatedLogURL),
                 currentLog: readIfPresent(currentLogURL),
-                legacyLaunchLog: readIfPresent(legacyLaunchLogURL)
+                legacyLaunchLog: readIfPresent(legacyLaunchLogURL),
+                crashReports: crashReports
             )
         }
     }

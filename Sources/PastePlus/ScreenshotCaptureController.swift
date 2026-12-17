@@ -276,6 +276,8 @@ final class ScreenshotCaptureController: ObservableObject {
     #endif
 
     @Published private(set) var phase: Phase = .idle
+    /// 覆盖层出现的时刻，仅用于会话结束日志里的时长。
+    private var sessionBeganAt: CFAbsoluteTime?
     /// 工具栏实际屏幕区域，避免边缘布局被误判为截图画布。
     var annotationToolbarFrame: CGRect = .zero
     var annotationToolbarDragHandleFrame: CGRect = .zero
@@ -1092,15 +1094,16 @@ final class ScreenshotCaptureController: ObservableObject {
         let totalMs = Int((CFAbsoluteTimeGetCurrent() - startedAt) * 1000)
         DiagnosticLogger.info(
             .screenshot,
-            "capture began action=\(postSelectionAction.rawValue) displays=\(snapshots.count) primarySize=\(primarySnapshot.cgImage.width)x\(primarySnapshot.cgImage.height) captureMs=\(captureMs) totalMs=\(totalMs)"
+            "capture began action=\(postSelectionAction.rawValue) displays=\(snapshots.count) primarySize=\(primarySnapshot.cgImage.width)x\(primarySnapshot.cgImage.height) captureMs=\(captureMs) totalMs=\(totalMs) footprintMB=\(ProcessMemory.footprintMB().map(String.init) ?? "?")"
         )
+        sessionBeganAt = CFAbsoluteTimeGetCurrent()
     }
 
-    func cancel() {
-        cancel(cancelInFlightCapture: true)
+    func cancel(caller: String = #function) {
+        cancel(cancelInFlightCapture: true, caller: caller)
     }
 
-    private func cancel(cancelInFlightCapture: Bool) {
+    private func cancel(cancelInFlightCapture: Bool, caller: String = #function) {
         if cancelInFlightCapture {
             // 取消仍在等待 SCK 返回的截图，避免旧任务稍后重新打开覆盖层。
             captureFlight.cancel()
@@ -1119,7 +1122,7 @@ final class ScreenshotCaptureController: ObservableObject {
             leaveClickThroughScrollingChrome(restoreAnnotating: false)
         }
         dismissRecordPopover()
-        tearDownSession()
+        tearDownSession(caller: "cancel<-\(caller)")
     }
 
     func confirmSelectionFromDrag() {
@@ -6933,7 +6936,8 @@ final class ScreenshotCaptureController: ObservableObject {
         }
     }
 
-    private func tearDownSession(preservePendingDirectWindowTask: Bool = false) {
+    private func tearDownSession(preservePendingDirectWindowTask: Bool = false, caller: String = #function) {
+        logSessionEnd(caller: caller)
         captureSessionID = UUID()
         modalOverlaySuspensionDepth = 0
         let savePanel = activeSavePanel
@@ -7017,6 +7021,19 @@ final class ScreenshotCaptureController: ObservableObject {
         dragSession = nil
         activeCursorKind = nil
         NSCursor.arrow.set()
+    }
+
+    /// 记录截图会话由哪条路径结束（右键取消、复制、直接保存……）及当时的内存占用，
+    /// 用于排查会话结束后进程退出的问题。没有会话时（重复拆除）不记。
+    private func logSessionEnd(caller: String) {
+        guard phase != .idle || !overlayPanels.isEmpty || panel != nil else { return }
+        let durationMs = sessionBeganAt.map { Int((CFAbsoluteTimeGetCurrent() - $0) * 1000) }
+        sessionBeganAt = nil
+        var message = "session end via=\(caller) phase=\(phase) annotations=\(annotations.count)"
+        message += " pin=\(isEditingPin) longImage=\(isLongImageSession)"
+        message += " durationMs=\(durationMs.map(String.init) ?? "?")"
+        message += " footprintMB=\(ProcessMemory.footprintMB().map(String.init) ?? "?")"
+        DiagnosticLogger.info(.screenshot, message)
     }
 
     private func formattedTimestamp() -> String {

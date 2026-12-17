@@ -198,6 +198,11 @@ struct PastePlusCoreBehaviorTests {
         diagnosticLogFormatsOneLineWithLevelAndCategory()
         diagnosticLogRotatesOnlyWhenCurrentFileWouldExceedLimit()
         diagnosticExportDocumentJoinsHeaderThenOlderThenCurrentLogs()
+        diagnosticSessionMarkerReportsOnlyPreviousUncleanExit()
+        crashReportScanMatchesOwnReportsSinceWatermark()
+        crashReportSummaryKeepsExceptionStackAndImages()
+        jetsamSummaryReportsOnlyKilledOwnProcess()
+        diagnosticExportAppendsCrashReportsSection()
         feedbackMailTemplateRoundTripsThroughMailto()
         persistenceLoadStateDiagnosticUsesCaseNamesOnly()
         try appLanguageResolutionAndPersistence()
@@ -7169,6 +7174,173 @@ struct PastePlusCoreBehaviorTests {
         expectTrue(emptyCurrent.contains("(empty)"))
         expectFalse(emptyCurrent.contains("app.log.1"))
         expectFalse(emptyCurrent.contains("launch.log"))
+    }
+
+    private static func diagnosticSessionMarkerReportsOnlyPreviousUncleanExit() {
+        let marker = DiagnosticSessionMarker(
+            pid: 4242,
+            version: "0.26.4",
+            build: "349",
+            launchedAt: Date(timeIntervalSince1970: 1_766_000_000),
+            lastAliveAt: Date(timeIntervalSince1970: 1_766_000_600),
+            footprintMB: 812
+        )
+        guard let data = DiagnosticSessionMarkerPolicy.encode(marker) else {
+            fatalError("session marker failed to encode")
+        }
+        expectEqual(DiagnosticSessionMarkerPolicy.decode(data), marker)
+        expectNil(DiagnosticSessionMarkerPolicy.decode(Data("not json".utf8)))
+
+        expectNil(DiagnosticSessionMarkerPolicy.uncleanExitMessage(previous: nil, currentPID: 1))
+        expectNil(DiagnosticSessionMarkerPolicy.uncleanExitMessage(previous: marker, currentPID: 4242))
+        let message = DiagnosticSessionMarkerPolicy.uncleanExitMessage(previous: marker, currentPID: 5000) ?? ""
+        expectTrue(message.contains("pid=4242"))
+        expectTrue(message.contains("version=0.26.4 build=349"))
+        expectTrue(message.contains("lastAlive=\(DiagnosticLogPolicy.iso8601String(from: marker.lastAliveAt))"))
+        expectTrue(message.contains("footprintMB=812"))
+    }
+
+    private static func crashReportScanMatchesOwnReportsSinceWatermark() {
+        expectTrue(CrashReportScanPolicy.isCrashReportFileName("PastePlus-2026-12-17-091922.ips", processName: "PastePlus"))
+        expectTrue(CrashReportScanPolicy.isCrashReportFileName("PastePlus-2026-12-17-091922.000.ips", processName: "PastePlus"))
+        expectFalse(CrashReportScanPolicy.isCrashReportFileName("PastePlusCoreBehaviorTests-2026-12-15-104416.ips", processName: "PastePlus"))
+        expectFalse(CrashReportScanPolicy.isCrashReportFileName("PastePlus-2026-12-17-091922.diag", processName: "PastePlus"))
+        expectFalse(CrashReportScanPolicy.isCrashReportFileName("PastePlus_2026-12-17-091922_Mac.cpu_resource.ips", processName: "PastePlus"))
+        expectTrue(CrashReportScanPolicy.isJetsamFileName("JetsamEvent-2026-12-17-224845.ips"))
+        expectFalse(CrashReportScanPolicy.isJetsamFileName("Jetsam.ips"))
+
+        let base = Date(timeIntervalSince1970: 1_000)
+        let selected = CrashReportScanPolicy.select(
+            [
+                (name: "new", modifiedAt: base.addingTimeInterval(300)),
+                (name: "old", modifiedAt: base.addingTimeInterval(-10)),
+                (name: "mid", modifiedAt: base.addingTimeInterval(100)),
+                (name: "edge", modifiedAt: base)
+            ],
+            since: base,
+            limit: 5
+        )
+        expectEqual(selected, ["mid", "new"])
+        expectEqual(
+            CrashReportScanPolicy.select(
+                [(name: "a", modifiedAt: base.addingTimeInterval(1)), (name: "b", modifiedAt: base.addingTimeInterval(2))],
+                since: base,
+                limit: 1
+            ),
+            ["b"]
+        )
+    }
+
+    private static func crashReportSummaryKeepsExceptionStackAndImages() {
+        let header = #"{"app_name":"PastePlus","timestamp":"2026-12-17 17:19:40.00 +0800","app_version":"0.26.4","build_version":"349","bug_type":"309","os_version":"macOS 26.7.3 (25G342)","incident_id":"INC-1","name":"PastePlus"}"#
+        let body = #"""
+        {
+          "captureTime" : "2026-12-17 17:19:40.1234 +0800",
+          "pid" : 74838,
+          "procName" : "PastePlus",
+          "exception" : {"type" : "EXC_BAD_ACCESS", "signal" : "SIGSEGV", "subtype" : "KERN_INVALID_ADDRESS at 0x0000000000000010", "codes" : "0x1, 0x10"},
+          "termination" : {"namespace" : "SIGNAL", "code" : 11, "indicator" : "Segmentation fault: 11", "byProc" : "exc handler"},
+          "asi" : {"libswiftCore.dylib" : ["Fatal error: Unexpectedly found nil\nwhile unwrapping"]},
+          "faultingThread" : 2,
+          "threads" : [
+            {"id" : 1, "queue" : "com.apple.main-thread", "frames" : [{"imageOffset" : 4096, "symbol" : "mach_msg2_trap", "symbolLocation" : 8, "imageIndex" : 1}]},
+            {"id" : 2, "frames" : []},
+            {"id" : 3, "triggered" : true, "name" : "worker", "frames" : [
+              {"imageOffset" : 74565, "imageIndex" : 0},
+              {"imageOffset" : 16, "symbol" : "objc_release", "symbolLocation" : 4, "imageIndex" : 1, "sourceFile" : "x.m", "sourceLine" : 9}
+            ]}
+          ],
+          "usedImages" : [
+            {"name" : "PastePlus", "uuid" : "aaaa-bbbb", "base" : 4294967296, "arch" : "arm64"},
+            {"name" : "libobjc.A.dylib", "uuid" : "cccc-dddd", "base" : 6442450944, "arch" : "arm64e"}
+          ]
+        }
+        """#
+        guard let lines = CrashReportSummarizer.summarize(ips: header + "\n" + body) else {
+            fatalError("crash summary missing")
+        }
+        let text = lines.joined(separator: "\n")
+        expectTrue(lines[0].contains("captured=2026-12-17 17:19:40.1234 +0800"))
+        expectTrue(lines[0].contains("version=0.26.4 build=349"))
+        expectTrue(lines[0].contains("pid=74838"))
+        expectTrue(text.contains("crash exception type=EXC_BAD_ACCESS signal=SIGSEGV subtype=KERN_INVALID_ADDRESS at 0x0000000000000010"))
+        expectTrue(text.contains("indicator=Segmentation fault: 11"))
+        expectTrue(text.contains("crash asi libswiftCore.dylib: Fatal error: Unexpectedly found nil while unwrapping"))
+        expectTrue(text.contains("crash thread=2 name=worker"))
+        expectTrue(text.contains("crash frame #0 PastePlus +0x12345"))
+        expectTrue(text.contains("crash frame #1 libobjc.A.dylib +0x10 objc_release + 4 (x.m:9)"))
+        expectTrue(text.contains("crash main #0 libobjc.A.dylib +0x1000 mach_msg2_trap + 8"))
+        expectTrue(text.contains("crash image PastePlus uuid=aaaa-bbbb base=0x100000000 arch=arm64"))
+        expectTrue(text.contains("crash image libobjc.A.dylib uuid=cccc-dddd"))
+        expectFalse(lines.contains { $0.contains("\n") })
+
+        let hangHeader = #"{"app_name":"PastePlus","bug_type":"288"}"#
+        expectNil(CrashReportSummarizer.summarize(ips: hangHeader + "\n" + body))
+        expectNil(CrashReportSummarizer.summarize(ips: "garbage"))
+
+        let manyFrames = (0..<40).map { #"{"imageOffset" : \#($0), "imageIndex" : 0}"# }.joined(separator: ",")
+        let longBody = #"{"faultingThread" : 0, "threads" : [{"frames" : [\#(manyFrames)]}], "usedImages" : [{"name" : "PastePlus"}]}"#
+        let truncated = CrashReportSummarizer.summarize(ips: header + "\n" + longBody, maxFrames: 5) ?? []
+        expectEqual(truncated.filter { $0.hasPrefix("crash frame #") }.count, 5)
+        expectTrue(truncated.contains("crash frame … 35 more frames"))
+        expectFalse(truncated.contains { $0.hasPrefix("crash main ") })
+    }
+
+    private static func jetsamSummaryReportsOnlyKilledOwnProcess() {
+        let header = #"{"bug_type":"298","timestamp":"2026-12-17 22:48:45.00 +0800"}"#
+        let killed = #"""
+        {"date" : "2026-12-17 22:48:45.28 +0800", "largestProcess" : "PastePlus", "processes" : [
+          {"name" : "Safari", "pid" : 1, "rpages" : 10},
+          {"name" : "PastePlus", "pid" : 74838, "rpages" : 180000, "lifetimeMax" : 200000, "reason" : "per-process-limit"}
+        ]}
+        """#
+        let line = JetsamReportSummarizer.summarize(ips: header + "\n" + killed, processName: "PastePlus") ?? ""
+        expectTrue(line.contains("reason=per-process-limit"))
+        expectTrue(line.contains("pid=74838 rpages=180000 lifetimeMaxPages=200000"))
+        expectTrue(line.contains("date=2026-12-17 22:48:45.28 +0800"))
+        expectTrue(line.contains("largestProcess=PastePlus"))
+
+        let survived = #"{"processes" : [{"name" : "PastePlus", "pid" : 74838, "rpages" : 100}]}"#
+        expectNil(JetsamReportSummarizer.summarize(ips: header + "\n" + survived, processName: "PastePlus"))
+        let crashHeader = #"{"bug_type":"309"}"#
+        expectNil(JetsamReportSummarizer.summarize(ips: crashHeader + "\n" + killed, processName: "PastePlus"))
+    }
+
+    private static func diagnosticExportAppendsCrashReportsSection() {
+        let snapshot = DiagnosticExportSnapshot(
+            version: "0.26.4",
+            build: "349",
+            bundlePath: "/Applications/PastePlus.app",
+            macOSVersion: "26.7.3",
+            pid: 1,
+            launchedAt: Date(timeIntervalSince1970: 0),
+            instanceCount: 1,
+            accessibilityTrusted: true,
+            screenCaptureGranted: true,
+            persistenceState: "loaded",
+            hotKeyFields: []
+        )
+        let withoutReports = DiagnosticExportDocument.assemble(
+            snapshot: snapshot,
+            rotatedLog: nil,
+            currentLog: "line",
+            legacyLaunchLog: nil
+        )
+        expectFalse(withoutReports.contains("=== crash reports ==="))
+
+        let document = DiagnosticExportDocument.assemble(
+            snapshot: snapshot,
+            rotatedLog: nil,
+            currentLog: "line",
+            legacyLaunchLog: nil,
+            crashReports: [["[a.ips] crash report one"], ["[b.ips] jetsam killed"]]
+        )
+        guard let logRange = document.range(of: "=== log: app.log ==="),
+              let crashRange = document.range(of: "=== crash reports ===") else {
+            fatalError("export document missing crash section")
+        }
+        expectTrue(logRange.lowerBound < crashRange.lowerBound)
+        expectTrue(document.contains("[a.ips] crash report one\n\n[b.ips] jetsam killed"))
     }
 
     private static func persistenceLoadStateDiagnosticUsesCaseNamesOnly() {
