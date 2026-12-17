@@ -42,21 +42,41 @@ public enum ClipboardRecordExport {
             ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true)
     }
 
+    /// 仅解析显式配置的保存目录；为空、无效、被文件占用或不可写时返回 nil（不回退到默认目录）。
+    public static func resolvedConfiguredDirectory(
+        configuredPath: String,
+        fileManager: FileManager = .default
+    ) -> URL? {
+        let trimmed = configuredPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let expanded = (trimmed as NSString).expandingTildeInPath
+        let candidate = URL(fileURLWithPath: expanded, isDirectory: true)
+        return ensureWritableDirectory(candidate, fileManager: fileManager) ? candidate : nil
+    }
+
+    /// 解析直接保存的目标目录：优先使用预设目录，其次使用默认导出目录；均未配置或不可用时返回 nil。
+    public static func resolvedDirectSaveDirectory(
+        presetSaveDirectoryPath: String? = nil,
+        exportDirectoryPath: String,
+        fileManager: FileManager = .default
+    ) -> URL? {
+        if let presetPath = presetSaveDirectoryPath,
+           let resolvedPreset = resolvedConfiguredDirectory(configuredPath: presetPath, fileManager: fileManager) {
+            return resolvedPreset
+        }
+        return resolvedConfiguredDirectory(configuredPath: exportDirectoryPath, fileManager: fileManager)
+    }
+
     /// 解析用户配置的导出目录；缺失时自动创建，路径无效、被文件占用或不可写时回退到默认目录。
     public static func resolvedDirectory(
         configuredPath: String,
         fallbackDirectory: URL? = nil,
         fileManager: FileManager = .default
     ) -> URL {
-        let fallback = fallbackDirectory ?? defaultDirectory(fileManager: fileManager)
-        let trimmed = configuredPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty {
-            let expanded = (trimmed as NSString).expandingTildeInPath
-            let candidate = URL(fileURLWithPath: expanded, isDirectory: true)
-            if ensureWritableDirectory(candidate, fileManager: fileManager) {
-                return candidate
-            }
+        if let configured = resolvedConfiguredDirectory(configuredPath: configuredPath, fileManager: fileManager) {
+            return configured
         }
+        let fallback = fallbackDirectory ?? defaultDirectory(fileManager: fileManager)
         _ = ensureWritableDirectory(fallback, fileManager: fileManager)
         return fallback
     }

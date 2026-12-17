@@ -1934,6 +1934,54 @@ final class ScreenshotCaptureController: ObservableObject {
         }
         let targetScreen = activeScreen(for: selection)
         let exportFormat = appState?.settings.imageExportFormat ?? .png
+        let presetSaveDir = activeQuickPreset?.action == .save ? activeQuickPreset?.saveDirectoryPath : nil
+        let exportDirectoryPath = appState?.settings.exportDirectoryPath ?? ""
+
+        if let directDirectory = ClipboardRecordExport.resolvedDirectSaveDirectory(
+            presetSaveDirectoryPath: presetSaveDir,
+            exportDirectoryPath: exportDirectoryPath
+        ) {
+            let fileNameBase = "PastePlus-\(formattedTimestamp())"
+            persistSessionStyle()
+            tearDownSession()
+
+            Task { @MainActor [weak self] in
+                let saveResult: Result<URL, Error> = await Task.detached(priority: .userInitiated) {
+                    autoreleasepool {
+                        guard let data = Self.renderData(snapshot: snapshot, format: exportFormat) else {
+                            return .failure(CocoaError(.fileWriteUnknown))
+                        }
+                        do {
+                            let url = try ClipboardRecordExport.saveImageData(
+                                data,
+                                pathExtension: exportFormat.pathExtension,
+                                baseName: fileNameBase,
+                                to: directDirectory
+                            )
+                            return .success(url)
+                        } catch {
+                            return .failure(error)
+                        }
+                    }
+                }.value
+
+                switch saveResult {
+                case .success(let url):
+                    SoundFeedbackManager.shared.play(.screenshotComplete)
+                    self?.showDirectFeedbackHUD(
+                        L("已保存：\(url.lastPathComponent)", "Saved: \(url.lastPathComponent)"),
+                        on: targetScreen
+                    )
+                case .failure(let error):
+                    self?.showDirectFeedbackHUD(
+                        L("保存失败：\(error.localizedDescription)", "Save failed: \(error.localizedDescription)"),
+                        on: targetScreen
+                    )
+                }
+            }
+            return
+        }
+
         let sessionID = captureSessionID
 
         savePrerenderTask?.cancel()
@@ -1961,7 +2009,7 @@ final class ScreenshotCaptureController: ObservableObject {
             "Save screenshot as \(exportFormat.displayName)"
         )
         savePanel.directoryURL = ClipboardRecordExport.resolvedDirectory(
-            configuredPath: appState?.settings.exportDirectoryPath ?? ""
+            configuredPath: presetSaveDir ?? exportDirectoryPath
         )
         savePanel.begin { [weak self] response in
             guard let self, self.activeSavePanel === savePanel else {

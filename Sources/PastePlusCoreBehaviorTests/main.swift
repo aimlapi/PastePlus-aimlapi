@@ -70,6 +70,7 @@ struct PastePlusCoreBehaviorTests {
         try quickActionDownloadsPreserveContentAndAvoidOverwrites()
         try exportDirectoryPathRoundTripAndLegacyDecode()
         try exportDirectoryResolutionAndFallback()
+        try directSaveDirectoryResolutionRequiresConfiguredWritablePath()
         try markdownExportDirectoryPathRoundTripAndLegacyDecode()
         try sqliteFetchAllGroupMembersReturnsMoreThan200InPanelOrder()
         try collectionMarkdownExportProducesFolderWithOrderAndImages()
@@ -8306,6 +8307,107 @@ extension PastePlusCoreBehaviorTests {
         )
         expectEqual(fallbackPNG.deletingLastPathComponent().standardizedFileURL, fallback.standardizedFileURL)
         expectEqual(try Data(contentsOf: fallbackPNG), pngBytes)
+    }
+
+    private static func directSaveDirectoryResolutionRequiresConfiguredWritablePath() throws {
+        let fileManager = FileManager.default
+        let root = fileManager.temporaryDirectory.appendingPathComponent("PastePlus-direct-save-\(UUID().uuidString)")
+        try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: root) }
+
+        // 1. Empty or whitespace-only paths return nil (no implicit Downloads fallback).
+        expectNil(ClipboardRecordExport.resolvedConfiguredDirectory(configuredPath: ""))
+        expectNil(ClipboardRecordExport.resolvedConfiguredDirectory(configuredPath: "   \n"))
+        expectNil(
+            ClipboardRecordExport.resolvedDirectSaveDirectory(
+                presetSaveDirectoryPath: nil,
+                exportDirectoryPath: ""
+            )
+        )
+        expectNil(
+            ClipboardRecordExport.resolvedDirectSaveDirectory(
+                presetSaveDirectoryPath: "   ",
+                exportDirectoryPath: "  \t "
+            )
+        )
+
+        // 2. Valid nested configured export directory is created and returned.
+        let exportDir = root.appendingPathComponent("Exports/Screenshots", isDirectory: true)
+        let resolvedExport = ClipboardRecordExport.resolvedConfiguredDirectory(configuredPath: exportDir.path)
+        expectEqual(resolvedExport?.standardizedFileURL, exportDir.standardizedFileURL)
+        expectTrue(fileManager.fileExists(atPath: exportDir.path))
+        expectEqual(
+            ClipboardRecordExport.resolvedDirectSaveDirectory(
+                presetSaveDirectoryPath: nil,
+                exportDirectoryPath: exportDir.path
+            )?.standardizedFileURL,
+            exportDir.standardizedFileURL
+        )
+
+        // 3. Configured path blocked by a regular file returns nil rather than falling back to Downloads.
+        let blocked = root.appendingPathComponent("blocked-path")
+        try Data("not-a-dir".utf8).write(to: blocked)
+        expectNil(ClipboardRecordExport.resolvedConfiguredDirectory(configuredPath: blocked.path))
+        expectNil(
+            ClipboardRecordExport.resolvedDirectSaveDirectory(
+                presetSaveDirectoryPath: nil,
+                exportDirectoryPath: blocked.path
+            )
+        )
+
+        // 4. Preset save directory takes precedence over exportDirectoryPath when valid;
+        //    falls back to valid exportDirectoryPath when blank/blocked; returns nil when both invalid.
+        let presetDir = root.appendingPathComponent("PresetShots", isDirectory: true)
+        expectEqual(
+            ClipboardRecordExport.resolvedDirectSaveDirectory(
+                presetSaveDirectoryPath: presetDir.path,
+                exportDirectoryPath: exportDir.path
+            )?.standardizedFileURL,
+            presetDir.standardizedFileURL
+        )
+        expectEqual(
+            ClipboardRecordExport.resolvedDirectSaveDirectory(
+                presetSaveDirectoryPath: "   ",
+                exportDirectoryPath: exportDir.path
+            )?.standardizedFileURL,
+            exportDir.standardizedFileURL
+        )
+        expectEqual(
+            ClipboardRecordExport.resolvedDirectSaveDirectory(
+                presetSaveDirectoryPath: blocked.path,
+                exportDirectoryPath: exportDir.path
+            )?.standardizedFileURL,
+            exportDir.standardizedFileURL
+        )
+        expectNil(
+            ClipboardRecordExport.resolvedDirectSaveDirectory(
+                presetSaveDirectoryPath: blocked.path,
+                exportDirectoryPath: blocked.path
+            )
+        )
+
+        // 5. Saving twice to the resolved direct directory avoids overwriting existing files.
+        let pngBytes = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        let targetDir = ClipboardRecordExport.resolvedDirectSaveDirectory(
+            presetSaveDirectoryPath: nil,
+            exportDirectoryPath: exportDir.path
+        )!
+        let first = try ClipboardRecordExport.saveImageData(
+            pngBytes,
+            pathExtension: "png",
+            baseName: "PastePlus-20261217-120000",
+            to: targetDir
+        )
+        let second = try ClipboardRecordExport.saveImageData(
+            pngBytes,
+            pathExtension: "png",
+            baseName: "PastePlus-20261217-120000",
+            to: targetDir
+        )
+        expectEqual(first.lastPathComponent, "PastePlus-20261217-120000.png")
+        expectEqual(second.lastPathComponent, "PastePlus-20261217-120000-1.png")
+        expectEqual(try Data(contentsOf: first), pngBytes)
+        expectEqual(try Data(contentsOf: second), pngBytes)
     }
 
     private static func sqliteUpsertCanonicalIDOnDedupAndFetchById() throws {
