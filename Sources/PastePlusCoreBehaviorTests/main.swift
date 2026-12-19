@@ -11628,6 +11628,81 @@ extension PastePlusCoreBehaviorTests {
             [.error("quota exceeded")]
         )
 
+        // 4c. CLI model / effort preferences: sanitizing, defaults, upsert, legacy settings decode
+        expectEqual(LocalAgentCLIPreference.sanitizedModel(" sonnet "), "sonnet")
+        expectEqual(LocalAgentCLIPreference.sanitizedModel("dipath/gpt-6.2-sol"), "dipath/gpt-6.2-sol")
+        expectEqual(LocalAgentCLIPreference.sanitizedModel("--dangerously-skip-permissions"), "")
+        expectEqual(LocalAgentCLIPreference.sanitizedModel("opus; rm -rf"), "")
+        expectEqual(LocalAgentCLIPreference.normalizedEffort("HIGH"), "high")
+        expectEqual(LocalAgentCLIPreference.normalizedEffort("ultra-mega"), "")
+        let defaultPref = LocalAgentCLIPreference.preference(for: "codex-cli", in: [])
+        expectEqual(defaultPref.model, "")
+        expectEqual(defaultPref.effort, "low")
+        let upserted = LocalAgentCLIPreference.upserting(
+            LocalAgentCLIPreference(agentID: "claude-code-cli", model: "haiku", effort: "medium"),
+            into: [LocalAgentCLIPreference(agentID: "claude-code-cli", model: "opus", effort: "max")]
+        )
+        expectEqual(upserted, [LocalAgentCLIPreference(agentID: "claude-code-cli", model: "haiku", effort: "medium")])
+        let legacySettings = try! JSONDecoder().decode(PersistentSettings.self, from: Data("{}".utf8)).domainSettings
+        expectEqual(legacySettings.localAgentCLIPreferences, [])
+        var roundTripSettings = AppSettings()
+        roundTripSettings.localAgentCLIPreferences = upserted
+        let roundTripped = try! JSONDecoder().decode(
+            PersistentSettings.self,
+            from: try! JSONEncoder().encode(PersistentSettings(settings: roundTripSettings))
+        ).domainSettings
+        expectEqual(roundTripped.localAgentCLIPreferences, upserted)
+
+        // 4d. Model catalog parsers
+        let codexCatalog = #"{"models":[{"slug":"gpt-a","display_name":"GPT A","visibility":"list"},{"slug":"hidden","visibility":"hide"},{"slug":"gpt-a"}]}"#
+        expectEqual(
+            LocalAgentModelCatalogParser.parseCodexModels(codexCatalog),
+            [LocalAgentModelOption(id: "gpt-a", displayName: "GPT A")]
+        )
+        let agyCatalog = "Fetching available models...\ngemini-4-neon-low\tGemini Neon (Low)\nclaude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)\n"
+        expectEqual(
+            LocalAgentModelCatalogParser.parseAgyModels(agyCatalog),
+            [
+                LocalAgentModelOption(id: "gemini-4-neon-low", displayName: "Gemini Neon (Low)"),
+                LocalAgentModelOption(id: "claude-sonnet-5-5-low", displayName: "Claude Sonnet 5.5 (Low)")
+            ]
+        )
+
+        // 4e. ⌘K dock placement: stays on screen and grows away from the selection
+        let smallSelection = ScreenshotRect(x: 400, y: 200, width: 300, height: 200)
+        let belowDock = ScreenshotAgentDockPlacement.resolve(
+            selection: smallSelection,
+            obstacles: [ScreenshotRect(x: 350, y: 410, width: 400, height: 44)],
+            dockWidth: 560, dockHeight: 120, expandedHeight: 380,
+            canvasWidth: 1440, canvasHeight: 900
+        )
+        expectEqual(belowDock.frame.y, 464, "dock should sit under the toolbar")
+        expectEqual(belowDock.frame.midX, smallSelection.midX)
+        let bottomSelection = ScreenshotRect(x: 100, y: 600, width: 300, height: 250)
+        let aboveShort = ScreenshotAgentDockPlacement.resolve(
+            selection: bottomSelection, dockWidth: 560, dockHeight: 120, expandedHeight: 380,
+            canvasWidth: 1440, canvasHeight: 900
+        )
+        let aboveTall = ScreenshotAgentDockPlacement.resolve(
+            selection: bottomSelection, dockWidth: 560, dockHeight: 360, expandedHeight: 380,
+            canvasWidth: 1440, canvasHeight: 900
+        )
+        expectEqual(aboveShort.frame.maxY, 590, "dock above selection keeps its bottom edge anchored")
+        expectEqual(aboveTall.frame.maxY, 590, "growing conversation extends upward, not off screen")
+        expectEqual(aboveShort.frame.x, 12, "dock is clamped inside the left screen margin")
+        let fullScreen = ScreenshotAgentDockPlacement.resolve(
+            selection: ScreenshotRect(x: 0, y: 0, width: 1440, height: 900),
+            dockWidth: 560, dockHeight: 2000, expandedHeight: 380,
+            canvasWidth: 1440, canvasHeight: 900
+        )
+        expectTrue(fullScreen.frame.minY >= 12 && fullScreen.frame.maxY <= 888, "dock never overflows the screen")
+        let dragged = ScreenshotAgentDockPlacement.resolve(
+            selection: smallSelection, dockWidth: 560, dockHeight: 300, expandedHeight: 380,
+            canvasWidth: 1440, canvasHeight: 900, manualOrigin: (x: 1300, y: 850)
+        )
+        expectEqual(dragged.frame.x, 1440 - 12 - 560)
+        expectEqual(dragged.frame.maxY, 888)
+
         // 4b. OpenCode `run --format json` parsing (text parts + error events that exit 0)
         let ocText = #"{"type":"text","sessionID":"s","part":{"type":"text","text":"OK"}}"#
         expectEqual(

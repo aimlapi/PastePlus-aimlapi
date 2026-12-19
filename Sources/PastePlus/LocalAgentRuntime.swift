@@ -263,6 +263,17 @@ enum LocalAgentTarget: Identifiable, Equatable, Sendable {
         return false
     }
 
+    var cliAgentID: String? {
+        if case let .cli(descriptor) = self { return descriptor.id }
+        return nil
+    }
+
+    /// 读取设置中该引擎的默认模型/思考强度；直连端点返回 nil（模型由端点配置决定）。
+    func defaultPreference(in settings: AppSettings) -> LocalAgentCLIPreference? {
+        guard let agentID = cliAgentID else { return nil }
+        return LocalAgentCLIPreference.preference(for: agentID, in: settings.localAgentCLIPreferences)
+    }
+
     var supportsVision: Bool {
         switch self {
         case let .cli(descriptor):
@@ -278,17 +289,34 @@ struct LocalAgentTurnRequest: Sendable {
     var userPrompt: String
     var imagePNGData: Data?
     var timeoutSeconds: TimeInterval
+    /// 本机 CLI 使用的模型（空字符串表示跟随 CLI 默认）；直连端点使用端点自身配置的模型。
+    var model: String
+    /// 本机 CLI 思考强度（空字符串表示跟随 CLI 默认）。
+    var effort: String
 
     init(
         systemPrompt: String,
         userPrompt: String,
         imagePNGData: Data? = nil,
-        timeoutSeconds: TimeInterval = 75
+        timeoutSeconds: TimeInterval = 75,
+        model: String = "",
+        effort: String = ""
     ) {
         self.systemPrompt = systemPrompt
         self.userPrompt = userPrompt
         self.imagePNGData = imagePNGData
         self.timeoutSeconds = timeoutSeconds
+        self.model = LocalAgentCLIPreference.sanitizedModel(model)
+        self.effort = LocalAgentCLIPreference.normalizedEffort(effort)
+    }
+
+    /// 按设置中该 CLI 的默认模型与思考强度填充请求。
+    func applying(_ preference: LocalAgentCLIPreference?) -> LocalAgentTurnRequest {
+        guard let preference else { return self }
+        var copy = self
+        copy.model = LocalAgentCLIPreference.sanitizedModel(preference.model)
+        copy.effort = LocalAgentCLIPreference.normalizedEffort(preference.effort)
+        return copy
     }
 }
 
@@ -372,6 +400,55 @@ final class LocalAgentRuntime: Sendable {
 
     func cliSupportsVision(agentID: String) -> Bool {
         adapters.first(where: { $0.agentID == agentID })?.supportsVision ?? false
+    }
+
+    /// Claude Code 模型别名始终指向各档最新模型，无需调用命令查询。
+    private static let claudeModelAliases: [LocalAgentModelOption] = [
+        LocalAgentModelOption(id: "haiku", displayName: "Haiku"),
+        LocalAgentModelOption(id: "sonnet", displayName: "Sonnet"),
+        LocalAgentModelOption(id: "opus", displayName: "Opus"),
+        LocalAgentModelOption(id: "fable", displayName: "Fable")
+    ]
+
+    private let modelCatalogCache = LocalAgentModelCatalogCache()
+
+    /// 列出某个 CLI 可选的模型（Codex / Antigravity 通过各自命令查询，结果在进程内缓存）。
+    func modelOptions(for descriptor: AgentDescriptor) async -> [LocalAgentModelOption] {
+        switch descriptor.id {
+        case "claude-code-cli":
+            return Self.claudeModelAliases
+        case "codex-cli", "antigravity-cli":
+            break
+        default:
+            return []
+        }
+        if let cached = modelCatalogCache.get(descriptor.id) {
+            return cached
+        }
+        guard let executableURL = AgentOutboundService.executableURL(for: descriptor) else { return [] }
+        let isCodex = descriptor.id == "codex-cli"
+        let plan = LocalAgentCLILaunchPlan(
+            executableURL: executableURL,
+            arguments: isCodex ? ["debug", "models"] : ["models"],
+            stdinData: nil,
+            streamFormat: .plainText,
+            lastMessageFileURL: nil
+        )
+        let environment = await LoginShellEnvironment.shared.loadEnvironmentAsync()
+        let output = (try? await LocalAgentSubprocess.execute(
+            plan: plan,
+            workingDirectory: FileManager.default.temporaryDirectory,
+            environment: environment,
+            timeoutSeconds: 15,
+            onEvent: nil
+        )) ?? ""
+        let options = isCodex
+            ? LocalAgentModelCatalogParser.parseCodexModels(output)
+            : LocalAgentModelCatalogParser.parseAgyModels(output)
+        if !options.isEmpty {
+            modelCatalogCache.set(descriptor.id, options)
+        }
+        return options
     }
 
     /// 扫描当前本机已安装且受统一运行时支持的 CLI Agent（优先按 Claude / Codex / Antigravity 顺序排列）。
@@ -487,6 +564,14 @@ final class LocalAgentRuntime: Sendable {
             targetDisplayName: descriptor.displayName
         )
     }
+}
+
+private final class LocalAgentModelCatalogCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [String: [LocalAgentModelOption]] = [:]
+
+    func get(_ key: String) -> [LocalAgentModelOption]? { lock.withLock { storage[key] } }
+    func set(_ key: String, _ value: [LocalAgentModelOption]) { lock.withLock { storage[key] = value } }
 }
 
 // MARK: - Subprocess Streaming Executor
@@ -746,16 +831,16 @@ private enum LocalAgentSubprocess {
                             return
                         }
 
+                        if plan.streamFormat == .plainText, !rawStdout.isEmpty {
+                            continuation.resume(returning: rawStdout)
+                            return
+                        }
                         if let final = summary.finalText, !final.isEmpty {
                             continuation.resume(returning: final)
                             return
                         }
                         if !summary.streamedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             continuation.resume(returning: summary.streamedText)
-                            return
-                        }
-                        if plan.streamFormat == .plainText, !rawStdout.isEmpty {
-                            continuation.resume(returning: rawStdout)
                             return
                         }
                         if let streamErr = summary.streamError, !streamErr.isEmpty {
@@ -838,6 +923,12 @@ private struct ClaudeCodeDirectAdapter: LocalAgentCLIAdapter {
             "--no-session-persistence",
             "--disable-slash-commands"
         ]
+        if !request.model.isEmpty {
+            args.append(contentsOf: ["--model", request.model])
+        }
+        if !request.effort.isEmpty {
+            args.append(contentsOf: ["--effort", request.effort])
+        }
         if imageFileURL != nil {
             args.append(contentsOf: [
                 "--add-dir", workingDirectory.path,
@@ -885,6 +976,12 @@ private struct CodexDirectAdapter: LocalAgentCLIAdapter {
             "--color", "never",
             "-o", lastMessageURL.path
         ]
+        if !request.model.isEmpty {
+            args.append(contentsOf: ["-m", request.model])
+        }
+        if !request.effort.isEmpty {
+            args.append(contentsOf: ["-c", "model_reasoning_effort=\"\(request.effort)\""])
+        }
         if let imageFileURL {
             args.append(contentsOf: ["-i", imageFileURL.path])
         }
@@ -920,6 +1017,12 @@ private struct AntigravityDirectAdapter: LocalAgentCLIAdapter {
             "--output-format", "stream-json",
             "--disable-slash-commands"
         ]
+        if !request.model.isEmpty {
+            args.append("--model=\(request.model)")
+        }
+        if !request.effort.isEmpty {
+            args.append("--effort=\(request.effort)")
+        }
         if imageFileURL != nil {
             args.append(contentsOf: ["--add-dir", workingDirectory.path])
         }
@@ -953,7 +1056,7 @@ private struct GeminiDirectAdapter: LocalAgentCLIAdapter {
         )
         return LocalAgentCLILaunchPlan(
             executableURL: executableURL,
-            arguments: ["-p", prompt],
+            arguments: (request.model.isEmpty ? [] : ["-m", request.model]) + ["-p", prompt],
             stdinData: nil,
             streamFormat: .plainText,
             lastMessageFileURL: nil
@@ -980,7 +1083,9 @@ private struct OpenCodeDirectAdapter: LocalAgentCLIAdapter {
         )
         return LocalAgentCLILaunchPlan(
             executableURL: executableURL,
-            arguments: ["run", "--format", "json", prompt],
+            arguments: ["run", "--format", "json"]
+                + (request.model.isEmpty ? [] : ["-m", request.model])
+                + [prompt],
             stdinData: nil,
             streamFormat: .opencodeJSON,
             lastMessageFileURL: nil

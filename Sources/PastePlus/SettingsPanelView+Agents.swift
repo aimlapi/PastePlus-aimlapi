@@ -48,6 +48,8 @@ private struct AgentSettingsSectionView: View {
     @State private var unifiedEngineTestMessage: String?
     @State private var unifiedEngineTestIsError = false
     @State private var unifiedEngineTestTask: Task<Void, Never>?
+    @State private var activeCLIModelOptions: [LocalAgentModelOption] = []
+    @State private var isLoadingCLIModels = false
     @State private var isRuntimeListening = false
     @State private var authorizedCallerCount = 0
     @State private var installedProbeTask: Task<Void, Never>?
@@ -66,6 +68,15 @@ private struct AgentSettingsSectionView: View {
             settings: appState.settings,
             installedCLIs: installedSupportedCLIs
         )
+    }
+
+    private var activeCLIDescriptor: AgentDescriptor? {
+        if case let .cli(descriptor) = activeUnifiedTarget { return descriptor }
+        return nil
+    }
+
+    private var activeCLIPreference: LocalAgentCLIPreference? {
+        activeUnifiedTarget?.defaultPreference(in: appState.settings)
     }
 
     private var mergedAgents: [AgentDescriptor] {
@@ -209,6 +220,13 @@ private struct AgentSettingsSectionView: View {
                 }
             }
 
+            if let descriptor = activeCLIDescriptor, let preference = activeCLIPreference {
+                SettingsDivider()
+                cliModelRow(descriptor: descriptor, preference: preference)
+                SettingsDivider()
+                cliEffortRow(descriptor: descriptor, preference: preference)
+            }
+
             if let message = unifiedEngineTestMessage {
                 SettingsDivider()
                 HStack(spacing: 8) {
@@ -234,6 +252,76 @@ private struct AgentSettingsSectionView: View {
                     set: { newValue in appState.updateSettings { $0.sendImageToAgent = newValue } }
                 ))
             }
+        }
+    }
+
+    private func cliModelRow(descriptor: AgentDescriptor, preference: LocalAgentCLIPreference) -> some View {
+        SettingsRow(
+            title: L("默认模型", "Default Model"),
+            detail: L(
+                "截图问答、翻译这类轻量场景用更快更省的模型就够了；可在 ⌘K 助手里临时切换。",
+                "Light tasks like screenshot Q&A and translation run fine on faster, cheaper models. You can switch temporarily in the ⌘K assistant."
+            )
+        ) {
+            Group {
+                if activeCLIModelOptions.isEmpty && !isLoadingCLIModels {
+                    TextField(LocalAgentPreferenceDisplay.followCLIDefault, text: Binding(
+                        get: { preference.model },
+                        set: { newValue in
+                            appState.updateLocalAgentCLIPreference(agentID: descriptor.id) { $0.model = newValue }
+                        }
+                    ))
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 215)
+                } else {
+                    Picker("", selection: Binding(
+                        get: { preference.model },
+                        set: { newValue in
+                            unifiedEngineTestMessage = nil
+                            appState.updateLocalAgentCLIPreference(agentID: descriptor.id) { $0.model = newValue }
+                        }
+                    )) {
+                        Text(LocalAgentPreferenceDisplay.followCLIDefault).tag("")
+                        ForEach(LocalAgentPreferenceDisplay.modelChoices(current: preference.model, options: activeCLIModelOptions)) { option in
+                            Text(option.displayName).tag(option.id)
+                        }
+                    }
+                    .settingsMenuPicker(width: 215)
+                    .disabled(isLoadingCLIModels)
+                }
+            }
+            .task(id: descriptor.id) {
+                isLoadingCLIModels = true
+                activeCLIModelOptions = []
+                let options = await LocalAgentRuntime.shared.modelOptions(for: descriptor)
+                guard !Task.isCancelled else { return }
+                activeCLIModelOptions = options
+                isLoadingCLIModels = false
+            }
+        }
+    }
+
+    private func cliEffortRow(descriptor: AgentDescriptor, preference: LocalAgentCLIPreference) -> some View {
+        SettingsRow(
+            title: L("思考强度", "Reasoning Effort"),
+            detail: L(
+                "强度越高回答越慢、消耗越多；默认「低」，复杂问题可在 ⌘K 助手里临时调高。",
+                "Higher effort is slower and costs more. Defaults to Low; raise it temporarily in the ⌘K assistant for harder questions."
+            )
+        ) {
+            Picker("", selection: Binding(
+                get: { preference.effort },
+                set: { newValue in
+                    unifiedEngineTestMessage = nil
+                    appState.updateLocalAgentCLIPreference(agentID: descriptor.id) { $0.effort = newValue }
+                }
+            )) {
+                Text(LocalAgentPreferenceDisplay.followCLIDefault).tag("")
+                ForEach(LocalAgentReasoningEffort.allCases, id: \.rawValue) { effort in
+                    Text(effort.displayName).tag(effort.rawValue)
+                }
+            }
+            .settingsMenuPicker(width: 215)
         }
     }
 
@@ -933,7 +1021,7 @@ private struct AgentSettingsSectionView: View {
                         userPrompt: "Ping",
                         imagePNGData: nil,
                         timeoutSeconds: 35
-                    )
+                    ).applying(target.defaultPreference(in: appState.settings))
                 )
                 guard !Task.isCancelled else { return }
                 let elapsed = String(format: "%.1fs", Date().timeIntervalSince(startedAt))

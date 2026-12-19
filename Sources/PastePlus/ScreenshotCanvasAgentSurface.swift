@@ -403,6 +403,11 @@ struct ScreenshotAgentPromptDockView: View {
     @ObservedObject var controller: ScreenshotCaptureController
     @ObservedObject var appState: AppState
     let onOpenAgentSettings: () -> Void
+    var width: CGFloat = 560
+    /// 浮窗可用的最大高度（由外层按屏幕剩余空间计算），对话区据此收缩为滚动。
+    var maxHeight: CGFloat = 520
+    var onHeaderDrag: ((CGSize) -> Void)?
+    var onHeaderDragEnded: (() -> Void)?
 
     @State private var promptText = ""
     @State private var isRunning = false
@@ -414,7 +419,24 @@ struct ScreenshotAgentPromptDockView: View {
     @State private var pendingPrivacyEndpoint: ModelEndpointConfiguration?
     @State private var cachedInstalledCLIs: [AgentDescriptor] = []
     @State private var activeTask: Task<Void, Never>?
+    @State private var conversationContentHeight: CGFloat = 0
+    @State private var cliModelOptions: [LocalAgentModelOption] = []
+    /// 仅在本次截图会话内生效的临时模型/思考强度（按引擎 ID 记录），默认值来自设置。
+    @State private var sessionModelOverrides: [String: String] = [:]
+    @State private var sessionEffortOverrides: [String: String] = [:]
     @FocusState private var promptFocused: Bool
+
+    /// 标题栏、选项栏、输入框与内边距大约占用的高度。
+    private static let chromeHeight: CGFloat = 150
+
+    private func effectivePreference(for target: LocalAgentTarget) -> LocalAgentCLIPreference? {
+        guard let defaults = target.defaultPreference(in: appState.settings) else { return nil }
+        return LocalAgentCLIPreference(
+            agentID: defaults.agentID,
+            model: sessionModelOverrides[target.id] ?? defaults.model,
+            effort: sessionEffortOverrides[target.id] ?? defaults.effort
+        )
+    }
 
     private var availableTargets: [LocalAgentTarget] {
         LocalAgentRuntime.shared.availableTargets(
@@ -450,10 +472,11 @@ struct ScreenshotAgentPromptDockView: View {
                     conversationArea
                 }
                 inputBar
+                optionsBar
             }
         }
         .padding(12)
-        .frame(width: 560)
+        .frame(width: width)
         .background(ScreenshotChromeBackground(shape: PanelChromeShape(role: .panel, corner: 12), nativeCornerRadius: 12))
         .overlay(
             PanelChromeBorder(
@@ -479,6 +502,19 @@ struct ScreenshotAgentPromptDockView: View {
         .onDisappear {
             cancelActiveTask()
         }
+        .task(id: activeTarget?.id) {
+            cliModelOptions = []
+            guard case let .cli(descriptor) = activeTarget else { return }
+            let options = await LocalAgentRuntime.shared.modelOptions(for: descriptor)
+            guard !Task.isCancelled else { return }
+            cliModelOptions = options
+        }
+    }
+
+    private var headerDragGesture: some Gesture {
+        DragGesture(minimumDistance: 3, coordinateSpace: .global)
+            .onChanged { value in onHeaderDrag?(value.translation) }
+            .onEnded { _ in onHeaderDragEnded?() }
     }
 
     private var headerBar: some View {
@@ -498,35 +534,6 @@ struct ScreenshotAgentPromptDockView: View {
                 .clipShape(PanelChromeShape(role: .control, corner: 4))
 
             Spacer()
-
-            if !availableTargets.isEmpty {
-                Picker("", selection: Binding(
-                    get: { activeTarget?.id ?? "" },
-                    set: { newID in
-                        selectedTargetID = newID
-                        if !newID.isEmpty {
-                            appState.updateSettings { $0.activeAgentProviderID = newID }
-                        }
-                    }
-                )) {
-                    ForEach(availableTargets) { target in
-                        Text("\(target.displayName) · \(target.subtitle)").tag(target.id)
-                    }
-                }
-                .labelsHidden()
-                .frame(maxWidth: 205)
-            }
-
-            if activeTarget?.supportsVision == true {
-                Toggle(isOn: Binding(
-                    get: { appState.settings.sendImageToAgent },
-                    set: { newValue in appState.updateSettings { $0.sendImageToAgent = newValue } }
-                )) {
-                    Text(L("附带画面", "Include Image"))
-                        .font(.system(size: 11))
-                }
-                .toggleStyle(.checkbox)
-            }
 
             if !messages.isEmpty && !isRunning {
                 Button {
@@ -552,6 +559,163 @@ struct ScreenshotAgentPromptDockView: View {
             }
             .buttonStyle(.plain)
             .help(L("关闭（Esc）", "Close (Esc)"))
+        }
+        .contentShape(Rectangle())
+        .gesture(headerDragGesture)
+        .help(L("拖动标题栏可移动助手位置", "Drag the title bar to move the assistant"))
+    }
+
+    // MARK: Engine / Model / Effort options
+
+    private var optionsBar: some View {
+        HStack(spacing: 6) {
+            engineMenu
+            if let target = activeTarget, let preference = effectivePreference(for: target) {
+                modelMenu(target: target, preference: preference)
+                effortMenu(target: target, preference: preference)
+            }
+            Spacer(minLength: 4)
+            if activeTarget?.supportsVision == true {
+                Toggle(isOn: Binding(
+                    get: { appState.settings.sendImageToAgent },
+                    set: { newValue in appState.updateSettings { $0.sendImageToAgent = newValue } }
+                )) {
+                    Text(L("附带画面", "Include Image"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(PanelDesign.textSecondary)
+                }
+                .toggleStyle(.checkbox)
+                .help(L("把当前选区截图一并发送给 AI", "Send the current selection image to the AI"))
+            }
+        }
+        .disabled(isRunning)
+    }
+
+    private func optionMenuLabel(_ title: String, symbol: String) -> some View {
+        HStack(spacing: 4) {
+            Image(appSymbol: symbol, pointSize: 10)
+            Text(title)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Image(appSymbol: "chevron.down", pointSize: 8)
+                .foregroundStyle(PanelDesign.textMuted)
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(PanelDesign.textSecondary)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(PanelDesign.bgHover.opacity(0.7))
+        .clipShape(PanelChromeShape(role: .control, corner: 6))
+        .contentShape(Rectangle())
+    }
+
+    private var engineMenu: some View {
+        Menu {
+            ForEach(availableTargets) { target in
+                Button {
+                    selectedTargetID = target.id
+                    appState.updateSettings { $0.activeAgentProviderID = target.id }
+                } label: {
+                    if target.id == activeTarget?.id {
+                        Label("\(target.displayName) · \(target.subtitle)", appSymbol: "checkmark")
+                    } else {
+                        Text("\(target.displayName) · \(target.subtitle)")
+                    }
+                }
+            }
+            Divider()
+            Button(L("AI 设置…", "AI Settings…")) {
+                controller.cancel()
+                onOpenAgentSettings()
+            }
+        } label: {
+            optionMenuLabel(activeTarget?.displayName ?? L("选择引擎", "Engine"), symbol: "cpu")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(L("切换 AI 引擎（会记为默认）", "Switch AI engine (saved as default)"))
+    }
+
+    private func modelMenu(target: LocalAgentTarget, preference: LocalAgentCLIPreference) -> some View {
+        let choices = LocalAgentPreferenceDisplay.modelChoices(current: preference.model, options: cliModelOptions)
+        return Menu {
+            Button {
+                sessionModelOverrides[target.id] = ""
+            } label: {
+                checkedLabel(LocalAgentPreferenceDisplay.followCLIDefault, checked: preference.model.isEmpty)
+            }
+            if !choices.isEmpty { Divider() }
+            ForEach(choices) { option in
+                Button {
+                    sessionModelOverrides[target.id] = option.id
+                } label: {
+                    checkedLabel(option.displayName, checked: option.id == preference.model)
+                }
+            }
+            saveAsDefaultButton(target: target, preference: preference)
+        } label: {
+            optionMenuLabel(
+                LocalAgentPreferenceDisplay.modelName(preference.model, options: cliModelOptions),
+                symbol: "sparkles"
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(L("本次截图临时使用的模型", "Model for this capture"))
+    }
+
+    private func effortMenu(target: LocalAgentTarget, preference: LocalAgentCLIPreference) -> some View {
+        Menu {
+            Button {
+                sessionEffortOverrides[target.id] = ""
+            } label: {
+                checkedLabel(LocalAgentPreferenceDisplay.followCLIDefault, checked: preference.effort.isEmpty)
+            }
+            Divider()
+            ForEach(LocalAgentReasoningEffort.allCases, id: \.rawValue) { effort in
+                Button {
+                    sessionEffortOverrides[target.id] = effort.rawValue
+                } label: {
+                    checkedLabel(effort.displayName, checked: effort.rawValue == preference.effort)
+                }
+            }
+            saveAsDefaultButton(target: target, preference: preference)
+        } label: {
+            optionMenuLabel(
+                L("思考 ", "Effort ") + LocalAgentPreferenceDisplay.effortName(preference.effort),
+                symbol: "brain"
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(L("本次截图临时使用的思考强度", "Reasoning effort for this capture"))
+    }
+
+    @ViewBuilder
+    private func checkedLabel(_ title: String, checked: Bool) -> some View {
+        if checked {
+            Label(title, appSymbol: "checkmark")
+        } else {
+            Text(title)
+        }
+    }
+
+    @ViewBuilder
+    private func saveAsDefaultButton(target: LocalAgentTarget, preference: LocalAgentCLIPreference) -> some View {
+        if let defaults = target.defaultPreference(in: appState.settings),
+           defaults.model != preference.model || defaults.effort != preference.effort {
+            Divider()
+            Button(L("设为默认", "Save as Default")) {
+                appState.updateLocalAgentCLIPreference(agentID: preference.agentID) {
+                    $0.model = preference.model
+                    $0.effort = preference.effort
+                }
+                sessionModelOverrides[target.id] = nil
+                sessionEffortOverrides[target.id] = nil
+            }
         }
     }
 
@@ -638,8 +802,13 @@ struct ScreenshotAgentPromptDockView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { geometry in
+                    geometry.size.height
+                } action: { height in
+                    conversationContentHeight = height
+                }
             }
-            .frame(maxHeight: 200)
+            .frame(height: min(max(conversationContentHeight, 36), conversationMaxHeight))
             .onChange(of: messages.count) { _, _ in
                 if let lastID = messages.last?.id {
                     proxy.scrollTo(lastID, anchor: .bottom)
@@ -649,6 +818,10 @@ struct ScreenshotAgentPromptDockView: View {
                 proxy.scrollTo("live-streaming-anchor", anchor: .bottom)
             }
         }
+    }
+
+    private var conversationMaxHeight: CGFloat {
+        min(460, max(72, maxHeight - Self.chromeHeight))
     }
 
     private func messageRow(_ message: CanvasAgentChatMessage) -> some View {
@@ -720,8 +893,10 @@ struct ScreenshotAgentPromptDockView: View {
         HStack(spacing: 8) {
             TextField(
                 L("直接提问或下达标注指令，例如：解释这个报错 / 给敏感信息打码", "Ask about this capture or request annotations, e.g. Explain error / Redact emails"),
-                text: $promptText
+                text: $promptText,
+                axis: .vertical
             )
+            .lineLimit(1...4)
             .textFieldStyle(.roundedBorder)
             .focused($promptFocused)
             .disabled(isRunning)
@@ -881,14 +1056,23 @@ struct ScreenshotAgentPromptDockView: View {
             )
 
             let prompts = buildUnifiedPrompts(surface: surface, userPrompt: trimmed, history: priorHistory)
-            liveStatusText = L("正在调用 \(target.displayName)…", "Calling \(target.displayName)…")
+            let preference = effectivePreference(for: target)
+            if let preference {
+                let detail = [
+                    LocalAgentPreferenceDisplay.modelName(preference.model, options: cliModelOptions),
+                    L("思考", "effort ") + LocalAgentPreferenceDisplay.effortName(preference.effort)
+                ].joined(separator: " · ")
+                liveStatusText = L("正在调用 \(target.displayName)（\(detail)）…", "Calling \(target.displayName) (\(detail))…")
+            } else {
+                liveStatusText = L("正在调用 \(target.displayName)…", "Calling \(target.displayName)…")
+            }
 
             let request = LocalAgentTurnRequest(
                 systemPrompt: prompts.systemPrompt,
                 userPrompt: prompts.userPrompt,
                 imagePNGData: needsImage ? prepared.imageData : nil,
                 timeoutSeconds: 90
-            )
+            ).applying(preference)
 
             do {
                 let result = try await LocalAgentRuntime.shared.run(target: target, request: request) { event in

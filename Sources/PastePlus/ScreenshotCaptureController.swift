@@ -382,6 +382,8 @@ final class ScreenshotCaptureController: ObservableObject {
     // OCR / Live Text
     @Published private(set) var isOCRPresented = false
     @Published var isAgentDockPresented = false
+    /// 用户手动拖动 ⌘K 助手浮窗后的左上角位置（画布局部坐标）；新一轮截图时重置。
+    @Published var agentDockManualOrigin: CGPoint?
     @Published private(set) var ocrState: ScreenshotOCRState = .idle
     @Published private(set) var ocrResult: ScreenshotOCRResult?
     @Published private(set) var translationRequest: ScreenshotTranslationRequest?
@@ -1064,6 +1066,7 @@ final class ScreenshotCaptureController: ObservableObject {
         }
         annotationInteractionState.isToolbarDimmedForInteraction = false
         toolbarManualCenter = nil
+        agentDockManualOrigin = nil
         isDraggingToolbar = false
         annotationToolbarDragHandleFrame = .zero
         isDraggingMove = false
@@ -1180,6 +1183,7 @@ final class ScreenshotCaptureController: ObservableObject {
         draftSelection = nil
         dragSession = nil
         toolbarManualCenter = nil
+        agentDockManualOrigin = nil
         isDraggingToolbar = false
         commitSelectingRegion(clamped)
     }
@@ -1211,6 +1215,7 @@ final class ScreenshotCaptureController: ObservableObject {
         draftSelection = nil
         dragSession = nil
         toolbarManualCenter = nil
+        agentDockManualOrigin = nil
         isDraggingToolbar = false
         commitSelectingRegion(
             clipped,
@@ -1856,6 +1861,7 @@ final class ScreenshotCaptureController: ObservableObject {
         isDraggingMove = false
         annotationInteractionState.isToolbarDimmedForInteraction = false
         toolbarManualCenter = nil
+        agentDockManualOrigin = nil
         isDraggingToolbar = false
         annotationToolbarDragHandleFrame = .zero
         dragSession = nil
@@ -2566,7 +2572,8 @@ final class ScreenshotCaptureController: ObservableObject {
                         sourceTexts,
                         sourceLanguage: pair.source.identifier,
                         targetLanguage: pair.target.identifier,
-                        target: agentTarget
+                        target: agentTarget,
+                        preference: self.appState.flatMap { agentTarget.defaultPreference(in: $0.settings) }
                     )
                     guard !Task.isCancelled,
                           self.captureSessionID == sessionID,
@@ -3067,6 +3074,7 @@ final class ScreenshotCaptureController: ObservableObject {
 
     func resetToolbarManualCenter() {
         toolbarManualCenter = nil
+        agentDockManualOrigin = nil
     }
 
     func setToolbarDragging(_ dragging: Bool) {
@@ -4349,6 +4357,7 @@ final class ScreenshotCaptureController: ObservableObject {
         isDraggingMove = false
         annotationInteractionState.isToolbarDimmedForInteraction = false
         toolbarManualCenter = nil
+        agentDockManualOrigin = nil
         isDraggingToolbar = false
         annotationToolbarDragHandleFrame = .zero
         dragSession = nil
@@ -5876,6 +5885,7 @@ final class ScreenshotCaptureController: ObservableObject {
         isDraggingMove = false
         annotationInteractionState.isToolbarDimmedForInteraction = false
         toolbarManualCenter = nil
+        agentDockManualOrigin = nil
         isDraggingToolbar = false
         annotationToolbarDragHandleFrame = .zero
         dragSession = nil
@@ -7610,6 +7620,7 @@ final class ScreenshotCaptureController: ObservableObject {
         annotationToolbarFrame = .zero
         annotationToolbarDragHandleFrame = .zero
         toolbarManualCenter = nil
+        agentDockManualOrigin = nil
         isDraggingToolbar = false
         pendingPostSelectionAction = .none
         activeQuickPreset = nil

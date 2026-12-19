@@ -159,7 +159,8 @@ enum LocalAgentTranslationService {
         _ texts: [String],
         sourceLanguage: String,
         targetLanguage: String,
-        target: LocalAgentTarget
+        target: LocalAgentTarget,
+        preference: LocalAgentCLIPreference? = nil
     ) async throws -> [String] {
         guard !texts.isEmpty else { return [] }
         let payloadData = try JSONSerialization.data(withJSONObject: ["texts": texts], options: [])
@@ -181,7 +182,7 @@ enum LocalAgentTranslationService {
                 userPrompt: payloadJSON,
                 imagePNGData: nil,
                 timeoutSeconds: 60
-            )
+            ).applying(preference)
         )
 
         if let parsed = LocalAgentTranslationParser.parse(result.text, expectedCount: texts.count) {

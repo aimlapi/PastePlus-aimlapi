@@ -608,6 +608,8 @@ public struct AppSettings: Equatable, Sendable {
     public var agentEndpoints: [ModelEndpointConfiguration] = []
     /// 当前启用的 AI 模型端点 ID（空字符串表示尚未选定或自动回退本地端/首项）。
     public var activeAgentProviderID: String = ""
+    /// 各本机 CLI 的默认模型与思考强度（未配置的 CLI 使用 CLI 自身默认模型与低思考强度）。
+    public var localAgentCLIPreferences: [LocalAgentCLIPreference] = []
     /// 向模型发送截图辅助任务时是否附带当前画面图像。
     public var sendImageToAgent: Bool = true
     /// 用户是否已确认过首次使用远程模型端点时的隐私提示。
@@ -817,6 +819,7 @@ public struct AppSettings: Equatable, Sendable {
         enableAgentCLI: Bool = false,
         agentEndpoints: [ModelEndpointConfiguration] = [],
         activeAgentProviderID: String = "",
+        localAgentCLIPreferences: [LocalAgentCLIPreference] = [],
         sendImageToAgent: Bool = true,
         hasAcceptedRemoteAgentPrivacyNotice: Bool = false,
         screenshotTranslationProviderID: String = "",
@@ -925,6 +928,7 @@ public struct AppSettings: Equatable, Sendable {
         self.enableAgentCLI = enableAgentCLI
         self.agentEndpoints = agentEndpoints
         self.activeAgentProviderID = activeAgentProviderID
+        self.localAgentCLIPreferences = localAgentCLIPreferences
         self.sendImageToAgent = sendImageToAgent
         self.hasAcceptedRemoteAgentPrivacyNotice = hasAcceptedRemoteAgentPrivacyNotice
         self.screenshotTranslationProviderID = screenshotTranslationProviderID.trimmingCharacters(in: .whitespacesAndNewlines)

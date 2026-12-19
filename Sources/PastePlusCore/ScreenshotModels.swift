@@ -3333,3 +3333,84 @@ public enum ScreenshotStrokeWidth: Int, CaseIterable, Equatable, Sendable {
         ScreenshotStrokeWidth(rawValue: rawValue + 1)
     }
 }
+
+/// 截图 ⌘K AI 助手浮窗的定位策略（画布局部坐标，左上角原点）：
+/// - 优先贴在选区与工具栏的下方，其次上方，避免遮挡截图内容；
+/// - 贴在上方时以底边为锚点向上生长，贴在下方时以顶边为锚点向下生长，对话变长也不会被推出屏幕；
+/// - 用户手动拖动后使用手动位置，并始终限制在屏幕安全边距内。
+public enum ScreenshotAgentDockPlacement {
+    public static let screenMargin: Double = 12
+    public static let gap: Double = 10
+    /// 浮窗外侧空间低于该高度时不再贴边，改为浮在屏幕顶部（可拖动）。
+    public static let minimumUsefulHeight: Double = 170
+
+    public struct Result: Equatable, Sendable {
+        public let frame: ScreenshotRect
+        /// 浮窗允许的最大高度，供对话区据此收缩并改为滚动。
+        public let maxHeight: Double
+
+        public init(frame: ScreenshotRect, maxHeight: Double) {
+            self.frame = frame
+            self.maxHeight = maxHeight
+        }
+    }
+
+    public static func resolve(
+        selection: ScreenshotRect,
+        obstacles: [ScreenshotRect] = [],
+        dockWidth: Double,
+        dockHeight: Double,
+        expandedHeight: Double,
+        canvasWidth: Double,
+        canvasHeight: Double,
+        manualOrigin: (x: Double, y: Double)? = nil
+    ) -> Result {
+        let margin = screenMargin
+        let width = max(1, min(dockWidth, canvasWidth - margin * 2))
+        let screenMaxHeight = max(1, canvasHeight - margin * 2)
+
+        func clampX(_ x: Double) -> Double {
+            min(max(x, margin), max(margin, canvasWidth - margin - width))
+        }
+        func clampedFrame(x: Double, y: Double, maxHeight: Double) -> Result {
+            let height = max(1, min(dockHeight, maxHeight))
+            let clampedY = min(max(y, margin), max(margin, canvasHeight - margin - height))
+            return Result(
+                frame: ScreenshotRect(x: clampX(x), y: clampedY, width: width, height: height),
+                maxHeight: maxHeight
+            )
+        }
+
+        if let manual = manualOrigin {
+            return clampedFrame(x: manual.x, y: manual.y, maxHeight: screenMaxHeight)
+        }
+
+        var top = selection.minY
+        var bottom = selection.maxY
+        for rect in obstacles where rect.area > 0 {
+            top = min(top, rect.minY)
+            bottom = max(bottom, rect.maxY)
+        }
+        let x = selection.midX - width / 2
+        let spaceBelow = canvasHeight - margin - (bottom + gap)
+        let spaceAbove = top - gap - margin
+        let reference = min(max(expandedHeight, dockHeight), screenMaxHeight)
+
+        func below(maxHeight: Double) -> Result {
+            clampedFrame(x: x, y: bottom + gap, maxHeight: maxHeight)
+        }
+        func above(maxHeight: Double) -> Result {
+            let height = max(1, min(dockHeight, maxHeight))
+            return clampedFrame(x: x, y: top - gap - height, maxHeight: maxHeight)
+        }
+
+        if spaceBelow >= reference { return below(maxHeight: spaceBelow) }
+        if spaceAbove >= reference { return above(maxHeight: spaceAbove) }
+        let larger = max(spaceAbove, spaceBelow)
+        if larger >= minimumUsefulHeight {
+            return spaceBelow >= spaceAbove ? below(maxHeight: spaceBelow) : above(maxHeight: spaceAbove)
+        }
+        // 选区几乎占满屏幕：浮在屏幕顶部，用户可拖开。
+        return clampedFrame(x: x, y: margin, maxHeight: min(screenMaxHeight, max(reference, canvasHeight * 0.6)))
+    }
+}

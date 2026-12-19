@@ -487,3 +487,100 @@ public enum LocalAgentTranslationParser {
         return body.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
+
+// MARK: - CLI Model & Reasoning Effort Preferences
+
+/// 本机 CLI 通用的思考强度档位（Claude `--effort`、Codex `model_reasoning_effort`、Antigravity `--effort`）。
+public enum LocalAgentReasoningEffort: String, Codable, CaseIterable, Sendable {
+    case low
+    case medium
+    case high
+    case xhigh
+    case max
+}
+
+/// 单个本机 CLI 的默认模型与思考强度；空字符串表示跟随 CLI 自身默认配置。
+public struct LocalAgentCLIPreference: Codable, Equatable, Sendable {
+    public var agentID: String
+    public var model: String
+    public var effort: String
+
+    public init(agentID: String, model: String = "", effort: String = LocalAgentCLIPreference.defaultEffort) {
+        self.agentID = agentID
+        self.model = LocalAgentCLIPreference.sanitizedModel(model)
+        self.effort = LocalAgentCLIPreference.normalizedEffort(effort)
+    }
+
+    /// 截图问答属于轻量场景，未配置时默认低思考强度以换取速度与成本。
+    public static let defaultEffort = LocalAgentReasoningEffort.low.rawValue
+
+    public static func normalizedEffort(_ raw: String) -> String {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return LocalAgentReasoningEffort(rawValue: value) == nil ? "" : value
+    }
+
+    /// 模型名仅允许常见标识字符，并拒绝以 `-` 开头的值，避免被 CLI 误当成参数。
+    public static func sanitizedModel(_ raw: String) -> String {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty, !value.hasPrefix("-"), value.count <= 160 else { return "" }
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-/:@[]"))
+        return value.unicodeScalars.allSatisfy { allowed.contains($0) } ? value : ""
+    }
+
+    public static func preference(for agentID: String, in list: [LocalAgentCLIPreference]) -> LocalAgentCLIPreference {
+        list.first(where: { $0.agentID == agentID }) ?? LocalAgentCLIPreference(agentID: agentID)
+    }
+
+    public static func upserting(_ preference: LocalAgentCLIPreference, into list: [LocalAgentCLIPreference]) -> [LocalAgentCLIPreference] {
+        var updated = list.filter { $0.agentID != preference.agentID }
+        updated.append(preference)
+        return updated.sorted { $0.agentID < $1.agentID }
+    }
+}
+
+public struct LocalAgentModelOption: Equatable, Identifiable, Sendable {
+    public let id: String
+    public let displayName: String
+
+    public init(id: String, displayName: String) {
+        self.id = id
+        self.displayName = displayName
+    }
+}
+
+/// 解析各 CLI 自带的模型列表命令输出（`codex debug models` JSON、`agy models` 制表符文本）。
+public enum LocalAgentModelCatalogParser {
+    public static func parseCodexModels(_ raw: String) -> [LocalAgentModelOption] {
+        guard let obj = LocalAgentActionPlanParser.extractJSONObject(from: raw),
+              let models = obj["models"] as? [[String: Any]] else {
+            return []
+        }
+        var seen = Set<String>()
+        return models.compactMap { model in
+            guard let slug = (model["slug"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !slug.isEmpty,
+                  (model["visibility"] as? String ?? "list") != "hide",
+                  seen.insert(slug).inserted else {
+                return nil
+            }
+            let name = (model["display_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return LocalAgentModelOption(id: slug, displayName: name.isEmpty ? slug : name)
+        }
+    }
+
+    public static func parseAgyModels(_ raw: String) -> [LocalAgentModelOption] {
+        var seen = Set<String>()
+        return raw.split(whereSeparator: \.isNewline).compactMap { line in
+            let parts = line.split(separator: "\t", maxSplits: 1).map {
+                $0.trimmingCharacters(in: .whitespaces)
+            }
+            guard let id = parts.first, !id.isEmpty, !id.contains(" "),
+                  LocalAgentCLIPreference.sanitizedModel(id) == id,
+                  seen.insert(id).inserted else {
+                return nil
+            }
+            let name = parts.count > 1 && !parts[1].isEmpty ? parts[1] : id
+            return LocalAgentModelOption(id: id, displayName: name)
+        }
+    }
+}

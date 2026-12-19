@@ -1492,6 +1492,8 @@ struct ScreenshotOverlayView: View {
     @State private var measuredOptionsRowWidth: CGFloat = 0
     @State private var measuredToolbarHeight: CGFloat = 92
     @State private var toolbarDragStartCenter: CGPoint?
+    @State private var measuredAgentDockHeight: CGFloat = 150
+    @State private var agentDockDragStartOrigin: CGPoint?
     @StateObject private var tooltipState = ScreenshotToolbarTooltipState()
 
     var body: some View {
@@ -1670,6 +1672,23 @@ struct ScreenshotOverlayView: View {
                     if controller.isAgentDockPresented,
                        controller.shouldRenderToolbar(on: displayID),
                        let appState = controller.appState {
+                        let dockSelection = ScreenshotOverlayGeometry.localRect(selection, origin: origin, screenHeight: screenHeight)
+                        let dockPlacement = ScreenshotAgentDockPlacement.resolve(
+                            selection: ScreenshotRect(
+                                x: Double(dockSelection.minX),
+                                y: Double(dockSelection.minY),
+                                width: Double(dockSelection.width),
+                                height: Double(dockSelection.height)
+                            ),
+                            obstacles: activeToolbarLayout.map { [$0.placement.frame] } ?? [],
+                            dockWidth: 560,
+                            dockHeight: Double(measuredAgentDockHeight),
+                            expandedHeight: 380,
+                            canvasWidth: Double(geo.size.width),
+                            canvasHeight: Double(geo.size.height),
+                            manualOrigin: controller.agentDockManualOrigin.map { (Double($0.x), Double($0.y)) }
+                        )
+                        let dockFrame = dockPlacement.frame
                         ScreenshotAgentPromptDockView(
                             controller: controller,
                             appState: appState,
@@ -1678,12 +1697,30 @@ struct ScreenshotOverlayView: View {
                                     name: Notification.Name("pasteplus.openAgentSettings"),
                                     object: nil
                                 )
+                            },
+                            width: CGFloat(dockFrame.width),
+                            maxHeight: CGFloat(dockPlacement.maxHeight),
+                            onHeaderDrag: { translation in
+                                let start = agentDockDragStartOrigin
+                                    ?? CGPoint(x: dockFrame.x, y: dockFrame.y)
+                                agentDockDragStartOrigin = start
+                                controller.agentDockManualOrigin = CGPoint(
+                                    x: start.x + translation.width,
+                                    y: start.y + translation.height
+                                )
+                            },
+                            onHeaderDragEnded: {
+                                agentDockDragStartOrigin = nil
+                                // 保存已夹紧到屏幕内的位置，避免下次拖动从屏幕外的原始坐标起算。
+                                controller.agentDockManualOrigin = CGPoint(x: dockFrame.x, y: dockFrame.y)
                             }
                         )
-                        .position(
-                            x: geo.size.width / 2,
-                            y: max(90, min(geo.size.height - 90, 120))
-                        )
+                        .onGeometryChange(for: CGFloat.self) { geometry in
+                            geometry.size.height
+                        } action: { height in
+                            measuredAgentDockHeight = height
+                        }
+                        .offset(x: CGFloat(dockFrame.x), y: CGFloat(dockFrame.y))
                         .zIndex(120)
                     }
                     if controller.isPickingColor,

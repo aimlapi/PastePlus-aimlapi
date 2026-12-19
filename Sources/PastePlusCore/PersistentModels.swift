@@ -231,6 +231,8 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
     public var agentEndpoints: [ModelEndpointConfiguration]
     /// 当前激活的模型端点 ID；旧版本缺失时为空。
     public var activeAgentProviderID: String
+    /// 各本机 CLI 的默认模型与思考强度；旧版本缺失时为空。
+    public var localAgentCLIPreferences: [LocalAgentCLIPreference]
     /// 向模型执行画面辅助任务时是否附带图像；旧版本缺失时默认开启。
     public var sendImageToAgent: Bool
     /// 是否已确认首次远程模型隐私提示；旧版本缺失时默认未确认。
@@ -309,6 +311,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         case enableAgentCLI
         case agentEndpoints
         case activeAgentProviderID
+        case localAgentCLIPreferences
         case sendImageToAgent
         case hasAcceptedRemoteAgentPrivacyNotice
         case screenshotTranslationProviderID
@@ -410,6 +413,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         enableAgentCLI = settings.enableAgentCLI
         agentEndpoints = settings.agentEndpoints
         activeAgentProviderID = settings.activeAgentProviderID
+        localAgentCLIPreferences = settings.localAgentCLIPreferences
         sendImageToAgent = settings.sendImageToAgent
         hasAcceptedRemoteAgentPrivacyNotice = settings.hasAcceptedRemoteAgentPrivacyNotice
         screenshotTranslationProviderID = settings.screenshotTranslationProviderID
@@ -608,6 +612,10 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
             forKey: .agentEndpoints
         ) ?? []
         activeAgentProviderID = (try? container.decodeIfPresent(String.self, forKey: .activeAgentProviderID)) ?? ""
+        localAgentCLIPreferences = container.decodeLossyArrayIfPresent(
+            LocalAgentCLIPreference.self,
+            forKey: .localAgentCLIPreferences
+        ) ?? []
         sendImageToAgent = (try? container.decodeIfPresent(Bool.self, forKey: .sendImageToAgent)) ?? true
         hasAcceptedRemoteAgentPrivacyNotice = (try? container.decodeIfPresent(Bool.self, forKey: .hasAcceptedRemoteAgentPrivacyNotice)) ?? false
         screenshotTranslationProviderID = (try? container.decodeIfPresent(String.self, forKey: .screenshotTranslationProviderID)) ?? ""
@@ -708,6 +716,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
             enableAgentCLI: enableAgentCLI,
             agentEndpoints: agentEndpoints,
             activeAgentProviderID: activeAgentProviderID,
+            localAgentCLIPreferences: localAgentCLIPreferences,
             sendImageToAgent: sendImageToAgent,
             hasAcceptedRemoteAgentPrivacyNotice: hasAcceptedRemoteAgentPrivacyNotice,
             screenshotTranslationProviderID: screenshotTranslationProviderID
