@@ -2169,7 +2169,7 @@ struct ScreenshotOverlayView: View {
                             toolbarIcon(.aiAssistant, title: L("AI 助手", "AI"))
                         }
                         .buttonStyle(ScreenshotToolButtonStyle(isSelected: controller.isAgentDockPresented))
-                        .help(L("AI 画面助手（⌘K）", "AI Canvas Assistant (⌘K)"))
+                        .help(L("AI 助手（⌘K）", "AI Assistant (⌘K)"))
                         .disabled(controller.isLongImageSession)
                         .opacity(controller.isLongImageSession ? 0.45 : 1)
                         .screenshotToolbarTooltip(.aiAssistant, state: tooltipState)

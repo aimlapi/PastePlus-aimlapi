@@ -172,15 +172,15 @@ private struct AgentSettingsSectionView: View {
         SettingsGroup(
             title: L("统一本机 AI 引擎", "Unified Local AI Engine"),
             help: L(
-                "截图 ⌘K 助手与 OCR 翻译共用同一套本机 Agent 运行时，直接复用已登录的 Claude / Codex / Antigravity CLI 或下方配置的模型端点，App 仅展示结果并执行标注。",
-                "Both the ⌘K Screenshot Assistant and OCR Translation share one local runtime—reusing your signed-in Claude / Codex / Antigravity CLI or any configured model endpoint."
+                "截图 AI 助手与 OCR 翻译共用同一套本机 Agent 运行时，直接复用已登录的 Claude / Codex / Antigravity CLI 或下方配置的模型端点，App 仅展示结果并执行标注。",
+                "Both the screenshot AI Assistant and OCR Translation share one local runtime—reusing your signed-in Claude / Codex / Antigravity CLI or any configured model endpoint."
             )
         ) {
             SettingsRow(
                 title: L("默认 AI 引擎", "Default AI Engine"),
                 detail: unifiedTargets.isEmpty
                     ? L("未检测到已安装的本机 CLI（claude / codex / agy），可在下方添加模型服务。", "No local CLI (claude / codex / agy) detected. Configure a model endpoint below.")
-                    : L("已自动识别本机 CLI 与已配置模型端点，优先用于截图 ⌘K 助手。", "Automatically detects local CLIs and configured endpoints for ⌘K assistant.")
+                    : L("已自动识别本机 CLI 与已配置模型端点，优先用于截图 AI 助手。", "Automatically detects local CLIs and configured endpoints for the AI Assistant.")
             ) {
                 HStack(spacing: 8) {
                     if !unifiedTargets.isEmpty {
@@ -261,8 +261,8 @@ private struct AgentSettingsSectionView: View {
         SettingsRow(
             title: L("默认模型", "Default Model"),
             detail: L(
-                "截图问答、翻译这类轻量场景用更快更省的模型就够了；可在 ⌘K 助手里临时切换。",
-                "Light tasks like screenshot Q&A and translation run fine on faster, cheaper models. You can switch temporarily in the ⌘K assistant."
+                "截图问答、翻译这类轻量场景用更快更省的模型就够了；可在 AI 助手里临时切换。",
+                "Light tasks like screenshot Q&A and translation run fine on faster, cheaper models. You can switch temporarily in the AI Assistant."
             )
         ) {
             Group {
@@ -308,8 +308,8 @@ private struct AgentSettingsSectionView: View {
         SettingsRow(
             title: L("思考强度", "Reasoning Effort"),
             detail: L(
-                "强度越高回答越慢、消耗越多；默认「低」，复杂问题可在 ⌘K 助手里临时调高。",
-                "Higher effort is slower and costs more. Defaults to Low; raise it temporarily in the ⌘K assistant for harder questions."
+                "强度越高回答越慢、消耗越多；默认「低」，复杂问题可在 AI 助手里临时调高。",
+                "Higher effort is slower and costs more. Defaults to Low; raise it temporarily in the AI Assistant for harder questions."
             )
         ) {
             Picker("", selection: Binding(
@@ -373,7 +373,7 @@ private struct AgentSettingsSectionView: View {
             SettingsDivider()
 
             SettingsRow(
-                title: L("截图 ⌘K 助手附带画面", "Include Image in ⌘K Canvas AI"),
+                title: L("截图 AI 助手附带画面", "Include Image in AI Assistant"),
                 detail: L("关闭后仅发送本地识别的文字与坐标，不上传截图画面。", "When off, only local OCR text and layout are sent to the model.")
             ) {
                 SettingsToggle(isOn: Binding(
@@ -389,7 +389,7 @@ private struct AgentSettingsSectionView: View {
     private var endpointsGroup: some View {
         SettingsGroup(
             title: L("大模型端点", "Model Endpoints"),
-            help: L("供截图 ⌘K 助手与自定义 OCR 翻译共用。API Key 仅保存在系统钥匙串；远程服务强制 HTTPS，本机 Ollama / LM Studio 允许 HTTP。", "Shared by the ⌘K canvas assistant and custom OCR translation. API keys stay in macOS Keychain; remote endpoints require HTTPS while localhost allows HTTP.")
+            help: L("供截图 AI 助手与自定义 OCR 翻译共用。API Key 仅保存在系统钥匙串；远程服务强制 HTTPS，本机 Ollama / LM Studio 允许 HTTP。", "Shared by the screenshot AI Assistant and custom OCR translation. API keys stay in macOS Keychain; remote endpoints require HTTPS while localhost allows HTTP.")
         ) {
             SettingsRow(
                 title: L("添加模型服务", "Add Model Service"),

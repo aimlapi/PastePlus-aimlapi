@@ -34,62 +34,71 @@ final class ScreenshotCanvasAgentSurface: AgentActionSurface {
         self.sceneSize = [max(1, Double(selection.width)), max(1, Double(selection.height))]
     }
 
+    /// 线宽 `lineWidth` 以屏幕点计（1–20，也可用 thin / medium / thick），字号 `fontSize` 以点计（10–72，也可用 small / medium / large / xlarge）；
+    /// 省略时沿用用户当前在截图工具栏里的粗细与字号。
     var toolDefinitions: [AgentToolDefinition] {
-        [
+        let size = #""lineWidth":{"type":["number","string"]},"color":{"type":"string"}"#
+        let target = #""targetText":{"type":"string"},"rect":{"type":"array","items":{"type":"number"}}"#
+        let style = #""style":{"type":"string","enum":["solid","dashed","wavy"]}"#
+        return [
             AgentToolDefinition(
                 name: "add_highlight_box",
-                summary: "Draw a highlight rectangle around targetText (OCR match) or normalized rect [x,y,width,height].",
-                inputJSONSchema: """
-                {"type":"object","properties":{"targetText":{"type":"string"},"rect":{"type":"array","items":{"type":"number"}},"color":{"type":"string"}}}
-                """,
+                summary: "Draw a rectangle around targetText (OCR match) or normalized rect [x,y,width,height]. lineWidth in points.",
+                inputJSONSchema: #"{"type":"object","properties":{\#(target),\#(size)}}"#,
+                isReadOnly: false
+            ),
+            AgentToolDefinition(
+                name: "add_ellipse",
+                summary: "Circle/ellipse around targetText or normalized rect [x,y,width,height]; good for calling out a key spot.",
+                inputJSONSchema: #"{"type":"object","properties":{\#(target),\#(size),\#(style)}}"#,
                 isReadOnly: false
             ),
             AgentToolDefinition(
                 name: "add_spotlight",
                 summary: "Add a translucent highlighter emphasis band over targetText or normalized rect [x,y,width,height].",
-                inputJSONSchema: """
-                {"type":"object","properties":{"targetText":{"type":"string"},"rect":{"type":"array","items":{"type":"number"}},"color":{"type":"string"},"opacity":{"type":"number"}}}
-                """,
+                inputJSONSchema: #"{"type":"object","properties":{\#(target),"color":{"type":"string"},"opacity":{"type":"number"}}}"#,
                 isReadOnly: false
             ),
             AgentToolDefinition(
                 name: "add_mosaic",
                 summary: "Redact/pixelate sensitive text or UI regions matched by targetText, targets array, or normalized rect.",
-                inputJSONSchema: """
-                {"type":"object","properties":{"targetText":{"type":"string"},"targets":{"type":"array","items":{"type":"string"}},"rect":{"type":"array","items":{"type":"number"}}}}
-                """,
+                inputJSONSchema: #"{"type":"object","properties":{"targetText":{"type":"string"},"targets":{"type":"array","items":{"type":"string"}},"rect":{"type":"array","items":{"type":"number"}}}}"#,
                 isReadOnly: false
             ),
             AgentToolDefinition(
                 name: "add_step_stamp",
-                summary: "Place a numbered step badge anchored next to targetText or at normalized coordinates x,y.",
-                inputJSONSchema: """
-                {"type":"object","properties":{"number":{"type":"integer"},"targetText":{"type":"string"},"x":{"type":"number"},"y":{"type":"number"},"color":{"type":"string"}}}
-                """,
+                summary: "Place a numbered step badge next to targetText or at normalized x,y. Larger lineWidth = larger badge.",
+                inputJSONSchema: #"{"type":"object","properties":{"number":{"type":"integer"},"targetText":{"type":"string"},"x":{"type":"number"},"y":{"type":"number"},\#(size)}}"#,
                 isReadOnly: false
             ),
             AgentToolDefinition(
                 name: "add_arrow",
                 summary: "Draw an arrow from normalized [x,y] to [x,y].",
-                inputJSONSchema: """
-                {"type":"object","properties":{"from":{"type":"array","items":{"type":"number"}},"to":{"type":"array","items":{"type":"number"}},"color":{"type":"string"}},"required":["from","to"]}
-                """,
+                inputJSONSchema: #"{"type":"object","properties":{"from":{"type":"array","items":{"type":"number"}},"to":{"type":"array","items":{"type":"number"}},\#(size)},"required":["from","to"]}"#,
+                isReadOnly: false
+            ),
+            AgentToolDefinition(
+                name: "add_line",
+                summary: "Draw a straight line from normalized [x,y] to [x,y], e.g. to underline text.",
+                inputJSONSchema: #"{"type":"object","properties":{"from":{"type":"array","items":{"type":"number"}},"to":{"type":"array","items":{"type":"number"}},\#(size),\#(style)},"required":["from","to"]}"#,
+                isReadOnly: false
+            ),
+            AgentToolDefinition(
+                name: "add_pen",
+                summary: "Freehand stroke through normalized points [[x,y], ...] (2–256 points), e.g. a hand-drawn circle or check mark.",
+                inputJSONSchema: #"{"type":"object","properties":{"points":{"type":"array","items":{"type":"array","items":{"type":"number"}}},\#(size),\#(style)},"required":["points"]}"#,
                 isReadOnly: false
             ),
             AgentToolDefinition(
                 name: "add_text_callout",
-                summary: "Add a text annotation near targetText or at normalized x,y.",
-                inputJSONSchema: """
-                {"type":"object","properties":{"text":{"type":"string"},"targetText":{"type":"string"},"x":{"type":"number"},"y":{"type":"number"},"color":{"type":"string"}},"required":["text"]}
-                """,
+                summary: "Add a text label near targetText or at normalized x,y. fontSize in points.",
+                inputJSONSchema: #"{"type":"object","properties":{"text":{"type":"string"},"targetText":{"type":"string"},"x":{"type":"number"},"y":{"type":"number"},"fontSize":{"type":["number","string"]},"color":{"type":"string"}},"required":["text"]}"#,
                 isReadOnly: false
             ),
             AgentToolDefinition(
                 name: "clear_ai_annotations",
                 summary: "Remove annotations previously created by AI in this screenshot session.",
-                inputJSONSchema: """
-                {"type":"object","properties":{}}
-                """,
+                inputJSONSchema: #"{"type":"object","properties":{}}"#,
                 isReadOnly: false
             )
         ]
@@ -135,11 +144,68 @@ final class ScreenshotCanvasAgentSurface: AgentActionSurface {
                 startY: rect[1],
                 endX: rect[0] + rect[2],
                 endY: rect[1] + rect[3],
-                lineWidthNormalized: 0.008,
+                lineWidthNormalized: strokeLineWidth(args["lineWidth"], controller: controller),
                 color: color
             )
             appendAnnotation(ann, to: controller)
             return AgentToolOutput(text: "Added highlight box.", didMutate: true)
+
+        case "add_ellipse":
+            guard let rect = resolveRect(args: args, ellipsePadding: true) else {
+                return AgentToolOutput(text: "No matching targetText or valid rect found.", isError: true)
+            }
+            let ann = ScreenshotAnnotation(
+                kind: .ellipse,
+                startX: rect[0],
+                startY: rect[1],
+                endX: rect[0] + rect[2],
+                endY: rect[1] + rect[3],
+                lineWidthNormalized: strokeLineWidth(args["lineWidth"], controller: controller),
+                color: color,
+                lineStyle: lineStyle(args["style"])
+            )
+            appendAnnotation(ann, to: controller)
+            return AgentToolOutput(text: "Added ellipse.", didMutate: true)
+
+        case "add_line":
+            guard let fromArr = parseNumericPair(args["from"]),
+                  let toArr = parseNumericPair(args["to"]) else {
+                return AgentToolOutput(text: "from and to must be finite [x,y] arrays.", isError: true)
+            }
+            let ann = ScreenshotAnnotation(
+                kind: .line,
+                startX: clampedUnit(fromArr[0]),
+                startY: clampedUnit(fromArr[1]),
+                endX: clampedUnit(toArr[0]),
+                endY: clampedUnit(toArr[1]),
+                lineWidthNormalized: strokeLineWidth(args["lineWidth"], controller: controller),
+                color: color,
+                lineStyle: lineStyle(args["style"])
+            )
+            appendAnnotation(ann, to: controller)
+            return AgentToolOutput(text: "Added line.", didMutate: true)
+
+        case "add_pen":
+            let points = ((args["points"] as? [Any]) ?? []).prefix(256).compactMap { raw -> ScreenshotPoint? in
+                guard let pair = parseNumericPair(raw) else { return nil }
+                return ScreenshotPoint(x: clampedUnit(pair[0]), y: clampedUnit(pair[1]))
+            }
+            guard points.count >= 2 else {
+                return AgentToolOutput(text: "points must contain at least 2 finite [x,y] pairs.", isError: true)
+            }
+            let ann = ScreenshotAnnotation(
+                kind: .pen,
+                startX: 0,
+                startY: 0,
+                endX: 0,
+                endY: 0,
+                lineWidthNormalized: strokeLineWidth(args["lineWidth"], controller: controller),
+                color: color,
+                lineStyle: lineStyle(args["style"]),
+                points: Array(points)
+            )
+            appendAnnotation(ann, to: controller)
+            return AgentToolOutput(text: "Added freehand stroke.", didMutate: true)
 
         case "add_spotlight":
             guard let rect = resolveRect(args: args) else {
@@ -226,7 +292,7 @@ final class ScreenshotCanvasAgentSurface: AgentActionSurface {
                 startY: y,
                 endX: x,
                 endY: y,
-                lineWidthNormalized: 0.018,
+                lineWidthNormalized: strokeLineWidth(args["lineWidth"], controller: controller),
                 color: color,
                 sequenceNumber: stepNum
             )
@@ -244,7 +310,7 @@ final class ScreenshotCanvasAgentSurface: AgentActionSurface {
                 startY: clampedUnit(fromArr[1]),
                 endX: clampedUnit(toArr[0]),
                 endY: clampedUnit(toArr[1]),
-                lineWidthNormalized: 0.008,
+                lineWidthNormalized: strokeLineWidth(args["lineWidth"], controller: controller),
                 color: color
             )
             appendAnnotation(ann, to: controller)
@@ -270,14 +336,18 @@ final class ScreenshotCanvasAgentSurface: AgentActionSurface {
                 x = min(0.92, clampedUnit(parseFiniteDouble(args["x"]) ?? 0.1))
                 y = min(0.96, clampedUnit(parseFiniteDouble(args["y"]) ?? 0.1))
             }
-            let w = min(0.45, max(0.08, Double(rawText.count) * 0.012))
+            let fontNormalized = fontSizeNormalized(args["fontSize"], controller: controller)
+            let shortOverWidth = min(sceneSize[0], sceneSize[1]) / max(sceneSize[0], 1)
+            let shortOverHeight = min(sceneSize[0], sceneSize[1]) / max(sceneSize[1], 1)
+            let w = min(0.9, max(0.06, Double(rawText.count) * fontNormalized * shortOverWidth * 0.9))
+            let h = min(0.3, fontNormalized * shortOverHeight * 1.4)
             let ann = ScreenshotAnnotation(
                 kind: .text,
                 startX: x,
                 startY: y,
                 endX: min(1.0, x + w),
-                endY: min(1.0, y + 0.04),
-                lineWidthNormalized: 0.022,
+                endY: min(1.0, y + h),
+                lineWidthNormalized: fontNormalized,
                 text: rawText,
                 color: color
             )
@@ -306,6 +376,53 @@ final class ScreenshotCanvasAgentSurface: AgentActionSurface {
         controller.appendAgentAnnotations(annotations, sessionID: sessionID)
     }
 
+    /// 选区短边（点），标注线宽/字号都相对它归一化保存。
+    private var selectionShortSide: Double {
+        max(1, min(sceneSize[0], sceneSize[1]))
+    }
+
+    private func sizeInPoints(_ raw: Any?, named: [String: Double], range: ClosedRange<Double>) -> Double? {
+        if let text = (raw as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            if let preset = named[text] { return preset }
+            if let value = Double(text.replacingOccurrences(of: "pt", with: "").replacingOccurrences(of: "px", with: "")), value.isFinite {
+                return min(max(value, range.lowerBound), range.upperBound)
+            }
+            return nil
+        }
+        guard let value = parseFiniteDouble(raw) else { return nil }
+        return min(max(value, range.lowerBound), range.upperBound)
+    }
+
+    /// 线宽：AI 给的是屏幕点（1–20），未给时沿用工具栏当前粗细。
+    private func strokeLineWidth(_ raw: Any?, controller: ScreenshotCaptureController) -> Double {
+        let points = sizeInPoints(
+            raw,
+            named: ["thin": 2, "medium": 4, "thick": 8, "细": 2, "中": 4, "粗": 8],
+            range: 1...20
+        )
+        let strokeNormalized = points.map { $0 / ScreenshotStyle.strokeReferenceSide } ?? controller.strokeWidthNormalized
+        return ScreenshotStyle.annotationLineWidth(strokeWidth: strokeNormalized, selectionShortSide: selectionShortSide)
+    }
+
+    /// 字号：AI 给的是点（10–72），未给时沿用工具栏当前字号。
+    private func fontSizeNormalized(_ raw: Any?, controller: ScreenshotCaptureController) -> Double {
+        guard let points = sizeInPoints(
+            raw,
+            named: ["small": 14, "medium": 20, "large": 28, "xlarge": 40, "小": 14, "中": 20, "大": 28, "特大": 40],
+            range: 10...72
+        ) else {
+            return controller.textFontNormalized
+        }
+        return min(points / selectionShortSide, ScreenshotStyle.textFontRange.upperBound)
+    }
+
+    private func lineStyle(_ raw: Any?) -> ScreenshotLineStyle {
+        guard let text = (raw as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else {
+            return .solid
+        }
+        return ScreenshotLineStyle(rawValue: text) ?? .solid
+    }
+
     private func parseArgs(_ raw: String) -> [String: Any] {
         guard let data = raw.data(using: .utf8),
               let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -314,12 +431,13 @@ final class ScreenshotCanvasAgentSurface: AgentActionSurface {
         return dict
     }
 
-    private func resolveRect(args: [String: Any]) -> [Double]? {
+    private func resolveRect(args: [String: Any], ellipsePadding: Bool = false) -> [Double]? {
         if let target = (args["targetText"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
            !target.isEmpty,
            let match = cachedTextItems.first(where: { $0.text.localizedCaseInsensitiveContains(target) }) {
-            let padX = min(0.012, match.rect[2] * 0.15)
-            let padY = min(0.012, match.rect[3] * 0.25)
+            // 椭圆要外扩更多才能把整段文字圈在里面（内切矩形约为外接矩形的 71%）。
+            let padX = ellipsePadding ? max(0.01, match.rect[2] * 0.22) : min(0.012, match.rect[2] * 0.15)
+            let padY = ellipsePadding ? max(0.012, match.rect[3] * 0.45) : min(0.012, match.rect[3] * 0.25)
             let minX = max(0, match.rect[0] - padX)
             let minY = max(0, match.rect[1] - padY)
             let maxX = min(1, match.rect[0] + match.rect[2] + padX)
@@ -399,6 +517,64 @@ private struct CanvasAgentChatMessage: Identifiable, Equatable {
 
 // MARK: - Screenshot Canvas AI Prompt Dock
 
+/// AI 助手里的一键常用操作：按钮上显示短标题，实际发给 Agent 的是更完整的指令。
+private struct CanvasAgentQuickAction: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let symbol: String
+    let prompt: String
+
+    static var all: [CanvasAgentQuickAction] {
+        [
+            CanvasAgentQuickAction(
+                id: "explain",
+                title: L("解释内容", "Explain"),
+                symbol: "text.bubble",
+                prompt: L(
+                    "请用简洁的语言解释这张截图的内容：它是什么、有哪些关键信息；如果有报错或异常，说明可能的原因和解决办法。只回答，不要添加任何标注。",
+                    "Briefly explain what this screenshot shows and its key information. If there is an error or anomaly, explain the likely cause and how to fix it. Answer only; do not add annotations."
+                )
+            ),
+            CanvasAgentQuickAction(
+                id: "redact",
+                title: L("敏感信息打码", "Redact Sensitive Info"),
+                symbol: "eye.slash",
+                prompt: L(
+                    "给截图中所有敏感信息打码，包括手机号、邮箱、身份证号、银行卡号、地址、账号、密码、密钥/Token 和人名。文字类内容用一个 add_mosaic 的 targets 全部列出；头像、照片、二维码等没有文字的区域用 rect。最后简要说明打码了哪些内容。",
+                    "Redact all sensitive information in the screenshot: phone numbers, emails, ID numbers, bank cards, addresses, accounts, passwords, keys/tokens and personal names. List all text items in the targets of one add_mosaic action; use rect for avatars, photos or QR codes without text. Briefly list what was redacted."
+                )
+            ),
+            CanvasAgentQuickAction(
+                id: "steps",
+                title: L("按序号标注", "Number Steps"),
+                symbol: "list.number",
+                prompt: L(
+                    "按操作顺序或阅读顺序，给截图里的关键步骤或要点依次加上序号（add_step_stamp，从 1 开始；如果画面上已有序号就接着编号），并用矩形框框出对应位置。在 message 里按序号逐条简述每一步。",
+                    "In operation or reading order, add numbered badges (add_step_stamp, starting at 1, or continuing existing numbers) to the key steps or points, and draw a rectangle around each. In message, briefly describe each step by number."
+                )
+            ),
+            CanvasAgentQuickAction(
+                id: "circle",
+                title: L("圈出重点", "Circle Key Points"),
+                symbol: "circle.dashed",
+                prompt: L(
+                    "用椭圆圈出截图中最值得注意的 1–3 处（例如报错信息、关键按钮或关键数据），必要时在旁边加一句简短的文字说明。",
+                    "Circle the 1–3 most important spots in the screenshot (such as error messages, key buttons or key figures) with ellipses, adding a short text label where helpful."
+                )
+            ),
+            CanvasAgentQuickAction(
+                id: "translate",
+                title: L("翻译文字", "Translate"),
+                symbol: "globe",
+                prompt: L(
+                    "把截图中的文字翻译成中文（如果原文已经是中文，就翻译成英文），保持原有顺序和分段，只输出译文，不要添加标注。",
+                    "Translate the text in the screenshot into English (if it is already English, into Chinese), keeping the original order and paragraphs. Output only the translation; do not add annotations."
+                )
+            )
+        ]
+    }
+}
+
 struct ScreenshotAgentPromptDockView: View {
     @ObservedObject var controller: ScreenshotCaptureController
     @ObservedObject var appState: AppState
@@ -410,6 +586,7 @@ struct ScreenshotAgentPromptDockView: View {
     var onHeaderDragEnded: (() -> Void)?
 
     @State private var promptText = ""
+    @State private var pendingQuickAction: CanvasAgentQuickAction?
     @State private var isRunning = false
     @State private var liveStatusText: String?
     @State private var livePreviewText: String = ""
@@ -428,7 +605,7 @@ struct ScreenshotAgentPromptDockView: View {
     @FocusState private var promptFocused: Bool
 
     /// 标题栏、选项栏、输入框与内边距大约占用的高度。
-    private static let chromeHeight: CGFloat = 150
+    private static let chromeHeight: CGFloat = 182
 
     private func effectivePreference(for target: LocalAgentTarget) -> LocalAgentCLIPreference? {
         guard let defaults = target.defaultPreference(in: appState.settings) else { return nil }
@@ -472,6 +649,7 @@ struct ScreenshotAgentPromptDockView: View {
                 if !messages.isEmpty || isRunning {
                     conversationArea
                 }
+                quickActionsBar
                 inputBar
                 optionsBar
             }
@@ -499,6 +677,8 @@ struct ScreenshotAgentPromptDockView: View {
             messages.removeAll()
             liveStatusText = nil
             livePreviewText = ""
+            pendingQuickAction = nil
+            pendingPrivacyEndpoint = nil
         }
         .onDisappear {
             cancelActiveTask()
@@ -521,7 +701,7 @@ struct ScreenshotAgentPromptDockView: View {
 
     private var headerBar: some View {
         HStack(spacing: 8) {
-            Label(L("AI 画面助手", "AI Canvas Assistant"), appSymbol: "sparkles")
+            Label(L("AI 助手", "AI Assistant"), appSymbol: "sparkles")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(PanelDesign.textPrimary)
 
@@ -738,12 +918,15 @@ struct ScreenshotAgentPromptDockView: View {
             Button(L("了解并继续", "Continue")) {
                 appState.updateSettings { $0.hasAcceptedRemoteAgentPrivacyNotice = true }
                 pendingPrivacyEndpoint = nil
-                submitPrompt(skipPrivacyCheck: true)
+                let quickAction = pendingQuickAction
+                pendingQuickAction = nil
+                submitPrompt(skipPrivacyCheck: true, quickAction: quickAction)
             }
             .buttonStyle(CapsuleActionButtonStyle(isProminent: true))
 
             Button(L("取消", "Cancel")) {
                 pendingPrivacyEndpoint = nil
+                pendingQuickAction = nil
             }
             .buttonStyle(CapsuleActionButtonStyle(isProminent: false))
         }
@@ -902,6 +1085,36 @@ struct ScreenshotAgentPromptDockView: View {
         }
     }
 
+    private var quickActionsBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(CanvasAgentQuickAction.all) { action in
+                    Button {
+                        submitPrompt(skipPrivacyCheck: false, quickAction: action)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(appSymbol: action.symbol, pointSize: 10)
+                            Text(action.title)
+                                .lineLimit(1)
+                        }
+                        .font(.system(size: 11))
+                        .foregroundStyle(PanelDesign.textPrimary.opacity(0.86))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(PanelDesign.accent.opacity(0.10))
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(PanelDesign.accent.opacity(0.22), lineWidth: 0.5))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help(action.prompt)
+                }
+            }
+        }
+        .disabled(isRunning)
+        .opacity(isRunning ? 0.5 : 1)
+    }
+
     private var inputBar: some View {
         HStack(spacing: 8) {
             TextField(
@@ -981,6 +1194,7 @@ struct ScreenshotAgentPromptDockView: View {
         Available canvas actions:
         \(toolCatalog)
 
+        `lineWidth` is in screen points (1–20 or thin/medium/thick) and `fontSize` in points (10–72 or small/medium/large/xlarge); omit them to keep the user's current toolbar settings. `color` accepts names like red/blue/green/yellow/orange/purple/black/white or #RRGGBB.
         PastePlus draws every action itself after you reply. Do NOT run shell commands, write or edit files, or try to modify the screenshot image; you may only look at it.
         For redaction, put every sensitive OCR string into the `targets` array of a single `add_mosaic` action; use `rect` only for regions without OCR text (e.g. avatars, photos).
 
@@ -1005,8 +1219,11 @@ struct ScreenshotAgentPromptDockView: View {
         return (systemPrompt, userParts.joined(separator: "\n\n"))
     }
 
-    private func submitPrompt(skipPrivacyCheck: Bool) {
-        let trimmed = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func submitPrompt(skipPrivacyCheck: Bool, quickAction: CanvasAgentQuickAction? = nil) {
+        let typed = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 快捷操作：对话里显示短标题，发给 Agent 的是完整指令。
+        let displayText = quickAction?.title ?? typed
+        let trimmed = quickAction?.prompt ?? typed
         guard !trimmed.isEmpty, !isRunning, let target = activeTarget else { return }
 
         if case let .endpoint(config) = target,
@@ -1016,6 +1233,7 @@ struct ScreenshotAgentPromptDockView: View {
            let host = url.host,
            !ModelEndpointPolicy.isLoopbackHost(host) {
             pendingPrivacyEndpoint = config
+            pendingQuickAction = quickAction
             return
         }
 
@@ -1024,9 +1242,11 @@ struct ScreenshotAgentPromptDockView: View {
 
         let priorHistory = messages
         messages.append(
-            CanvasAgentChatMessage(role: .user, text: trimmed, appliedActionCount: 0, isError: false)
+            CanvasAgentChatMessage(role: .user, text: displayText, appliedActionCount: 0, isError: false)
         )
-        promptText = ""
+        if quickAction == nil {
+            promptText = ""
+        }
         isRunning = true
         runStartedAt = Date()
         liveStatusText = L("正在准备截图与文字上下文…", "Preparing screenshot & OCR context…")

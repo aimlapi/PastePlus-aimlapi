@@ -178,8 +178,8 @@ struct ScreenshotToolbarTooltipContent: Equatable {
             )
         case .aiAssistant:
             return ScreenshotToolbarTooltipContent(
-                title: L("AI 画面助手 (Beta)", "AI Assistant (Beta)"),
-                detail: L("用自然语言框选、标注步骤、箭头或隐私打码", "Highlight, label steps, draw arrows, or redact with AI"),
+                title: L("AI 助手 (Beta)", "AI Assistant (Beta)"),
+                detail: L("解释内容、敏感信息打码、按序号标注，或用一句话画框、圈、箭头", "Explain, redact, number steps, or draw boxes, circles and arrows from one sentence"),
                 shortcut: "⌘K"
             )
         case .pin:
