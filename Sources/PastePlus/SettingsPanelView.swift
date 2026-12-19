@@ -246,8 +246,17 @@ struct SettingsPanelView: View {
                 .padding(.bottom, 12)
         }
         .background(
-            PanelBackdrop(level: .sidebar)
-                .ignoresSafeArea(.container, edges: .top)
+            Group {
+                if PanelTheme.usesNativeLiquidGlass && !reduceTransparency {
+                    NativeLiquidGlass.contentCanvasFill(
+                        for: PanelDesign.bgSidebar,
+                        reduceTransparency: reduceTransparency
+                    )
+                } else {
+                    PanelBackdrop(level: .sidebar)
+                }
+            }
+            .ignoresSafeArea(.container, edges: .top)
         )
     }
 
