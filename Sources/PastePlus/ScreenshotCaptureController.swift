@@ -276,9 +276,12 @@ final class ScreenshotCaptureController: ObservableObject {
     #endif
 
     @Published private(set) var phase: Phase = .idle
-    /// 工具栏实际屏幕区域，避免边缘布局被误判为截图画布。
+    /// 工具栏及 AI 浮窗实际屏幕区域，避免边缘布局被误判为截图画布。
     var annotationToolbarFrame: CGRect = .zero
     var annotationToolbarDragHandleFrame: CGRect = .zero
+    var agentQuickBubbleFrame: CGRect = .zero
+    var agentDockFrame: CGRect = .zero
+    var agentWorkingBadgeFrame: CGRect = .zero
     @Published var toolbarManualCenter: CGPoint?
     private(set) var isDraggingToolbar = false
     @Published var annotationTool: ScreenshotAnnotationKind = .rectangle
@@ -384,6 +387,8 @@ final class ScreenshotCaptureController: ObservableObject {
     @Published var isAgentDockPresented = false
     /// 用户手动拖动 ⌘K 助手浮窗后的左上角位置（画布局部坐标）；新一轮截图时重置。
     @Published var agentDockManualOrigin: CGPoint?
+    /// 当前截图会话共享的 AI 助手状态（悬停快捷指令与对话浮窗共用同一运行态与历史）。
+    let agentSession = ScreenshotAgentSessionState()
     @Published private(set) var ocrState: ScreenshotOCRState = .idle
     @Published private(set) var ocrResult: ScreenshotOCRResult?
     @Published private(set) var translationRequest: ScreenshotTranslationRequest?
@@ -1159,6 +1164,7 @@ final class ScreenshotCaptureController: ObservableObject {
         agentDockTask?.cancel()
         agentDockTask = nil
         isAgentDockPresented = false
+        agentSession.reset()
         agentUndoBaseSnapshot = nil
         tearDownSession()
     }
@@ -3699,6 +3705,12 @@ final class ScreenshotCaptureController: ObservableObject {
             return true
         }
 
+        if agentSession.isRunning && event.keyCode == 53 {
+            agentSession.cancel(controller: self)
+            statusMessage = L("已停止 AI 处理。", "Stopped AI processing.")
+            return true
+        }
+
         // 其余文本输入保留原生快捷键。
         if event.isEditingText { return false }
 
@@ -5888,11 +5900,24 @@ final class ScreenshotCaptureController: ObservableObject {
         pickLoupePixels = sampled.loupe
     }
 
-    /// 使用工具栏实际布局，包含贴近屏幕底部时移入选区的部分。
+    /// 使用工具栏及 AI 浮窗实际布局，包含贴近屏幕底部时移入选区的部分。
     private func isPointerOverAnnotationChrome(x: Double, y: Double) -> Bool {
-        phase == .annotating
-            && !annotationInteractionState.isToolbarDimmedForInteraction
-            && annotationToolbarFrame.contains(CGPoint(x: x, y: y))
+        guard phase == .annotating else { return false }
+        let point = CGPoint(x: x, y: y)
+        if !annotationInteractionState.isToolbarDimmedForInteraction,
+           annotationToolbarFrame.contains(point) {
+            return true
+        }
+        if agentQuickBubbleFrame.contains(point) {
+            return true
+        }
+        if isAgentDockPresented && agentDockFrame.contains(point) {
+            return true
+        }
+        if agentSession.isRunning && agentWorkingBadgeFrame.contains(point) {
+            return true
+        }
+        return false
     }
 
     private func updateToolbarDimmingForActiveDrag(active: Bool) {
@@ -7537,6 +7562,7 @@ final class ScreenshotCaptureController: ObservableObject {
         agentDockTask?.cancel()
         agentDockTask = nil
         isAgentDockPresented = false
+        agentSession.reset()
         agentUndoBaseSnapshot = nil
         recordFramePanel?.orderOut(nil)
         recordFramePanel?.close()
@@ -7564,6 +7590,9 @@ final class ScreenshotCaptureController: ObservableObject {
         editingBasePreviewImage = nil
         annotationToolbarFrame = .zero
         annotationToolbarDragHandleFrame = .zero
+        agentQuickBubbleFrame = .zero
+        agentDockFrame = .zero
+        agentWorkingBadgeFrame = .zero
         toolbarManualCenter = nil
         agentDockManualOrigin = nil
         isDraggingToolbar = false

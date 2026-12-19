@@ -11671,6 +11671,65 @@ extension PastePlusCoreBehaviorTests {
         expectEqual(dragged.frame.x, 1440 - 12 - 560)
         expectEqual(dragged.frame.maxY, 888)
 
+        // 4a. Hover quick-action bubble placement: prefers below toolbar, flips above to avoid selection
+        let normalSel = ScreenshotRect(x: 300, y: 120, width: 600, height: 320)
+        let toolbarBelow = ScreenshotRect(x: 320, y: 452, width: 560, height: 76)
+        let aiButtonBelow = ScreenshotRect(x: 720, y: 456, width: 32, height: 32)
+        let bubbleBelow = ScreenshotAgentQuickBubblePlacement.resolve(
+            buttonFrame: aiButtonBelow,
+            toolbarFrame: toolbarBelow,
+            selection: normalSel,
+            bubbleWidth: 460,
+            bubbleHeight: 38,
+            canvasWidth: 1440,
+            canvasHeight: 900
+        )
+        expectEqual(bubbleBelow.edge, .below, "bubble appears below toolbar when room is clear of selection")
+        expectTrue(bubbleBelow.frame.minY > toolbarBelow.maxY)
+        expectNil(bubbleBelow.frame.intersection(with: normalSel))
+
+        let bottomSel = ScreenshotRect(x: 300, y: 520, width: 600, height: 340)
+        let toolbarAbove = ScreenshotRect(x: 320, y: 430, width: 560, height: 76)
+        let aiButtonAbove = ScreenshotRect(x: 720, y: 434, width: 32, height: 32)
+        let bubbleAbove = ScreenshotAgentQuickBubblePlacement.resolve(
+            buttonFrame: aiButtonAbove,
+            toolbarFrame: toolbarAbove,
+            selection: bottomSel,
+            bubbleWidth: 460,
+            bubbleHeight: 38,
+            canvasWidth: 1440,
+            canvasHeight: 900
+        )
+        expectEqual(bubbleAbove.edge, .above, "bubble flips above toolbar so it never covers the selection below")
+        expectTrue(bubbleAbove.frame.maxY < toolbarAbove.minY)
+        expectNil(bubbleAbove.frame.intersection(with: bottomSel))
+
+        // 4a-2. Top-left AI working badge placement: prefers outside top-left, tucks inside when near top edge
+        let badgeOuter = ScreenshotAgentWorkingBadgePlacement.resolve(
+            selection: normalSel,
+            previewPadding: 0,
+            badgeWidth: 160,
+            badgeHeight: 24,
+            obstacles: [toolbarBelow],
+            canvasWidth: 1440,
+            canvasHeight: 900
+        )
+        expectEqual(badgeOuter.minX, normalSel.minX)
+        expectTrue(badgeOuter.maxY < normalSel.minY)
+
+        let topEdgeSel = ScreenshotRect(x: 100, y: 8, width: 500, height: 300)
+        let badgeInner = ScreenshotAgentWorkingBadgePlacement.resolve(
+            selection: topEdgeSel,
+            previewPadding: 0,
+            badgeWidth: 160,
+            badgeHeight: 24,
+            obstacles: [],
+            canvasWidth: 1440,
+            canvasHeight: 900
+        )
+        expectTrue(badgeInner.minY >= topEdgeSel.minY, "tucks inside top-left when selection touches screen top")
+        expectTrue(badgeInner.minX >= topEdgeSel.minX)
+
         // 4b. OpenCode `run --format json` parsing (text parts + error events that exit 0)
         let ocText = #"{"type":"text","sessionID":"s","part":{"type":"text","text":"OK"}}"#
         expectEqual(

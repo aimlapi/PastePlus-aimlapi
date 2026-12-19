@@ -1495,6 +1495,21 @@ struct ScreenshotOverlayView: View {
     @State private var measuredAgentDockHeight: CGFloat = 150
     @State private var agentDockDragStartOrigin: CGPoint?
     @StateObject private var tooltipState = ScreenshotToolbarTooltipState()
+    @StateObject private var agentQuickBubbleState = ScreenshotAgentQuickBubbleState()
+
+    private func appKitScreenRect(
+        fromOverlayLocal localRect: CGRect,
+        origin: CGPoint,
+        screenHeight: Double
+    ) -> CGRect {
+        guard localRect.width > 0, localRect.height > 0 else { return .zero }
+        return CGRect(
+            x: origin.x + localRect.minX,
+            y: origin.y + screenHeight - localRect.maxY,
+            width: localRect.width,
+            height: localRect.height
+        )
+    }
 
     var body: some View {
         let _ = themeController.revision
@@ -1605,6 +1620,37 @@ struct ScreenshotOverlayView: View {
                         cornerRadius: ScreenshotOverlayGeometry.previewCornerRadius(style: style, content: local),
                         interactionState: controller.annotationInteractionState
                     )
+                    ScreenshotAgentWorkingOverlayHost(
+                        session: controller.agentSession,
+                        selectionLocalRect: local,
+                        cornerRadius: ScreenshotOverlayGeometry.previewCornerRadius(style: style, content: local),
+                        previewPadding: ScreenshotOverlayGeometry.previewPadding(style: style),
+                        toolbarFrame: activeToolbarLayout.map { layout in
+                            CGRect(
+                                x: layout.placement.frame.x,
+                                y: layout.placement.frame.y,
+                                width: layout.placement.frame.width,
+                                height: layout.placement.frame.height
+                            )
+                        },
+                        canvasSize: geo.size,
+                        showsTopLeftBadge: controller.shouldRenderToolbar(on: displayID),
+                        onOpenDialog: {
+                            agentQuickBubbleState.dismissImmediately()
+                            controller.isAgentDockPresented = true
+                        },
+                        onStop: {
+                            controller.agentSession.cancel(controller: controller, appendMessage: true)
+                            controller.statusMessage = L("已停止 AI 处理。", "Stopped AI processing.")
+                        },
+                        onBadgeLocalFrameChanged: { badgeLocal in
+                            controller.agentWorkingBadgeFrame = appKitScreenRect(
+                                fromOverlayLocal: badgeLocal,
+                                origin: origin,
+                                screenHeight: screenHeight
+                            )
+                        }
+                    )
                     if controller.isOCRPresented, let result = controller.ocrResult {
                         liveTextOverlay(
                             result,
@@ -1660,6 +1706,47 @@ struct ScreenshotOverlayView: View {
                                 canvasSize: geo.size
                             )
                         }
+                        if agentQuickBubbleState.isMounted,
+                           !controller.isAgentDockPresented,
+                           !controller.isLongImageSession,
+                           !controller.isOCRPresented,
+                           !controller.isPickingColor {
+                            let bubbleToolbarFrame = tooltipState.toolbarFrame.height > 0
+                                ? tooltipState.toolbarFrame
+                                : CGRect(
+                                    x: activeToolbarLayout.placement.frame.x,
+                                    y: activeToolbarLayout.placement.frame.y,
+                                    width: activeToolbarLayout.placement.frame.width,
+                                    height: activeToolbarLayout.placement.frame.height
+                                )
+                            ScreenshotAgentQuickBubbleView(
+                                state: agentQuickBubbleState,
+                                session: controller.agentSession,
+                                toolbarFrame: bubbleToolbarFrame,
+                                selectionLocalRect: local,
+                                canvasSize: geo.size,
+                                onOpenChat: {
+                                    controller.isAgentDockPresented = true
+                                },
+                                onRunQuickAction: { action in
+                                    if let appState = controller.appState {
+                                        controller.agentSession.submit(
+                                            quickAction: action,
+                                            fromQuickBubble: true,
+                                            controller: controller,
+                                            appState: appState
+                                        )
+                                    }
+                                },
+                                onLocalFrameChanged: { bubbleLocal in
+                                    controller.agentQuickBubbleFrame = appKitScreenRect(
+                                        fromOverlayLocal: bubbleLocal,
+                                        origin: origin,
+                                        screenHeight: screenHeight
+                                    )
+                                }
+                            )
+                        }
                         if controller.isOCRPresented {
                             ocrPopover(
                                 in: geo.size,
@@ -1692,6 +1779,7 @@ struct ScreenshotOverlayView: View {
                         ScreenshotAgentPromptDockView(
                             controller: controller,
                             appState: appState,
+                            session: controller.agentSession,
                             onOpenAgentSettings: {
                                 NotificationCenter.default.post(
                                     name: Notification.Name("pasteplus.openAgentSettings"),
@@ -1721,6 +1809,23 @@ struct ScreenshotOverlayView: View {
                             measuredAgentDockHeight = height
                         }
                         .offset(x: CGFloat(dockFrame.x), y: CGFloat(dockFrame.y))
+                        .onChange(of: dockFrame) { _, updated in
+                            controller.agentDockFrame = appKitScreenRect(
+                                fromOverlayLocal: CGRect(x: updated.x, y: updated.y, width: updated.width, height: updated.height),
+                                origin: origin,
+                                screenHeight: screenHeight
+                            )
+                        }
+                        .onAppear {
+                            controller.agentDockFrame = appKitScreenRect(
+                                fromOverlayLocal: CGRect(x: dockFrame.x, y: dockFrame.y, width: dockFrame.width, height: dockFrame.height),
+                                origin: origin,
+                                screenHeight: screenHeight
+                            )
+                        }
+                        .onDisappear {
+                            controller.agentDockFrame = .zero
+                        }
                         .zIndex(120)
                     }
                     if controller.isPickingColor,
@@ -1757,6 +1862,7 @@ struct ScreenshotOverlayView: View {
         .transaction { $0.animation = nil }
         .onChange(of: controller.phase) { _, phase in
             tooltipState.dismissImmediately()
+            agentQuickBubbleState.dismissImmediately()
             if phase != .annotating {
                 measuredToolsRowWidth = 0
                 measuredOptionsRowWidth = 0
@@ -1765,19 +1871,33 @@ struct ScreenshotOverlayView: View {
         .onChange(of: controller.isDragging) { _, dragging in
             if dragging {
                 tooltipState.dismissImmediately()
+                agentQuickBubbleState.dismissImmediately()
             }
         }
         .onChange(of: controller.showRecordPopover) { _, _ in
             tooltipState.dismissImmediately()
+            agentQuickBubbleState.dismissImmediately()
         }
         .onChange(of: controller.isOCRPresented) { _, _ in
             tooltipState.dismissImmediately()
+            agentQuickBubbleState.dismissImmediately()
         }
         .onChange(of: controller.isPickingColor) { _, _ in
             tooltipState.dismissImmediately()
+            agentQuickBubbleState.dismissImmediately()
+        }
+        .onChange(of: controller.isAgentDockPresented) { _, presented in
+            if presented {
+                tooltipState.dismissImmediately()
+                agentQuickBubbleState.dismissImmediately()
+            }
         }
         .onDisappear {
             tooltipState.dismissImmediately()
+            agentQuickBubbleState.dismissImmediately()
+            controller.agentQuickBubbleFrame = .zero
+            controller.agentDockFrame = .zero
+            controller.agentWorkingBadgeFrame = .zero
             measuredToolsRowWidth = 0
             measuredOptionsRowWidth = 0
             measuredToolbarHeight = 92
@@ -2164,6 +2284,7 @@ struct ScreenshotOverlayView: View {
 
                         Button {
                             tooltipState.dismissImmediately()
+                            agentQuickBubbleState.dismissImmediately()
                             controller.toggleAgentDock()
                         } label: {
                             toolbarIcon(.aiAssistant, title: L("AI 助手", "AI"))
@@ -2172,7 +2293,25 @@ struct ScreenshotOverlayView: View {
                         .help(L("AI 助手（⌘K）", "AI Assistant (⌘K)"))
                         .disabled(controller.isLongImageSession)
                         .opacity(controller.isLongImageSession ? 0.45 : 1)
-                        .screenshotToolbarTooltip(.aiAssistant, state: tooltipState)
+                        .onGeometryChange(for: CGRect.self) { geometry in
+                            geometry.frame(in: .named("screenshotOverlay"))
+                        } action: { frame in
+                            agentQuickBubbleState.updateButtonFrame(frame)
+                        }
+                        .onHover { hovering in
+                            if hovering {
+                                tooltipState.dismissImmediately()
+                                if let appState = controller.appState {
+                                    controller.agentSession.refreshInstalledCLIs(appState: appState)
+                                }
+                            }
+                            let canPresent = !controller.isLongImageSession
+                                && !controller.isAgentDockPresented
+                                && !controller.isOCRPresented
+                                && !controller.isPickingColor
+                                && !controller.isDragging
+                            agentQuickBubbleState.iconHoverChanged(hovering, canPresent: canPresent)
+                        }
 
                         Button {
                             tooltipState.dismissImmediately()

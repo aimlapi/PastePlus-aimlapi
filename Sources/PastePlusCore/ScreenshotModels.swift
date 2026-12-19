@@ -3414,3 +3414,139 @@ public enum ScreenshotAgentDockPlacement {
         return clampedFrame(x: x, y: margin, maxHeight: min(screenMaxHeight, max(reference, canvasHeight * 0.6)))
     }
 }
+
+/// 截图工具栏 AI 助手图标悬停快捷气泡的定位策略（画布局部坐标，左上角原点）：
+/// - 优先出现在工具栏下方，其次上方；
+/// - 自动避开截图选区（不遮挡框选区域），并保证气泡完全落在画布安全边距内。
+public enum ScreenshotAgentQuickBubblePlacement {
+    public static let screenMargin: Double = 12
+    public static let gap: Double = 8
+
+    public enum Edge: Equatable, Sendable {
+        case below
+        case above
+    }
+
+    public struct Result: Equatable, Sendable {
+        public let frame: ScreenshotRect
+        public let edge: Edge
+
+        public init(frame: ScreenshotRect, edge: Edge) {
+            self.frame = frame
+            self.edge = edge
+        }
+    }
+
+    public static func resolve(
+        buttonFrame: ScreenshotRect,
+        toolbarFrame: ScreenshotRect,
+        selection: ScreenshotRect,
+        bubbleWidth: Double,
+        bubbleHeight: Double,
+        canvasWidth: Double,
+        canvasHeight: Double
+    ) -> Result {
+        let margin = screenMargin
+        let width = max(1, min(bubbleWidth, canvasWidth - margin * 2))
+        let height = max(1, min(bubbleHeight, canvasHeight - margin * 2))
+        let anchor = toolbarFrame.area > 0 ? toolbarFrame : buttonFrame
+        let anchorCenterX = buttonFrame.area > 0 ? buttonFrame.midX : anchor.midX
+        let x = min(max(anchorCenterX - width / 2, margin), max(margin, canvasWidth - margin - width))
+
+        let belowY = anchor.maxY + gap
+        let aboveY = anchor.minY - gap - height
+        let belowRect = ScreenshotRect(x: x, y: belowY, width: width, height: height)
+        let aboveRect = ScreenshotRect(x: x, y: aboveY, width: width, height: height)
+
+        let belowInBounds = belowY >= margin && (belowY + height) <= (canvasHeight - margin)
+        let aboveInBounds = aboveY >= margin && (aboveY + height) <= (canvasHeight - margin)
+        let sel = selection.standardized
+        let belowClearOfSelection = belowRect.intersection(with: sel) == nil
+        let aboveClearOfSelection = aboveRect.intersection(with: sel) == nil
+
+        // 1. 优先下方且不遮挡选区；2. 否则上方且不遮挡选区。
+        if belowInBounds && belowClearOfSelection {
+            return Result(frame: belowRect, edge: .below)
+        }
+        if aboveInBounds && aboveClearOfSelection {
+            return Result(frame: aboveRect, edge: .above)
+        }
+        // 3. 若因选区极大导致工具栏本就位于选区内，仍优先放在屏幕内不裁切的一侧。
+        if belowInBounds {
+            return Result(frame: belowRect, edge: .below)
+        }
+        if aboveInBounds {
+            return Result(frame: aboveRect, edge: .above)
+        }
+        let clampedBelowY = min(max(belowY, margin), max(margin, canvasHeight - margin - height))
+        let clampedAboveY = min(max(aboveY, margin), max(margin, canvasHeight - margin - height))
+        let spaceBelow = canvasHeight - margin - anchor.maxY
+        let spaceAbove = anchor.minY - margin
+        if spaceBelow >= spaceAbove {
+            return Result(frame: ScreenshotRect(x: x, y: clampedBelowY, width: width, height: height), edge: .below)
+        }
+        return Result(frame: ScreenshotRect(x: x, y: clampedAboveY, width: width, height: height), edge: .above)
+    }
+}
+
+/// 截图选区左上方「当前正在处理的 AI」状态徽章定位（画布局部坐标，左上角原点）：
+/// - 优先放在选区左上角外侧，避开尺寸胶囊与工具栏；
+/// - 贴近屏幕顶边或与工具栏/尺寸胶囊重叠时，自动内收到选区左上角内侧。
+public enum ScreenshotAgentWorkingBadgePlacement {
+    public static let screenMargin: Double = 8
+    public static let outerGap: Double = 8
+    public static let innerInset: Double = 10
+
+    public static func resolve(
+        selection: ScreenshotRect,
+        previewPadding: Double,
+        badgeWidth: Double,
+        badgeHeight: Double,
+        obstacles: [ScreenshotRect] = [],
+        canvasWidth: Double,
+        canvasHeight: Double
+    ) -> ScreenshotRect {
+        let sel = selection.standardized
+        let width = max(1, min(badgeWidth, canvasWidth - screenMargin * 2))
+        let height = max(1, min(badgeHeight, canvasHeight - screenMargin * 2))
+
+        func clamp(_ x: Double, _ y: Double) -> ScreenshotRect {
+            let cx = min(max(x, screenMargin), max(screenMargin, canvasWidth - screenMargin - width))
+            let cy = min(max(y, screenMargin), max(screenMargin, canvasHeight - screenMargin - height))
+            return ScreenshotRect(x: cx, y: cy, width: width, height: height)
+        }
+
+        func isClear(_ candidate: ScreenshotRect) -> Bool {
+            let padded = ScreenshotRect(
+                x: candidate.x - 4,
+                y: candidate.y - 4,
+                width: candidate.width + 8,
+                height: candidate.height + 8
+            )
+            return obstacles.allSatisfy { $0.area <= 0 || padded.intersection(with: $0) == nil }
+        }
+
+        // 1. 选区左上角外侧
+        let outerY = sel.minY - previewPadding - outerGap - height
+        if outerY >= screenMargin {
+            let outer = clamp(sel.minX, outerY)
+            if isClear(outer) {
+                return outer
+            }
+        }
+
+        // 2. 选区左上角内侧
+        let inner = clamp(sel.minX + innerInset, sel.minY + innerInset)
+        if isClear(inner) {
+            return inner
+        }
+
+        // 3. 退回左下角内侧（避免被顶部工具栏遮挡）
+        let innerBottom = clamp(sel.minX + innerInset, sel.maxY - innerInset - height)
+        if isClear(innerBottom) {
+            return innerBottom
+        }
+
+        return inner
+    }
+}
