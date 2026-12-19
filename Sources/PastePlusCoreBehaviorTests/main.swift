@@ -230,6 +230,7 @@ struct PastePlusCoreBehaviorTests {
         try wave3BackdropPrivacyStructuredOcrAndTranslation()
         wave4LongImagePagePlanner()
         try wave2To4AuditRegressions()
+        localAgentProtocolAndParsers()
         #if PASTEPLUS_DEBUG_TOOLS
         launchOptionsParsingAndSafetyGuards()
         debugDataDirectoryPolicyProtectsProductionData()
@@ -11570,5 +11571,117 @@ extension PastePlusCoreBehaviorTests {
         for expectedID in ["claude-code-cli", "codex-cli", "antigravity-cli", "gemini-cli", "opencode-cli", "qwen-cli", "kimi-cli"] {
             expectTrue(headlessIDs.contains(expectedID), "Expected built-in headless descriptor '\(expectedID)'")
         }
+    }
+
+    private static func localAgentProtocolAndParsers() {
+        // 1. Provider ID encoding & parsing
+        let cliID = LocalAgentProviderID.cliID(for: "claude-code-cli")
+        expectEqual(cliID, "cli:claude-code-cli")
+        expectEqual(LocalAgentProviderID.parseCLIID(from: cliID), "claude-code-cli")
+        expectTrue(LocalAgentProviderID.isCLI(cliID))
+        expectNil(LocalAgentProviderID.parseCLIID(from: "endpoint-openai-1"))
+        expectNil(LocalAgentProviderID.parseCLIID(from: "cli:   "))
+
+        // 2. Claude stream-json parsing
+        let claudeAssistant = #"{"type":"assistant","message":{"content":[{"type":"text","text":"hello"}]}}"#
+        expectEqual(
+            LocalAgentStreamParser.parseLine(claudeAssistant, format: .claudeStreamJSON),
+            [.textSnapshot("hello")]
+        )
+        let claudeResult = #"{"type":"result","is_error":false,"result":"final answer"}"#
+        expectEqual(
+            LocalAgentStreamParser.parseLine(claudeResult, format: .claudeStreamJSON),
+            [.finalText("final answer")]
+        )
+        let claudeErr = #"{"type":"result","is_error":true,"result":"rate limited"}"#
+        expectEqual(
+            LocalAgentStreamParser.parseLine(claudeErr, format: .claudeStreamJSON),
+            [.error("rate limited")]
+        )
+
+        // 3. Codex JSONL parsing
+        let codexMsg = #"{"type":"item.completed","item":{"type":"agent_message","text":"codex reply"}}"#
+        expectEqual(
+            LocalAgentStreamParser.parseLine(codexMsg, format: .codexJSONL),
+            [.finalText("codex reply")]
+        )
+        let codexReason = #"{"type":"item.completed","item":{"type":"reasoning","text":"thinking"}}"#
+        expectEqual(
+            LocalAgentStreamParser.parseLine(codexReason, format: .codexJSONL),
+            [.status("thinking")]
+        )
+
+        // 4. Antigravity stream-json parsing (live `event` schema + fallback)
+        let agyNativeDelta = #"{"event":"step_update","step_update":{"step_type":"agent_response","state":"ACTIVE","text_delta":"OK"}}"#
+        expectEqual(
+            LocalAgentStreamParser.parseLine(agyNativeDelta, format: .agyStreamJSON),
+            [.textDelta("OK")]
+        )
+        let agyNativeResult = #"{"event":"result","result":{"status":"SUCCESS","response":"OK\n"}}"#
+        expectEqual(
+            LocalAgentStreamParser.parseLine(agyNativeResult, format: .agyStreamJSON),
+            [.finalText("OK")]
+        )
+        let agyNativeError = #"{"event":"result","result":{"status":"ERROR","error":"quota exceeded"}}"#
+        expectEqual(
+            LocalAgentStreamParser.parseLine(agyNativeError, format: .agyStreamJSON),
+            [.error("quota exceeded")]
+        )
+
+        // 4b. OpenCode `run --format json` parsing (text parts + error events that exit 0)
+        let ocText = #"{"type":"text","sessionID":"s","part":{"type":"text","text":"OK"}}"#
+        expectEqual(
+            LocalAgentStreamParser.parseLine(ocText, format: .opencodeJSON),
+            [.textDelta("OK")]
+        )
+        let ocError = #"{"type":"error","error":{"name":"APIError","data":{"message":"Update OpenCode","statusCode":426}}}"#
+        expectEqual(
+            LocalAgentStreamParser.parseLine(ocError, format: .opencodeJSON),
+            [.error("Update OpenCode")]
+        )
+
+        // 5. Action plan parser: strict JSON, fenced JSON with inline args, and plain-text Q&A fallback
+        let strictPlan = LocalAgentActionPlanParser.parse(
+            #"{"message":"已打码","actions":[{"tool":"add_mosaic","arguments":{"targets":["alice@example.com"]}}]}"#
+        )
+        expectTrue(strictPlan.usedStructuredJSON)
+        expectEqual(strictPlan.message, "已打码")
+        expectEqual(strictPlan.actions.count, 1)
+        expectEqual(strictPlan.actions.first?.tool, "add_mosaic")
+
+        let fencedPlan = LocalAgentActionPlanParser.parse("""
+        好的，已为您规划标注：
+        ```json
+        {"message": "标出报错位置", "actions": [{"tool": "add_highlight_box", "targetText": "NullPointerException", "color": "red"}]}
+        ```
+        """)
+        expectTrue(fencedPlan.usedStructuredJSON)
+        expectEqual(fencedPlan.message, "标出报错位置")
+        expectEqual(fencedPlan.actions.count, 1)
+        expectEqual(fencedPlan.actions.first?.tool, "add_highlight_box")
+        expectTrue(fencedPlan.actions.first?.argumentsJSON.contains("NullPointerException") == true)
+
+        let plainQA = LocalAgentActionPlanParser.parse("这个报错是因为端口号 8080 已被占用。")
+        expectFalse(plainQA.usedStructuredJSON)
+        expectEqual(plainQA.message, "这个报错是因为端口号 8080 已被占用。")
+        expectEqual(plainQA.actions.count, 0)
+
+        // 6. Translation parser
+        expectEqual(
+            LocalAgentTranslationParser.parse(#"{"translations":["你好","世界"]}"#, expectedCount: 2),
+            ["你好", "世界"]
+        )
+        expectEqual(
+            LocalAgentTranslationParser.parse("```json\n[\"保存\",\"取消\"]\n```", expectedCount: 2),
+            nil
+        )
+        expectEqual(
+            LocalAgentTranslationParser.parse(#"["保存","取消"]"#, expectedCount: 2),
+            ["保存", "取消"]
+        )
+        expectEqual(
+            LocalAgentTranslationParser.parse("这是一段单行翻译", expectedCount: 1),
+            ["这是一段单行翻译"]
+        )
     }
 }

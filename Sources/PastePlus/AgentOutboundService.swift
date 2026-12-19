@@ -103,22 +103,8 @@ enum AgentOutboundService {
             return fm.isExecutableFile(atPath: expanded) ? URL(fileURLWithPath: expanded) : nil
         }
 
-        var searchDirs: [String] = []
-        if let envPath = ProcessInfo.processInfo.environment["PATH"] {
-            searchDirs.append(contentsOf: envPath.split(separator: ":").map(String.init))
-        }
-        let home = fm.homeDirectoryForCurrentUser.path
-        searchDirs.append(contentsOf: [
-            "\(home)/.local/bin",
-            "/opt/homebrew/bin",
-            "/usr/local/bin",
-            "\(home)/.npm-global/bin",
-            "\(home)/.opencode/bin",
-            "\(home)/.bun/bin"
-        ])
-
-        var seen = Set<String>()
-        for dir in searchDirs where !dir.isEmpty && seen.insert(dir).inserted {
+        let searchDirs = LoginShellEnvironment.shared.pathDirectories
+        for dir in searchDirs {
             let candidate = URL(fileURLWithPath: dir, isDirectory: true).appendingPathComponent(trimmed).path
             if fm.isExecutableFile(atPath: candidate) {
                 return URL(fileURLWithPath: candidate)

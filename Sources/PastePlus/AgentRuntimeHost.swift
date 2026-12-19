@@ -71,6 +71,18 @@ final class AgentRuntimeHost: @unchecked Sendable {
         return map.keys.sorted()
     }
 
+    nonisolated static func resolveMCPHelperURL() -> URL? {
+        let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/pasteplus")
+        if FileManager.default.isExecutableFile(atPath: bundled.path) {
+            return bundled
+        }
+        let sibling = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("pasteplus")
+        if let sibling, FileManager.default.isExecutableFile(atPath: sibling.path) {
+            return sibling
+        }
+        return AgentOutboundService.resolveExecutableInStandardPaths("pasteplus")
+    }
+
     func resetAuthorizedCallers() {
         stateLock.withLock {
             allowOnceCallers.removeAll()

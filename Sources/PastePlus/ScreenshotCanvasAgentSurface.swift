@@ -382,28 +382,19 @@ final class ScreenshotCanvasAgentSurface: AgentActionSurface {
     }
 }
 
-// MARK: - Prompt Runner Selection
+// MARK: - Screenshot Canvas Chat Message
 
-enum CanvasAgentRunnerChoice: Identifiable, Equatable {
-    case endpoint(ModelEndpointConfiguration)
-    case headlessCLI(AgentDescriptor)
-
-    var id: String {
-        switch self {
-        case let .endpoint(config): return "endpoint:\(config.id)"
-        case let .headlessCLI(agent): return "cli:\(agent.id)"
-        }
+private struct CanvasAgentChatMessage: Identifiable, Equatable {
+    enum Role {
+        case user
+        case assistant
     }
 
-    var title: String {
-        switch self {
-        case let .endpoint(config):
-            let model = config.modelIdentifier.isEmpty ? config.name : config.modelIdentifier
-            return "\(config.name) · \(model)"
-        case let .headlessCLI(agent):
-            return "\(agent.displayName) (CLI)"
-        }
-    }
+    let id = UUID()
+    let role: Role
+    let text: String
+    let appliedActionCount: Int
+    let isError: Bool
 }
 
 // MARK: - Screenshot Canvas AI Prompt Dock
@@ -415,173 +406,54 @@ struct ScreenshotAgentPromptDockView: View {
 
     @State private var promptText = ""
     @State private var isRunning = false
-    @State private var feedbackMessage: String?
-    @State private var feedbackIsError = false
-    @State private var selectedChoiceID: String = ""
+    @State private var liveStatusText: String?
+    @State private var livePreviewText: String = ""
+    @State private var messages: [CanvasAgentChatMessage] = []
+    @State private var copiedMessageID: UUID?
+    @State private var selectedTargetID: String = ""
     @State private var pendingPrivacyEndpoint: ModelEndpointConfiguration?
-    @State private var cachedHeadlessAgents: [AgentDescriptor] = []
+    @State private var cachedInstalledCLIs: [AgentDescriptor] = []
     @State private var activeTask: Task<Void, Never>?
     @FocusState private var promptFocused: Bool
 
-    private var availableChoices: [CanvasAgentRunnerChoice] {
-        var list = appState.settings.agentEndpoints.map { CanvasAgentRunnerChoice.endpoint($0) }
-        list.append(contentsOf: cachedHeadlessAgents.map { CanvasAgentRunnerChoice.headlessCLI($0) })
-        return list
+    private var availableTargets: [LocalAgentTarget] {
+        LocalAgentRuntime.shared.availableTargets(
+            settings: appState.settings,
+            installedCLIs: cachedInstalledCLIs
+        )
     }
 
-    private var activeChoice: CanvasAgentRunnerChoice? {
-        let choices = availableChoices
-        if !selectedChoiceID.isEmpty,
-           let matched = choices.first(where: { $0.id == selectedChoiceID }) {
+    private var activeTarget: LocalAgentTarget? {
+        let targets = availableTargets
+        if !selectedTargetID.isEmpty,
+           let matched = targets.first(where: { $0.id == selectedTargetID }) {
             return matched
         }
-        if !appState.settings.activeAgentProviderID.isEmpty,
-           let activeEP = choices.first(where: { $0.id == "endpoint:\(appState.settings.activeAgentProviderID)" }) {
-            return activeEP
-        }
-        return choices.first
+        return LocalAgentRuntime.shared.resolveDefaultTarget(
+            settings: appState.settings,
+            installedCLIs: cachedInstalledCLIs
+        )
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Label(L("AI 画面助手", "AI Canvas Assistant"), appSymbol: "sparkles")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(PanelDesign.textPrimary)
-
-                SettingsBetaBadge(compact: true)
-
-                Text("⌘K")
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(PanelDesign.textMuted)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(PanelDesign.bgHover)
-                    .clipShape(PanelChromeShape(role: .control, corner: 4))
-
-                Spacer()
-
-                if !availableChoices.isEmpty {
-                    Picker("", selection: Binding(
-                        get: { activeChoice?.id ?? "" },
-                        set: { selectedChoiceID = $0 }
-                    )) {
-                        ForEach(availableChoices) { choice in
-                            Text(choice.title).tag(choice.id)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(maxWidth: 185)
-                }
-
-                if case .endpoint = activeChoice {
-                    Toggle(isOn: Binding(
-                        get: { appState.settings.sendImageToAgent },
-                        set: { newValue in appState.updateSettings { $0.sendImageToAgent = newValue } }
-                    )) {
-                        Text(L("附带画面", "Include Image"))
-                            .font(.system(size: 11))
-                    }
-                    .toggleStyle(.checkbox)
-                }
-
-                Button {
-                    cancelActiveTask()
-                    controller.isAgentDockPresented = false
-                } label: {
-                    Image(appSymbol: "xmark", pointSize: 11)
-                        .foregroundStyle(PanelDesign.textSecondary)
-                        .frame(width: 20, height: 20)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(L("关闭（Esc）", "Close (Esc)"))
-            }
+            headerBar
 
             if let pending = pendingPrivacyEndpoint {
-                HStack(spacing: 8) {
-                    Text(L(
-                        "首次使用远程模型「\(pending.name)」：启用「附带画面」会把当前截图发送到远程接口，可在右上角关闭或改用本机 Ollama。",
-                        "First remote call to \"\(pending.name)\": with Include Image on, this capture is sent to the configured endpoint."
-                    ))
-                    .font(.system(size: 11))
-                    .foregroundStyle(PanelDesign.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                    Spacer(minLength: 6)
-
-                    Button(L("了解并继续", "Continue")) {
-                        appState.updateSettings { $0.hasAcceptedRemoteAgentPrivacyNotice = true }
-                        pendingPrivacyEndpoint = nil
-                        submitPrompt(skipPrivacyCheck: true)
-                    }
-                    .buttonStyle(CapsuleActionButtonStyle(isProminent: true))
-
-                    Button(L("取消", "Cancel")) {
-                        pendingPrivacyEndpoint = nil
-                    }
-                    .buttonStyle(CapsuleActionButtonStyle(isProminent: false))
-                }
-                .padding(8)
-                .background(PanelDesign.warning.opacity(0.12))
-                .clipShape(PanelChromeShape(role: .control, corner: 8))
+                privacyNoticeBar(pending)
             }
 
-            if availableChoices.isEmpty {
-                HStack(spacing: 8) {
-                    Text(L("尚未配置模型端点或检测到本机 CLI Agent，先在设置中配置即可使用。", "Configure a model endpoint or local CLI agent in Settings to get started."))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(PanelDesign.textMuted)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 6)
-                    Button(L("打开 AI 设置…", "Open AI Settings…")) {
-                        controller.cancel()
-                        onOpenAgentSettings()
-                    }
-                    .buttonStyle(CapsuleActionButtonStyle(isProminent: true))
-                }
-                .padding(.vertical, 2)
+            if availableTargets.isEmpty {
+                emptyTargetsBar
             } else {
-                HStack(spacing: 8) {
-                    TextField(
-                        L("例如：给报错位置加红框标步骤，把账号邮箱打码", "e.g. Highlight error, add steps, redact emails"),
-                        text: $promptText
-                    )
-                    .textFieldStyle(.roundedBorder)
-                    .focused($promptFocused)
-                    .disabled(isRunning)
-                    .onSubmit {
-                        submitPrompt(skipPrivacyCheck: false)
-                    }
-
-                    if isRunning {
-                        ProgressView()
-                            .controlSize(.small)
-                        Button(L("停止", "Stop")) {
-                            cancelActiveTask()
-                            feedbackIsError = false
-                            feedbackMessage = L("已取消本次 AI 处理。", "Canceled AI request.")
-                        }
-                        .buttonStyle(CapsuleActionButtonStyle(isProminent: false))
-                    } else {
-                        Button(L("执行", "Run")) {
-                            submitPrompt(skipPrivacyCheck: false)
-                        }
-                        .buttonStyle(CapsuleActionButtonStyle(isProminent: true))
-                        .disabled(promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
+                if !messages.isEmpty || isRunning {
+                    conversationArea
                 }
-
-                if let feedbackMessage {
-                    Text(feedbackMessage)
-                        .font(.system(size: 11))
-                        .foregroundStyle(feedbackIsError ? PanelDesign.warning : PanelDesign.textSecondary)
-                        .lineLimit(2)
-                }
+                inputBar
             }
         }
         .padding(12)
-        .frame(width: 540)
+        .frame(width: 560)
         .background(ScreenshotChromeBackground(shape: PanelChromeShape(role: .panel, corner: 12), nativeCornerRadius: 12))
         .overlay(
             PanelChromeBorder(
@@ -594,13 +466,289 @@ struct ScreenshotAgentPromptDockView: View {
         )
         .onAppear {
             promptFocused = true
-            refreshHeadlessChoices()
+            refreshInstalledCLIs()
         }
         .onChange(of: appState.settings.customAgentDescriptors) { _, _ in
-            refreshHeadlessChoices()
+            refreshInstalledCLIs()
+        }
+        .onChange(of: controller.captureSessionID) { _, _ in
+            messages.removeAll()
+            liveStatusText = nil
+            livePreviewText = ""
         }
         .onDisappear {
             cancelActiveTask()
+        }
+    }
+
+    private var headerBar: some View {
+        HStack(spacing: 8) {
+            Label(L("AI 画面助手", "AI Canvas Assistant"), appSymbol: "sparkles")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(PanelDesign.textPrimary)
+
+            SettingsBetaBadge(compact: true)
+
+            Text("⌘K")
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .foregroundStyle(PanelDesign.textMuted)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(PanelDesign.bgHover)
+                .clipShape(PanelChromeShape(role: .control, corner: 4))
+
+            Spacer()
+
+            if !availableTargets.isEmpty {
+                Picker("", selection: Binding(
+                    get: { activeTarget?.id ?? "" },
+                    set: { newID in
+                        selectedTargetID = newID
+                        if !newID.isEmpty {
+                            appState.updateSettings { $0.activeAgentProviderID = newID }
+                        }
+                    }
+                )) {
+                    ForEach(availableTargets) { target in
+                        Text("\(target.displayName) · \(target.subtitle)").tag(target.id)
+                    }
+                }
+                .labelsHidden()
+                .frame(maxWidth: 205)
+            }
+
+            if activeTarget?.supportsVision == true {
+                Toggle(isOn: Binding(
+                    get: { appState.settings.sendImageToAgent },
+                    set: { newValue in appState.updateSettings { $0.sendImageToAgent = newValue } }
+                )) {
+                    Text(L("附带画面", "Include Image"))
+                        .font(.system(size: 11))
+                }
+                .toggleStyle(.checkbox)
+            }
+
+            if !messages.isEmpty && !isRunning {
+                Button {
+                    messages.removeAll()
+                } label: {
+                    Image(appSymbol: "trash", pointSize: 11)
+                        .foregroundStyle(PanelDesign.textMuted)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(L("清空对话记录", "Clear Conversation"))
+            }
+
+            Button {
+                cancelActiveTask()
+                controller.isAgentDockPresented = false
+            } label: {
+                Image(appSymbol: "xmark", pointSize: 11)
+                    .foregroundStyle(PanelDesign.textSecondary)
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(L("关闭（Esc）", "Close (Esc)"))
+        }
+    }
+
+    private func privacyNoticeBar(_ pending: ModelEndpointConfiguration) -> some View {
+        HStack(spacing: 8) {
+            Text(L(
+                "首次使用远程模型「\(pending.name)」：启用「附带画面」会把当前截图发送到远程接口，可在右上角关闭或切换本机 CLI / Ollama。",
+                "First remote call to \"\(pending.name)\": with Include Image on, this capture is sent to the configured endpoint."
+            ))
+            .font(.system(size: 11))
+            .foregroundStyle(PanelDesign.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 6)
+
+            Button(L("了解并继续", "Continue")) {
+                appState.updateSettings { $0.hasAcceptedRemoteAgentPrivacyNotice = true }
+                pendingPrivacyEndpoint = nil
+                submitPrompt(skipPrivacyCheck: true)
+            }
+            .buttonStyle(CapsuleActionButtonStyle(isProminent: true))
+
+            Button(L("取消", "Cancel")) {
+                pendingPrivacyEndpoint = nil
+            }
+            .buttonStyle(CapsuleActionButtonStyle(isProminent: false))
+        }
+        .padding(8)
+        .background(PanelDesign.warning.opacity(0.12))
+        .clipShape(PanelChromeShape(role: .control, corner: 8))
+    }
+
+    private var emptyTargetsBar: some View {
+        HStack(spacing: 8) {
+            Text(L(
+                "未检测到本机 CLI（Claude / Codex / Antigravity）或已配置模型端点，先在设置中查看即可使用。",
+                "No local CLI (Claude / Codex / Antigravity) or model endpoint found. Open Settings to configure."
+            ))
+            .font(.system(size: 11.5))
+            .foregroundStyle(PanelDesign.textMuted)
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 6)
+            Button(L("打开 AI 设置…", "Open AI Settings…")) {
+                controller.cancel()
+                onOpenAgentSettings()
+            }
+            .buttonStyle(CapsuleActionButtonStyle(isProminent: true))
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var conversationArea: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(messages) { message in
+                        messageRow(message)
+                            .id(message.id)
+                    }
+
+                    if isRunning {
+                        HStack(alignment: .top, spacing: 6) {
+                            ProgressView()
+                                .controlSize(.small)
+                                .padding(.top, 1)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(liveStatusText ?? L("正在等待本机 Agent 响应…", "Waiting for local agent…"))
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(PanelDesign.textSecondary)
+                                if !livePreviewText.isEmpty {
+                                    Text(livePreviewText)
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(PanelDesign.textPrimary.opacity(0.88))
+                                        .textSelection(.enabled)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(8)
+                        .background(PanelDesign.bgHover.opacity(0.6))
+                        .clipShape(PanelChromeShape(role: .control, corner: 8))
+                        .id("live-streaming-anchor")
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 200)
+            .onChange(of: messages.count) { _, _ in
+                if let lastID = messages.last?.id {
+                    proxy.scrollTo(lastID, anchor: .bottom)
+                }
+            }
+            .onChange(of: livePreviewText) { _, _ in
+                proxy.scrollTo("live-streaming-anchor", anchor: .bottom)
+            }
+        }
+    }
+
+    private func messageRow(_ message: CanvasAgentChatMessage) -> some View {
+        Group {
+            if message.role == .user {
+                HStack {
+                    Spacer(minLength: 48)
+                    Text(message.text)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(PanelDesign.textPrimary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(PanelDesign.accent.opacity(0.16))
+                        .clipShape(PanelChromeShape(role: .control, corner: 8))
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(message.text)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(message.isError ? PanelDesign.warning : PanelDesign.textPrimary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    HStack(spacing: 8) {
+                        if message.appliedActionCount > 0 {
+                            Text(L(
+                                "已应用 \(message.appliedActionCount) 处标注（⌘Z 撤销）",
+                                "Applied \(message.appliedActionCount) annotation(s) (⌘Z to undo)"
+                            ))
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(PanelDesign.accent)
+                        }
+                        Spacer()
+                        if !message.isError && !message.text.isEmpty {
+                            Button {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(message.text, forType: .string)
+                                copiedMessageID = message.id
+                                Task { @MainActor in
+                                    try? await Task.sleep(nanoseconds: 1_200_000_000)
+                                    if copiedMessageID == message.id {
+                                        copiedMessageID = nil
+                                    }
+                                }
+                            } label: {
+                                Label(
+                                    copiedMessageID == message.id ? L("已复制", "Copied") : L("复制回复", "Copy"),
+                                    appSymbol: copiedMessageID == message.id ? "checkmark" : "doc.on.doc"
+                                )
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(PanelDesign.textSecondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(8)
+                .background(
+                    message.isError
+                        ? PanelDesign.warning.opacity(0.10)
+                        : PanelDesign.bgHover.opacity(0.65)
+                )
+                .clipShape(PanelChromeShape(role: .control, corner: 8))
+            }
+        }
+    }
+
+    private var inputBar: some View {
+        HStack(spacing: 8) {
+            TextField(
+                L("直接提问或下达标注指令，例如：解释这个报错 / 给敏感信息打码", "Ask about this capture or request annotations, e.g. Explain error / Redact emails"),
+                text: $promptText
+            )
+            .textFieldStyle(.roundedBorder)
+            .focused($promptFocused)
+            .disabled(isRunning)
+            .onSubmit {
+                submitPrompt(skipPrivacyCheck: false)
+            }
+
+            if isRunning {
+                Button(L("停止", "Stop")) {
+                    cancelActiveTask()
+                    messages.append(
+                        CanvasAgentChatMessage(
+                            role: .assistant,
+                            text: L("已取消本次处理。", "Canceled request."),
+                            appliedActionCount: 0,
+                            isError: false
+                        )
+                    )
+                }
+                .buttonStyle(CapsuleActionButtonStyle(isProminent: false))
+            } else {
+                Button(L("发送", "Send")) {
+                    submitPrompt(skipPrivacyCheck: false)
+                }
+                .buttonStyle(CapsuleActionButtonStyle(isProminent: true))
+                .disabled(promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
         }
     }
 
@@ -609,24 +757,68 @@ struct ScreenshotAgentPromptDockView: View {
         activeTask = nil
         controller.cancelAgentDockTask()
         isRunning = false
+        liveStatusText = nil
+        livePreviewText = ""
     }
 
-    private func refreshHeadlessChoices() {
+    private func refreshInstalledCLIs() {
         let custom = appState.settings.customAgentDescriptors
         Task {
             let discovered = await Task.detached(priority: .utility) {
-                HeadlessCLIAgentRunner.availableHeadlessAgents(custom: custom).map(\.descriptor)
+                _ = LoginShellEnvironment.shared.environment()
+                return LocalAgentRuntime.shared.installedSupportedCLIs(custom: custom)
             }.value
             guard !Task.isCancelled else { return }
-            cachedHeadlessAgents = discovered
+            cachedInstalledCLIs = discovered
         }
+    }
+
+    private func buildUnifiedPrompts(
+        surface: ScreenshotCanvasAgentSurface,
+        userPrompt: String,
+        history: [CanvasAgentChatMessage]
+    ) -> (systemPrompt: String, userPrompt: String) {
+        let toolCatalog = surface.toolDefinitions.map { def in
+            "- \(def.name): \(def.summary) schema=\(def.inputJSONSchema)"
+        }.joined(separator: "\n")
+
+        let systemPrompt = """
+        You are PastePlus's built-in screenshot assistant. The user is viewing a desktop screenshot inside PastePlus.
+        You handle BOTH:
+        1. Questions about the screenshot (explain errors, summarize, translate, extract text/code).
+        2. Direct canvas annotations (highlight boxes, spotlight, mosaic redaction, step stamps, arrows, text callouts).
+
+        Coordinates use normalized top-left origin [0.0 ... 1.0]. When annotating text/emails/labels, prefer `targetText` or `targets` so PastePlus anchors directly to local OCR coordinates.
+
+        Available canvas actions:
+        \(toolCatalog)
+
+        Reply with a single JSON object (no extra text outside the JSON):
+        {"message": "concise helpful answer or summary in the user's language", "actions": [{"tool": "tool_name", "arguments": { ... }}]}
+        If the user only asks a question and no canvas drawing/redaction is needed, return `"actions": []` and put the full clear answer in `"message"`.
+        """
+
+        let sceneJSON = (try? JSONEncoder().encode(surface.currentSceneContext()))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+
+        var userParts: [String] = ["Current Screenshot OCR & Annotations Context (JSON):\n\(sceneJSON)"]
+        let recentTurns = history.suffix(6)
+        if !recentTurns.isEmpty {
+            let transcript = recentTurns.map { item in
+                let prefix = item.role == .user ? "User" : "Assistant"
+                return "\(prefix): \(item.text)"
+            }.joined(separator: "\n")
+            userParts.append("Recent Conversation:\n\(transcript)")
+        }
+        userParts.append("Current User Request:\n\(userPrompt)")
+        return (systemPrompt, userParts.joined(separator: "\n\n"))
     }
 
     private func submitPrompt(skipPrivacyCheck: Bool) {
         let trimmed = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !isRunning, let choice = activeChoice else { return }
+        guard !trimmed.isEmpty, !isRunning, let target = activeTarget else { return }
 
-        if case let .endpoint(config) = choice,
+        if case let .endpoint(config) = target,
            !skipPrivacyCheck,
            !appState.settings.hasAcceptedRemoteAgentPrivacyNotice,
            let url = URL(string: config.baseURL),
@@ -639,24 +831,25 @@ struct ScreenshotAgentPromptDockView: View {
         let sessionID = controller.captureSessionID
         guard controller.isAgentSessionActive(sessionID) else { return }
 
+        let priorHistory = messages
+        messages.append(
+            CanvasAgentChatMessage(role: .user, text: trimmed, appliedActionCount: 0, isError: false)
+        )
+        promptText = ""
         isRunning = true
-        feedbackMessage = nil
-        feedbackIsError = false
+        liveStatusText = L("正在准备截图与文字上下文…", "Preparing screenshot & OCR context…")
+        livePreviewText = ""
         activeTask?.cancel()
 
-        let needsImage: Bool
-        switch choice {
-        case let .endpoint(config):
-            needsImage = appState.settings.sendImageToAgent && (config.supportsVision != false)
-        case .headlessCLI:
-            needsImage = false
-        }
+        let needsImage = appState.settings.sendImageToAgent && target.supportsVision
         let maxEdge = appState.settings.agentImageMaxPixelEdge
 
         let task = Task { @MainActor in
             defer {
                 activeTask = nil
                 isRunning = false
+                liveStatusText = nil
+                livePreviewText = ""
             }
             guard controller.isAgentSessionActive(sessionID),
                   let prepared = await controller.prepareAgentSurfacePayload(
@@ -664,8 +857,14 @@ struct ScreenshotAgentPromptDockView: View {
                       maxPixelEdge: maxEdge
                   ) else {
                 guard !Task.isCancelled else { return }
-                feedbackIsError = true
-                feedbackMessage = L("请先框选截图区域。", "Select a screenshot region first.")
+                messages.append(
+                    CanvasAgentChatMessage(
+                        role: .assistant,
+                        text: L("请先框选截图区域。", "Select a screenshot region first."),
+                        appliedActionCount: 0,
+                        isError: true
+                    )
+                )
                 return
             }
 
@@ -681,37 +880,73 @@ struct ScreenshotAgentPromptDockView: View {
                 sessionID: sessionID
             )
 
-            do {
-                switch choice {
-                case let .endpoint(config):
-                    let summary = try await ModelChatClient.shared.runSurfaceTask(
-                        surface: surface,
-                        userPrompt: trimmed,
-                        endpoint: config,
-                        sendImage: needsImage,
-                        imageData: prepared.imageData
-                    )
-                    guard controller.isAgentSessionActive(sessionID) else { return }
-                    controller.commitAgentUndoTransaction(sessionID: sessionID)
-                    promptText = ""
-                    feedbackIsError = false
-                    feedbackMessage = summary.appliedToolCount > 0
-                        ? "\(summary.assistantMessage) \(L("（可按 ⌘Z 撤销）", "(⌘Z to undo)"))"
-                        : summary.assistantMessage
+            let prompts = buildUnifiedPrompts(surface: surface, userPrompt: trimmed, history: priorHistory)
+            liveStatusText = L("正在调用 \(target.displayName)…", "Calling \(target.displayName)…")
 
-                case let .headlessCLI(descriptor):
-                    let reply = try await HeadlessCLIAgentRunner.run(
-                        agentID: descriptor.id,
-                        prompt: trimmed,
-                        surface: surface,
-                        customAgents: appState.settings.customAgentDescriptors
-                    )
-                    guard controller.isAgentSessionActive(sessionID) else { return }
-                    controller.commitAgentUndoTransaction(sessionID: sessionID)
-                    promptText = ""
-                    feedbackIsError = false
-                    feedbackMessage = reply
+            let request = LocalAgentTurnRequest(
+                systemPrompt: prompts.systemPrompt,
+                userPrompt: prompts.userPrompt,
+                imagePNGData: needsImage ? prepared.imageData : nil,
+                timeoutSeconds: 90
+            )
+
+            do {
+                let result = try await LocalAgentRuntime.shared.run(target: target, request: request) { event in
+                    Task { @MainActor in
+                        guard controller.isAgentSessionActive(sessionID) else { return }
+                        switch event {
+                        case let .status(code):
+                            if code == "reading_image" {
+                                liveStatusText = L("\(target.displayName) 正在查看截图…", "\(target.displayName) is inspecting the screenshot…")
+                            } else {
+                                liveStatusText = L("\(target.displayName) 正在思考…", "\(target.displayName) is thinking…")
+                            }
+                        case let .textDelta(delta):
+                            if !delta.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") {
+                                livePreviewText += delta
+                            }
+                        case let .textSnapshot(snapshot):
+                            let trimmedSnap = snapshot.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if trimmedSnap.hasPrefix("{") || trimmedSnap.hasPrefix("```") {
+                                liveStatusText = L("\(target.displayName) 正在生成结果…", "\(target.displayName) is composing response…")
+                            } else {
+                                livePreviewText = trimmedSnap
+                            }
+                        case .finalText, .error:
+                            break
+                        }
+                    }
                 }
+
+                guard !Task.isCancelled, controller.isAgentSessionActive(sessionID) else { return }
+                let plan = LocalAgentActionPlanParser.parse(result.text)
+
+                var appliedCount = 0
+                for action in plan.actions.prefix(24) {
+                    try Task.checkCancellation()
+                    let outcome = try await surface.invoke(tool: action.tool, argumentsJSON: action.argumentsJSON)
+                    if outcome.didMutate && !outcome.isError {
+                        appliedCount += 1
+                    }
+                }
+
+                controller.commitAgentUndoTransaction(sessionID: sessionID)
+                let replyText: String
+                if !plan.message.isEmpty {
+                    replyText = plan.message
+                } else if appliedCount > 0 {
+                    replyText = L("已按要求在画面上添加 \(appliedCount) 处标注。", "Added \(appliedCount) annotation(s) on the canvas.")
+                } else {
+                    replyText = result.text
+                }
+                messages.append(
+                    CanvasAgentChatMessage(
+                        role: .assistant,
+                        text: replyText,
+                        appliedActionCount: appliedCount,
+                        isError: false
+                    )
+                )
             } catch is CancellationError {
                 if controller.isAgentSessionActive(sessionID) {
                     controller.commitAgentUndoTransaction(sessionID: sessionID)
@@ -719,8 +954,14 @@ struct ScreenshotAgentPromptDockView: View {
             } catch {
                 if controller.isAgentSessionActive(sessionID) {
                     controller.rollbackEmptyAgentUndoTransaction(sessionID: sessionID)
-                    feedbackIsError = true
-                    feedbackMessage = error.localizedDescription
+                    messages.append(
+                        CanvasAgentChatMessage(
+                            role: .assistant,
+                            text: error.localizedDescription,
+                            appliedActionCount: 0,
+                            isError: true
+                        )
+                    )
                 }
             }
         }

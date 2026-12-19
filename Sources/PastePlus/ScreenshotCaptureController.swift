@@ -2416,6 +2416,7 @@ final class ScreenshotCaptureController: ObservableObject {
                 return
             }
             self.recordUndoCheckpoint()
+            self.ensureMosaicPreviewReady()
             self.annotations.append(contentsOf: generated)
             self.persistActiveRegionState()
             self.statusMessage = L(
@@ -2487,7 +2488,7 @@ final class ScreenshotCaptureController: ObservableObject {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
 
-        if case let .modelEndpoint(endpoint) = provider,
+        if case let .localAgent(.endpoint(endpoint)) = provider,
            let appState,
            !appState.settings.hasAcceptedRemoteAgentPrivacyNotice,
            let url = URL(string: endpoint.baseURL),
@@ -2557,15 +2558,15 @@ final class ScreenshotCaptureController: ObservableObject {
             self.translationRequest = request
             self.translationResult = nil
 
-            if case let .modelEndpoint(endpoint) = provider {
+            if case let .localAgent(agentTarget) = provider {
                 let sourceTexts = segments.isEmpty ? [text] : segments.map(\.sourceText)
                 let pair = request.pair
                 do {
-                    let translated = try await ModelChatClient.shared.translateTexts(
+                    let translated = try await LocalAgentTranslationService.translateTexts(
                         sourceTexts,
                         sourceLanguage: pair.source.identifier,
                         targetLanguage: pair.target.identifier,
-                        endpoint: endpoint
+                        target: agentTarget
                     )
                     guard !Task.isCancelled,
                           self.captureSessionID == sessionID,
@@ -2934,6 +2935,9 @@ final class ScreenshotCaptureController: ObservableObject {
         guard phase == .annotating, let previous = undoStack.popLast() else { return }
         redoStack.append(annotations)
         annotations = previous
+        if annotations.contains(where: { $0.kind == .mosaic }) {
+            ensureMosaicPreviewReady()
+        }
         draftAnnotation = nil
         textDraft = nil
         persistActiveRegionState()
@@ -2944,6 +2948,9 @@ final class ScreenshotCaptureController: ObservableObject {
         guard phase == .annotating, let next = redoStack.popLast() else { return }
         undoStack.append(annotations)
         annotations = next
+        if annotations.contains(where: { $0.kind == .mosaic }) {
+            ensureMosaicPreviewReady()
+        }
         draftAnnotation = nil
         textDraft = nil
         persistActiveRegionState()
@@ -5858,6 +5865,9 @@ final class ScreenshotCaptureController: ObservableObject {
         phase = .annotating
         restoreAnnotationTool()
         annotations = restoredAnnotations
+        if annotations.contains(where: { $0.kind == .mosaic }) {
+            ensureMosaicPreviewReady()
+        }
         undoStack = []
         redoStack = []
         draftAnnotation = nil
@@ -6098,6 +6108,9 @@ final class ScreenshotCaptureController: ObservableObject {
             return
         }
         guard phase == .annotating else { return }
+        if newAnnotations.contains(where: { $0.kind == .mosaic }) {
+            ensureMosaicPreviewReady()
+        }
         annotations.append(contentsOf: newAnnotations)
         persistActiveRegionState()
     }
@@ -6528,6 +6541,18 @@ final class ScreenshotCaptureController: ObservableObject {
         let sizes = style.toolSizes(forDisplay: toolSizeDisplayKey)
         strokeWidthNormalized = sizes.strokeWidthNormalized
         textFontNormalized = sizes.textFontNormalized
+    }
+
+    private func ensureMosaicPreviewReady() {
+        let needsRebuild: Bool
+        if isEditingPin || isLongImageSession || displaySnapshots.isEmpty {
+            needsRebuild = mosaicPreviewImage == nil
+        } else {
+            needsRebuild = mosaicPreviewImage == nil || displaySnapshots.contains(where: { $0.mosaicPreviewImage == nil })
+        }
+        if needsRebuild {
+            _ = rebuildMosaicPreviews(blockSize: mosaicBlockSize)
+        }
     }
 
     @discardableResult

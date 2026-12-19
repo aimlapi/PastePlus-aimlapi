@@ -43,11 +43,30 @@ private struct AgentSettingsSectionView: View {
     @State private var customAgentRefStyle: AgentPathReferenceStyle = .atPrefix
 
     @State private var installedAgentIDs: Set<String> = []
+    @State private var installedSupportedCLIs: [AgentDescriptor] = []
+    @State private var isTestingUnifiedEngine = false
+    @State private var unifiedEngineTestMessage: String?
+    @State private var unifiedEngineTestIsError = false
+    @State private var unifiedEngineTestTask: Task<Void, Never>?
     @State private var isRuntimeListening = false
     @State private var authorizedCallerCount = 0
     @State private var installedProbeTask: Task<Void, Never>?
     @State private var localScanTask: Task<Void, Never>?
     @State private var endpointTestTask: Task<Void, Never>?
+
+    private var unifiedTargets: [LocalAgentTarget] {
+        LocalAgentRuntime.shared.availableTargets(
+            settings: appState.settings,
+            installedCLIs: installedSupportedCLIs
+        )
+    }
+
+    private var activeUnifiedTarget: LocalAgentTarget? {
+        LocalAgentRuntime.shared.resolveDefaultTarget(
+            settings: appState.settings,
+            installedCLIs: installedSupportedCLIs
+        )
+    }
 
     private var mergedAgents: [AgentDescriptor] {
         AgentRegistry.mergedDescriptors(custom: appState.settings.customAgentDescriptors)
@@ -76,6 +95,7 @@ private struct AgentSettingsSectionView: View {
         let _ = themeController.revision
         VStack(alignment: .leading, spacing: 20) {
             betaNoticeBanner
+            unifiedEngineGroup
             outboundGroup
             endpointsGroup
 
@@ -100,6 +120,7 @@ private struct AgentSettingsSectionView: View {
             installedProbeTask?.cancel()
             localScanTask?.cancel()
             endpointTestTask?.cancel()
+            unifiedEngineTestTask?.cancel()
         }
     }
 
@@ -132,6 +153,88 @@ private struct AgentSettingsSectionView: View {
                 calibrationColor: PanelDesign.accentSecondary
             )
         )
+    }
+
+    // MARK: - 0. Unified Local AI Engine
+
+    private var unifiedEngineGroup: some View {
+        SettingsGroup(
+            title: L("统一本机 AI 引擎", "Unified Local AI Engine"),
+            help: L(
+                "截图 ⌘K 助手与 OCR 翻译共用同一套本机 Agent 运行时，直接复用已登录的 Claude / Codex / Antigravity CLI 或下方配置的模型端点，App 仅展示结果并执行标注。",
+                "Both the ⌘K Screenshot Assistant and OCR Translation share one local runtime—reusing your signed-in Claude / Codex / Antigravity CLI or any configured model endpoint."
+            )
+        ) {
+            SettingsRow(
+                title: L("默认 AI 引擎", "Default AI Engine"),
+                detail: unifiedTargets.isEmpty
+                    ? L("未检测到已安装的本机 CLI（claude / codex / agy），可在下方添加模型服务。", "No local CLI (claude / codex / agy) detected. Configure a model endpoint below.")
+                    : L("已自动识别本机 CLI 与已配置模型端点，优先用于截图 ⌘K 助手。", "Automatically detects local CLIs and configured endpoints for ⌘K assistant.")
+            ) {
+                HStack(spacing: 8) {
+                    if !unifiedTargets.isEmpty {
+                        Picker("", selection: Binding(
+                            get: { activeUnifiedTarget?.id ?? "" },
+                            set: { newID in
+                                unifiedEngineTestMessage = nil
+                                appState.updateSettings { $0.activeAgentProviderID = newID }
+                            }
+                        )) {
+                            ForEach(unifiedTargets) { target in
+                                Text("\(target.displayName) · \(target.subtitle)")
+                                    .tag(target.id)
+                            }
+                        }
+                        .settingsMenuPicker(width: 215)
+
+                        Button {
+                            testActiveUnifiedEngine()
+                        } label: {
+                            if isTestingUnifiedEngine {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .frame(width: 36)
+                            } else {
+                                Text(L("测试", "Test"))
+                            }
+                        }
+                        .buttonStyle(CapsuleActionButtonStyle(isProminent: false))
+                        .disabled(isTestingUnifiedEngine || activeUnifiedTarget == nil)
+                    } else {
+                        Button(L("重新检测", "Rescan")) {
+                            refreshInstalledAgents()
+                        }
+                        .buttonStyle(CapsuleActionButtonStyle(isProminent: false))
+                    }
+                }
+            }
+
+            if let message = unifiedEngineTestMessage {
+                SettingsDivider()
+                HStack(spacing: 8) {
+                    Image(appSymbol: unifiedEngineTestIsError ? "exclamationmark.triangle" : "checkmark.circle", pointSize: 12)
+                        .foregroundStyle(unifiedEngineTestIsError ? PanelDesign.warning : PanelDesign.accent)
+                    Text(message)
+                        .font(PanelDesign.captionFont)
+                        .foregroundStyle(unifiedEngineTestIsError ? PanelDesign.warning : PanelDesign.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+            }
+
+            SettingsDivider()
+
+            SettingsRow(
+                title: L("默认附带截图画面", "Include Screenshot Image"),
+                detail: L("开启后调用支持视觉的引擎（Claude / Codex / Antigravity 及视觉模型）时自动附带压缩后的截图。", "Attaches the downscaled capture when using vision-capable CLIs or endpoints.")
+            ) {
+                SettingsToggle(isOn: Binding(
+                    get: { appState.settings.sendImageToAgent },
+                    set: { newValue in appState.updateSettings { $0.sendImageToAgent = newValue } }
+                ))
+            }
+        }
     }
 
     // MARK: - 1. Outbound Delivery Group
@@ -797,11 +900,56 @@ private struct AgentSettingsSectionView: View {
         }
         installedAgentIDs = desktopIDs
         installedProbeTask = Task {
-            let cliIDs = await Task.detached(priority: .utility) {
-                Set(AgentOutboundService.installedCLIAgents(custom: custom).map(\.descriptor.id))
+            let result = await Task.detached(priority: .utility) { () -> (Set<String>, [AgentDescriptor]) in
+                _ = LoginShellEnvironment.shared.environment()
+                let installedCLIs = AgentOutboundService.installedCLIAgents(custom: custom).map(\.descriptor)
+                let supported = LocalAgentRuntime.shared.supportedCLIIDs
+                let supportedCLIs = installedCLIs.filter { supported.contains($0.id) }
+                return (Set(installedCLIs.map(\.id)), supportedCLIs)
             }.value
             guard !Task.isCancelled else { return }
-            installedAgentIDs = desktopIDs.union(cliIDs)
+            installedAgentIDs = desktopIDs.union(result.0)
+            installedSupportedCLIs = result.1
+        }
+    }
+
+    private func testActiveUnifiedEngine() {
+        guard let target = activeUnifiedTarget else { return }
+        unifiedEngineTestTask?.cancel()
+        isTestingUnifiedEngine = true
+        unifiedEngineTestIsError = false
+        unifiedEngineTestMessage = L("正在测试 \(target.displayName)…", "Testing \(target.displayName)…")
+        let startedAt = Date()
+        unifiedEngineTestTask = Task { @MainActor in
+            defer {
+                isTestingUnifiedEngine = false
+                unifiedEngineTestTask = nil
+            }
+            do {
+                let result = try await LocalAgentRuntime.shared.run(
+                    target: target,
+                    request: LocalAgentTurnRequest(
+                        systemPrompt: "Reply with exactly: OK",
+                        userPrompt: "Ping",
+                        imagePNGData: nil,
+                        timeoutSeconds: 35
+                    )
+                )
+                guard !Task.isCancelled else { return }
+                let elapsed = String(format: "%.1fs", Date().timeIntervalSince(startedAt))
+                let preview = result.text.replacingOccurrences(of: "\n", with: " ").prefix(40)
+                unifiedEngineTestIsError = false
+                unifiedEngineTestMessage = L(
+                    "\(target.displayName) 连接正常（\(elapsed)）：\(preview)",
+                    "\(target.displayName) responded (\(elapsed)): \(preview)"
+                )
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                unifiedEngineTestIsError = true
+                unifiedEngineTestMessage = error.localizedDescription
+            }
         }
     }
 
@@ -907,7 +1055,7 @@ private struct AgentSettingsSectionView: View {
     }
 
     private func copyMCPConfigSnippet() {
-        let binPath = bundledHelperExecutableURL()?.path ?? HeadlessCLIAgentRunner.resolveMCPHelperURL()?.path ?? "pasteplus"
+        let binPath = bundledHelperExecutableURL()?.path ?? AgentRuntimeHost.resolveMCPHelperURL()?.path ?? "pasteplus"
         let payload: [String: Any] = [
             "mcpServers": [
                 "pasteplus": [
@@ -929,7 +1077,7 @@ private struct AgentSettingsSectionView: View {
     }
 
     private func copyAgentSkillGuide() {
-        let binPath = HeadlessCLIAgentRunner.resolveMCPHelperURL()?.path ?? "pasteplus"
+        let binPath = AgentRuntimeHost.resolveMCPHelperURL()?.path ?? "pasteplus"
         let skill = """
         # PastePlus CLI & MCP Skill
         - CLI binary: `\(binPath)`

@@ -1,0 +1,489 @@
+import Foundation
+
+/// 统一编码本机 CLI Agent 与直连 HTTP 模型端点的提供方标识，
+/// 向后兼容现有 `AppSettings.activeAgentProviderID` 与 `screenshotTranslationProviderID` 字符串字段。
+public enum LocalAgentProviderID {
+    public static let cliPrefix = "cli:"
+
+    public static func cliID(for agentID: String) -> String {
+        "\(cliPrefix)\(agentID)"
+    }
+
+    public static func parseCLIID(from providerID: String) -> String? {
+        guard providerID.hasPrefix(cliPrefix) else { return nil }
+        let suffix = String(providerID.dropFirst(cliPrefix.count))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return suffix.isEmpty ? nil : suffix
+    }
+
+    public static func isCLI(_ providerID: String) -> Bool {
+        parseCLIID(from: providerID) != nil
+    }
+}
+
+public enum LocalAgentStreamFormat: String, Equatable, Sendable {
+    case claudeStreamJSON
+    case codexJSONL
+    case agyStreamJSON
+    case opencodeJSON
+    case plainText
+}
+
+public enum LocalAgentStreamEvent: Equatable, Sendable {
+    case status(String)
+    case textDelta(String)
+    case textSnapshot(String)
+    case finalText(String)
+    case error(String)
+}
+
+/// 纯函数 NDJSON 流解析器，将不同 CLI 的结构化输出归一化为统一事件流。
+public enum LocalAgentStreamParser {
+    public static func parseLine(_ line: String, format: LocalAgentStreamFormat) -> [LocalAgentStreamEvent] {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+
+        switch format {
+        case .plainText:
+            return [.textDelta(line)]
+        case .claudeStreamJSON:
+            return parseClaudeLine(trimmed)
+        case .codexJSONL:
+            return parseCodexLine(trimmed)
+        case .agyStreamJSON:
+            return parseAgyLine(trimmed)
+        case .opencodeJSON:
+            return parseOpenCodeLine(trimmed)
+        }
+    }
+
+    private static func parseClaudeLine(_ line: String) -> [LocalAgentStreamEvent] {
+        guard let obj = decodeJSONObject(line),
+              let type = obj["type"] as? String else {
+            return []
+        }
+        switch type {
+        case "system":
+            return [.status("init")]
+        case "assistant":
+            if let message = obj["message"] as? [String: Any],
+               let content = message["content"] as? [[String: Any]] {
+                let text = extractTextBlocks(from: content)
+                if !text.isEmpty {
+                    return [.textSnapshot(text)]
+                }
+                if content.contains(where: { ($0["type"] as? String) == "tool_use" }) {
+                    return [.status("reading_image")]
+                }
+            }
+            return []
+        case "content_block_delta":
+            if let delta = obj["delta"] as? [String: Any],
+               let text = delta["text"] as? String, !text.isEmpty {
+                return [.textDelta(text)]
+            }
+            return []
+        case "result":
+            let isError = (obj["is_error"] as? Bool) ?? false
+            let text = (obj["result"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if isError {
+                return [.error(text.isEmpty ? "Claude CLI returned an error." : text)]
+            }
+            return text.isEmpty ? [] : [.finalText(text)]
+        case "error":
+            let detail = extractErrorMessage(from: obj)
+            return detail.isEmpty ? [] : [.error(detail)]
+        default:
+            return []
+        }
+    }
+
+    private static func parseCodexLine(_ line: String) -> [LocalAgentStreamEvent] {
+        guard let obj = decodeJSONObject(line),
+              let type = obj["type"] as? String else {
+            return []
+        }
+        switch type {
+        case "thread.started", "turn.started":
+            return [.status("thinking")]
+        case "item.completed", "item.updated":
+            guard let item = obj["item"] as? [String: Any],
+                  let itemType = item["type"] as? String else {
+                return []
+            }
+            if itemType == "agent_message" || itemType == "message" {
+                if let text = item["text"] as? String, !text.isEmpty {
+                    return type == "item.completed" ? [.finalText(text)] : [.textSnapshot(text)]
+                }
+                if let content = item["content"] as? [[String: Any]] {
+                    let text = extractTextBlocks(from: content)
+                    if !text.isEmpty {
+                        return type == "item.completed" ? [.finalText(text)] : [.textSnapshot(text)]
+                    }
+                }
+            } else if itemType == "reasoning" {
+                return [.status("thinking")]
+            }
+            return []
+        case "turn.failed", "error":
+            let detail = extractErrorMessage(from: obj)
+            return detail.isEmpty ? [] : [.error(detail)]
+        default:
+            return []
+        }
+    }
+
+    private static func parseAgyLine(_ line: String) -> [LocalAgentStreamEvent] {
+        guard let obj = decodeJSONObject(line) else {
+            return []
+        }
+
+        // Native Antigravity CLI stream-json schema:
+        // {"event":"init", ...}
+        // {"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"..."}}
+        // {"event":"result","result":{"status":"SUCCESS","response":"..."}}
+        if let event = obj["event"] as? String {
+            switch event {
+            case "init":
+                return [.status("init")]
+            case "step_update":
+                if let update = obj["step_update"] as? [String: Any] {
+                    if let delta = update["text_delta"] as? String, !delta.isEmpty {
+                        return [.textDelta(delta)]
+                    }
+                    if let stepType = update["step_type"] as? String {
+                        if stepType.contains("tool") || stepType.contains("view_file") {
+                            return [.status("reading_image")]
+                        }
+                        if stepType != "user_input" {
+                            return [.status("thinking")]
+                        }
+                    }
+                }
+                return []
+            case "result":
+                if let resultObj = obj["result"] as? [String: Any] {
+                    let status = (resultObj["status"] as? String)?.uppercased() ?? "SUCCESS"
+                    if status != "SUCCESS" {
+                        let detail = (resultObj["error"] as? String)
+                            ?? (resultObj["message"] as? String)
+                            ?? (resultObj["response"] as? String)
+                            ?? "Antigravity CLI failed (\(status))."
+                        return [.error(detail)]
+                    }
+                    let text = (resultObj["response"] as? String ?? resultObj["text"] as? String ?? "")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    return text.isEmpty ? [] : [.finalText(text)]
+                }
+                if let text = obj["result"] as? String, !text.isEmpty {
+                    return [.finalText(text)]
+                }
+                return []
+            case "error":
+                let detail = extractErrorMessage(from: obj)
+                return detail.isEmpty ? [] : [.error(detail)]
+            default:
+                break
+            }
+        }
+
+        if let type = obj["type"] as? String {
+            switch type {
+            case "assistant":
+                if let message = obj["message"] as? [String: Any],
+                   let content = message["content"] as? [[String: Any]] {
+                    let text = extractTextBlocks(from: content)
+                    if !text.isEmpty {
+                        return [.textSnapshot(text)]
+                    }
+                }
+                if let text = obj["text"] as? String, !text.isEmpty {
+                    return [.textSnapshot(text)]
+                }
+                if let content = obj["content"] as? String, !content.isEmpty {
+                    return [.textSnapshot(content)]
+                }
+                return []
+            case "result":
+                let isError = (obj["is_error"] as? Bool) ?? false
+                let text = (obj["result"] as? String ?? obj["text"] as? String ?? obj["content"] as? String ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if isError {
+                    return [.error(text.isEmpty ? "Antigravity CLI returned an error." : text)]
+                }
+                return text.isEmpty ? [] : [.finalText(text)]
+            case "text", "text_delta", "delta", "message_delta":
+                if let text = obj["text"] as? String ?? obj["delta"] as? String ?? obj["content"] as? String,
+                   !text.isEmpty {
+                    return [.textDelta(text)]
+                }
+                return []
+            case "content_block_delta":
+                if let delta = obj["delta"] as? [String: Any],
+                   let text = delta["text"] as? String, !text.isEmpty {
+                    return [.textDelta(text)]
+                }
+                return []
+            case "thinking", "reasoning", "status", "tool_use", "tool_call":
+                return [.status("thinking")]
+            case "error":
+                let detail = extractErrorMessage(from: obj)
+                return detail.isEmpty ? [] : [.error(detail)]
+            default:
+                break
+            }
+        }
+        // Fallback for generic JSON objects carrying `result`, `text`, or `content`.
+        if let result = obj["result"] as? String, !result.isEmpty {
+            return [.finalText(result)]
+        }
+        if let text = obj["text"] as? String, !text.isEmpty {
+            return [.textDelta(text)]
+        }
+        return []
+    }
+
+    /// OpenCode `run --format json`：`text` 事件携带完整文本片段，`error` 事件的详情位于 `error.data.message`。
+    private static func parseOpenCodeLine(_ line: String) -> [LocalAgentStreamEvent] {
+        guard let obj = decodeJSONObject(line),
+              let type = obj["type"] as? String else {
+            return []
+        }
+        switch type {
+        case "text":
+            if let part = obj["part"] as? [String: Any],
+               let text = part["text"] as? String, !text.isEmpty {
+                return [.textDelta(text)]
+            }
+            return []
+        case "step_start", "tool_use", "reasoning":
+            return [.status("thinking")]
+        case "error":
+            if let errObj = obj["error"] as? [String: Any],
+               let data = errObj["data"] as? [String: Any],
+               let message = data["message"] as? String, !message.isEmpty {
+                return [.error(message)]
+            }
+            let detail = extractErrorMessage(from: obj)
+            return [.error(detail.isEmpty ? "OpenCode CLI returned an error." : detail)]
+        default:
+            return []
+        }
+    }
+
+    private static func extractTextBlocks(from blocks: [[String: Any]]) -> String {
+        blocks.compactMap { block -> String? in
+            if let type = block["type"] as? String,
+               type != "text" && type != "output_text" {
+                return nil
+            }
+            return block["text"] as? String
+        }.joined(separator: "\n")
+    }
+
+    private static func extractErrorMessage(from obj: [String: Any]) -> String {
+        if let msg = obj["message"] as? String, !msg.isEmpty { return msg }
+        if let err = obj["error"] as? String, !err.isEmpty { return err }
+        if let errObj = obj["error"] as? [String: Any],
+           let msg = errObj["message"] as? String, !msg.isEmpty {
+            return msg
+        }
+        return ""
+    }
+
+    private static func decodeJSONObject(_ text: String) -> [String: Any]? {
+        guard let data = text.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+}
+
+// MARK: - Structured Action Plan & Translation Parsers
+
+public struct LocalAgentCanvasAction: Equatable, Sendable {
+    public let tool: String
+    public let argumentsJSON: String
+
+    public init(tool: String, argumentsJSON: String) {
+        self.tool = tool
+        self.argumentsJSON = argumentsJSON
+    }
+}
+
+public struct LocalAgentActionPlan: Equatable, Sendable {
+    public let message: String
+    public let actions: [LocalAgentCanvasAction]
+    public let usedStructuredJSON: Bool
+
+    public init(message: String, actions: [LocalAgentCanvasAction], usedStructuredJSON: Bool) {
+        self.message = message
+        self.actions = actions
+        self.usedStructuredJSON = usedStructuredJSON
+    }
+}
+
+public enum LocalAgentActionPlanParser {
+    public static func parse(_ raw: String) -> LocalAgentActionPlan {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return LocalAgentActionPlan(message: "", actions: [], usedStructuredJSON: false)
+        }
+
+        guard let obj = extractJSONObject(from: trimmed) else {
+            return LocalAgentActionPlan(message: trimmed, actions: [], usedStructuredJSON: false)
+        }
+
+        let rawMessage = (obj["message"] as? String ?? obj["reply"] as? String ?? obj["answer"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let rawCalls = (obj["actions"] as? [[String: Any]]) ?? (obj["toolCalls"] as? [[String: Any]])
+
+        // If JSON object has neither a message/reply/answer key nor an actions/toolCalls array,
+        // treat the raw text as a plain Q&A response instead of swallowing it.
+        guard rawCalls != nil || obj["message"] != nil || obj["reply"] != nil || obj["answer"] != nil else {
+            return LocalAgentActionPlan(message: trimmed, actions: [], usedStructuredJSON: false)
+        }
+
+        var actions: [LocalAgentCanvasAction] = []
+        if let rawCalls {
+            for call in rawCalls.prefix(24) {
+                guard let name = (call["tool"] as? String ?? call["name"] as? String)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                      !name.isEmpty else {
+                    continue
+                }
+                let argsObj: [String: Any]
+                if let explicit = call["arguments"] as? [String: Any] {
+                    argsObj = explicit
+                } else if let explicit = call["args"] as? [String: Any] {
+                    argsObj = explicit
+                } else {
+                    var inline = call
+                    inline.removeValue(forKey: "tool")
+                    inline.removeValue(forKey: "name")
+                    argsObj = inline
+                }
+                let argsData = (try? JSONSerialization.data(withJSONObject: argsObj, options: [.sortedKeys])) ?? Data("{}".utf8)
+                let argsJSON = String(data: argsData, encoding: .utf8) ?? "{}"
+                actions.append(LocalAgentCanvasAction(tool: name, argumentsJSON: argsJSON))
+            }
+        }
+
+        return LocalAgentActionPlan(
+            message: rawMessage,
+            actions: actions,
+            usedStructuredJSON: true
+        )
+    }
+
+    public static func extractJSONObject(from raw: String) -> [String: Any]? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let direct = decodeDictionary(trimmed) {
+            return direct
+        }
+
+        // Try fenced ```json ... ``` blocks first (prefer the last valid fenced block).
+        if let fenced = extractFromCodeFences(trimmed), let parsed = decodeDictionary(fenced) {
+            return parsed
+        }
+
+        // Scan balanced top-level `{ ... }` candidates, respecting string literals and escapes.
+        var depth = 0
+        var inString = false
+        var escaped = false
+        var start: String.Index?
+        var lastValid: [String: Any]?
+
+        var idx = trimmed.startIndex
+        while idx < trimmed.endIndex {
+            let ch = trimmed[idx]
+            if inString {
+                if escaped {
+                    escaped = false
+                } else if ch == "\\" {
+                    escaped = true
+                } else if ch == "\"" {
+                    inString = false
+                }
+            } else {
+                if ch == "\"" {
+                    inString = true
+                } else if ch == "{" {
+                    if depth == 0 {
+                        start = idx
+                    }
+                    depth += 1
+                } else if ch == "}" && depth > 0 {
+                    depth -= 1
+                    if depth == 0, let open = start {
+                        let candidate = String(trimmed[open...idx])
+                        if let parsed = decodeDictionary(candidate) {
+                            lastValid = parsed
+                        }
+                        start = nil
+                    }
+                }
+            }
+            idx = trimmed.index(after: idx)
+        }
+        return lastValid
+    }
+
+    private static func extractFromCodeFences(_ text: String) -> String? {
+        var searchStart = text.startIndex
+        var lastInner: String?
+        while let fenceStart = text[searchStart...].range(of: "```") {
+            let afterOpen = text[fenceStart.upperBound...]
+            let contentStart = afterOpen.firstIndex(of: "\n").map { afterOpen.index(after: $0) } ?? afterOpen.startIndex
+            guard let fenceEnd = text[contentStart...].range(of: "```") else { break }
+            let inner = String(text[contentStart..<fenceEnd.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !inner.isEmpty {
+                lastInner = inner
+            }
+            searchStart = fenceEnd.upperBound
+        }
+        return lastInner
+    }
+
+    private static func decodeDictionary(_ text: String) -> [String: Any]? {
+        guard let data = text.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+}
+
+public enum LocalAgentTranslationParser {
+    public static func parse(_ raw: String, expectedCount: Int) -> [String]? {
+        guard expectedCount > 0 else { return [] }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        if let obj = LocalAgentActionPlanParser.extractJSONObject(from: trimmed),
+           let items = obj["translations"] as? [String],
+           items.count == expectedCount {
+            return items
+        }
+
+        // Bare JSON array fallback: ["line1", "line2"]
+        if let data = trimmed.data(using: .utf8),
+           let array = (try? JSONSerialization.jsonObject(with: data)) as? [String],
+           array.count == expectedCount {
+            return array
+        }
+
+        // Single-line plain text fallback when model skips the JSON wrapper.
+        if expectedCount == 1 {
+            let stripped = stripOuterCodeFence(trimmed)
+            if !stripped.isEmpty {
+                return [stripped]
+            }
+        }
+
+        return nil
+    }
+
+    private static func stripOuterCodeFence(_ text: String) -> String {
+        guard text.hasPrefix("```"), text.hasSuffix("```") else { return text }
+        let afterOpen = text.dropFirst(3)
+        guard let nl = afterOpen.firstIndex(of: "\n") else { return text }
+        let body = afterOpen[afterOpen.index(after: nl)...].dropLast(3)
+        return body.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}

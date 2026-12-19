@@ -238,6 +238,49 @@ final class ModelChatClient: Sendable {
         return ModelEndpointPolicy.parseModelIdentifiers(from: data)
     }
 
+    // MARK: - Unified Single-Turn Text/Vision Completion
+
+    func completeText(
+        systemPrompt: String,
+        userPrompt: String,
+        endpoint: ModelEndpointConfiguration,
+        apiKeyOverride: String? = nil,
+        imageData: Data? = nil
+    ) async throws -> String {
+        let modelID = endpoint.modelIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !modelID.isEmpty else {
+            throw ModelChatClientError.missingModelIdentifier
+        }
+        let endpointURL: URL
+        switch ModelEndpointPolicy.normalizeEndpoint(endpoint.baseURL, protocolKind: endpoint.protocolKind) {
+        case let .success(url):
+            endpointURL = url
+        case let .failure(validationError):
+            throw validationError
+        }
+        let apiKey = resolvedAPIKey(for: endpoint, override: apiKeyOverride)
+        if !ModelEndpointPolicy.isLoopbackHost(endpointURL.host ?? "") && apiKey.isEmpty {
+            throw ModelChatClientError.missingAPIKey(endpoint.name)
+        }
+        let imageBase64: String?
+        if endpoint.supportsVision != false, let imageData, !imageData.isEmpty {
+            imageBase64 = await Task.detached(priority: .userInitiated) {
+                imageData.base64EncodedString()
+            }.value
+        } else {
+            imageBase64 = nil
+        }
+        return try await singleTextCompletion(
+            endpointURL: endpointURL,
+            protocolKind: endpoint.protocolKind,
+            modelID: modelID,
+            apiKey: apiKey,
+            systemPrompt: systemPrompt,
+            userPrompt: userPrompt,
+            imageBase64: imageBase64
+        )
+    }
+
     // MARK: - Interactive Tool Loop for Action Surfaces
 
     @MainActor
