@@ -200,6 +200,7 @@ struct SettingsPanelView: View {
             case "screenshot", "截图", "截圖": selectedSection = .screenshot
             case "history", "storage", "历史", "历史与存储", "歷史", "歷史與儲存": selectedSection = .history
             case "recording", "录屏", "錄屏", "錄影": selectedSection = .recording
+            case "agents", "agent", "ai", "ai 与 agent", "ai & agents": selectedSection = .agents
             case "shortcuts", "hotkeys", "快捷键", "快速鍵": selectedSection = .shortcuts
             case "permissions", "权限", "權限": selectedSection = .permissions
             case "diagnostics", "诊断", "診斷": selectedSection = .diagnostics
@@ -336,6 +337,10 @@ struct SettingsPanelView: View {
 
                 Spacer(minLength: 4)
 
+                if section.isBeta {
+                    SettingsBetaBadge(compact: true)
+                }
+
                 sidebarIndicatorDot(for: section)
             }
             .padding(.horizontal, 10)
@@ -468,11 +473,16 @@ struct SettingsPanelView: View {
                             onClear: { searchQuery = "" }
                         )
                     } else {
-                        Text(selectedSection.title)
-                            .font(PanelDesign.pageTitleFont)
-                            .foregroundStyle(PanelDesign.textPrimary)
-                            .padding(.top, 26)
-                            .padding(.bottom, 2)
+                        HStack(alignment: .center, spacing: 8) {
+                            Text(selectedSection.title)
+                                .font(PanelDesign.pageTitleFont)
+                                .foregroundStyle(PanelDesign.textPrimary)
+                            if selectedSection.isBeta {
+                                SettingsBetaBadge()
+                            }
+                        }
+                        .padding(.top, 26)
+                        .padding(.bottom, 2)
 
                         if let persistenceMessage = appState.persistenceMessage {
                             Label(persistenceMessage, appSymbol: "exclamationmark.triangle.fill")
@@ -754,6 +764,10 @@ enum SettingsSection: CaseIterable, Identifiable {
         case .permissions: L("权限", "Permissions")
         case .diagnostics: L("诊断", "Diagnostics")
         }
+    }
+
+    var isBeta: Bool {
+        self == .agents
     }
 
     var systemImage: String {

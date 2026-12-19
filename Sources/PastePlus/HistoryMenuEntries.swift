@@ -167,15 +167,20 @@ extension HistoryPanelViewModel {
     private func agentSubmenu(for record: ClipboardRecord) -> HistoryMenuEntry {
         let custom = appState.settings.customAgentDescriptors
         let preferredID = appState.settings.preferredOutboundAgentID
+        let cachedAgents = InstalledAgentMenuCache.shared.snapshot(custom: custom)
+        let installedIDs = Set(cachedAgents.desktopAgents.map(\.id)).union(cachedAgents.cliAgents.map(\.descriptor.id))
         var subEntries: [HistoryMenuEntry] = []
 
         if let preferred = AgentRegistry.descriptor(id: preferredID, custom: custom) {
-            subEntries.append(.action(L("发送到默认（\(preferred.displayName)）", "Send to Default (\(preferred.displayName))"), symbol: "paperplane") { [weak self] in
+            let isInstalled = installedIDs.contains(preferred.id)
+            let title = isInstalled
+                ? L("发送到默认（\(preferred.displayName)）", "Send to Default (\(preferred.displayName))")
+                : L("发送到默认（\(preferred.displayName) · 未安装）", "Send to Default (\(preferred.displayName) · Not Installed)")
+            subEntries.append(.action(title, symbol: "paperplane", isEnabled: isInstalled) { [weak self] in
                 self?.sendRecordToAgent(record, agentID: preferred.id)
             })
         }
 
-        let cachedAgents = InstalledAgentMenuCache.shared.snapshot(custom: custom)
         let desktopAgents = cachedAgents.desktopAgents
             .filter { $0.id != preferredID }
         for agent in desktopAgents {
@@ -184,21 +189,26 @@ extension HistoryPanelViewModel {
             })
         }
 
-        let cliAgents = cachedAgents.cliAgents
-        let cliTargets = cliAgents.isEmpty
-            ? AgentRegistry.mergedDescriptors(custom: custom)
-                .filter { $0.capabilities.contains(.acceptsCLIPathReference) }
-                .prefix(3)
-                .map { ($0, URL(fileURLWithPath: "/usr/bin/\($0.cliCommandNames.first ?? $0.id)")) }
-            : cliAgents
-
+        let cliTargets = cachedAgents.cliAgents
         if !cliTargets.isEmpty {
-            subEntries.append(.separator)
+            if !subEntries.isEmpty {
+                subEntries.append(.separator)
+            }
             for (agent, _) in cliTargets {
                 subEntries.append(.action(L("复制 \(agent.displayName) 引用 (@path)", "Copy \(agent.displayName) Reference (@path)"), symbol: "terminal") { [weak self] in
                     self?.copyRecordCLIReference(record, agentID: agent.id)
                 })
             }
+        }
+
+        if installedIDs.isEmpty {
+            if !subEntries.isEmpty {
+                subEntries.append(.separator)
+            }
+            subEntries.append(.action(L("配置 AI 目标…", "Configure AI Targets…"), symbol: "gearshape") { [weak self] in
+                self?.onClose()
+                NotificationCenter.default.post(name: Notification.Name("pasteplus.openAgentSettings"), object: nil)
+            })
         }
 
         return .submenu(L("发送到 AI", "Send to AI"), symbol: "sparkles", subEntries)

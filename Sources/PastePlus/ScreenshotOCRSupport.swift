@@ -57,23 +57,10 @@ enum ScreenshotOCRService {
             orientation: .up,
             configuration: configuration
         )
-        struct SendableCGImage: @unchecked Sendable { let image: CGImage }
-        let stored = SendableCGImage(image: image)
-        let blocks: [StructuredOCRBlock] = await Task.detached(priority: .userInitiated) {
-            return AgentRuntimeHost.recognizeTextBoxes(in: stored.image).map { entry in
-                StructuredOCRBlock(
-                    text: entry.text,
-                    x: Double(entry.box.minX),
-                    y: Double(entry.box.minY),
-                    width: Double(entry.box.width),
-                    height: Double(entry.box.height)
-                )
-            }
-        }.value
         return ScreenshotOCRResult(
             analysis: analysis,
             transcript: analysis.transcript.trimmingCharacters(in: .whitespacesAndNewlines),
-            blocks: blocks
+            blocks: []
         )
     }
 }

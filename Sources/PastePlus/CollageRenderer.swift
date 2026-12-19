@@ -217,12 +217,83 @@ enum CollageRenderer {
 
     // MARK: - Smart Long-Image Pager
 
+    /// 单张长图导出最大像素预算（80 MP，与 Windows 端一致），避免超长图整幅解码触发 GB 级峰值内存。
+    private static let maxLongImageExportPixels: Int64 = 80_000_000
+
     struct LongImagePagerAnalysis: Equatable, Sendable {
         let path: String
         let pixelWidth: Int
         let pixelHeight: Int
         let aspect: LongImagePageAspectRatio
         let slices: [LongImagePageSlice]
+        let rowEnergies: [Double]
+        let analysisHeight: Int
+    }
+
+    /// 复用已采样的行能量轮廓重新切页（切换目标比例时免重读、免重解码）。
+    static func replanLongImagePages(
+        from analysis: LongImagePagerAnalysis,
+        aspect: LongImagePageAspectRatio
+    ) -> LongImagePagerAnalysis {
+        let slices = planSlicesFromEnergies(
+            pixelWidth: analysis.pixelWidth,
+            pixelHeight: analysis.pixelHeight,
+            analysisHeight: analysis.analysisHeight,
+            rowEnergies: analysis.rowEnergies,
+            aspect: aspect
+        )
+        return LongImagePagerAnalysis(
+            path: analysis.path,
+            pixelWidth: analysis.pixelWidth,
+            pixelHeight: analysis.pixelHeight,
+            aspect: aspect,
+            slices: slices,
+            rowEnergies: analysis.rowEnergies,
+            analysisHeight: analysis.analysisHeight
+        )
+    }
+
+    private static func planSlicesFromEnergies(
+        pixelWidth: Int,
+        pixelHeight: Int,
+        analysisHeight: Int,
+        rowEnergies: [Double],
+        aspect: LongImagePageAspectRatio
+    ) -> [LongImagePageSlice] {
+        if analysisHeight == pixelHeight {
+            return LongImagePagePlanner.planPages(
+                imageWidth: pixelWidth,
+                imageHeight: pixelHeight,
+                rowEnergies: rowEnergies,
+                aspect: aspect
+            )
+        }
+        let scaleY = Double(analysisHeight) / Double(max(1, pixelHeight))
+        let effectiveWidth = max(1, Int((Double(pixelWidth) * scaleY).rounded()))
+        let sampledSlices = LongImagePagePlanner.planPages(
+            imageWidth: effectiveWidth,
+            imageHeight: analysisHeight,
+            rowEnergies: rowEnergies,
+            aspect: aspect
+        )
+        var remapped: [LongImagePageSlice] = []
+        var previousEnd = 0
+        for (index, slice) in sampledSlices.enumerated() {
+            let startY = index == 0 ? 0 : previousEnd
+            if startY >= pixelHeight { break }
+            let endY: Int
+            if index == sampledSlices.count - 1 {
+                endY = pixelHeight
+            } else {
+                let remainingNonFinal = sampledSlices.count - 1 - index
+                let maxAllowedEnd = max(startY + 1, pixelHeight - remainingNonFinal)
+                let scaledEnd = Int((Double(slice.endY) / scaleY).rounded())
+                endY = min(maxAllowedEnd, max(startY + 1, scaledEnd))
+            }
+            remapped.append(LongImagePageSlice(index: remapped.count, startY: startY, height: endY - startY))
+            previousEnd = endY
+        }
+        return remapped
     }
 
     private static func orientedCGImage(
@@ -318,49 +389,22 @@ enum CollageRenderer {
             )
         }
 
-        let finalSlices: [LongImagePageSlice]
-        if analysisHeight == pixelHeight {
-            finalSlices = LongImagePagePlanner.planPages(
-                imageWidth: pixelWidth,
-                imageHeight: pixelHeight,
-                rowEnergies: rowEnergies,
-                aspect: aspect
-            )
-        } else {
-            let scaleY = Double(analysisHeight) / Double(pixelHeight)
-            let effectiveWidth = max(1, Int((Double(pixelWidth) * scaleY).rounded()))
-            let sampledSlices = LongImagePagePlanner.planPages(
-                imageWidth: effectiveWidth,
-                imageHeight: analysisHeight,
-                rowEnergies: rowEnergies,
-                aspect: aspect
-            )
-            var remapped: [LongImagePageSlice] = []
-            var previousEnd = 0
-            for (index, slice) in sampledSlices.enumerated() {
-                let startY = index == 0 ? 0 : previousEnd
-                if startY >= pixelHeight { break }
-                let endY: Int
-                if index == sampledSlices.count - 1 {
-                    endY = pixelHeight
-                } else {
-                    let remainingNonFinal = sampledSlices.count - 1 - index
-                    let maxAllowedEnd = max(startY + 1, pixelHeight - remainingNonFinal)
-                    let scaledEnd = Int((Double(slice.endY) / scaleY).rounded())
-                    endY = min(maxAllowedEnd, max(startY + 1, scaledEnd))
-                }
-                remapped.append(LongImagePageSlice(index: remapped.count, startY: startY, height: endY - startY))
-                previousEnd = endY
-            }
-            finalSlices = remapped
-        }
+        let finalSlices = planSlicesFromEnergies(
+            pixelWidth: pixelWidth,
+            pixelHeight: pixelHeight,
+            analysisHeight: analysisHeight,
+            rowEnergies: rowEnergies,
+            aspect: aspect
+        )
 
         return LongImagePagerAnalysis(
             path: path,
             pixelWidth: pixelWidth,
             pixelHeight: pixelHeight,
             aspect: aspect,
-            slices: finalSlices
+            slices: finalSlices,
+            rowEnergies: rowEnergies,
+            analysisHeight: analysisHeight
         )
     }
 
@@ -394,11 +438,26 @@ enum CollageRenderer {
         }
         let url = URL(fileURLWithPath: path)
         let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions as CFDictionary),
-              let decoded = orientedCGImage(from: source, maxPixelSize: nil) else {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions as CFDictionary) else {
+            return false
+        }
+        // 按 80 MP 预算按需限制最大解码边长，防止超巨幅图片整幅解码撑爆内存。
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let rawW = (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
+        let rawH = (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
+        let totalPixels = Int64(rawW) * Int64(rawH)
+        let cappedMaxEdge: Int?
+        if totalPixels > maxLongImageExportPixels, rawW > 0, rawH > 0 {
+            let scale = sqrt(Double(maxLongImageExportPixels) / Double(totalPixels))
+            cappedMaxEdge = max(1, Int((Double(max(rawW, rawH)) * scale).rounded(.down)))
+        } else {
+            cappedMaxEdge = nil
+        }
+        guard let decoded = orientedCGImage(from: source, maxPixelSize: cappedMaxEdge) else {
             return false
         }
         let cgImage = decoded.cgImage
+        let coordScaleY = Double(cgImage.height) / Double(max(1, decoded.pixelHeight))
 
         let targetSlices: [LongImagePageSlice]
         if let onlyIndex {
@@ -413,8 +472,10 @@ enum CollageRenderer {
         for slice in targetSlices {
             guard !Task.isCancelled else { return false }
             let success: Bool = autoreleasepool {
-                let clampedStart = min(max(slice.startY, 0), max(0, cgImage.height - 1))
-                let clampedHeight = min(max(slice.height, 1), cgImage.height - clampedStart)
+                let scaledStart = Int((Double(slice.startY) * coordScaleY).rounded(.down))
+                let scaledHeight = Int((Double(slice.height) * coordScaleY).rounded())
+                let clampedStart = min(max(scaledStart, 0), max(0, cgImage.height - 1))
+                let clampedHeight = min(max(scaledHeight, 1), cgImage.height - clampedStart)
                 let cropRect = CGRect(x: 0, y: clampedStart, width: cgImage.width, height: clampedHeight)
                 guard let cropped = cgImage.cropping(to: cropRect) else {
                     return false

@@ -391,6 +391,9 @@ final class ScreenshotCaptureController: ObservableObject {
     @Published var translationDisplayMode: ScreenshotTranslationDisplayMode = .text
     @Published private(set) var translatedOverlayImage: NSImage?
     @Published private(set) var translatedOverlayPNGData: Data?
+    @Published private(set) var isRenderingTranslatedOverlay = false
+    @Published private(set) var isRedactingPrivacy = false
+    @Published private(set) var hasStructuredOCRTable = false
 
     // Live export style fields (published individually so slider edits cannot desync nested structs).
     @Published var liveCornerRadius: Double = 0
@@ -523,7 +526,11 @@ final class ScreenshotCaptureController: ObservableObject {
     private var ocrTask: Task<Void, Never>?
     private var translationTask: Task<Void, Never>?
     private var translationRenderTask: Task<Void, Never>?
+    private var structuredOCRTask: Task<Void, Never>?
+    private var redactionTask: Task<Void, Never>?
     private var agentDockTask: Task<Void, Never>?
+    private var cachedStructuredOCRBlocks: (sessionID: UUID, selection: ScreenshotRect, blocks: [StructuredOCRBlock])?
+    private var translatedOverlayCGImage: CGImage?
     private(set) var captureSessionID = UUID()
     /// Single-flight state coalescing repeated screenshot triggers while capture is in progress.
     private var captureFlight = ScreenshotCaptureFlightState()
@@ -560,8 +567,13 @@ final class ScreenshotCaptureController: ObservableObject {
     var isTranslationAvailable: Bool {
         resolvedTranslationProvider != nil
     }
-    var hasStructuredOCRTable: Bool {
-        StructuredOCRFormatter.looksLikeTable(ocrResult?.blocks ?? [])
+    var canRenderTranslatedOverlay: Bool {
+        guard let result = translationResult,
+              result.scope == .fullTranscript,
+              !result.segments.isEmpty else {
+            return false
+        }
+        return true
     }
     var isTranslationInProgress: Bool {
         if case .translating = translationState { return true }
@@ -1140,6 +1152,12 @@ final class ScreenshotCaptureController: ObservableObject {
             leaveClickThroughScrollingChrome(restoreAnnotating: false)
         }
         dismissRecordPopover()
+        redactionTask?.cancel()
+        redactionTask = nil
+        isRedactingPrivacy = false
+        structuredOCRTask?.cancel()
+        structuredOCRTask = nil
+        cachedStructuredOCRBlocks = nil
         agentDockTask?.cancel()
         agentDockTask = nil
         isAgentDockPresented = false
@@ -2155,66 +2173,244 @@ final class ScreenshotCaptureController: ObservableObject {
         }
     }
 
+    func ensureTranslatedOverlayRendered() {
+        guard translatedOverlayImage == nil,
+              !isRenderingTranslatedOverlay,
+              let output = translationResult,
+              output.scope == .fullTranscript,
+              !output.segments.isEmpty,
+              let snapshot = currentRenderSnapshot() else {
+            return
+        }
+        let translatedLines = output.segments.map(\.translatedText)
+        let sessionID = captureSessionID
+        let requestID = output.requestID
+        let targetSelection = snapshot.selection
+        isRenderingTranslatedOverlay = true
+        translationRenderTask?.cancel()
+        translationRenderTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let blocks = await self.resolveStructuredOCRBlocks(for: targetSelection, snapshot: snapshot)
+            guard !Task.isCancelled,
+                  self.captureSessionID == sessionID,
+                  self.translationResult?.requestID == requestID else {
+                self.isRenderingTranslatedOverlay = false
+                return
+            }
+            guard !blocks.isEmpty else {
+                self.isRenderingTranslatedOverlay = false
+                self.translationRenderTask = nil
+                return
+            }
+            let work = Task.detached(priority: .userInitiated) { () -> CGImage? in
+                autoreleasepool {
+                    guard !Task.isCancelled,
+                          let cropped = Self.cropImage(snapshot: snapshot) else {
+                        return nil
+                    }
+                    guard !Task.isCancelled else { return nil }
+                    return ScreenshotInPlaceTranslationRenderer.renderCGImageOnly(
+                        cropped: cropped,
+                        blocks: blocks,
+                        translatedLines: translatedLines
+                    )
+                }
+            }
+            let renderedCG = await withTaskCancellationHandler {
+                await work.value
+            } onCancel: {
+                work.cancel()
+            }
+            guard !Task.isCancelled,
+                  self.captureSessionID == sessionID,
+                  self.translationResult?.requestID == requestID else {
+                self.isRenderingTranslatedOverlay = false
+                return
+            }
+            self.isRenderingTranslatedOverlay = false
+            self.translationRenderTask = nil
+            guard let renderedCG else { return }
+            self.translatedOverlayCGImage = renderedCG
+            self.translatedOverlayImage = NSImage(
+                cgImage: renderedCG,
+                size: NSSize(width: renderedCG.width, height: renderedCG.height)
+            )
+        }
+    }
+
     func copyTranslatedImage() {
-        guard let pngData = translatedOverlayPNGData else { return }
-        if ClipboardCoordinator.shared.writePNG(pngData, policy: .ingestOnce(.image(data: pngData, fileExtension: "png"))) {
-            statusMessage = L("已复制原位译文图", "Copied translated image")
-        } else {
-            statusMessage = L("无法写入系统剪贴板。", "Could not write to system clipboard.")
+        if let pngData = translatedOverlayPNGData {
+            if ClipboardCoordinator.shared.writePNG(pngData, policy: .ingestOnce(.image(data: pngData, fileExtension: "png"))) {
+                statusMessage = L("已复制原位译文图", "Copied translated image")
+            } else {
+                statusMessage = L("无法写入系统剪贴板。", "Could not write to system clipboard.")
+            }
+            return
+        }
+        guard canRenderTranslatedOverlay,
+              let output = translationResult,
+              let snapshot = currentRenderSnapshot() else { return }
+        let existingCG = translatedOverlayCGImage
+        let translatedLines = output.segments.map(\.translatedText)
+        let sessionID = captureSessionID
+        let requestID = output.requestID
+        let targetSelection = snapshot.selection
+        statusMessage = L("正在生成原位译文图…", "Rendering translated image…")
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let blocks = existingCG == nil
+                ? await self.resolveStructuredOCRBlocks(for: targetSelection, snapshot: snapshot)
+                : []
+            struct SendableCG: @unchecked Sendable { let image: CGImage? }
+            let preRendered = SendableCG(image: existingCG)
+            let result = await Task.detached(priority: .userInitiated) { () -> (cgImage: CGImage, pngData: Data)? in
+                autoreleasepool {
+                    if let cg = preRendered.image {
+                        guard let data = ImageExportEncoder.encode(cg, format: .png) else { return nil }
+                        return (cg, data)
+                    }
+                    guard !blocks.isEmpty,
+                          let cropped = Self.cropImage(snapshot: snapshot) else { return nil }
+                    return ScreenshotInPlaceTranslationRenderer.renderCGImage(
+                        cropped: cropped,
+                        blocks: blocks,
+                        translatedLines: translatedLines
+                    )
+                }
+            }.value
+            guard self.captureSessionID == sessionID,
+                  self.translationResult?.requestID == requestID,
+                  let result else { return }
+            self.translatedOverlayCGImage = result.cgImage
+            self.translatedOverlayImage = NSImage(
+                cgImage: result.cgImage,
+                size: NSSize(width: result.cgImage.width, height: result.cgImage.height)
+            )
+            self.translatedOverlayPNGData = result.pngData
+            if ClipboardCoordinator.shared.writePNG(result.pngData, policy: .ingestOnce(.image(data: result.pngData, fileExtension: "png"))) {
+                self.statusMessage = L("已复制原位译文图", "Copied translated image")
+            } else {
+                self.statusMessage = L("无法写入系统剪贴板。", "Could not write to system clipboard.")
+            }
+        }
+    }
+
+    private func resolveStructuredOCRBlocks(
+        for targetSelection: ScreenshotRect,
+        snapshot: ScreenshotRenderSnapshot
+    ) async -> [StructuredOCRBlock] {
+        if let cached = cachedStructuredOCRBlocks,
+           cached.sessionID == captureSessionID,
+           cached.selection == targetSelection {
+            return cached.blocks
+        }
+        let sessionID = captureSessionID
+        let work = Task.detached(priority: .userInitiated) { () -> [StructuredOCRBlock] in
+            guard !Task.isCancelled,
+                  let cropped = Self.cropImage(snapshot: snapshot) else { return [] }
+            guard !Task.isCancelled else { return [] }
+            return AgentRuntimeHost.recognizeTextBoxes(in: cropped).map { entry in
+                StructuredOCRBlock(
+                    text: entry.text,
+                    x: Double(entry.box.minX),
+                    y: Double(entry.box.minY),
+                    width: Double(entry.box.width),
+                    height: Double(entry.box.height)
+                )
+            }
+        }
+        let blocks = await withTaskCancellationHandler {
+            await work.value
+        } onCancel: {
+            work.cancel()
+        }
+        if !Task.isCancelled, captureSessionID == sessionID {
+            cachedStructuredOCRBlocks = (sessionID, targetSelection, blocks)
+            hasStructuredOCRTable = StructuredOCRFormatter.looksLikeTable(blocks)
+        }
+        return blocks
+    }
+
+    private func copyStructuredOCR(
+        successMessage: String,
+        format: @escaping @Sendable ([StructuredOCRBlock], String) -> String
+    ) {
+        let transcript = ocrResult?.transcript ?? ""
+        guard let snapshot = currentRenderSnapshot() else {
+            guard !transcript.isEmpty else { return }
+            if ClipboardCoordinator.shared.writeString(transcript, policy: .ingestOnce(.text(transcript))) {
+                statusMessage = successMessage
+            }
+            return
+        }
+        let sessionID = captureSessionID
+        let targetSelection = snapshot.selection
+        structuredOCRTask?.cancel()
+        structuredOCRTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let blocks = await self.resolveStructuredOCRBlocks(for: targetSelection, snapshot: snapshot)
+            guard !Task.isCancelled, self.captureSessionID == sessionID else { return }
+            let formatted = await Task.detached(priority: .userInitiated) {
+                format(blocks, transcript)
+            }.value
+            guard !Task.isCancelled, self.captureSessionID == sessionID, !formatted.isEmpty else { return }
+            self.structuredOCRTask = nil
+            if ClipboardCoordinator.shared.writeString(formatted, policy: .ingestOnce(.text(formatted))) {
+                self.statusMessage = successMessage
+            }
         }
     }
 
     func copyOCRAsMarkdownTable() {
-        let blocks = ocrResult?.blocks ?? []
-        let formatted = blocks.isEmpty
-            ? (ocrResult?.transcript ?? "")
-            : StructuredOCRFormatter.formatTable(blocks, format: .markdown)
-        guard !formatted.isEmpty else { return }
-        if ClipboardCoordinator.shared.writeString(formatted, policy: .ingestOnce(.text(formatted))) {
-            statusMessage = L("已复制为 Markdown 表格", "Copied as Markdown table")
+        copyStructuredOCR(successMessage: L("已复制为 Markdown 表格", "Copied as Markdown table")) { blocks, transcript in
+            blocks.isEmpty ? transcript : StructuredOCRFormatter.formatTable(blocks, format: .markdown)
         }
     }
 
     func copyOCRAsTSVTable() {
-        let blocks = ocrResult?.blocks ?? []
-        let formatted = blocks.isEmpty
-            ? (ocrResult?.transcript ?? "")
-            : StructuredOCRFormatter.formatTable(blocks, format: .tsv)
-        guard !formatted.isEmpty else { return }
-        if ClipboardCoordinator.shared.writeString(formatted, policy: .ingestOnce(.text(formatted))) {
-            statusMessage = L("已复制为 TSV 表格（可直接贴入 Excel）", "Copied as TSV table")
+        copyStructuredOCR(successMessage: L("已复制为 TSV 表格（可直接贴入 Excel）", "Copied as TSV table")) { blocks, transcript in
+            blocks.isEmpty ? transcript : StructuredOCRFormatter.formatTable(blocks, format: .tsv)
         }
     }
 
     func copyOCRAsCleanCode() {
-        let blocks = ocrResult?.blocks ?? []
-        let formatted = blocks.isEmpty
-            ? (ocrResult?.transcript ?? "")
-            : StructuredOCRFormatter.formatCode(blocks)
-        guard !formatted.isEmpty else { return }
-        if ClipboardCoordinator.shared.writeString(formatted, policy: .ingestOnce(.text(formatted))) {
-            statusMessage = L("已去除行号并复制代码", "Copied code without line numbers")
+        copyStructuredOCR(successMessage: L("已去除行号并复制代码", "Copied code without line numbers")) { blocks, transcript in
+            blocks.isEmpty ? transcript : StructuredOCRFormatter.formatCode(blocks)
         }
     }
 
     func redactChatPrivacy() {
         guard phase == .annotating,
+              !isRedactingPrivacy,
               commitTextDraft(),
-              let snapshot = currentRenderSnapshot(),
-              let cropped = Self.cropImage(snapshot: snapshot) else {
+              let snapshot = currentRenderSnapshot() else {
             return
         }
+        isRedactingPrivacy = true
         statusMessage = L("正在本地识别聊天隐私信息…", "Detecting chat privacy regions locally…")
-        let stored = ScreenshotStoredImage(image: cropped)
         let sessionID = captureSessionID
-        Task { @MainActor [weak self] in
-            let generated = await Task.detached(priority: .userInitiated) { () -> [ScreenshotAnnotation] in
-                guard let img = stored.image else { return [] }
-                return ScreenshotChatPrivacyRedactor.generateRedactionAnnotations(for: img)
-            }.value
+        redactionTask?.cancel()
+        redactionTask = Task { @MainActor [weak self] in
+            let work = Task.detached(priority: .userInitiated) { () -> [ScreenshotAnnotation] in
+                guard !Task.isCancelled,
+                      let cropped = Self.cropImage(snapshot: snapshot) else { return [] }
+                guard !Task.isCancelled else { return [] }
+                return ScreenshotChatPrivacyRedactor.generateRedactionAnnotations(for: cropped)
+            }
+            let generated = await withTaskCancellationHandler {
+                await work.value
+            } onCancel: {
+                work.cancel()
+            }
             guard let self,
+                  !Task.isCancelled,
                   self.phase == .annotating,
-                  self.captureSessionID == sessionID else { return }
+                  self.captureSessionID == sessionID else {
+                self?.isRedactingPrivacy = false
+                return
+            }
+            self.isRedactingPrivacy = false
+            self.redactionTask = nil
             guard !generated.isEmpty else {
                 self.statusMessage = L("未检测到明显的聊天头像、昵称或顶栏。", "No chat avatars, nicknames, or conversation title detected.")
                 return
@@ -2253,50 +2449,18 @@ final class ScreenshotCaptureController: ObservableObject {
         case let .success(output):
             translationResult = output
             translationState = .ready(output.scope)
-            if output.scope == .fullTranscript,
-               !output.segments.isEmpty,
-               let blocks = ocrResult?.blocks,
-               !blocks.isEmpty,
-               let snapshot = currentRenderSnapshot() {
-                let translatedLines = output.segments.map(\.translatedText)
-                let sessionID = captureSessionID
-                translationRenderTask?.cancel()
-                translationRenderTask = Task { @MainActor [weak self] in
-                    let work = Task.detached(priority: .userInitiated) { () -> (cgImage: CGImage, pngData: Data)? in
-                        autoreleasepool {
-                            guard !Task.isCancelled,
-                                  let cropped = Self.cropImage(snapshot: snapshot) else {
-                                return nil
-                            }
-                            guard !Task.isCancelled else { return nil }
-                            return ScreenshotInPlaceTranslationRenderer.renderCGImage(
-                                cropped: cropped,
-                                blocks: blocks,
-                                translatedLines: translatedLines
-                            )
-                        }
-                    }
-                    let rendered = await withTaskCancellationHandler {
-                        await work.value
-                    } onCancel: {
-                        work.cancel()
-                    }
-                    guard let self,
-                          !Task.isCancelled,
-                          self.captureSessionID == sessionID,
-                          self.translationRequest?.id == requestID else { return }
-                    self.translationRenderTask = nil
-                    guard let rendered else { return }
-                    self.translatedOverlayImage = NSImage(
-                        cgImage: rendered.cgImage,
-                        size: NSSize(width: rendered.cgImage.width, height: rendered.cgImage.height)
-                    )
-                    self.translatedOverlayPNGData = rendered.pngData
-                }
+            translatedOverlayCGImage = nil
+            translatedOverlayImage = nil
+            translatedOverlayPNGData = nil
+            isRenderingTranslatedOverlay = false
+            if translationDisplayMode == .inPlaceImage {
+                ensureTranslatedOverlayRendered()
             }
         case let .failure(error):
             translationRenderTask?.cancel()
             translationRenderTask = nil
+            isRenderingTranslatedOverlay = false
+            translatedOverlayCGImage = nil
             translationResult = nil
             translatedOverlayImage = nil
             translatedOverlayPNGData = nil
@@ -2356,39 +2520,46 @@ final class ScreenshotCaptureController: ObservableObject {
             appState.updateSettings { $0.hasAcceptedRemoteAgentPrivacyNotice = true }
         }
 
-        let segments: [ScreenshotTranslationSegment]
-        if scope == .fullTranscript,
-           let blocks = ocrResult?.blocks,
-           !blocks.isEmpty,
-           blocks.count <= 80 {
-            segments = blocks.map { ScreenshotTranslationSegment(id: UUID(), sourceText: $0.text) }
-        } else {
-            segments = []
-        }
-
         translationTask?.cancel()
         translationTask = nil
         translationRenderTask?.cancel()
         translationRenderTask = nil
-
-        let request = ScreenshotTranslationRequest(
-            text: text,
-            scope: scope,
-            segments: segments
-        )
-        translationRequest = request
-        translationResult = nil
+        isRenderingTranslatedOverlay = false
+        translatedOverlayCGImage = nil
         translatedOverlayImage = nil
         translatedOverlayPNGData = nil
         translationDisplayMode = .text
         translationState = .translating(scope)
         statusMessage = nil
 
-        if case let .modelEndpoint(endpoint) = provider {
-            let sourceTexts = segments.isEmpty ? [text] : segments.map(\.sourceText)
-            let pair = request.pair
-            let sessionID = captureSessionID
-            translationTask = Task { @MainActor [weak self] in
+        let sessionID = captureSessionID
+        let snapshotForBlocks = scope == .fullTranscript ? currentRenderSnapshot() : nil
+        translationTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let segments: [ScreenshotTranslationSegment]
+            if scope == .fullTranscript, let snapshot = snapshotForBlocks {
+                let blocks = await self.resolveStructuredOCRBlocks(for: snapshot.selection, snapshot: snapshot)
+                guard !Task.isCancelled, self.captureSessionID == sessionID else { return }
+                if !blocks.isEmpty, blocks.count <= 80 {
+                    segments = blocks.map { ScreenshotTranslationSegment(id: UUID(), sourceText: $0.text) }
+                } else {
+                    segments = []
+                }
+            } else {
+                segments = []
+            }
+
+            let request = ScreenshotTranslationRequest(
+                text: text,
+                scope: scope,
+                segments: segments
+            )
+            self.translationRequest = request
+            self.translationResult = nil
+
+            if case let .modelEndpoint(endpoint) = provider {
+                let sourceTexts = segments.isEmpty ? [text] : segments.map(\.sourceText)
+                let pair = request.pair
                 do {
                     let translated = try await ModelChatClient.shared.translateTexts(
                         sourceTexts,
@@ -2396,8 +2567,7 @@ final class ScreenshotCaptureController: ObservableObject {
                         targetLanguage: pair.target.identifier,
                         endpoint: endpoint
                     )
-                    guard let self,
-                          !Task.isCancelled,
+                    guard !Task.isCancelled,
                           self.captureSessionID == sessionID,
                           self.translationRequest?.id == request.id else { return }
                     self.translationTask = nil
@@ -2420,13 +2590,14 @@ final class ScreenshotCaptureController: ObservableObject {
                 } catch is CancellationError {
                     return
                 } catch {
-                    guard let self,
-                          !Task.isCancelled,
+                    guard !Task.isCancelled,
                           self.captureSessionID == sessionID,
                           self.translationRequest?.id == request.id else { return }
                     self.translationTask = nil
                     self.finishTranslation(requestID: request.id, result: .failure(error))
                 }
+            } else {
+                self.translationTask = nil
             }
         }
     }
@@ -2503,10 +2674,16 @@ final class ScreenshotCaptureController: ObservableObject {
     private func invalidateOCRCache() {
         ocrTask?.cancel()
         ocrTask = nil
+        structuredOCRTask?.cancel()
+        structuredOCRTask = nil
+        cachedStructuredOCRBlocks = nil
+        hasStructuredOCRTable = false
         translationTask?.cancel()
         translationTask = nil
         translationRenderTask?.cancel()
         translationRenderTask = nil
+        isRenderingTranslatedOverlay = false
+        translatedOverlayCGImage = nil
         ocrRequestID = UUID()
         ocrSelection = nil
         ocrResult = nil
@@ -5802,7 +5979,7 @@ final class ScreenshotCaptureController: ObservableObject {
     // MARK: - AI Canvas Assistant Dock
 
     func toggleAgentDock() {
-        guard phase == .annotating, selection != nil else { return }
+        guard phase == .annotating, !isLongImageSession, selection != nil else { return }
         guard commitTextDraft() else { return }
         if isPickingColor {
             stopColorPicker(copy: false)
@@ -5833,14 +6010,76 @@ final class ScreenshotCaptureController: ObservableObject {
         }
     }
 
-    func makeAgentSurfaceContext() -> (croppedImage: CGImage?, croppedPNGData: Data?, selection: ScreenshotRect)? {
+    /// 后台一次性完成截图裁图、OCR 缓存复用及按需单次 PNG 缩放编码，避免主线程卡顿与多份全尺寸位图叠加。
+    func prepareAgentSurfacePayload(
+        includeImage: Bool,
+        maxPixelEdge: Int
+    ) async -> (textItems: [AgentSceneTextItem], imageData: Data?, selection: ScreenshotRect)? {
         guard let selection,
-              let snapshot = currentRenderSnapshot(),
-              let cropped = Self.cropImage(snapshot: snapshot) else {
+              let snapshot = currentRenderSnapshot() else {
             return nil
         }
-        let pngData = ImageExportEncoder.encode(cropped, format: .png)
-        return (cropped, pngData, selection)
+        let sessionID = captureSessionID
+        let cachedBlocks: [StructuredOCRBlock]?
+        if let cached = cachedStructuredOCRBlocks,
+           cached.sessionID == sessionID,
+           cached.selection == selection {
+            cachedBlocks = cached.blocks
+        } else {
+            cachedBlocks = nil
+        }
+
+        let work = Task.detached(priority: .userInitiated) { () -> (blocks: [StructuredOCRBlock], imageData: Data?)? in
+            autoreleasepool {
+                guard !Task.isCancelled else { return nil }
+                if let cachedBlocks, !includeImage {
+                    return (cachedBlocks, nil)
+                }
+                guard let cropped = Self.cropImage(snapshot: snapshot) else { return nil }
+                guard !Task.isCancelled else { return nil }
+                let resolvedBlocks: [StructuredOCRBlock]
+                if let cachedBlocks {
+                    resolvedBlocks = cachedBlocks
+                } else {
+                    resolvedBlocks = AgentRuntimeHost.recognizeTextBoxes(in: cropped).map { entry in
+                        StructuredOCRBlock(
+                            text: entry.text,
+                            x: Double(entry.box.minX),
+                            y: Double(entry.box.minY),
+                            width: Double(entry.box.width),
+                            height: Double(entry.box.height)
+                        )
+                    }
+                }
+                guard !Task.isCancelled else { return nil }
+                let imageData = includeImage
+                    ? AgentOutboundService.downscaleCGImageToPNG(cropped, maxPixelEdge: maxPixelEdge)
+                    : nil
+                return (resolvedBlocks, imageData)
+            }
+        }
+        guard let computed = await withTaskCancellationHandler(operation: {
+            await work.value
+        }, onCancel: {
+            work.cancel()
+        }) else {
+            return nil
+        }
+        guard !Task.isCancelled, captureSessionID == sessionID else {
+            return nil
+        }
+        if cachedBlocks == nil {
+            cachedStructuredOCRBlocks = (sessionID, selection, computed.blocks)
+            hasStructuredOCRTable = StructuredOCRFormatter.looksLikeTable(computed.blocks)
+        }
+        let textItems = computed.blocks.enumerated().map { idx, entry in
+            AgentSceneTextItem(
+                id: "t\(idx)",
+                text: entry.text,
+                rect: [entry.x, entry.y, entry.width, entry.height]
+            )
+        }
+        return (textItems, computed.imageData, selection)
     }
 
     func beginAgentUndoTransaction() {
@@ -5850,11 +6089,16 @@ final class ScreenshotCaptureController: ObservableObject {
     }
 
     func appendAgentAnnotation(_ annotation: ScreenshotAnnotation, sessionID: UUID? = nil) {
+        appendAgentAnnotations([annotation], sessionID: sessionID)
+    }
+
+    func appendAgentAnnotations(_ newAnnotations: [ScreenshotAnnotation], sessionID: UUID? = nil) {
+        guard !newAnnotations.isEmpty else { return }
         if let sessionID, !isAgentSessionActive(sessionID) {
             return
         }
         guard phase == .annotating else { return }
-        annotations.append(annotation)
+        annotations.append(contentsOf: newAnnotations)
         persistActiveRegionState()
     }
 
@@ -7307,6 +7551,9 @@ final class ScreenshotCaptureController: ObservableObject {
         invalidateOCRCache()
         removeMonitors()
         dismissRecordPopover()
+        redactionTask?.cancel()
+        redactionTask = nil
+        isRedactingPrivacy = false
         agentDockTask?.cancel()
         agentDockTask = nil
         isAgentDockPresented = false

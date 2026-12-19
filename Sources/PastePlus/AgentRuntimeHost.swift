@@ -18,8 +18,18 @@ final class AgentRuntimeHost: @unchecked Sendable {
 
     private static let authorizedCallersDefaultsKey = "local.pasteplus.authorizedAgentCallers"
     private static let maxRequestBytes = 8 * 1024 * 1024
+    private static let maxConcurrentConnections = 16
     private static let readTimeoutSeconds: TimeInterval = 10.0
     private static let writeTimeoutSeconds: TimeInterval = 5.0
+
+    private struct ExecutableHashCacheEntry {
+        let dev: dev_t
+        let ino: ino_t
+        let size: off_t
+        let mtimeSec: Int
+        let mtimeNsec: Int
+        let sha256: String
+    }
 
     private struct EphemeralSession {
         weak var surface: (any AgentActionSurface)?
@@ -45,6 +55,8 @@ final class AgentRuntimeHost: @unchecked Sendable {
     private var ephemeralSessions: [String: EphemeralSession] = [:]
     private var allowOnceCallers: Set<String> = []
     private var pendingPromptWaiters: [String: [CheckedContinuation<Bool, Never>]] = [:]
+    private var activeConnectionCount = 0
+    private var executableHashCache: [String: ExecutableHashCacheEntry] = [:]
 
     private init() {
         Darwin.signal(SIGPIPE, SIG_IGN)
@@ -285,6 +297,22 @@ final class AgentRuntimeHost: @unchecked Sendable {
                 _ = Darwin.fcntl(clientFD, F_SETFL, flags | O_NONBLOCK)
             }
 
+            let acceptedSlot: Bool = stateLock.withLock {
+                if activeConnectionCount >= Self.maxConcurrentConnections {
+                    return false
+                }
+                activeConnectionCount += 1
+                return true
+            }
+            guard acceptedSlot else {
+                writeResponse(
+                    .failure(code: AgentWireError.internalError, message: "Too many concurrent requests. Please retry shortly."),
+                    to: clientFD
+                )
+                Darwin.close(clientFD)
+                continue
+            }
+
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 guard let self else {
                     Darwin.close(clientFD)
@@ -302,6 +330,7 @@ final class AgentRuntimeHost: @unchecked Sendable {
         defer {
             if closeFDOnEarlyReturn {
                 Darwin.close(clientFD)
+                stateLock.withLock { activeConnectionCount = max(0, activeConnectionCount - 1) }
             }
         }
 
@@ -348,7 +377,12 @@ final class AgentRuntimeHost: @unchecked Sendable {
 
         closeFDOnEarlyReturn = false
         Task { [weak self] in
-            defer { Darwin.close(clientFD) }
+            defer {
+                Darwin.close(clientFD)
+                self?.stateLock.withLock {
+                    self?.activeConnectionCount = max(0, (self?.activeConnectionCount ?? 1) - 1)
+                }
+            }
             guard let self else { return }
             let response = await self.processRequest(request, peerPID: peerPID)
             self.writeResponse(response, to: clientFD)
@@ -530,11 +564,43 @@ final class AgentRuntimeHost: @unchecked Sendable {
     }
 
     private func executableSHA256Hex(atPath path: String) -> String? {
+        var st = stat()
+        guard Darwin.lstat(path, &st) == 0 else {
+            return nil
+        }
+        let cached: String? = stateLock.withLock {
+            guard let entry = executableHashCache[path],
+                  entry.dev == st.st_dev,
+                  entry.ino == st.st_ino,
+                  entry.size == st.st_size,
+                  entry.mtimeSec == st.st_mtimespec.tv_sec,
+                  entry.mtimeNsec == st.st_mtimespec.tv_nsec else {
+                return nil
+            }
+            return entry.sha256
+        }
+        if let cached {
+            return cached
+        }
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: [.mappedIfSafe]) else {
             return nil
         }
         let digest = SHA256.hash(data: data)
-        return digest.map { String(format: "%02x", $0) }.joined()
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        stateLock.withLock {
+            if executableHashCache.count >= 64 {
+                executableHashCache.removeAll(keepingCapacity: true)
+            }
+            executableHashCache[path] = ExecutableHashCacheEntry(
+                dev: st.st_dev,
+                ino: st.st_ino,
+                size: st.st_size,
+                mtimeSec: st.st_mtimespec.tv_sec,
+                mtimeNsec: st.st_mtimespec.tv_nsec,
+                sha256: hex
+            )
+        }
+        return hex
     }
 
     private func promptCallerApproval(callerPath: String, sha256: String) async -> Bool {
@@ -1092,15 +1158,13 @@ final class AgentRuntimeHost: @unchecked Sendable {
             plain.contentPadding = 0
             return plain
         }
-        let pngData: Data? = await MainActor.run {
-            ScreenshotRenderer.renderCropped(
-                cropped: cgImage,
-                selection: ScreenshotRect(x: 0, y: 0, width: widthDouble, height: heightDouble),
-                annotations: builtAnnotations,
-                style: style,
-                format: .png
-            )
-        }
+        let pngData: Data? = ScreenshotRenderer.renderCropped(
+            cropped: cgImage,
+            selection: ScreenshotRect(x: 0, y: 0, width: widthDouble, height: heightDouble),
+            annotations: builtAnnotations,
+            style: style,
+            format: .png
+        )
         guard let pngData else {
             throw AgentWireError(code: AgentWireError.internalError, message: "Failed to render annotated image.")
         }
@@ -1196,15 +1260,13 @@ final class AgentRuntimeHost: @unchecked Sendable {
             return data
         }
         let style = await MainActor.run { appState.settings.screenshotStyle }
-        let rendered = await MainActor.run {
-            ScreenshotRenderer.renderCropped(
-                cropped: cgImage,
-                selection: ScreenshotRect(x: 0, y: 0, width: logicalWidth, height: logicalHeight),
-                annotations: [],
-                style: style,
-                format: .png
-            )
-        }
+        let rendered = ScreenshotRenderer.renderCropped(
+            cropped: cgImage,
+            selection: ScreenshotRect(x: 0, y: 0, width: logicalWidth, height: logicalHeight),
+            annotations: [],
+            style: style,
+            format: .png
+        )
         guard let rendered else {
             throw AgentWireError(code: AgentWireError.internalError, message: "Styled capture rendering failed.")
         }

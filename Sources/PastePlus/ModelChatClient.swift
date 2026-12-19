@@ -91,7 +91,7 @@ enum ModelChatClientError: LocalizedError {
         case .noConfiguredEndpoint:
             return L("尚未配置可用 AI 模型服务。请在「设置 → AI 与 Agent」添加，或先扫描本机 Ollama / LM Studio。", "No AI model endpoint configured yet. Add one or scan local Ollama / LM Studio in Settings → AI & Agents.")
         case .missingModelIdentifier:
-            return L("当前模型配置缺少模型名称（modelIdentifier）。", "The selected endpoint configuration is missing a model name.")
+            return L("当前模型配置缺少模型名称，请在「设置 → AI 与 Agent」中填写。", "The selected endpoint is missing a model name. Please set one in Settings → AI & Agents.")
         case let .missingAPIKey(name):
             return L("「\(name)」需要填写 API Key 后才能使用。", "\"\(name)\" requires an API Key before calling.")
         case let .httpError(code, detail):
@@ -271,6 +271,16 @@ final class ModelChatClient: Sendable {
         let toolDefs = surface.toolDefinitions
         let sceneSummaryJSON = encodeJSONString(sceneContext) ?? "{}"
 
+        let imageBase64: String?
+        if includeImage, let imageData {
+            imageBase64 = await Task.detached(priority: .userInitiated) {
+                imageData.base64EncodedString()
+            }.value
+            try Task.checkCancellation()
+        } else {
+            imageBase64 = nil
+        }
+
         let systemPrompt = """
         \(surface.surfaceInstructions)
 
@@ -291,7 +301,7 @@ final class ModelChatClient: Sendable {
                     systemPrompt: systemPrompt,
                     userPrompt: userPrompt,
                     toolDefinitions: toolDefs,
-                    imageData: includeImage ? imageData : nil,
+                    imageBase64: imageBase64,
                     surface: surface,
                     mutationTracker: mutationTracker
                 )
@@ -311,7 +321,7 @@ final class ModelChatClient: Sendable {
             systemPrompt: systemPrompt,
             userPrompt: userPrompt,
             toolDefinitions: toolDefs,
-            imageData: includeImage ? imageData : nil,
+            imageBase64: imageBase64,
             surface: surface
         )
     }
@@ -364,7 +374,7 @@ final class ModelChatClient: Sendable {
                 apiKey: apiKey,
                 systemPrompt: system,
                 userPrompt: inputJSON,
-                imageData: nil
+                imageBase64: nil
             )
             guard let parsed = parseJSONObject(from: contentText),
                   let translations = parsed["translations"] as? [String],
@@ -396,7 +406,7 @@ final class ModelChatClient: Sendable {
         systemPrompt: String,
         userPrompt: String,
         toolDefinitions: [AgentToolDefinition],
-        imageData: Data?,
+        imageBase64: String?,
         surface: AgentActionSurface,
         mutationTracker: ToolMutationTracker
     ) async throws -> AgentSurfaceExecutionSummary {
@@ -409,7 +419,7 @@ final class ModelChatClient: Sendable {
                 systemPrompt: systemPrompt,
                 userPrompt: userPrompt,
                 toolDefinitions: toolDefinitions,
-                imageData: imageData,
+                imageBase64: imageBase64,
                 surface: surface,
                 mutationTracker: mutationTracker
             )
@@ -421,7 +431,7 @@ final class ModelChatClient: Sendable {
                 systemPrompt: systemPrompt,
                 userPrompt: userPrompt,
                 toolDefinitions: toolDefinitions,
-                imageData: imageData,
+                imageBase64: imageBase64,
                 surface: surface,
                 mutationTracker: mutationTracker
             )
@@ -436,16 +446,15 @@ final class ModelChatClient: Sendable {
         systemPrompt: String,
         userPrompt: String,
         toolDefinitions: [AgentToolDefinition],
-        imageData: Data?,
+        imageBase64: String?,
         surface: AgentActionSurface,
         mutationTracker: ToolMutationTracker
     ) async throws -> AgentSurfaceExecutionSummary {
         var userContent: Any = userPrompt
-        if let imageData {
-            let base64 = imageData.base64EncodedString()
+        if let imageBase64 {
             userContent = [
                 ["type": "text", "text": userPrompt],
-                ["type": "image_url", "image_url": ["url": "data:image/png;base64,\(base64)"]]
+                ["type": "image_url", "image_url": ["url": "data:image/png;base64,\(imageBase64)"]]
             ]
         }
 
@@ -466,10 +475,12 @@ final class ModelChatClient: Sendable {
         }
 
         var appliedToolCount = 0
+        var attemptedCalls = 0
         let maxTurns = 6
         let maxCalls = 24
 
         for _ in 0..<maxTurns {
+            try Task.checkCancellation()
             let body: [String: Any] = [
                 "model": modelID,
                 "messages": messages,
@@ -478,6 +489,7 @@ final class ModelChatClient: Sendable {
                 "temperature": 0.2
             ]
             let json = try await postJSON(url: endpointURL, protocolKind: .openAICompatible, apiKey: apiKey, body: body)
+            try Task.checkCancellation()
             guard let choices = json["choices"] as? [[String: Any]],
                   let first = choices.first,
                   let message = first["message"] as? [String: Any] else {
@@ -501,8 +513,9 @@ final class ModelChatClient: Sendable {
             messages.append(assistantTurn)
 
             for call in toolCalls {
+                try Task.checkCancellation()
                 let callID = (call["id"] as? String) ?? UUID().uuidString
-                if appliedToolCount >= maxCalls {
+                if attemptedCalls >= maxCalls {
                     messages.append([
                         "role": "tool",
                         "tool_call_id": callID,
@@ -510,6 +523,7 @@ final class ModelChatClient: Sendable {
                     ])
                     continue
                 }
+                attemptedCalls += 1
                 let fn = call["function"] as? [String: Any]
                 let toolName = (fn?["name"] as? String) ?? ""
                 let argsJSON = encodeArgumentsJSON(fn?["arguments"])
@@ -525,7 +539,7 @@ final class ModelChatClient: Sendable {
                     "content": output.text
                 ])
             }
-            if appliedToolCount >= maxCalls {
+            if attemptedCalls >= maxCalls {
                 break
             }
         }
@@ -545,18 +559,18 @@ final class ModelChatClient: Sendable {
         systemPrompt: String,
         userPrompt: String,
         toolDefinitions: [AgentToolDefinition],
-        imageData: Data?,
+        imageBase64: String?,
         surface: AgentActionSurface,
         mutationTracker: ToolMutationTracker
     ) async throws -> AgentSurfaceExecutionSummary {
         var userBlocks: [[String: Any]] = []
-        if let imageData {
+        if let imageBase64 {
             userBlocks.append([
                 "type": "image",
                 "source": [
                     "type": "base64",
                     "media_type": "image/png",
-                    "data": imageData.base64EncodedString()
+                    "data": imageBase64
                 ]
             ])
         }
@@ -575,10 +589,12 @@ final class ModelChatClient: Sendable {
         }
 
         var appliedToolCount = 0
+        var attemptedCalls = 0
         let maxTurns = 6
         let maxCalls = 24
 
         for _ in 0..<maxTurns {
+            try Task.checkCancellation()
             let body: [String: Any] = [
                 "model": modelID,
                 "max_tokens": 4096,
@@ -587,6 +603,7 @@ final class ModelChatClient: Sendable {
                 "tools": toolsJSON
             ]
             let json = try await postJSON(url: endpointURL, protocolKind: .anthropicMessages, apiKey: apiKey, body: body)
+            try Task.checkCancellation()
             guard let contentBlocks = json["content"] as? [[String: Any]] else {
                 throw ModelChatClientError.malformedResponse
             }
@@ -615,8 +632,9 @@ final class ModelChatClient: Sendable {
 
             var toolResults: [[String: Any]] = []
             for block in toolUseBlocks {
+                try Task.checkCancellation()
                 let toolUseID = (block["id"] as? String) ?? UUID().uuidString
-                if appliedToolCount >= maxCalls {
+                if attemptedCalls >= maxCalls {
                     toolResults.append([
                         "type": "tool_result",
                         "tool_use_id": toolUseID,
@@ -625,6 +643,7 @@ final class ModelChatClient: Sendable {
                     ])
                     continue
                 }
+                attemptedCalls += 1
                 let name = (block["name"] as? String) ?? ""
                 let inputObj = block["input"] as? [String: Any] ?? [:]
                 let argsData = (try? JSONSerialization.data(withJSONObject: inputObj)) ?? Data("{}".utf8)
@@ -643,7 +662,7 @@ final class ModelChatClient: Sendable {
                 ])
             }
             messages.append(["role": "user", "content": toolResults])
-            if appliedToolCount >= maxCalls {
+            if attemptedCalls >= maxCalls {
                 break
             }
         }
@@ -666,7 +685,7 @@ final class ModelChatClient: Sendable {
         systemPrompt: String,
         userPrompt: String,
         toolDefinitions: [AgentToolDefinition],
-        imageData: Data?,
+        imageBase64: String?,
         surface: AgentActionSurface
     ) async throws -> AgentSurfaceExecutionSummary {
         let toolCatalog = toolDefinitions.map { def in
@@ -690,7 +709,7 @@ final class ModelChatClient: Sendable {
             apiKey: apiKey,
             systemPrompt: fallbackSystem,
             userPrompt: userPrompt,
-            imageData: imageData
+            imageBase64: imageBase64
         )
 
         guard let plan = parseJSONObject(from: rawText) else {
@@ -704,6 +723,7 @@ final class ModelChatClient: Sendable {
         var applied = 0
         if let calls = plan["toolCalls"] as? [[String: Any]] {
             for call in calls.prefix(24) {
+                try Task.checkCancellation()
                 guard let name = call["name"] as? String, !name.isEmpty else { continue }
                 let argsObj = call["arguments"] as? [String: Any] ?? [:]
                 let argsData = (try? JSONSerialization.data(withJSONObject: argsObj)) ?? Data("{}".utf8)
@@ -731,15 +751,15 @@ final class ModelChatClient: Sendable {
         apiKey: String,
         systemPrompt: String,
         userPrompt: String,
-        imageData: Data?
+        imageBase64: String?
     ) async throws -> String {
         switch protocolKind {
         case .openAICompatible:
             var userContent: Any = userPrompt
-            if let imageData {
+            if let imageBase64 {
                 userContent = [
                     ["type": "text", "text": userPrompt],
-                    ["type": "image_url", "image_url": ["url": "data:image/png;base64,\(imageData.base64EncodedString())"]]
+                    ["type": "image_url", "image_url": ["url": "data:image/png;base64,\(imageBase64)"]]
                 ]
             }
             let body: [String: Any] = [
@@ -760,13 +780,13 @@ final class ModelChatClient: Sendable {
 
         case .anthropicMessages:
             var userBlocks: [[String: Any]] = []
-            if let imageData {
+            if let imageBase64 {
                 userBlocks.append([
                     "type": "image",
                     "source": [
                         "type": "base64",
                         "media_type": "image/png",
-                        "data": imageData.base64EncodedString()
+                        "data": imageBase64
                     ]
                 ])
             }

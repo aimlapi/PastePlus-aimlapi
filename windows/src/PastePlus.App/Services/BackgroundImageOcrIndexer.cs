@@ -134,6 +134,13 @@ internal sealed class BackgroundImageOcrIndexer : IDisposable
                 if (token.IsCancellationRequested || !_settings.Current.IndexClipboardImagesWithOcr)
                     break;
 
+                while (OcrService.HasActiveForegroundRequest && !token.IsCancellationRequested)
+                {
+                    await Task.Delay(150, token).ConfigureAwait(false);
+                }
+                if (token.IsCancellationRequested || !_settings.Current.IndexClipboardImagesWithOcr)
+                    break;
+
                 string? text = null;
                 try
                 {
@@ -146,7 +153,7 @@ internal sealed class BackgroundImageOcrIndexer : IDisposable
                             var bytes = await File.ReadAllBytesAsync(path, token).ConfigureAwait(false);
                             if (bytes.Length > 0 && !token.IsCancellationRequested)
                             {
-                                text = (await OcrService.RecognizeAsync(bytes).ConfigureAwait(false)).Trim();
+                                text = (await OcrService.RecognizeAsync(bytes, isBackground: true, cancellationToken: token).ConfigureAwait(false)).Trim();
                             }
                         }
                         else if (info.Length > MaxImageFileBytes)

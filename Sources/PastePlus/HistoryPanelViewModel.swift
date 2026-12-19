@@ -535,11 +535,13 @@ final class HistoryPanelViewModel: ObservableObject {
     }
 
     func copyRecordCLIReference(_ record: ClipboardRecord, agentID: String) {
-        switch AgentOutboundService.copyCLIReference(for: record, agentID: agentID, appState: appState) {
-        case let .success(message):
-            showFeedback(.agentDeliveryMessage(message))
-        case let .failure(error):
-            showFeedback(.agentDeliveryMessage(error.localizedDescription))
+        AgentOutboundService.copyCLIReferenceAsync(for: record, agentID: agentID, appState: appState) { [weak self] result in
+            switch result {
+            case let .success(message):
+                self?.showFeedback(.agentDeliveryMessage(message))
+            case let .failure(error):
+                self?.showFeedback(.agentDeliveryMessage(error.localizedDescription))
+            }
         }
     }
 

@@ -266,6 +266,15 @@ enum HeadlessCLIAgentRunner {
 
                         try process.run()
                         let childPID = process.processIdentifier
+                        if state.isCancelled {
+                            process.terminate()
+                            _ = termSema.wait(timeout: .now() + 0.5)
+                            if process.isRunning && childPID > 0 {
+                                _ = Darwin.kill(childPID, SIGKILL)
+                            }
+                            continuation.resume(throwing: CancellationError())
+                            return
+                        }
 
                         // Drain stdout and stderr concurrently to avoid deadlocking on >64 KB pipe output.
                         let outBox = DataBufferBox()
@@ -323,7 +332,7 @@ enum HeadlessCLIAgentRunner {
             }
         } onCancel: {
             let (proc, alreadyTerminated) = state.requestCancel()
-            if !alreadyTerminated, let proc {
+            if !alreadyTerminated, let proc, proc.isRunning {
                 proc.terminate()
             }
             waitSema.signal()

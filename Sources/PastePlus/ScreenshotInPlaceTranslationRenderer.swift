@@ -26,6 +26,22 @@ enum ScreenshotInPlaceTranslationRenderer {
         blocks: [StructuredOCRBlock],
         translatedLines: [String]
     ) -> (cgImage: CGImage, pngData: Data)? {
+        guard let outCG = renderCGImageOnly(
+            cropped: cropped,
+            blocks: blocks,
+            translatedLines: translatedLines
+        ),
+              let pngData = ImageExportEncoder.encode(outCG, format: .png) else {
+            return nil
+        }
+        return (outCG, pngData)
+    }
+
+    static func renderCGImageOnly(
+        cropped: CGImage,
+        blocks: [StructuredOCRBlock],
+        translatedLines: [String]
+    ) -> CGImage? {
         guard cropped.width > 0,
               cropped.height > 0,
               !blocks.isEmpty,
@@ -66,6 +82,10 @@ enum ScreenshotInPlaceTranslationRenderer {
 
         let lineCount = min(blocks.count, translatedLines.count)
         for index in 0..<lineCount {
+            if Task.isCancelled {
+                NSGraphicsContext.restoreGraphicsState()
+                return nil
+            }
             let block = blocks[index]
             let translated = translatedLines[index].trimmingCharacters(in: .whitespacesAndNewlines)
             guard !translated.isEmpty else { continue }
@@ -118,11 +138,7 @@ enum ScreenshotInPlaceTranslationRenderer {
 
         NSGraphicsContext.restoreGraphicsState()
 
-        guard let outCG = rep.cgImage,
-              let pngData = ImageExportEncoder.encode(outCG, format: .png) else {
-            return nil
-        }
-        return (outCG, pngData)
+        return rep.cgImage
     }
 
     private static func drawFittedText(

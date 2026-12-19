@@ -81,12 +81,15 @@ extension SettingsPanelView {
                     }
                     .settingsMenuPicker()
                 }
+            }
 
-                SettingsDivider()
-
+            SettingsGroup(
+                title: L("文字识别与翻译", "OCR & Translation"),
+                help: L("截图提字后可直接触发翻译与原位译文图；也可在「AI 与 Agent」配置自定义大模型。", "Translate recognized screenshot text using Apple offline translation or any model endpoint configured in AI & Agents.")
+            ) {
                 SettingsRow(
                     title: L("OCR 翻译引擎", "OCR Translation Engine"),
-                    detail: L("默认使用 macOS 离线系统翻译；也可选择「AI 与 Agent」里已配置的大模型端点。", "Uses Apple system translation by default, or any configured model endpoint.")
+                    detail: L("默认使用 macOS 离线系统翻译；也可切换至已配置的大模型端点。", "Uses Apple system translation by default, or any configured model endpoint.")
                 ) {
                     HStack(spacing: 8) {
                         Picker(L("OCR 翻译引擎", "OCR Translation Engine"), selection: screenshotTranslationProviderBinding) {
@@ -97,18 +100,15 @@ extension SettingsPanelView {
                             )
                             .tag("")
                             ForEach(appState.settings.agentEndpoints) { ep in
-                                Text("\(ep.name) · \(ep.modelIdentifier.isEmpty ? "model" : ep.modelIdentifier)")
+                                Text("\(ep.name) · \(ep.modelIdentifier.isEmpty ? L("未设模型", "No model") : ep.modelIdentifier)")
                                     .tag(ep.id)
                             }
                         }
-                        .settingsMenuPicker()
+                        .settingsMenuPicker(width: 175)
 
                         if appState.settings.agentEndpoints.isEmpty {
                             Button(L("配置模型…", "Configure…")) {
-                                NotificationCenter.default.post(
-                                    name: Notification.Name("pasteplus.openAgentSettings"),
-                                    object: nil
-                                )
+                                navigateTo(section: .agents)
                             }
                             .buttonStyle(CapsuleActionButtonStyle(isProminent: false))
                         }

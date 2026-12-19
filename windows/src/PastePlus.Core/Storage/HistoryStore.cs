@@ -135,6 +135,7 @@ public sealed partial class HistoryStore : IDisposable
             // 可空列只增不改，不升版本号：旧版本按列名读写，多出的列不影响它们打开同一个库。
             EnsureRecordColumn("ocr_text", "TEXT");
             EnsureRecordColumn("ocr_indexed_at", "REAL");
+            Execute("CREATE INDEX IF NOT EXISTS clipboard_unindexed_images_idx ON clipboard_records(created_at DESC, id DESC) WHERE kind = 'image' AND ocr_indexed_at IS NULL AND image_path IS NOT NULL");
             Execute($"PRAGMA user_version = {SchemaVersion}");
             Execute("INSERT OR IGNORE INTO metadata(key, value) VALUES('platform', 'windows')");
             Execute("INSERT OR IGNORE INTO metadata(key, value) VALUES('created_by_version', $v)",

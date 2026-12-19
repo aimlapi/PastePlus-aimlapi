@@ -373,10 +373,11 @@ enum SettingsSearchCatalog {
             SettingsSearchEntry(
                 id: "agents.cli",
                 section: .agents,
-                groupTitle: L("CLI 与 MCP", "CLI & MCP"),
-                title: L("启用本机 pasteplus CLI 与 MCP 服务", "Enable Local pasteplus CLI & MCP Service"),
-                summary: L("开启同用户 CLI/MCP 接口、安装 ~/.local/bin 命令与重置外部授权", "Enable Unix socket MCP server, install pasteplus CLI, or reset authorized callers"),
-                keywords: "cli mcp socket skill pasteplus command authorize"
+                groupTitle: L("高级设置", "Advanced"),
+                title: L("自定义 Agent、本机 pasteplus CLI 与 MCP 服务", "Custom Agents, Local pasteplus CLI & MCP Service"),
+                summary: L("添加自定义应用目标、开启 CLI/MCP 接口、安装命令行工具与管理已授权调用方", "Add custom agent targets, enable local CLI/MCP service, install CLI, or revoke authorized callers"),
+                keywords: "cli mcp socket skill pasteplus command authorize custom agent 自定义",
+                expandAdvanced: true
             ),
 
             // MARK: - System

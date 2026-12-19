@@ -31,6 +31,10 @@ enum AgentOutboundError: LocalizedError {
 @MainActor
 enum AgentOutboundService {
     private nonisolated static let exportTTL: TimeInterval = 24 * 60 * 60
+    private nonisolated static let pruneMinInterval: TimeInterval = 10 * 60
+    private nonisolated static let pruneLock = NSLock()
+    private nonisolated(unsafe) static var lastPruneDate: Date?
+    private nonisolated(unsafe) static var isPruningExports = false
 
     nonisolated static var exportsDirectoryURL: URL {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
@@ -151,7 +155,7 @@ enum AgentOutboundService {
         if !descriptor.capabilities.contains(.acceptsImagePaste),
            !descriptor.capabilities.contains(.acceptsTextPaste),
            descriptor.capabilities.contains(.acceptsCLIPathReference) {
-            completion(copyCLIReference(for: record, agentID: agentID, appState: appState))
+            copyCLIReferenceAsync(for: record, agentID: agentID, appState: appState, completion: completion)
             return
         }
 
@@ -240,6 +244,99 @@ enum AgentOutboundService {
             let formatted = descriptor.pathReferenceStyle.format(path: exportedURL.path)
             let displayName = descriptor.displayName
             let fileName = exportedURL.lastPathComponent
+            await MainActor.run {
+                _ = ClipboardCoordinator.shared.writeString(formatted, policy: .ignore)
+                completion(.success(L(
+                    "已复制 \(displayName) 路径引用：\(fileName)",
+                    "Copied \(displayName) path reference: \(fileName)"
+                )))
+            }
+        }
+    }
+
+    static func copyCLIReferenceAsync(
+        for record: ClipboardRecord,
+        agentID: String,
+        appState: AppState,
+        completion: @escaping @MainActor (Result<String, Error>) -> Void
+    ) {
+        let custom = appState.settings.customAgentDescriptors
+        guard let descriptor = AgentRegistry.descriptor(id: agentID, custom: custom) else {
+            completion(.failure(AgentOutboundError.agentNotFound(agentID)))
+            return
+        }
+        let maxEdge = appState.settings.agentImageMaxPixelEdge
+        let displayName = descriptor.displayName
+        let style = descriptor.pathReferenceStyle
+
+        Task.detached(priority: .userInitiated) {
+            let result: Result<String, Error> = {
+                let pathToReference: String?
+                switch record.kind {
+                case .image:
+                    guard let imagePath = record.imagePath,
+                          let data = try? Data(contentsOf: URL(fileURLWithPath: imagePath)),
+                          let exported = exportPNGFile(data, maxPixelEdge: maxEdge, prefix: "clip") else {
+                        return .failure(AgentOutboundError.imageExportFailed)
+                    }
+                    pathToReference = exported.path
+                case .file:
+                    pathToReference = record.text?
+                        .components(separatedBy: .newlines)
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .first { !$0.isEmpty }
+                case .text, .link:
+                    guard let text = record.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                        return .failure(AgentOutboundError.emptyPayload)
+                    }
+                    guard let exported = exportTextFile(text, prefix: "snippet") else {
+                        return .failure(AgentOutboundError.emptyPayload)
+                    }
+                    pathToReference = exported.path
+                }
+                guard let resolvedPath = pathToReference else {
+                    return .failure(AgentOutboundError.emptyPayload)
+                }
+                return .success(style.format(path: resolvedPath))
+            }()
+
+            await MainActor.run {
+                switch result {
+                case let .success(formatted):
+                    _ = ClipboardCoordinator.shared.writeString(formatted, policy: .ignore)
+                    completion(.success(L(
+                        "已复制 \(displayName) 引用，可直接粘贴到终端。",
+                        "Copied \(displayName) reference to paste into terminal."
+                    )))
+                case let .failure(error):
+                    completion(.failure(error))
+                }
+            }
+        }
+    }
+
+    static func copyCLIReferenceAsync(
+        forImageData pngData: Data,
+        agentID: String,
+        appState: AppState,
+        completion: @escaping @MainActor (Result<String, Error>) -> Void
+    ) {
+        let custom = appState.settings.customAgentDescriptors
+        guard let descriptor = AgentRegistry.descriptor(id: agentID, custom: custom) else {
+            completion(.failure(AgentOutboundError.agentNotFound(agentID)))
+            return
+        }
+        let maxEdge = appState.settings.agentImageMaxPixelEdge
+        let displayName = descriptor.displayName
+        let style = descriptor.pathReferenceStyle
+
+        Task.detached(priority: .userInitiated) {
+            guard let url = exportPNGFile(pngData, maxPixelEdge: maxEdge, prefix: "capture") else {
+                await MainActor.run { completion(.failure(AgentOutboundError.imageExportFailed)) }
+                return
+            }
+            let formatted = style.format(path: url.path)
+            let fileName = url.lastPathComponent
             await MainActor.run {
                 _ = ClipboardCoordinator.shared.writeString(formatted, policy: .ignore)
                 completion(.success(L(
@@ -439,7 +536,23 @@ enum AgentOutboundService {
     }
 
     nonisolated private static func scheduleExportPruning(in directory: URL) {
+        let now = Date()
+        let shouldRun: Bool = pruneLock.withLock {
+            if isPruningExports {
+                return false
+            }
+            if let last = lastPruneDate, now.timeIntervalSince(last) < pruneMinInterval {
+                return false
+            }
+            isPruningExports = true
+            lastPruneDate = now
+            return true
+        }
+        guard shouldRun else { return }
         DispatchQueue.global(qos: .utility).async {
+            defer {
+                pruneLock.withLock { isPruningExports = false }
+            }
             pruneExpiredExports(in: directory)
         }
     }
@@ -458,6 +571,48 @@ enum AgentOutboundService {
                 try? fm.removeItem(at: url)
             }
         }
+    }
+
+    /// 直接从 CGImage 按长边上限一次性缩放并编码为 PNG，避免「全尺寸编码 → 再解码缩图 → 再编码」双重峰值开销。
+    nonisolated static func downscaleCGImageToPNG(_ image: CGImage, maxPixelEdge: Int) -> Data? {
+        let limit = min(max(maxPixelEdge, 640), 4096)
+        let width = image.width
+        let height = image.height
+        guard width > 0, height > 0 else { return nil }
+        let maxDim = max(width, height)
+        let targetImage: CGImage
+        if maxDim > limit {
+            let scale = Double(limit) / Double(maxDim)
+            let targetW = max(1, Int((Double(width) * scale).rounded()))
+            let targetH = max(1, Int((Double(height) * scale).rounded()))
+            let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+            if let ctx = CGContext(
+                data: nil,
+                width: targetW,
+                height: targetH,
+                bitsPerComponent: 8,
+                bytesPerRow: targetW * 4,
+                space: cs,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+            ) {
+                ctx.interpolationQuality = .high
+                ctx.draw(image, in: CGRect(x: 0, y: 0, width: targetW, height: targetH))
+                targetImage = ctx.makeImage() ?? image
+            } else {
+                targetImage = image
+            }
+        } else {
+            targetImage = image
+        }
+        guard let output = CFDataCreateMutable(nil, 0),
+              let dest = CGImageDestinationCreateWithData(output, UTType.png.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(dest, targetImage, nil)
+        guard CGImageDestinationFinalize(dest) else {
+            return nil
+        }
+        return output as Data
     }
 
     nonisolated static func downscalePNGIfNeeded(_ data: Data, maxPixelEdge: Int) -> Data {

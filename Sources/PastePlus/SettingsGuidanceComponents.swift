@@ -26,6 +26,32 @@ struct SettingsNewBadge: View {
     }
 }
 
+/// Beta 试验板块角标：与 NEW 胶囊保持同一设计语言，供侧栏菜单、页面标题和浮窗标题复用。
+struct SettingsBetaBadge: View {
+    var compact: Bool = false
+
+    @ObservedObject private var themeController = PanelThemeController.shared
+
+    var body: some View {
+        let _ = themeController.revision
+        Text("BETA")
+            .font(.system(size: compact ? 8.5 : 9.5, weight: .bold))
+            .tracking(0.35)
+            .foregroundStyle(PanelDesign.accent)
+            .padding(.horizontal, compact ? 4.5 : 6)
+            .padding(.vertical, compact ? 1.2 : 2)
+            .background(PanelDesign.accent.opacity(0.14))
+            .clipShape(PanelChromeShape(role: .capsule))
+            .overlay(
+                PanelChromeBorder(
+                    role: .capsule,
+                    color: PanelDesign.accent.opacity(0.32),
+                    calibrationColor: PanelDesign.accentSecondary
+                )
+            )
+    }
+}
+
 /// 统一的渐进式折叠容器：默认收起以保持首屏清爽；支持新功能角标与已自定义计数。
 struct SettingsAdvancedSection<Content: View>: View {
     @Binding var isExpanded: Bool

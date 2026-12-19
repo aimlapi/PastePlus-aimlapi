@@ -353,19 +353,47 @@ internal static class AgentOutboundService
         }).ConfigureAwait(false);
     }
 
+    private static readonly TimeSpan PruneMinInterval = TimeSpan.FromMinutes(10);
+    private static readonly Lock PruneGate = new();
+    private static DateTime _lastPruneUtc = DateTime.MinValue;
+    private static bool _pruningExports;
+
     private static Task<string> WriteExportBytesAsync(byte[] bytes, string extension)
     {
         return Task.Run(async () =>
         {
             var dir = ExportsDirectory;
             Directory.CreateDirectory(dir);
-            PruneExpiredExports(dir);
+            SchedulePruneExpiredExports(dir);
 
             var shortId = Guid.NewGuid().ToString("N")[..8];
             var fileName = $"pasteplus-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}-{shortId}{extension}";
             var fullPath = Path.Combine(dir, fileName);
             await File.WriteAllBytesAsync(fullPath, bytes).ConfigureAwait(false);
             return fullPath;
+        });
+    }
+
+    private static void SchedulePruneExpiredExports(string dir)
+    {
+        var now = DateTime.UtcNow;
+        lock (PruneGate)
+        {
+            if (_pruningExports || now - _lastPruneUtc < PruneMinInterval)
+                return;
+            _pruningExports = true;
+            _lastPruneUtc = now;
+        }
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                PruneExpiredExports(dir);
+            }
+            finally
+            {
+                lock (PruneGate) _pruningExports = false;
+            }
         });
     }
 

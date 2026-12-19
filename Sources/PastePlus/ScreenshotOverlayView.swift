@@ -1668,6 +1668,7 @@ struct ScreenshotOverlayView: View {
                         }
                     }
                     if controller.isAgentDockPresented,
+                       controller.shouldRenderToolbar(on: displayID),
                        let appState = controller.appState {
                         ScreenshotAgentPromptDockView(
                             controller: controller,
@@ -2032,10 +2033,10 @@ struct ScreenshotOverlayView: View {
                         } label: {
                             toolbarIcon(.privacyRedact, title: L("隐私打码", "Redact Chat"))
                         }
-                        .buttonStyle(ScreenshotToolButtonStyle(isSelected: false))
+                        .buttonStyle(ScreenshotToolButtonStyle(isSelected: controller.isRedactingPrivacy))
                         .help(L("聊天截图一键打码（头像 / 昵称 / 顶栏）", "One-click chat privacy redaction (avatars, names, header)"))
-                        .disabled(controller.isLongImageSession)
-                        .opacity(controller.isLongImageSession ? 0.45 : 1)
+                        .disabled(controller.isLongImageSession || controller.isRedactingPrivacy)
+                        .opacity(controller.isLongImageSession || controller.isRedactingPrivacy ? 0.45 : 1)
                         .screenshotToolbarTooltip(.privacyRedact, state: tooltipState)
                         toolButton(.text, icon: .text, title: L("文字", "Text"), tooltipID: .text)
                         toolButton(.stepStamp, icon: .stepStamp, title: L("步骤序号", "Step Stamp"), tooltipID: .stepStamp)
@@ -2791,7 +2792,7 @@ struct ScreenshotOverlayView: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(ScreenshotToolbarChrome.labelMuted)
                     Spacer()
-                    if controller.translatedOverlayImage != nil {
+                    if controller.canRenderTranslatedOverlay {
                         Picker("", selection: $controller.translationDisplayMode) {
                             Text(L("文本", "Text")).tag(ScreenshotCaptureController.ScreenshotTranslationDisplayMode.text)
                             Text(L("原位图", "Image")).tag(ScreenshotCaptureController.ScreenshotTranslationDisplayMode.inPlaceImage)
@@ -2799,17 +2800,33 @@ struct ScreenshotOverlayView: View {
                         .pickerStyle(.segmented)
                         .labelsHidden()
                         .frame(width: 112)
+                        .onChange(of: controller.translationDisplayMode) { _, mode in
+                            if mode == .inPlaceImage {
+                                controller.ensureTranslatedOverlayRendered()
+                            }
+                        }
                     }
                 }
-                if controller.translationDisplayMode == .inPlaceImage,
-                   let overlayImage = controller.translatedOverlayImage {
-                    Image(nsImage: overlayImage)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(maxWidth: .infinity, maxHeight: 130)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .padding(4)
+                if controller.translationDisplayMode == .inPlaceImage {
+                    if let overlayImage = controller.translatedOverlayImage {
+                        Image(nsImage: overlayImage)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(maxWidth: .infinity, maxHeight: 200)
+                            .clipShape(PanelChromeShape(role: .control, corner: 6))
+                            .padding(4)
+                            .screenshotChipSurface(role: .control, corner: 8)
+                    } else {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text(L("正在渲染原位译文图…", "Rendering translated image…"))
+                                .font(.system(size: 11))
+                                .foregroundStyle(ScreenshotToolbarChrome.labelMuted)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 72)
                         .screenshotChipSurface(role: .control, corner: 8)
+                    }
                 } else {
                     if scope == .selection {
                         Text(result.sourceText)
@@ -2888,14 +2905,13 @@ struct ScreenshotOverlayView: View {
                     controller.copyOCRAsCleanCode()
                 }
             } label: {
-                Label(
-                    controller.hasStructuredOCRTable
-                        ? L("表格/代码", "Table/Code")
-                        : L("格式化复制", "Format Copy"),
-                    appSymbol: "text.alignleft"
-                )
+                Image(appSymbol: "text.alignleft", pointSize: 13)
+                    .foregroundStyle(ScreenshotToolbarChrome.label)
+                    .frame(width: 26, height: 26)
+                    .contentShape(Rectangle())
             }
             .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
             .fixedSize()
             .help(L("按 Markdown/TSV 表格或去行号代码格式复制", "Copy structured Markdown/TSV table or clean code"))
 
@@ -2909,7 +2925,7 @@ struct ScreenshotOverlayView: View {
                 .help(L("复制译文", "Copy translation"))
             }
 
-            if controller.translatedOverlayPNGData != nil {
+            if controller.canRenderTranslatedOverlay {
                 Button {
                     controller.copyTranslatedImage()
                 } label: {

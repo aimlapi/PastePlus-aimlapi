@@ -18,46 +18,20 @@ final class ScreenshotCanvasAgentSurface: AgentActionSurface {
 
     private weak var controller: ScreenshotCaptureController?
     private let sessionID: UUID
-    private let croppedImage: CGImage?
     private let sceneSize: [Double]
-    private var cachedTextItems: [AgentSceneTextItem] = []
-    private var didComputeOCR = false
+    private var cachedTextItems: [AgentSceneTextItem]
     private var aiCreatedAnnotationIDs: Set<UUID> = []
 
     init(
         controller: ScreenshotCaptureController,
-        croppedImage: CGImage?,
+        textItems: [AgentSceneTextItem],
         selection: ScreenshotRect,
         sessionID: UUID? = nil
     ) {
         self.controller = controller
         self.sessionID = sessionID ?? controller.captureSessionID
-        self.croppedImage = croppedImage
+        self.cachedTextItems = textItems
         self.sceneSize = [max(1, Double(selection.width)), max(1, Double(selection.height))]
-    }
-
-    func ensureOCRReady() async {
-        guard !didComputeOCR else { return }
-        didComputeOCR = true
-        guard let croppedImage else { return }
-        struct SendableCGImage: @unchecked Sendable { let image: CGImage }
-        let stored = SendableCGImage(image: croppedImage)
-        let boxes = await Task.detached(priority: .userInitiated) {
-            AgentRuntimeHost.recognizeTextBoxes(in: stored.image)
-        }.value
-        guard !Task.isCancelled else { return }
-        self.cachedTextItems = boxes.enumerated().map { idx, entry in
-            AgentSceneTextItem(
-                id: "t\(idx)",
-                text: entry.text,
-                rect: [
-                    Double(entry.box.minX),
-                    Double(entry.box.minY),
-                    Double(entry.box.width),
-                    Double(entry.box.height)
-                ]
-            )
-        }
     }
 
     var toolDefinitions: [AgentToolDefinition] {
@@ -195,9 +169,13 @@ final class ScreenshotCanvasAgentSurface: AgentActionSurface {
             if let list = args["targets"] as? [String] {
                 targets.append(contentsOf: list.filter { !$0.isEmpty })
             }
-            var added = 0
+            var seenMatchIDs = Set<String>()
+            var batch: [ScreenshotAnnotation] = []
+            let maxMosaicCount = 40
             for target in targets {
                 for match in cachedTextItems where match.text.localizedCaseInsensitiveContains(target) {
+                    guard batch.count < maxMosaicCount else { break }
+                    guard seenMatchIDs.insert(match.id).inserted else { continue }
                     let ann = ScreenshotAnnotation(
                         kind: .mosaic,
                         startX: max(0, match.rect[0] - 0.006),
@@ -207,11 +185,11 @@ final class ScreenshotCanvasAgentSurface: AgentActionSurface {
                         lineWidthNormalized: 0.02,
                         color: .red
                     )
-                    appendAnnotation(ann, to: controller)
-                    added += 1
+                    batch.append(ann)
                 }
+                if batch.count >= maxMosaicCount { break }
             }
-            if added == 0, let rect = parseNumericRect(args["rect"]) {
+            if batch.isEmpty, let rect = parseNumericRect(args["rect"]) {
                 let ann = ScreenshotAnnotation(
                     kind: .mosaic,
                     startX: rect[0],
@@ -221,13 +199,13 @@ final class ScreenshotCanvasAgentSurface: AgentActionSurface {
                     lineWidthNormalized: 0.02,
                     color: .red
                 )
-                appendAnnotation(ann, to: controller)
-                added = 1
+                batch.append(ann)
             }
-            guard added > 0 else {
+            guard !batch.isEmpty else {
                 return AgentToolOutput(text: "No matching target found for mosaic.", isError: true)
             }
-            return AgentToolOutput(text: "Applied \(added) mosaic redaction(s).", didMutate: true)
+            appendAnnotations(batch, to: controller)
+            return AgentToolOutput(text: "Applied \(batch.count) mosaic redaction(s).", didMutate: true)
 
         case "add_step_stamp":
             let stepNum = max(1, (args["number"] as? Int) ?? 1)
@@ -317,9 +295,15 @@ final class ScreenshotCanvasAgentSurface: AgentActionSurface {
     }
 
     private func appendAnnotation(_ annotation: ScreenshotAnnotation, to controller: ScreenshotCaptureController) {
-        guard controller.isAgentSessionActive(sessionID) else { return }
-        aiCreatedAnnotationIDs.insert(annotation.id)
-        controller.appendAgentAnnotation(annotation, sessionID: sessionID)
+        appendAnnotations([annotation], to: controller)
+    }
+
+    private func appendAnnotations(_ annotations: [ScreenshotAnnotation], to controller: ScreenshotCaptureController) {
+        guard !annotations.isEmpty, controller.isAgentSessionActive(sessionID) else { return }
+        for annotation in annotations {
+            aiCreatedAnnotationIDs.insert(annotation.id)
+        }
+        controller.appendAgentAnnotations(annotations, sessionID: sessionID)
     }
 
     private func parseArgs(_ raw: String) -> [String: Any] {
@@ -461,9 +445,11 @@ struct ScreenshotAgentPromptDockView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Label(L("AI 画面助手", "AI Canvas Assistant"), systemImage: "sparkles")
+                Label(L("AI 画面助手", "AI Canvas Assistant"), appSymbol: "sparkles")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(PanelDesign.textPrimary)
+
+                SettingsBetaBadge(compact: true)
 
                 Text("⌘K")
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
@@ -471,7 +457,7 @@ struct ScreenshotAgentPromptDockView: View {
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
                     .background(PanelDesign.bgHover)
-                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    .clipShape(PanelChromeShape(role: .control, corner: 4))
 
                 Spacer()
 
@@ -485,26 +471,31 @@ struct ScreenshotAgentPromptDockView: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(maxWidth: 190)
+                    .frame(maxWidth: 185)
                 }
 
-                Toggle(isOn: Binding(
-                    get: { appState.settings.sendImageToAgent },
-                    set: { newValue in appState.updateSettings { $0.sendImageToAgent = newValue } }
-                )) {
-                    Text(L("附带画面", "Include Image"))
-                        .font(.system(size: 11))
+                if case .endpoint = activeChoice {
+                    Toggle(isOn: Binding(
+                        get: { appState.settings.sendImageToAgent },
+                        set: { newValue in appState.updateSettings { $0.sendImageToAgent = newValue } }
+                    )) {
+                        Text(L("附带画面", "Include Image"))
+                            .font(.system(size: 11))
+                    }
+                    .toggleStyle(.checkbox)
                 }
-                .toggleStyle(.checkbox)
 
                 Button {
+                    cancelActiveTask()
                     controller.isAgentDockPresented = false
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .semibold))
+                    Image(appSymbol: "xmark", pointSize: 11)
                         .foregroundStyle(PanelDesign.textSecondary)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .help(L("关闭（Esc）", "Close (Esc)"))
             }
 
             if let pending = pendingPrivacyEndpoint {
@@ -533,54 +524,64 @@ struct ScreenshotAgentPromptDockView: View {
                 }
                 .padding(8)
                 .background(PanelDesign.warning.opacity(0.12))
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            }
-
-            HStack(spacing: 8) {
-                TextField(
-                    L("例如：给报错位置加红框标步骤，把账号邮箱打码", "e.g. Highlight error, add steps, redact emails"),
-                    text: $promptText
-                )
-                .textFieldStyle(.roundedBorder)
-                .focused($promptFocused)
-                .disabled(isRunning)
-                .onSubmit {
-                    submitPrompt(skipPrivacyCheck: false)
-                }
-
-                if isRunning {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
-                    Button(L("执行", "Run")) {
-                        submitPrompt(skipPrivacyCheck: false)
-                    }
-                    .buttonStyle(CapsuleActionButtonStyle(isProminent: true))
-                    .disabled(promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
+                .clipShape(PanelChromeShape(role: .control, corner: 8))
             }
 
             if availableChoices.isEmpty {
-                HStack(spacing: 6) {
-                    Text(L("尚未配置模型端点或无头 CLI 工具。", "No model endpoint or CLI agent detected yet."))
-                        .font(.system(size: 11))
+                HStack(spacing: 8) {
+                    Text(L("尚未配置模型端点或检测到本机 CLI Agent，先在设置中配置即可使用。", "Configure a model endpoint or local CLI agent in Settings to get started."))
+                        .font(.system(size: 11.5))
                         .foregroundStyle(PanelDesign.textMuted)
-                    Button(L("去设置配置…", "Open AI Settings…")) {
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 6)
+                    Button(L("打开 AI 设置…", "Open AI Settings…")) {
                         controller.cancel()
                         onOpenAgentSettings()
                     }
-                    .font(.system(size: 11, weight: .medium))
-                    .buttonStyle(.link)
+                    .buttonStyle(CapsuleActionButtonStyle(isProminent: true))
                 }
-            } else if let feedbackMessage {
-                Text(feedbackMessage)
-                    .font(.system(size: 11))
-                    .foregroundStyle(feedbackIsError ? PanelDesign.warning : PanelDesign.textSecondary)
-                    .lineLimit(2)
+                .padding(.vertical, 2)
+            } else {
+                HStack(spacing: 8) {
+                    TextField(
+                        L("例如：给报错位置加红框标步骤，把账号邮箱打码", "e.g. Highlight error, add steps, redact emails"),
+                        text: $promptText
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .focused($promptFocused)
+                    .disabled(isRunning)
+                    .onSubmit {
+                        submitPrompt(skipPrivacyCheck: false)
+                    }
+
+                    if isRunning {
+                        ProgressView()
+                            .controlSize(.small)
+                        Button(L("停止", "Stop")) {
+                            cancelActiveTask()
+                            feedbackIsError = false
+                            feedbackMessage = L("已取消本次 AI 处理。", "Canceled AI request.")
+                        }
+                        .buttonStyle(CapsuleActionButtonStyle(isProminent: false))
+                    } else {
+                        Button(L("执行", "Run")) {
+                            submitPrompt(skipPrivacyCheck: false)
+                        }
+                        .buttonStyle(CapsuleActionButtonStyle(isProminent: true))
+                        .disabled(promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+
+                if let feedbackMessage {
+                    Text(feedbackMessage)
+                        .font(.system(size: 11))
+                        .foregroundStyle(feedbackIsError ? PanelDesign.warning : PanelDesign.textSecondary)
+                        .lineLimit(2)
+                }
             }
         }
         .padding(12)
-        .frame(width: 520)
+        .frame(width: 540)
         .background(ScreenshotChromeBackground(shape: PanelChromeShape(role: .panel, corner: 12), nativeCornerRadius: 12))
         .overlay(
             PanelChromeBorder(
@@ -599,9 +600,15 @@ struct ScreenshotAgentPromptDockView: View {
             refreshHeadlessChoices()
         }
         .onDisappear {
-            activeTask?.cancel()
-            activeTask = nil
+            cancelActiveTask()
         }
+    }
+
+    private func cancelActiveTask() {
+        activeTask?.cancel()
+        activeTask = nil
+        controller.cancelAgentDockTask()
+        isRunning = false
     }
 
     private func refreshHeadlessChoices() {
@@ -637,60 +644,60 @@ struct ScreenshotAgentPromptDockView: View {
         feedbackIsError = false
         activeTask?.cancel()
 
+        let needsImage: Bool
+        switch choice {
+        case let .endpoint(config):
+            needsImage = appState.settings.sendImageToAgent && (config.supportsVision != false)
+        case .headlessCLI:
+            needsImage = false
+        }
+        let maxEdge = appState.settings.agentImageMaxPixelEdge
+
         let task = Task { @MainActor in
             defer {
                 activeTask = nil
                 isRunning = false
             }
             guard controller.isAgentSessionActive(sessionID),
-                  let context = controller.makeAgentSurfaceContext() else {
+                  let prepared = await controller.prepareAgentSurfacePayload(
+                      includeImage: needsImage,
+                      maxPixelEdge: maxEdge
+                  ) else {
+                guard !Task.isCancelled else { return }
                 feedbackIsError = true
                 feedbackMessage = L("请先框选截图区域。", "Select a screenshot region first.")
+                return
+            }
+
+            guard !Task.isCancelled, controller.isAgentSessionActive(sessionID) else {
                 return
             }
 
             controller.beginAgentUndoTransaction()
             let surface = ScreenshotCanvasAgentSurface(
                 controller: controller,
-                croppedImage: context.croppedImage,
-                selection: context.selection,
+                textItems: prepared.textItems,
+                selection: prepared.selection,
                 sessionID: sessionID
             )
-            await surface.ensureOCRReady()
-
-            guard !Task.isCancelled, controller.isAgentSessionActive(sessionID) else {
-                controller.rollbackEmptyAgentUndoTransaction(sessionID: sessionID)
-                return
-            }
 
             do {
                 switch choice {
                 case let .endpoint(config):
-                    let maxEdge = appState.settings.agentImageMaxPixelEdge
-                    let sendImage = appState.settings.sendImageToAgent
-                    let imageData: Data?
-                    if sendImage, let rawPNG = context.croppedPNGData {
-                        imageData = await Task.detached(priority: .userInitiated) {
-                            AgentOutboundService.downscalePNGIfNeeded(rawPNG, maxPixelEdge: maxEdge)
-                        }.value
-                    } else {
-                        imageData = nil
-                    }
-                    guard !Task.isCancelled, controller.isAgentSessionActive(sessionID) else {
-                        controller.rollbackEmptyAgentUndoTransaction(sessionID: sessionID)
-                        return
-                    }
                     let summary = try await ModelChatClient.shared.runSurfaceTask(
                         surface: surface,
                         userPrompt: trimmed,
                         endpoint: config,
-                        sendImage: sendImage,
-                        imageData: imageData
+                        sendImage: needsImage,
+                        imageData: prepared.imageData
                     )
                     guard controller.isAgentSessionActive(sessionID) else { return }
                     controller.commitAgentUndoTransaction(sessionID: sessionID)
+                    promptText = ""
                     feedbackIsError = false
-                    feedbackMessage = summary.assistantMessage
+                    feedbackMessage = summary.appliedToolCount > 0
+                        ? "\(summary.assistantMessage) \(L("（可按 ⌘Z 撤销）", "(⌘Z to undo)"))"
+                        : summary.assistantMessage
 
                 case let .headlessCLI(descriptor):
                     let reply = try await HeadlessCLIAgentRunner.run(
@@ -701,6 +708,7 @@ struct ScreenshotAgentPromptDockView: View {
                     )
                     guard controller.isAgentSessionActive(sessionID) else { return }
                     controller.commitAgentUndoTransaction(sessionID: sessionID)
+                    promptText = ""
                     feedbackIsError = false
                     feedbackMessage = reply
                 }

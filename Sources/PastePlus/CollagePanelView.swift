@@ -263,7 +263,13 @@ struct CollagePanelView: View {
             }
         }
         .onChange(of: pagerAspect) {
-            schedulePagerAnalysis()
+            if let existing = pagerAnalysis, existing.path == pagerSourceImage?.path {
+                let replanned = CollageRenderer.replanLongImagePages(from: existing, aspect: pagerAspect)
+                pagerAnalysis = replanned
+                selectedPagerSliceIndex = min(max(selectedPagerSliceIndex, 0), max(0, replanned.slices.count - 1))
+            } else {
+                schedulePagerAnalysis()
+            }
         }
         .onDisappear {
             renderTask?.cancel()
@@ -420,13 +426,6 @@ struct CollagePanelView: View {
                     }
                 }
             } else {
-                SettingsSegmentedPicker(
-                    selection: $pagerAspect,
-                    options: LongImagePageAspectRatio.allCases.map { .init(value: $0, title: $0.shortLabel) }
-                )
-                .fixedSize()
-                .help(L("选择目标切页比例，自动避开文字行切分", "Target page aspect ratio with whitespace-valley snapping"))
-
                 Spacer(minLength: 8)
 
                 if let analysis = pagerAnalysis {
@@ -933,10 +932,14 @@ struct CollagePanelView: View {
                     Text(L("共 \(analysis.slices.count) 页", "\(analysis.slices.count) pages"))
                         .font(.system(size: 11, weight: .bold, design: .rounded))
                         .foregroundStyle(PanelDesign.accent)
-                    Text(L("切线已避开文字行 · 点击预览页或左侧卡片切换", "Cuts aligned to whitespace gaps · Click any page to select"))
-                        .font(PanelDesign.captionFont)
-                        .foregroundStyle(PanelDesign.textMuted)
-                        .lineLimit(1)
+                    Text(
+                        analysis.slices.count <= 1
+                            ? L("当前图片高度适合单页展示，无需切分", "Image fits in a single page at this ratio")
+                            : L("切线已避开文字行 · 点击预览页或右侧卡片切换", "Cuts aligned to whitespace gaps · Click any page to select")
+                    )
+                    .font(PanelDesign.captionFont)
+                    .foregroundStyle(PanelDesign.textMuted)
+                    .lineLimit(1)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
@@ -1435,16 +1438,24 @@ struct CollagePanelView: View {
         isRendering = true
         let path = source.path
         let slices = analysis.slices
-        Task { @MainActor in
-            let exported = await Task.detached(priority: .userInitiated) {
+        renderTask?.cancel()
+        renderTask = Task { @MainActor in
+            let work = Task.detached(priority: .userInitiated) {
                 CollageRenderer.exportLongImageSlices(
                     at: path,
                     slices: slices,
                     format: .png,
                     onlyIndex: sliceIndex
                 )
-            }.value
+            }
+            let exported = await withTaskCancellationHandler {
+                await work.value
+            } onCancel: {
+                work.cancel()
+            }
+            renderTask = nil
             isRendering = false
+            guard !Task.isCancelled else { return }
             guard let item = exported?.first else {
                 showStatus(L("切片复制失败，请重试", "Could not copy page slice. Please try again."))
                 return
@@ -1489,8 +1500,9 @@ struct CollagePanelView: View {
         let slices = analysis.slices
         let basePrefix = "\(L("长图分页", "Paged"))-\(Self.exportDateFormatter.string(from: Date()))"
 
-        Task { @MainActor in
-            let exported = await Task.detached(priority: .userInitiated) { () -> Int in
+        renderTask?.cancel()
+        renderTask = Task { @MainActor in
+            let work = Task.detached(priority: .userInitiated) { () -> Int in
                 let fm = FileManager.default
                 var uniquePrefix = basePrefix
                 var suffix = 2
@@ -1530,8 +1542,15 @@ struct CollagePanelView: View {
                     return -1
                 }
                 return writtenURLs.count
-            }.value
+            }
+            let exported = await withTaskCancellationHandler {
+                await work.value
+            } onCancel: {
+                work.cancel()
+            }
+            renderTask = nil
             isRendering = false
+            guard !Task.isCancelled else { return }
             if exported > 0 {
                 showStatus(L("已导出 \(exported) 页到「\(folderURL.lastPathComponent)」", "Exported \(exported) pages to \"\(folderURL.lastPathComponent)\""))
             } else {
