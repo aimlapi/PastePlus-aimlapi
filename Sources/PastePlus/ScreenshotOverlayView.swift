@@ -2064,17 +2064,6 @@ struct ScreenshotOverlayView: View {
                         toolButton(.arrow, icon: .arrow, title: L("箭头标注", "Arrow"), tooltipID: .arrow)
                         toolButton(.highlighter, icon: .highlighter, title: L("荧光笔", "Highlighter"), tooltipID: .highlighter)
                         toolButton(.mosaic, icon: .mosaic, title: L("马赛克", "Mosaic"), tooltipID: .mosaic)
-                        Button {
-                            tooltipState.dismissImmediately()
-                            controller.redactChatPrivacy()
-                        } label: {
-                            toolbarIcon(.privacyRedact, title: L("隐私打码", "Redact Chat"))
-                        }
-                        .buttonStyle(ScreenshotToolButtonStyle(isSelected: controller.isRedactingPrivacy))
-                        .help(L("聊天截图一键打码（头像 / 昵称 / 顶栏）", "One-click chat privacy redaction (avatars, names, header)"))
-                        .disabled(controller.isLongImageSession || controller.isRedactingPrivacy)
-                        .opacity(controller.isLongImageSession || controller.isRedactingPrivacy ? 0.45 : 1)
-                        .screenshotToolbarTooltip(.privacyRedact, state: tooltipState)
                         toolButton(.text, icon: .text, title: L("文字", "Text"), tooltipID: .text)
                         toolButton(.stepStamp, icon: .stepStamp, title: L("步骤序号", "Step Stamp"), tooltipID: .stepStamp)
                         toolButton(.eraser, icon: .eraser, title: L("橡皮擦", "Eraser"), tooltipID: .eraser)
@@ -3254,7 +3243,6 @@ private enum ScreenshotToolbarIcon {
     case arrow
     case highlighter
     case mosaic
-    case privacyRedact
     case text
     case stepStamp
     case eraser
@@ -3292,7 +3280,6 @@ private enum ScreenshotToolbarIcon {
         case .arrow: "arrow.up.right"
         case .highlighter: "highlighter"
         case .mosaic, .particle: "square.grid.3x3.fill"
-        case .privacyRedact: "eye.slash"
         case .text, .fontSize: "textformat"
         case .stepStamp: "1.circle"
         case .eraser: "eraser"

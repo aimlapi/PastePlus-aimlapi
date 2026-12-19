@@ -26,7 +26,7 @@ To evolve PastePlus for AI-assisted desktop workflows without bloating the app o
    - **Layer 3 — Pluggable Action Surfaces (`AgentActionSurface`)**: Any PastePlus UI surface (starting with the screenshot annotation canvas `⌘K` assistant) exposes typed JSON-schema tools, resolves `targetText` anchors against local Vision OCR boxes, and wraps each prompt turn into a single atomic `undoStack` transaction.
 
 3. **Focused Capture Framing, Local Privacy & Smart OCR (Wave 3)**
-   - Opt-in screenshot framing presets (`ScreenshotBackdropPreset` including perimeter-sampled `.autoDominant`, and `ScreenshotWindowChrome`) plus one-click offline chat privacy redaction (face/avatar band + adjacent nickname heuristics, excluding timestamps and message bodies).
+   - Opt-in screenshot framing presets (`ScreenshotBackdropPreset` including perimeter-sampled `.autoDominant`, and `ScreenshotWindowChrome`).
    - Coordinate-based structured OCR reconstruction (`StructuredOCRFormatter`) for TSV/Markdown/CSV tables and line-number-stripped code blocks.
    - Unified macOS custom translation endpoints and in-place translated image overlay rendering.
 

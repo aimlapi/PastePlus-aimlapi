@@ -394,7 +394,6 @@ final class ScreenshotCaptureController: ObservableObject {
     @Published private(set) var translatedOverlayImage: NSImage?
     @Published private(set) var translatedOverlayPNGData: Data?
     @Published private(set) var isRenderingTranslatedOverlay = false
-    @Published private(set) var isRedactingPrivacy = false
     @Published private(set) var hasStructuredOCRTable = false
 
     // Live export style fields (published individually so slider edits cannot desync nested structs).
@@ -529,7 +528,6 @@ final class ScreenshotCaptureController: ObservableObject {
     private var translationTask: Task<Void, Never>?
     private var translationRenderTask: Task<Void, Never>?
     private var structuredOCRTask: Task<Void, Never>?
-    private var redactionTask: Task<Void, Never>?
     private var agentDockTask: Task<Void, Never>?
     private var cachedStructuredOCRBlocks: (sessionID: UUID, selection: ScreenshotRect, blocks: [StructuredOCRBlock])?
     private var translatedOverlayCGImage: CGImage?
@@ -1155,9 +1153,6 @@ final class ScreenshotCaptureController: ObservableObject {
             leaveClickThroughScrollingChrome(restoreAnnotating: false)
         }
         dismissRecordPopover()
-        redactionTask?.cancel()
-        redactionTask = nil
-        isRedactingPrivacy = false
         structuredOCRTask?.cancel()
         structuredOCRTask = nil
         cachedStructuredOCRBlocks = nil
@@ -2382,53 +2377,6 @@ final class ScreenshotCaptureController: ObservableObject {
     func copyOCRAsCleanCode() {
         copyStructuredOCR(successMessage: L("已去除行号并复制代码", "Copied code without line numbers")) { blocks, transcript in
             blocks.isEmpty ? transcript : StructuredOCRFormatter.formatCode(blocks)
-        }
-    }
-
-    func redactChatPrivacy() {
-        guard phase == .annotating,
-              !isRedactingPrivacy,
-              commitTextDraft(),
-              let snapshot = currentRenderSnapshot() else {
-            return
-        }
-        isRedactingPrivacy = true
-        statusMessage = L("正在本地识别聊天隐私信息…", "Detecting chat privacy regions locally…")
-        let sessionID = captureSessionID
-        redactionTask?.cancel()
-        redactionTask = Task { @MainActor [weak self] in
-            let work = Task.detached(priority: .userInitiated) { () -> [ScreenshotAnnotation] in
-                guard !Task.isCancelled,
-                      let cropped = Self.cropImage(snapshot: snapshot) else { return [] }
-                guard !Task.isCancelled else { return [] }
-                return ScreenshotChatPrivacyRedactor.generateRedactionAnnotations(for: cropped)
-            }
-            let generated = await withTaskCancellationHandler {
-                await work.value
-            } onCancel: {
-                work.cancel()
-            }
-            guard let self,
-                  !Task.isCancelled,
-                  self.phase == .annotating,
-                  self.captureSessionID == sessionID else {
-                self?.isRedactingPrivacy = false
-                return
-            }
-            self.isRedactingPrivacy = false
-            self.redactionTask = nil
-            guard !generated.isEmpty else {
-                self.statusMessage = L("未检测到明显的聊天头像、昵称或顶栏。", "No chat avatars, nicknames, or conversation title detected.")
-                return
-            }
-            self.recordUndoCheckpoint()
-            self.ensureMosaicPreviewReady()
-            self.annotations.append(contentsOf: generated)
-            self.persistActiveRegionState()
-            self.statusMessage = L(
-                "已为 \(generated.count) 处隐私区域自动打码（可 ⌘Z 撤销）",
-                "Redacted \(generated.count) privacy region(s) (⌘Z to undo)"
-            )
         }
     }
 
@@ -7586,9 +7534,6 @@ final class ScreenshotCaptureController: ObservableObject {
         invalidateOCRCache()
         removeMonitors()
         dismissRecordPopover()
-        redactionTask?.cancel()
-        redactionTask = nil
-        isRedactingPrivacy = false
         agentDockTask?.cancel()
         agentDockTask = nil
         isAgentDockPresented = false

@@ -420,6 +420,7 @@ struct ScreenshotAgentPromptDockView: View {
     @State private var cachedInstalledCLIs: [AgentDescriptor] = []
     @State private var activeTask: Task<Void, Never>?
     @State private var conversationContentHeight: CGFloat = 0
+    @State private var runStartedAt: Date?
     @State private var cliModelOptions: [LocalAgentModelOption] = []
     /// 仅在本次截图会话内生效的临时模型/思考强度（按引擎 ID 记录），默认值来自设置。
     @State private var sessionModelOverrides: [String: String] = [:]
@@ -434,7 +435,7 @@ struct ScreenshotAgentPromptDockView: View {
         return LocalAgentCLIPreference(
             agentID: defaults.agentID,
             model: sessionModelOverrides[target.id] ?? defaults.model,
-            effort: sessionEffortOverrides[target.id] ?? defaults.effort
+            effort: target.supportsEffort ? (sessionEffortOverrides[target.id] ?? defaults.effort) : ""
         )
     }
 
@@ -508,6 +509,7 @@ struct ScreenshotAgentPromptDockView: View {
             let options = await LocalAgentRuntime.shared.modelOptions(for: descriptor)
             guard !Task.isCancelled else { return }
             cliModelOptions = options
+            appState.applySuggestedLocalAgentModelIfNeeded(agentID: descriptor.id, options: options)
         }
     }
 
@@ -572,7 +574,9 @@ struct ScreenshotAgentPromptDockView: View {
             engineMenu
             if let target = activeTarget, let preference = effectivePreference(for: target) {
                 modelMenu(target: target, preference: preference)
-                effortMenu(target: target, preference: preference)
+                if target.supportsEffort {
+                    effortMenu(target: target, preference: preference)
+                }
             }
             Spacer(minLength: 4)
             if activeTarget?.supportsVision == true {
@@ -782,9 +786,18 @@ struct ScreenshotAgentPromptDockView: View {
                                 .controlSize(.small)
                                 .padding(.top, 1)
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(liveStatusText ?? L("正在等待本机 Agent 响应…", "Waiting for local agent…"))
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(PanelDesign.textSecondary)
+                                HStack(spacing: 6) {
+                                    Text(liveStatusText ?? L("正在等待本机 Agent 响应…", "Waiting for local agent…"))
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(PanelDesign.textSecondary)
+                                    if let runStartedAt {
+                                        TimelineView(.periodic(from: runStartedAt, by: 1)) { context in
+                                            Text("\(Int(context.date.timeIntervalSince(runStartedAt)))s")
+                                                .font(.system(size: 10.5, design: .monospaced))
+                                                .foregroundStyle(PanelDesign.textMuted)
+                                        }
+                                    }
+                                }
                                 if !livePreviewText.isEmpty {
                                     Text(livePreviewText)
                                         .font(.system(size: 11.5))
@@ -968,6 +981,9 @@ struct ScreenshotAgentPromptDockView: View {
         Available canvas actions:
         \(toolCatalog)
 
+        PastePlus draws every action itself after you reply. Do NOT run shell commands, write or edit files, or try to modify the screenshot image; you may only look at it.
+        For redaction, put every sensitive OCR string into the `targets` array of a single `add_mosaic` action; use `rect` only for regions without OCR text (e.g. avatars, photos).
+
         Reply with a single JSON object (no extra text outside the JSON):
         {"message": "concise helpful answer or summary in the user's language", "actions": [{"tool": "tool_name", "arguments": { ... }}]}
         If the user only asks a question and no canvas drawing/redaction is needed, return `"actions": []` and put the full clear answer in `"message"`.
@@ -1012,6 +1028,7 @@ struct ScreenshotAgentPromptDockView: View {
         )
         promptText = ""
         isRunning = true
+        runStartedAt = Date()
         liveStatusText = L("正在准备截图与文字上下文…", "Preparing screenshot & OCR context…")
         livePreviewText = ""
         activeTask?.cancel()
@@ -1022,6 +1039,7 @@ struct ScreenshotAgentPromptDockView: View {
         let task = Task { @MainActor in
             defer {
                 activeTask = nil
+                runStartedAt = nil
                 isRunning = false
                 liveStatusText = nil
                 livePreviewText = ""
@@ -1058,10 +1076,11 @@ struct ScreenshotAgentPromptDockView: View {
             let prompts = buildUnifiedPrompts(surface: surface, userPrompt: trimmed, history: priorHistory)
             let preference = effectivePreference(for: target)
             if let preference {
-                let detail = [
-                    LocalAgentPreferenceDisplay.modelName(preference.model, options: cliModelOptions),
-                    L("思考", "effort ") + LocalAgentPreferenceDisplay.effortName(preference.effort)
-                ].joined(separator: " · ")
+                var detailParts = [LocalAgentPreferenceDisplay.modelName(preference.model, options: cliModelOptions)]
+                if target.supportsEffort {
+                    detailParts.append(L("思考", "effort ") + LocalAgentPreferenceDisplay.effortName(preference.effort))
+                }
+                let detail = detailParts.joined(separator: " · ")
                 liveStatusText = L("正在调用 \(target.displayName)（\(detail)）…", "Calling \(target.displayName) (\(detail))…")
             } else {
                 liveStatusText = L("正在调用 \(target.displayName)…", "Calling \(target.displayName)…")
@@ -1082,6 +1101,8 @@ struct ScreenshotAgentPromptDockView: View {
                         case let .status(code):
                             if code == "reading_image" {
                                 liveStatusText = L("\(target.displayName) 正在查看截图…", "\(target.displayName) is inspecting the screenshot…")
+                            } else if code == "running_tool" {
+                                liveStatusText = L("\(target.displayName) 正在调用工具…", "\(target.displayName) is running a tool…")
                             } else {
                                 liveStatusText = L("\(target.displayName) 正在思考…", "\(target.displayName) is thinking…")
                             }
@@ -1096,7 +1117,7 @@ struct ScreenshotAgentPromptDockView: View {
                             } else {
                                 livePreviewText = trimmedSnap
                             }
-                        case .finalText, .error:
+                        case .finalText, .error, .completed:
                             break
                         }
                     }

@@ -271,7 +271,16 @@ enum LocalAgentTarget: Identifiable, Equatable, Sendable {
     /// 读取设置中该引擎的默认模型/思考强度；直连端点返回 nil（模型由端点配置决定）。
     func defaultPreference(in settings: AppSettings) -> LocalAgentCLIPreference? {
         guard let agentID = cliAgentID else { return nil }
-        return LocalAgentCLIPreference.preference(for: agentID, in: settings.localAgentCLIPreferences)
+        var preference = LocalAgentCLIPreference.preference(for: agentID, in: settings.localAgentCLIPreferences)
+        if !supportsEffort {
+            preference.effort = ""
+        }
+        return preference
+    }
+
+    var supportsEffort: Bool {
+        guard let agentID = cliAgentID else { return false }
+        return LocalAgentRuntime.shared.cliSupportsEffort(agentID: agentID)
     }
 
     var supportsVision: Bool {
@@ -330,8 +339,9 @@ enum LocalAgentRuntimeError: LocalizedError {
     case noAvailableTarget
     case cliNotInstalled(String)
     case unsupportedCLI(String)
-    case timedOut(TimeInterval)
+    case timedOut(TimeInterval, String)
     case nonZeroExit(Int32, String)
+    case agentReportedError(String)
     case emptyResponse
 
     var errorDescription: String? {
@@ -345,8 +355,11 @@ enum LocalAgentRuntimeError: LocalizedError {
             return L("未在本机 PATH 中找到命令行 Agent「\(name)」。", "CLI agent \"\(name)\" was not found on PATH.")
         case let .unsupportedCLI(id):
             return L("暂不支持直接调用此命令行 Agent：\(id)", "Direct invocation is not yet supported for CLI agent: \(id)")
-        case let .timedOut(seconds):
-            return L("本机 Agent 执行超过 \(Int(seconds)) 秒后已终止。", "Local agent timed out after \(Int(seconds))s.")
+        case let .timedOut(seconds, detail):
+            let base = L("本机 Agent 在 \(Int(seconds)) 秒内没有返回结果，已终止。", "Local agent returned nothing within \(Int(seconds))s and was stopped.")
+            return detail.isEmpty ? base : base + L("最后输出：", " Last output: ") + detail
+        case let .agentReportedError(detail):
+            return L("本机 Agent 返回错误：\(detail)", "Local agent reported an error: \(detail)")
         case let .nonZeroExit(code, detail):
             let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty
@@ -372,6 +385,8 @@ struct LocalAgentCLILaunchPlan: Sendable {
 protocol LocalAgentCLIAdapter: Sendable {
     var agentID: String { get }
     var supportsVision: Bool { get }
+    /// 是否支持独立的思考强度参数（Antigravity 把强度编码在模型名里，不支持单独传入）。
+    var supportsEffort: Bool { get }
 
     func buildLaunchPlan(
         executableURL: URL,
@@ -400,6 +415,10 @@ final class LocalAgentRuntime: Sendable {
 
     func cliSupportsVision(agentID: String) -> Bool {
         adapters.first(where: { $0.agentID == agentID })?.supportsVision ?? false
+    }
+
+    func cliSupportsEffort(agentID: String) -> Bool {
+        adapters.first(where: { $0.agentID == agentID })?.supportsEffort ?? false
     }
 
     /// Claude Code 模型别名始终指向各档最新模型，无需调用命令查询。
@@ -574,6 +593,46 @@ private final class LocalAgentModelCatalogCache: @unchecked Sendable {
     func set(_ key: String, _ value: [LocalAgentModelOption]) { lock.withLock { storage[key] = value } }
 }
 
+/// 本机 Agent 调用的精简诊断日志（~/Library/Logs/PastePlus/local-agent.log）：
+/// 只记录命令名、非提示词参数、耗时、结果与错误输出末尾，不记录提示词与截图内容。
+enum LocalAgentRunLog {
+    private static let queue = DispatchQueue(label: "pasteplus.local-agent-log")
+    private static let maxBytes = 512 * 1024
+
+    static func record(plan: LocalAgentCLILaunchPlan, duration: TimeInterval, outcome: Result<String, Error>, stderrTail: String) {
+        let args = plan.arguments.map { arg -> String in
+            if arg.count > 120 || arg.contains("\n") { return "<prompt>" }
+            if arg.hasPrefix("--print=") { return "--print=<prompt>" }
+            return arg
+        }
+        let result: String
+        switch outcome {
+        case let .success(text): result = "ok chars=\(text.count)"
+        case let .failure(error): result = "error \(error.localizedDescription)"
+        }
+        let stamp = ISO8601DateFormatter().string(from: Date())
+        let line = "\(stamp) \(plan.executableURL.lastPathComponent) \(args.joined(separator: " ")) | \(String(format: "%.1fs", duration)) | \(result)"
+            + (stderrTail.isEmpty ? "" : " | stderr: \(stderrTail)") + "\n"
+        queue.async {
+            let fm = FileManager.default
+            guard let logsDir = fm.urls(for: .libraryDirectory, in: .userDomainMask).first?
+                .appendingPathComponent("Logs/PastePlus", isDirectory: true) else { return }
+            try? fm.createDirectory(at: logsDir, withIntermediateDirectories: true)
+            let url = logsDir.appendingPathComponent("local-agent.log")
+            if let size = (try? fm.attributesOfItem(atPath: url.path)[.size] as? Int), size > maxBytes {
+                try? fm.removeItem(at: url)
+            }
+            if !fm.fileExists(atPath: url.path) {
+                fm.createFile(atPath: url.path, contents: nil)
+            }
+            guard let handle = try? FileHandle(forWritingTo: url) else { return }
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: Data(line.utf8))
+        }
+    }
+}
+
 // MARK: - Subprocess Streaming Executor
 
 private enum LocalAgentSubprocess {
@@ -587,6 +646,7 @@ private enum LocalAgentSubprocess {
         private var streamedText = ""
         private var finalText: String?
         private var streamError: String?
+        private var completed = false
 
         func attachProcess(_ proc: Process) -> Bool {
             lock.withLock {
@@ -627,10 +687,16 @@ private enum LocalAgentSubprocess {
                     streamedText = text
                 case let .error(message):
                     streamError = message
+                case .completed:
+                    completed = true
                 case .status:
                     break
                 }
             }
+        }
+
+        var isCompleted: Bool {
+            lock.withLock { completed }
         }
 
         func summary() -> (finalText: String?, streamedText: String, streamError: String?) {
@@ -708,149 +774,26 @@ private enum LocalAgentSubprocess {
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
-                    let outPipe = Pipe()
-                    let errPipe = Pipe()
-                    let inPipe = plan.stdinData != nil ? Pipe() : nil
-
-                    defer {
-                        try? outPipe.fileHandleForReading.close()
-                        try? errPipe.fileHandleForReading.close()
-                        try? inPipe?.fileHandleForWriting.close()
-                        try? inPipe?.fileHandleForReading.close()
-                    }
-
-                    do {
-                        let process = Process()
-                        process.executableURL = plan.executableURL
-                        process.arguments = plan.arguments
-                        process.currentDirectoryURL = workingDirectory
-                        process.environment = environment
-                        process.standardInput = inPipe ?? FileHandle.nullDevice
-                        process.standardOutput = outPipe
-                        process.standardError = errPipe
-
-                        process.terminationHandler = { _ in
-                            state.markTerminated()
-                            termSema.signal()
-                            waitSema.signal()
-                        }
-
-                        guard state.attachProcess(process) else {
-                            continuation.resume(throwing: CancellationError())
-                            return
-                        }
-
-                        try process.run()
-                        // Close child-side pipe ends in parent immediately so EOF propagates cleanly.
-                        try? outPipe.fileHandleForWriting.close()
-                        try? errPipe.fileHandleForWriting.close()
-                        try? inPipe?.fileHandleForReading.close()
-
-                        if let stdinData = plan.stdinData, let writer = inPipe?.fileHandleForWriting {
-                            DispatchQueue.global(qos: .userInitiated).async {
-                                try? writer.write(contentsOf: stdinData)
-                                try? writer.close()
-                            }
-                        }
-
-                        let childPID = process.processIdentifier
-                        if state.isCancelled {
-                            terminateProcess(process, pid: childPID, termSema: termSema)
-                            continuation.resume(throwing: CancellationError())
-                            return
-                        }
-
-                        let outBox = DataBox()
-                        let errBox = DataBox()
-                        let pipeGroup = DispatchGroup()
-
-                        pipeGroup.enter()
-                        DispatchQueue.global(qos: .utility).async {
-                            let data = readPipeCapped(
-                                fileHandle: outPipe.fileHandleForReading,
-                                maxBytes: maxOutputBytes
-                            ) { line in
-                                let events = LocalAgentStreamParser.parseLine(line, format: plan.streamFormat)
-                                for event in events {
-                                    state.apply(event: event)
-                                    onEvent?(event)
-                                }
-                            }
-                            outBox.set(data)
-                            pipeGroup.leave()
-                        }
-
-                        pipeGroup.enter()
-                        DispatchQueue.global(qos: .utility).async {
-                            let data = readPipeCapped(
-                                fileHandle: errPipe.fileHandleForReading,
-                                maxBytes: maxOutputBytes,
-                                onLine: nil
-                            )
-                            errBox.set(data)
-                            pipeGroup.leave()
-                        }
-
-                        let waitResult = waitSema.wait(timeout: .now() + timeoutSeconds)
-                        if state.isCancelled {
-                            if !state.isTerminated {
-                                terminateProcess(process, pid: childPID, termSema: termSema)
-                            }
-                            _ = pipeGroup.wait(timeout: .now() + 0.5)
-                            continuation.resume(throwing: CancellationError())
-                            return
-                        }
-
-                        if waitResult == .timedOut && !state.isTerminated {
-                            terminateProcess(process, pid: childPID, termSema: termSema)
-                            _ = pipeGroup.wait(timeout: .now() + 0.5)
-                            continuation.resume(throwing: LocalAgentRuntimeError.timedOut(timeoutSeconds))
-                            return
-                        }
-
-                        _ = pipeGroup.wait(timeout: .now() + 2.0)
-
-                        let summary = state.summary()
-                        let rawStdout = String(data: outBox.get(), encoding: .utf8)?
-                            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                        let rawStderr = String(data: errBox.get(), encoding: .utf8)?
-                            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-
-                        guard process.terminationStatus == 0 else {
-                            let detail = summary.streamError
-                                ?? (rawStderr.isEmpty ? rawStdout : rawStderr)
-                            continuation.resume(throwing: LocalAgentRuntimeError.nonZeroExit(process.terminationStatus, detail))
-                            return
-                        }
-
-                        if let fileURL = plan.lastMessageFileURL,
-                           let fileText = try? String(contentsOf: fileURL, encoding: .utf8)
-                            .trimmingCharacters(in: .whitespacesAndNewlines),
-                           !fileText.isEmpty {
-                            continuation.resume(returning: fileText)
-                            return
-                        }
-
-                        if plan.streamFormat == .plainText, !rawStdout.isEmpty {
-                            continuation.resume(returning: rawStdout)
-                            return
-                        }
-                        if let final = summary.finalText, !final.isEmpty {
-                            continuation.resume(returning: final)
-                            return
-                        }
-                        if !summary.streamedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            continuation.resume(returning: summary.streamedText)
-                            return
-                        }
-                        if let streamErr = summary.streamError, !streamErr.isEmpty {
-                            continuation.resume(throwing: LocalAgentRuntimeError.nonZeroExit(1, streamErr))
-                            return
-                        }
-                        continuation.resume(throwing: LocalAgentRuntimeError.emptyResponse)
-                    } catch {
-                        continuation.resume(throwing: error)
-                    }
+                    let startedAt = Date()
+                    var stderrTail = ""
+                    let outcome: Result<String, Error> = runBlocking(
+                        plan: plan,
+                        workingDirectory: workingDirectory,
+                        environment: environment,
+                        timeoutSeconds: timeoutSeconds,
+                        state: state,
+                        waitSema: waitSema,
+                        termSema: termSema,
+                        onEvent: onEvent,
+                        stderrTail: &stderrTail
+                    )
+                    LocalAgentRunLog.record(
+                        plan: plan,
+                        duration: Date().timeIntervalSince(startedAt),
+                        outcome: outcome,
+                        stderrTail: stderrTail
+                    )
+                    continuation.resume(with: outcome)
                 }
             }
         } onCancel: {
@@ -860,6 +803,175 @@ private enum LocalAgentSubprocess {
             }
             waitSema.signal()
         }
+    }
+
+    private nonisolated static func runBlocking(
+        plan: LocalAgentCLILaunchPlan,
+        workingDirectory: URL,
+        environment: [String: String],
+        timeoutSeconds: TimeInterval,
+        state: ExecutionState,
+        waitSema: DispatchSemaphore,
+        termSema: DispatchSemaphore,
+        onEvent: (@Sendable (LocalAgentStreamEvent) -> Void)?,
+        stderrTail: inout String
+    ) -> Result<String, Error> {
+        // 子进程提前退出时写 stdin 会触发 SIGPIPE，忽略它以免整个 App 被终止。
+        Darwin.signal(SIGPIPE, SIG_IGN)
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        let inPipe = plan.stdinData != nil ? Pipe() : nil
+
+        defer {
+            try? outPipe.fileHandleForReading.close()
+            try? errPipe.fileHandleForReading.close()
+            try? inPipe?.fileHandleForWriting.close()
+            try? inPipe?.fileHandleForReading.close()
+        }
+
+        let process = Process()
+        process.executableURL = plan.executableURL
+        process.arguments = plan.arguments
+        process.currentDirectoryURL = workingDirectory
+        process.environment = environment
+        process.standardInput = inPipe ?? FileHandle.nullDevice
+        process.standardOutput = outPipe
+        process.standardError = errPipe
+        process.terminationHandler = { _ in
+            state.markTerminated()
+            termSema.signal()
+            waitSema.signal()
+        }
+
+        guard state.attachProcess(process) else {
+            return .failure(CancellationError())
+        }
+        do {
+            try process.run()
+        } catch {
+            return .failure(error)
+        }
+        // Close child-side pipe ends in parent immediately so EOF propagates cleanly.
+        try? outPipe.fileHandleForWriting.close()
+        try? errPipe.fileHandleForWriting.close()
+        try? inPipe?.fileHandleForReading.close()
+
+        if let stdinData = plan.stdinData, let writer = inPipe?.fileHandleForWriting {
+            DispatchQueue.global(qos: .userInitiated).async {
+                try? writer.write(contentsOf: stdinData)
+                try? writer.close()
+            }
+        }
+
+        let childPID = process.processIdentifier
+        if state.isCancelled {
+            terminateProcess(process, pid: childPID, termSema: termSema)
+            return .failure(CancellationError())
+        }
+
+        let outBox = DataBox()
+        let errBox = DataBox()
+        let pipeGroup = DispatchGroup()
+
+        pipeGroup.enter()
+        DispatchQueue.global(qos: .utility).async {
+            let data = readPipeCapped(
+                fileHandle: outPipe.fileHandleForReading,
+                maxBytes: maxOutputBytes
+            ) { line in
+                let events = LocalAgentStreamParser.parseLine(line, format: plan.streamFormat)
+                for event in events {
+                    state.apply(event: event)
+                    onEvent?(event)
+                    if event == .completed {
+                        // 本轮已结束：立即唤醒等待方，不再依赖进程自行退出。
+                        waitSema.signal()
+                    }
+                }
+            }
+            outBox.set(data)
+            pipeGroup.leave()
+        }
+
+        pipeGroup.enter()
+        DispatchQueue.global(qos: .utility).async {
+            let data = readPipeCapped(
+                fileHandle: errPipe.fileHandleForReading,
+                maxBytes: maxOutputBytes,
+                onLine: nil
+            )
+            errBox.set(data)
+            pipeGroup.leave()
+        }
+
+        func tail(_ data: Data) -> String {
+            let text = String(decoding: data.suffix(4096), as: UTF8.self)
+            let lines = text.split(whereSeparator: \.isNewline)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            return String(lines.suffix(2).joined(separator: " ").suffix(240))
+        }
+
+        let waitResult = waitSema.wait(timeout: .now() + timeoutSeconds)
+        if state.isCancelled {
+            if !state.isTerminated {
+                terminateProcess(process, pid: childPID, termSema: termSema)
+            }
+            _ = pipeGroup.wait(timeout: .now() + 0.5)
+            return .failure(CancellationError())
+        }
+
+        let completed = state.isCompleted
+        if completed && !state.isTerminated {
+            // 给 CLI 一点时间自行退出（写出 `-o` 文件等），之后强制结束滞留进程。
+            if termSema.wait(timeout: .now() + 1.5) == .timedOut, process.isRunning {
+                terminateProcess(process, pid: childPID, termSema: termSema)
+            }
+        } else if waitResult == .timedOut && !state.isTerminated {
+            terminateProcess(process, pid: childPID, termSema: termSema)
+            _ = pipeGroup.wait(timeout: .now() + 0.5)
+            stderrTail = tail(errBox.get())
+            if let final = state.summary().finalText, !final.isEmpty {
+                return .success(final)
+            }
+            let detail = stderrTail.isEmpty ? tail(outBox.get()) : stderrTail
+            return .failure(LocalAgentRuntimeError.timedOut(timeoutSeconds, detail))
+        }
+
+        _ = pipeGroup.wait(timeout: .now() + 2.0)
+
+        let summary = state.summary()
+        let rawStdout = String(data: outBox.get(), encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let rawStderr = String(data: errBox.get(), encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        stderrTail = tail(errBox.get())
+        let exitStatus: Int32 = process.isRunning ? -1 : process.terminationStatus
+
+        if !completed && exitStatus != 0 {
+            let detail = summary.streamError ?? (rawStderr.isEmpty ? rawStdout : rawStderr)
+            return .failure(LocalAgentRuntimeError.nonZeroExit(exitStatus, String(detail.suffix(600))))
+        }
+
+        if let fileURL = plan.lastMessageFileURL,
+           let fileText = try? String(contentsOf: fileURL, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !fileText.isEmpty {
+            return .success(fileText)
+        }
+        if plan.streamFormat == .plainText, !rawStdout.isEmpty {
+            return .success(rawStdout)
+        }
+        if let final = summary.finalText, !final.isEmpty {
+            return .success(final)
+        }
+        if let streamErr = summary.streamError, !streamErr.isEmpty {
+            return .failure(LocalAgentRuntimeError.agentReportedError(streamErr))
+        }
+        if !summary.streamedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .success(summary.streamedText)
+        }
+        return .failure(LocalAgentRuntimeError.emptyResponse)
     }
 
     private nonisolated static func terminateProcess(
@@ -892,7 +1004,7 @@ private func composeDirectPrompt(
         parts.append("""
         [Attached Screenshot Image]
         Path: \(imageFileURL.path)
-        Please inspect this image file first (using your Read or view_file tool) before answering or generating annotations.
+        Please look at this image file first (using your Read or view_file tool) before answering or generating annotations. Only read it; never modify it.
         """)
     }
     parts.append(userPrompt)
@@ -903,6 +1015,7 @@ private func composeDirectPrompt(
 private struct ClaudeCodeDirectAdapter: LocalAgentCLIAdapter {
     let agentID = "claude-code-cli"
     let supportsVision = true
+    let supportsEffort = true
 
     func buildLaunchPlan(
         executableURL: URL,
@@ -953,6 +1066,7 @@ private struct ClaudeCodeDirectAdapter: LocalAgentCLIAdapter {
 private struct CodexDirectAdapter: LocalAgentCLIAdapter {
     let agentID = "codex-cli"
     let supportsVision = true
+    let supportsEffort = true
 
     func buildLaunchPlan(
         executableURL: URL,
@@ -1000,6 +1114,7 @@ private struct CodexDirectAdapter: LocalAgentCLIAdapter {
 private struct AntigravityDirectAdapter: LocalAgentCLIAdapter {
     let agentID = "antigravity-cli"
     let supportsVision = true
+    let supportsEffort = false
 
     func buildLaunchPlan(
         executableURL: URL,
@@ -1017,11 +1132,9 @@ private struct AntigravityDirectAdapter: LocalAgentCLIAdapter {
             "--output-format", "stream-json",
             "--disable-slash-commands"
         ]
+        // 思考强度已包含在 Antigravity 模型名中（如 claude-sonnet-5-5-low），单独传 --effort 会被部分模型拒绝。
         if !request.model.isEmpty {
             args.append("--model=\(request.model)")
-        }
-        if !request.effort.isEmpty {
-            args.append("--effort=\(request.effort)")
         }
         if imageFileURL != nil {
             args.append(contentsOf: ["--add-dir", workingDirectory.path])
@@ -1041,6 +1154,7 @@ private struct AntigravityDirectAdapter: LocalAgentCLIAdapter {
 private struct GeminiDirectAdapter: LocalAgentCLIAdapter {
     let agentID = "gemini-cli"
     let supportsVision = false
+    let supportsEffort = false
 
     func buildLaunchPlan(
         executableURL: URL,
@@ -1068,6 +1182,7 @@ private struct GeminiDirectAdapter: LocalAgentCLIAdapter {
 private struct OpenCodeDirectAdapter: LocalAgentCLIAdapter {
     let agentID = "opencode-cli"
     let supportsVision = false
+    let supportsEffort = false
 
     func buildLaunchPlan(
         executableURL: URL,

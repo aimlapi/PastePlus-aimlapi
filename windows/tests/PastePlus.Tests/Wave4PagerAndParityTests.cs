@@ -79,28 +79,6 @@ public sealed class Wave4PagerAndParityTests
     }
 
     [Fact]
-    public void ChatPrivacyRedactionPolicyMatchesSwiftHeuristics()
-    {
-        var avatar = new ScreenshotNormalizedBox(0.03, 0.16, 0.08, 0.08);
-        var textBoxes = new List<ChatOcrTextBox>
-        {
-            new("Alice Chen", new ScreenshotNormalizedBox(0.36, 0.03, 0.28, 0.04)),
-            new("14:35", new ScreenshotNormalizedBox(0.44, 0.11, 0.12, 0.03)),
-            new("Alice Chen", new ScreenshotNormalizedBox(0.13, 0.165, 0.18, 0.035)),
-            new("Here is the rollout plan for next Monday morning across all environments.",
-                new ScreenshotNormalizedBox(0.13, 0.21, 0.62, 0.08)),
-        };
-
-        var redactions = ChatPrivacyRedactionPolicy.PlanRedactions([avatar], [], textBoxes);
-
-        Assert.Contains(redactions, r => r.MinX < 0.05 && r.MinY < 0.20);
-        Assert.Contains(redactions, r => r.MinY < 0.05 && r.MinX > 0.30);
-        Assert.Contains(redactions, r => r.MinX is > 0.10 and < 0.20 && r.MinY is > 0.14 and < 0.19);
-        Assert.DoesNotContain(redactions, r => r.MinY <= 0.11 && r.MaxY >= 0.14 && r.MinX > 0.35);
-        Assert.DoesNotContain(redactions, r => r.MaxX > 0.55 && r.MinY >= 0.20);
-    }
-
-    [Fact]
     public void LongImagePagePlannerGuardsStrideOverflowAndNonFiniteParameters()
     {
         var smallBuffer = new byte[64];
@@ -128,36 +106,5 @@ public sealed class Wave4PagerAndParityTests
             Assert.True(slices[i - 1].Height > 0);
             Assert.Equal(slices[i - 1].EndY, slices[i].StartY);
         }
-    }
-
-    [Fact]
-    public void ChatPrivacyRedactionPolicyHandlesSignedPercentTabsAndNonFiniteBoxes()
-    {
-        var clamped = new ScreenshotNormalizedBox(double.NaN, double.NegativeInfinity, double.PositiveInfinity, double.NaN).Clamped();
-        Assert.Equal(new ScreenshotNormalizedBox(0, 0, 0, 0), clamped);
-
-        var clampedFar = new ScreenshotNormalizedBox(0.2, 0.3, 1e308, 0.4).Clamped();
-        Assert.True(double.IsFinite(clampedFar.Width) && clampedFar.MaxX <= 1.0 && clampedFar.Width > 0);
-
-        var textBoxes = new List<ChatOcrTextBox>
-        {
-            new("NaNGhost", new ScreenshotNormalizedBox(double.NaN, 0.03, 0.20, 0.04)),
-            new("85%", new ScreenshotNormalizedBox(0.30, 0.03, 0.10, 0.04)),
-            new("[ \t14:35\t ]", new ScreenshotNormalizedBox(0.45, 0.03, 0.14, 0.04)),
-            new("[ \tBack\t ]", new ScreenshotNormalizedBox(0.15, 0.03, 0.10, 0.04)),
-            new("+5%", new ScreenshotNormalizedBox(0.62, 0.03, 0.10, 0.04)),
-            new("-5%", new ScreenshotNormalizedBox(0.74, 0.03, 0.10, 0.04)),
-        };
-
-        var redactions = ChatPrivacyRedactionPolicy.PlanRedactions(
-            faces: [new ScreenshotNormalizedBox(double.NaN, double.PositiveInfinity, 0.05, 0.05)],
-            avatarCandidates: [],
-            textBoxes: textBoxes);
-
-        Assert.Contains(redactions, r => r.MinX >= 0.60 && r.MaxX <= 0.74);
-        Assert.Contains(redactions, r => r.MinX >= 0.72 && r.MaxX <= 0.86);
-        Assert.DoesNotContain(redactions, r => r.MinX >= 0.28 && r.MaxX <= 0.42);
-        Assert.DoesNotContain(redactions, r => r.MinX >= 0.43 && r.MaxX <= 0.60);
-        Assert.DoesNotContain(redactions, r => r.MinX >= 0.13 && r.MaxX <= 0.27);
     }
 }

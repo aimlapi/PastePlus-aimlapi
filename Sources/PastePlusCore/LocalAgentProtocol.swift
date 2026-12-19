@@ -35,6 +35,9 @@ public enum LocalAgentStreamEvent: Equatable, Sendable {
     case textSnapshot(String)
     case finalText(String)
     case error(String)
+    /// CLI 已明确结束本轮（Claude/Antigravity `result`、Codex `turn.completed`），
+    /// 运行时据此立即返回，不再等待可能滞留的进程退出。
+    case completed
 }
 
 /// 纯函数 NDJSON 流解析器，将不同 CLI 的结构化输出归一化为统一事件流。
@@ -87,9 +90,9 @@ public enum LocalAgentStreamParser {
             let isError = (obj["is_error"] as? Bool) ?? false
             let text = (obj["result"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if isError {
-                return [.error(text.isEmpty ? "Claude CLI returned an error." : text)]
+                return [.error(text.isEmpty ? "Claude CLI returned an error." : text), .completed]
             }
-            return text.isEmpty ? [] : [.finalText(text)]
+            return text.isEmpty ? [.completed] : [.finalText(text), .completed]
         case "error":
             let detail = extractErrorMessage(from: obj)
             return detail.isEmpty ? [] : [.error(detail)]
@@ -106,6 +109,15 @@ public enum LocalAgentStreamParser {
         switch type {
         case "thread.started", "turn.started":
             return [.status("thinking")]
+        case "turn.completed":
+            return [.completed]
+        case "item.started":
+            if let item = obj["item"] as? [String: Any],
+               let itemType = item["type"] as? String,
+               itemType == "command_execution" || itemType == "mcp_tool_call" || itemType == "web_search" {
+                return [.status("running_tool")]
+            }
+            return []
         case "item.completed", "item.updated":
             guard let item = obj["item"] as? [String: Any],
                   let itemType = item["type"] as? String else {
@@ -125,7 +137,10 @@ public enum LocalAgentStreamParser {
                 return [.status("thinking")]
             }
             return []
-        case "turn.failed", "error":
+        case "turn.failed":
+            let detail = extractErrorMessage(from: obj)
+            return detail.isEmpty ? [.completed] : [.error(detail), .completed]
+        case "error":
             let detail = extractErrorMessage(from: obj)
             return detail.isEmpty ? [] : [.error(detail)]
         default:
@@ -169,11 +184,11 @@ public enum LocalAgentStreamParser {
                             ?? (resultObj["message"] as? String)
                             ?? (resultObj["response"] as? String)
                             ?? "Antigravity CLI failed (\(status))."
-                        return [.error(detail)]
+                        return [.error(detail), .completed]
                     }
                     let text = (resultObj["response"] as? String ?? resultObj["text"] as? String ?? "")
                         .trimmingCharacters(in: .whitespacesAndNewlines)
-                    return text.isEmpty ? [] : [.finalText(text)]
+                    return text.isEmpty ? [.completed] : [.finalText(text), .completed]
                 }
                 if let text = obj["result"] as? String, !text.isEmpty {
                     return [.finalText(text)]
@@ -529,6 +544,13 @@ public struct LocalAgentCLIPreference: Codable, Equatable, Sendable {
 
     public static func preference(for agentID: String, in list: [LocalAgentCLIPreference]) -> LocalAgentCLIPreference {
         list.first(where: { $0.agentID == agentID }) ?? LocalAgentCLIPreference(agentID: agentID)
+    }
+
+    /// 未配置过模型时的推荐默认值：Antigravity 把思考强度写在模型名里，默认选列表中第一个 `-low` 档，
+    /// 避免默认的高强度模型在截图问答这类轻量任务上长时间推理。其他 CLI 跟随自身默认模型。
+    public static func suggestedDefaultModel(agentID: String, options: [LocalAgentModelOption]) -> String? {
+        guard agentID == "antigravity-cli" else { return nil }
+        return options.first(where: { $0.id.lowercased().hasSuffix("-low") })?.id
     }
 
     public static func upserting(_ preference: LocalAgentCLIPreference, into list: [LocalAgentCLIPreference]) -> [LocalAgentCLIPreference] {

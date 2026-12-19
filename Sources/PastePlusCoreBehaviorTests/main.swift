@@ -11230,29 +11230,6 @@ extension PastePlusCoreBehaviorTests {
         let decodedSettings = try JSONDecoder().decode(PersistentSettings.self, from: encodedSettings).domainSettings
         expectEqual(decodedSettings.screenshotTranslationProviderID, "ep-deepseek")
 
-        // 3. ChatPrivacyRedactionPolicy
-        let avatar = ScreenshotNormalizedBox(x: 0.03, y: 0.16, width: 0.08, height: 0.08)
-        let textBoxes: [ChatOCRTextBox] = [
-            ChatOCRTextBox(text: "Alice Chen", box: ScreenshotNormalizedBox(x: 0.36, y: 0.03, width: 0.28, height: 0.04)),
-            ChatOCRTextBox(text: "14:35", box: ScreenshotNormalizedBox(x: 0.44, y: 0.11, width: 0.12, height: 0.03)),
-            ChatOCRTextBox(text: "Alice Chen", box: ScreenshotNormalizedBox(x: 0.13, y: 0.165, width: 0.18, height: 0.035)),
-            ChatOCRTextBox(
-                text: "Here is the detailed rollout plan for next Monday morning including all services.",
-                box: ScreenshotNormalizedBox(x: 0.13, y: 0.21, width: 0.62, height: 0.08)
-            )
-        ]
-        let redactions = ChatPrivacyRedactionPolicy.planRedactions(
-            faces: [avatar],
-            avatarCandidates: [],
-            textBoxes: textBoxes
-        )
-        expectTrue(redactions.contains(where: { $0.minX < 0.05 && $0.minY < 0.20 })) // avatar
-        expectTrue(redactions.contains(where: { $0.minY < 0.05 && $0.minX > 0.30 })) // top title
-        expectTrue(redactions.contains(where: { $0.minX > 0.10 && $0.minX < 0.20 && $0.minY > 0.14 && $0.minY < 0.19 })) // sender nickname
-        // Centered timestamp and message body bubble must NOT be covered
-        expectFalse(redactions.contains(where: { $0.minY <= 0.11 && $0.maxY >= 0.14 && $0.minX > 0.35 }))
-        expectFalse(redactions.contains(where: { $0.maxX > 0.55 && $0.minY >= 0.20 }))
-
         // 4. StructuredOCRFormatter tables + clean code
         let tableBlocks = [
             StructuredOCRBlock(text: "Name", x: 0.05, y: 0.10, width: 0.12, height: 0.03),
@@ -11509,9 +11486,6 @@ extension PastePlusCoreBehaviorTests {
         expectEqual(nonFiniteStyle.rectangleCornerRadius, 0)
         expectEqual(nonFiniteStyle.highlighterOpacity, ScreenshotStyle.defaultHighlighterOpacity)
 
-        let clampedBox = ScreenshotNormalizedBox(x: .nan, y: -.infinity, width: .infinity, height: .nan).clamped()
-        expectEqual(clampedBox, ScreenshotNormalizedBox(x: 0, y: 0, width: 0, height: 0))
-
         // 4. ModelEndpointPolicy: Anthropic deriveModelsURL, scalar error fallback, empty userinfo, loopback host checks
         expectEqual(
             ModelEndpointPolicy.deriveModelsURL(from: "https://api.anthropic.com/v1", protocolKind: .anthropicMessages)?.absoluteString,
@@ -11542,26 +11516,6 @@ extension PastePlusCoreBehaviorTests {
         expectFalse(ModelEndpointPolicy.isLoopbackHost("127.0.0.2"))
         expectFalse(ModelEndpointPolicy.isLoopbackHost("api.openai.com"))
 
-        // 5. ChatPrivacyRedactionPolicy: NaN/Infinity clamping, "+5%" rejection, \t inside bracketed nav/timestamp tokens
-        let redactionInputs: [ChatOCRTextBox] = [
-            ChatOCRTextBox(text: "NaNGhost", box: ScreenshotNormalizedBox(x: .nan, y: 0.03, width: 0.20, height: 0.04)),
-            ChatOCRTextBox(text: "85%", box: ScreenshotNormalizedBox(x: 0.30, y: 0.03, width: 0.10, height: 0.04)),
-            ChatOCRTextBox(text: "[ \t14:35\t ]", box: ScreenshotNormalizedBox(x: 0.45, y: 0.03, width: 0.14, height: 0.04)),
-            ChatOCRTextBox(text: "[ \tBack\t ]", box: ScreenshotNormalizedBox(x: 0.15, y: 0.03, width: 0.10, height: 0.04)),
-            ChatOCRTextBox(text: "+5%", box: ScreenshotNormalizedBox(x: 0.62, y: 0.03, width: 0.10, height: 0.04)),
-            ChatOCRTextBox(text: "-5%", box: ScreenshotNormalizedBox(x: 0.74, y: 0.03, width: 0.10, height: 0.04))
-        ]
-        let edgeRedactions = ChatPrivacyRedactionPolicy.planRedactions(
-            faces: [ScreenshotNormalizedBox(x: .nan, y: .infinity, width: 0.05, height: 0.05)],
-            avatarCandidates: [],
-            textBoxes: redactionInputs
-        )
-        expectTrue(edgeRedactions.contains(where: { $0.minX >= 0.60 && $0.maxX <= 0.74 }))
-        expectTrue(edgeRedactions.contains(where: { $0.minX >= 0.72 && $0.maxX <= 0.86 }))
-        expectFalse(edgeRedactions.contains(where: { $0.minX >= 0.28 && $0.maxX <= 0.42 }))
-        expectFalse(edgeRedactions.contains(where: { $0.minX >= 0.43 && $0.maxX <= 0.60 }))
-        expectFalse(edgeRedactions.contains(where: { $0.minX >= 0.13 && $0.maxX <= 0.27 }))
-
         // 6. Headless adapter ID parity check
         let headlessIDs = Set(
             AgentRegistry.builtInDescriptors
@@ -11591,12 +11545,12 @@ extension PastePlusCoreBehaviorTests {
         let claudeResult = #"{"type":"result","is_error":false,"result":"final answer"}"#
         expectEqual(
             LocalAgentStreamParser.parseLine(claudeResult, format: .claudeStreamJSON),
-            [.finalText("final answer")]
+            [.finalText("final answer"), .completed]
         )
         let claudeErr = #"{"type":"result","is_error":true,"result":"rate limited"}"#
         expectEqual(
             LocalAgentStreamParser.parseLine(claudeErr, format: .claudeStreamJSON),
-            [.error("rate limited")]
+            [.error("rate limited"), .completed]
         )
 
         // 3. Codex JSONL parsing
@@ -11604,6 +11558,14 @@ extension PastePlusCoreBehaviorTests {
         expectEqual(
             LocalAgentStreamParser.parseLine(codexMsg, format: .codexJSONL),
             [.finalText("codex reply")]
+        )
+        expectEqual(
+            LocalAgentStreamParser.parseLine(#"{"type":"turn.completed","usage":{}}"#, format: .codexJSONL),
+            [.completed]
+        )
+        expectEqual(
+            LocalAgentStreamParser.parseLine(#"{"type":"item.started","item":{"type":"command_execution","command":"ls"}}"#, format: .codexJSONL),
+            [.status("running_tool")]
         )
         let codexReason = #"{"type":"item.completed","item":{"type":"reasoning","text":"thinking"}}"#
         expectEqual(
@@ -11620,12 +11582,12 @@ extension PastePlusCoreBehaviorTests {
         let agyNativeResult = #"{"event":"result","result":{"status":"SUCCESS","response":"OK\n"}}"#
         expectEqual(
             LocalAgentStreamParser.parseLine(agyNativeResult, format: .agyStreamJSON),
-            [.finalText("OK")]
+            [.finalText("OK"), .completed]
         )
         let agyNativeError = #"{"event":"result","result":{"status":"ERROR","error":"quota exceeded"}}"#
         expectEqual(
             LocalAgentStreamParser.parseLine(agyNativeError, format: .agyStreamJSON),
-            [.error("quota exceeded")]
+            [.error("quota exceeded"), .completed]
         )
 
         // 4c. CLI model / effort preferences: sanitizing, defaults, upsert, legacy settings decode
@@ -11667,6 +11629,12 @@ extension PastePlusCoreBehaviorTests {
                 LocalAgentModelOption(id: "claude-sonnet-5-5-low", displayName: "Claude Sonnet 5.5 (Low)")
             ]
         )
+
+        let agyOptions = LocalAgentModelCatalogParser.parseAgyModels(
+            "gemini-4-neon-high\tNeon (High)\ngemini-4-neon-low\tNeon (Low)\nclaude-sonnet-5-5-low\tSonnet (Low)\n"
+        )
+        expectEqual(LocalAgentCLIPreference.suggestedDefaultModel(agentID: "antigravity-cli", options: agyOptions), "gemini-4-neon-low")
+        expectNil(LocalAgentCLIPreference.suggestedDefaultModel(agentID: "codex-cli", options: agyOptions))
 
         // 4e. ⌘K dock placement: stays on screen and grows away from the selection
         let smallSelection = ScreenshotRect(x: 400, y: 200, width: 300, height: 200)

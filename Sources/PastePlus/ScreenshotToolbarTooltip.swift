@@ -9,7 +9,6 @@ enum ScreenshotToolbarTooltipID: Hashable {
     case arrow
     case highlighter
     case mosaic
-    case privacyRedact
     case text
     case stepStamp
     case eraser
@@ -91,12 +90,6 @@ struct ScreenshotToolbarTooltipContent: Equatable {
             return ScreenshotToolbarTooltipContent(
                 title: L("马赛克", "Mosaic"),
                 detail: L("涂抹遮挡敏感信息，可调颗粒大小", "Pixelate sensitive areas with adjustable block size"),
-                shortcut: nil
-            )
-        case .privacyRedact:
-            return ScreenshotToolbarTooltipContent(
-                title: L("聊天隐私一键打码", "Chat Privacy Redact"),
-                detail: L("本地离线识别并一键遮盖聊天头像、昵称与顶栏名称", "Offline detection to redact chat avatars, nicknames, and titles"),
                 shortcut: nil
             )
         case .text:

@@ -33,6 +33,15 @@ enum LocalAgentPreferenceDisplay {
 }
 
 extension AppState {
+    /// 首次拿到某个 CLI 的模型列表且用户从未配置过时，写入推荐的轻量默认模型。
+    func applySuggestedLocalAgentModelIfNeeded(agentID: String, options: [LocalAgentModelOption]) {
+        guard !settings.localAgentCLIPreferences.contains(where: { $0.agentID == agentID }),
+              let suggested = LocalAgentCLIPreference.suggestedDefaultModel(agentID: agentID, options: options) else {
+            return
+        }
+        updateLocalAgentCLIPreference(agentID: agentID) { $0.model = suggested }
+    }
+
     func updateLocalAgentCLIPreference(agentID: String, _ mutate: (inout LocalAgentCLIPreference) -> Void) {
         updateSettings { settings in
             var preference = LocalAgentCLIPreference.preference(for: agentID, in: settings.localAgentCLIPreferences)

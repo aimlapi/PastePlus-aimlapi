@@ -223,8 +223,10 @@ private struct AgentSettingsSectionView: View {
             if let descriptor = activeCLIDescriptor, let preference = activeCLIPreference {
                 SettingsDivider()
                 cliModelRow(descriptor: descriptor, preference: preference)
-                SettingsDivider()
-                cliEffortRow(descriptor: descriptor, preference: preference)
+                if activeUnifiedTarget?.supportsEffort == true {
+                    SettingsDivider()
+                    cliEffortRow(descriptor: descriptor, preference: preference)
+                }
             }
 
             if let message = unifiedEngineTestMessage {
@@ -296,6 +298,7 @@ private struct AgentSettingsSectionView: View {
                 let options = await LocalAgentRuntime.shared.modelOptions(for: descriptor)
                 guard !Task.isCancelled else { return }
                 activeCLIModelOptions = options
+                appState.applySuggestedLocalAgentModelIfNeeded(agentID: descriptor.id, options: options)
                 isLoadingCLIModels = false
             }
         }
