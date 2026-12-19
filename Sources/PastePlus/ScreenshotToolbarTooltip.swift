@@ -20,6 +20,7 @@ enum ScreenshotToolbarTooltipID: Hashable {
     case longScreenshot
     case ocr
     case translate
+    case aiAssistant
     case pin
     case copy
     case cancel
@@ -172,8 +173,14 @@ struct ScreenshotToolbarTooltipContent: Equatable {
                 title: L("翻译文字", "Translate Text"),
                 detail: isTranslationAvailable
                     ? L("识别并翻译选区内的文字", "Recognize and translate text in selection")
-                    : L("系统翻译需要 macOS 15 或更高版本", "Translation requires macOS 15 or later"),
+                    : L("系统翻译需要 macOS 15+，或在「设置 → 截图」选择模型端点", "Requires macOS 15+ or a model endpoint in Settings → Screenshot"),
                 shortcut: isTranslationAvailable ? hotKeys.translate : nil
+            )
+        case .aiAssistant:
+            return ScreenshotToolbarTooltipContent(
+                title: L("AI 助手 (Beta)", "AI Assistant (Beta)"),
+                detail: L("解释内容、敏感信息打码、按序号标注，或用一句话画框、圈、箭头", "Explain, redact, number steps, or draw boxes, circles and arrows from one sentence"),
+                shortcut: "⌘K"
             )
         case .pin:
             return ScreenshotToolbarTooltipContent(

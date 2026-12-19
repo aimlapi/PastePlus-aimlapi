@@ -53,7 +53,7 @@ public sealed partial class SettingsWindow
                 ShowSection(_section, focusAdvanced: true);
             });
             var group = Group(binding.Title, null,
-                Row(L("动作", "Action"), null, Segmented([L("粘贴", "Paste"), L("下载", "Download"), L("钉图", "Pin")], (int)binding.Action,
+                Row(L("动作", "Action"), null, Segmented([L("粘贴", "Paste"), L("下载", "Download"), L("钉图", "Pin"), L("发送到 AI", "Send to AI")], (int)binding.Action,
                     index => Change(item => item with { Action = (QuickAction)index }))),
                 Row(L("来源", "Source"), null, Segmented([L("全部", "All"), L("文本", "Text"), L("图片", "Images"), L("收藏", "Starred")], (int)binding.Source,
                     index => Change(item => item with { Source = (QuickActionSource)index }))),

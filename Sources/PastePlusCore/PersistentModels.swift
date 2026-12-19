@@ -219,6 +219,26 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
     public var indexClipboardImagesWithOCR: Bool
     /// 顺序粘贴队列粘贴下一条的全局快捷键；旧版本缺失时默认未分配。
     public var pasteQueueNextHotKey: HotKey
+    /// 自定义 AI Agent 列表；旧版本缺失时为空。
+    public var customAgentDescriptors: [AgentDescriptor]
+    /// 默认外发目标 Agent ID；旧版本缺失时默认为 `claude-desktop`。
+    public var preferredOutboundAgentID: String
+    /// 发送图片给 AI 的长边像素上限；旧版本缺失时默认为 1600。
+    public var agentImageMaxPixelEdge: Int
+    /// 是否启用生产级 `pasteplus` CLI / MCP 入站服务；旧版本缺失时默认关闭。
+    public var enableAgentCLI: Bool
+    /// AI 模型端点配置列表；旧版本缺失时为空。
+    public var agentEndpoints: [ModelEndpointConfiguration]
+    /// 当前激活的模型端点 ID；旧版本缺失时为空。
+    public var activeAgentProviderID: String
+    /// 各本机 CLI 的默认模型与思考强度；旧版本缺失时为空。
+    public var localAgentCLIPreferences: [LocalAgentCLIPreference]
+    /// 向模型执行画面辅助任务时是否附带图像；旧版本缺失时默认开启。
+    public var sendImageToAgent: Bool
+    /// 是否已确认首次远程模型隐私提示；旧版本缺失时默认未确认。
+    public var hasAcceptedRemoteAgentPrivacyNotice: Bool
+    /// 截图翻译使用的模型端点 ID；空字符串或缺失表示系统离线翻译。
+    public var screenshotTranslationProviderID: String
     /// Retained for rollback compatibility with builds that predate named themes.
     public var appearance: AppAppearance
 
@@ -285,6 +305,16 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         case settingsGuidance
         case indexClipboardImagesWithOCR
         case pasteQueueNextHotKey
+        case customAgentDescriptors
+        case preferredOutboundAgentID
+        case agentImageMaxPixelEdge
+        case enableAgentCLI
+        case agentEndpoints
+        case activeAgentProviderID
+        case localAgentCLIPreferences
+        case sendImageToAgent
+        case hasAcceptedRemoteAgentPrivacyNotice
+        case screenshotTranslationProviderID
         case appearance
     }
 
@@ -377,6 +407,16 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         hasPersistedSettingsGuidance = true
         indexClipboardImagesWithOCR = settings.indexClipboardImagesWithOCR
         pasteQueueNextHotKey = settings.pasteQueueNextHotKey
+        customAgentDescriptors = settings.customAgentDescriptors
+        preferredOutboundAgentID = settings.preferredOutboundAgentID
+        agentImageMaxPixelEdge = settings.agentImageMaxPixelEdge
+        enableAgentCLI = settings.enableAgentCLI
+        agentEndpoints = settings.agentEndpoints
+        activeAgentProviderID = settings.activeAgentProviderID
+        localAgentCLIPreferences = settings.localAgentCLIPreferences
+        sendImageToAgent = settings.sendImageToAgent
+        hasAcceptedRemoteAgentPrivacyNotice = settings.hasAcceptedRemoteAgentPrivacyNotice
+        screenshotTranslationProviderID = settings.screenshotTranslationProviderID
         appearance = settings.theme.appearance
     }
 
@@ -410,7 +450,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         favoriteItemHotKeys = HotKey.normalizedFavoriteItemHotKeys(
             try container.decodeIfPresent([HotKey].self, forKey: .favoriteItemHotKeys) ?? HotKey.favoriteItemDefaults
         )
-        quickActions = try container.decodeIfPresent([QuickActionBinding].self, forKey: .quickActions)
+        quickActions = container.decodeLossyArrayIfPresent(QuickActionBinding.self, forKey: .quickActions)
             ?? QuickActionBinding.migrating(history: historyItemHotKeys, favorites: favoriteItemHotKeys)
         guard Set(quickActions.map(\.id)).count == quickActions.count else {
             throw DecodingError.dataCorruptedError(
@@ -559,6 +599,26 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         }
         indexClipboardImagesWithOCR = (try? container.decodeIfPresent(Bool.self, forKey: .indexClipboardImagesWithOCR)) ?? false
         pasteQueueNextHotKey = (try? container.decodeIfPresent(HotKey.self, forKey: .pasteQueueNextHotKey)) ?? .unset
+        customAgentDescriptors = container.decodeLossyArrayIfPresent(
+            AgentDescriptor.self,
+            forKey: .customAgentDescriptors
+        ) ?? []
+        preferredOutboundAgentID = (try? container.decodeIfPresent(String.self, forKey: .preferredOutboundAgentID)) ?? "claude-desktop"
+        let decodedEdge = (try? container.decodeIfPresent(Int.self, forKey: .agentImageMaxPixelEdge)) ?? 1600
+        agentImageMaxPixelEdge = min(max(decodedEdge, 640), 4096)
+        enableAgentCLI = (try? container.decodeIfPresent(Bool.self, forKey: .enableAgentCLI)) ?? false
+        agentEndpoints = container.decodeLossyArrayIfPresent(
+            ModelEndpointConfiguration.self,
+            forKey: .agentEndpoints
+        ) ?? []
+        activeAgentProviderID = (try? container.decodeIfPresent(String.self, forKey: .activeAgentProviderID)) ?? ""
+        localAgentCLIPreferences = container.decodeLossyArrayIfPresent(
+            LocalAgentCLIPreference.self,
+            forKey: .localAgentCLIPreferences
+        ) ?? []
+        sendImageToAgent = (try? container.decodeIfPresent(Bool.self, forKey: .sendImageToAgent)) ?? true
+        hasAcceptedRemoteAgentPrivacyNotice = (try? container.decodeIfPresent(Bool.self, forKey: .hasAcceptedRemoteAgentPrivacyNotice)) ?? false
+        screenshotTranslationProviderID = (try? container.decodeIfPresent(String.self, forKey: .screenshotTranslationProviderID)) ?? ""
         appearance = theme.appearance
     }
 
@@ -649,7 +709,17 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
             lastHistoryTab: lastHistoryTab,
             settingsGuidance: settingsGuidance,
             indexClipboardImagesWithOCR: indexClipboardImagesWithOCR,
-            pasteQueueNextHotKey: pasteQueueNextHotKey
+            pasteQueueNextHotKey: pasteQueueNextHotKey,
+            customAgentDescriptors: customAgentDescriptors,
+            preferredOutboundAgentID: preferredOutboundAgentID,
+            agentImageMaxPixelEdge: agentImageMaxPixelEdge,
+            enableAgentCLI: enableAgentCLI,
+            agentEndpoints: agentEndpoints,
+            activeAgentProviderID: activeAgentProviderID,
+            localAgentCLIPreferences: localAgentCLIPreferences,
+            sendImageToAgent: sendImageToAgent,
+            hasAcceptedRemoteAgentPrivacyNotice: hasAcceptedRemoteAgentPrivacyNotice,
+            screenshotTranslationProviderID: screenshotTranslationProviderID
         )
     }
 }
@@ -738,5 +808,41 @@ public enum ImageExportFormat: String, Codable, Sendable, CaseIterable, Equatabl
         case .jpeg: return normalized == "jpeg" || normalized == "jpg"
         case .heic: return normalized == "heic"
         }
+    }
+}
+
+private struct DiscardedDecodableElement: Decodable {
+    init(from decoder: Decoder) throws {}
+}
+
+private extension KeyedDecodingContainer {
+    func decodeLossyArrayIfPresent<Element: Decodable>(
+        _ type: Element.Type,
+        forKey key: Key
+    ) -> [Element]? {
+        guard contains(key) else { return nil }
+        if (try? decodeNil(forKey: key)) == true {
+            return nil
+        }
+        guard var unkeyed = try? nestedUnkeyedContainer(forKey: key) else {
+            return nil
+        }
+        var items: [Element] = []
+        while !unkeyed.isAtEnd {
+            let previousIndex = unkeyed.currentIndex
+            if (try? unkeyed.decodeNil()) == true {
+                if unkeyed.currentIndex == previousIndex { break }
+                continue
+            }
+            if let item = try? unkeyed.decode(Element.self) {
+                items.append(item)
+            } else {
+                _ = try? unkeyed.decode(DiscardedDecodableElement.self)
+            }
+            if unkeyed.currentIndex == previousIndex {
+                break
+            }
+        }
+        return items
     }
 }

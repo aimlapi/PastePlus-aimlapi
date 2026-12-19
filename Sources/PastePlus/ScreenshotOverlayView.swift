@@ -1492,7 +1492,24 @@ struct ScreenshotOverlayView: View {
     @State private var measuredOptionsRowWidth: CGFloat = 0
     @State private var measuredToolbarHeight: CGFloat = 92
     @State private var toolbarDragStartCenter: CGPoint?
+    @State private var measuredAgentDockHeight: CGFloat = 150
+    @State private var agentDockDragStartOrigin: CGPoint?
     @StateObject private var tooltipState = ScreenshotToolbarTooltipState()
+    @StateObject private var agentQuickBubbleState = ScreenshotAgentQuickBubbleState()
+
+    private func appKitScreenRect(
+        fromOverlayLocal localRect: CGRect,
+        origin: CGPoint,
+        screenHeight: Double
+    ) -> CGRect {
+        guard localRect.width > 0, localRect.height > 0 else { return .zero }
+        return CGRect(
+            x: origin.x + localRect.minX,
+            y: origin.y + screenHeight - localRect.maxY,
+            width: localRect.width,
+            height: localRect.height
+        )
+    }
 
     var body: some View {
         let _ = themeController.revision
@@ -1603,6 +1620,37 @@ struct ScreenshotOverlayView: View {
                         cornerRadius: ScreenshotOverlayGeometry.previewCornerRadius(style: style, content: local),
                         interactionState: controller.annotationInteractionState
                     )
+                    ScreenshotAgentWorkingOverlayHost(
+                        session: controller.agentSession,
+                        selectionLocalRect: local,
+                        cornerRadius: ScreenshotOverlayGeometry.previewCornerRadius(style: style, content: local),
+                        previewPadding: ScreenshotOverlayGeometry.previewPadding(style: style),
+                        toolbarFrame: activeToolbarLayout.map { layout in
+                            CGRect(
+                                x: layout.placement.frame.x,
+                                y: layout.placement.frame.y,
+                                width: layout.placement.frame.width,
+                                height: layout.placement.frame.height
+                            )
+                        },
+                        canvasSize: geo.size,
+                        showsTopLeftBadge: controller.shouldRenderToolbar(on: displayID),
+                        onOpenDialog: {
+                            agentQuickBubbleState.dismissImmediately()
+                            controller.isAgentDockPresented = true
+                        },
+                        onStop: {
+                            controller.agentSession.cancel(controller: controller, appendMessage: true)
+                            controller.statusMessage = L("已停止 AI 处理。", "Stopped AI processing.")
+                        },
+                        onBadgeLocalFrameChanged: { badgeLocal in
+                            controller.agentWorkingBadgeFrame = appKitScreenRect(
+                                fromOverlayLocal: badgeLocal,
+                                origin: origin,
+                                screenHeight: screenHeight
+                            )
+                        }
+                    )
                     if controller.isOCRPresented, let result = controller.ocrResult {
                         liveTextOverlay(
                             result,
@@ -1658,6 +1706,47 @@ struct ScreenshotOverlayView: View {
                                 canvasSize: geo.size
                             )
                         }
+                        if agentQuickBubbleState.isMounted,
+                           !controller.isAgentDockPresented,
+                           !controller.isLongImageSession,
+                           !controller.isOCRPresented,
+                           !controller.isPickingColor {
+                            let bubbleToolbarFrame = tooltipState.toolbarFrame.height > 0
+                                ? tooltipState.toolbarFrame
+                                : CGRect(
+                                    x: activeToolbarLayout.placement.frame.x,
+                                    y: activeToolbarLayout.placement.frame.y,
+                                    width: activeToolbarLayout.placement.frame.width,
+                                    height: activeToolbarLayout.placement.frame.height
+                                )
+                            ScreenshotAgentQuickBubbleView(
+                                state: agentQuickBubbleState,
+                                session: controller.agentSession,
+                                toolbarFrame: bubbleToolbarFrame,
+                                selectionLocalRect: local,
+                                canvasSize: geo.size,
+                                onOpenChat: {
+                                    controller.isAgentDockPresented = true
+                                },
+                                onRunQuickAction: { action in
+                                    if let appState = controller.appState {
+                                        controller.agentSession.submit(
+                                            quickAction: action,
+                                            fromQuickBubble: true,
+                                            controller: controller,
+                                            appState: appState
+                                        )
+                                    }
+                                },
+                                onLocalFrameChanged: { bubbleLocal in
+                                    controller.agentQuickBubbleFrame = appKitScreenRect(
+                                        fromOverlayLocal: bubbleLocal,
+                                        origin: origin,
+                                        screenHeight: screenHeight
+                                    )
+                                }
+                            )
+                        }
                         if controller.isOCRPresented {
                             ocrPopover(
                                 in: geo.size,
@@ -1666,6 +1755,78 @@ struct ScreenshotOverlayView: View {
                                 screenHeight: screenHeight
                             )
                         }
+                    }
+                    if controller.isAgentDockPresented,
+                       controller.shouldRenderToolbar(on: displayID),
+                       let appState = controller.appState {
+                        let dockSelection = ScreenshotOverlayGeometry.localRect(selection, origin: origin, screenHeight: screenHeight)
+                        let dockPlacement = ScreenshotAgentDockPlacement.resolve(
+                            selection: ScreenshotRect(
+                                x: Double(dockSelection.minX),
+                                y: Double(dockSelection.minY),
+                                width: Double(dockSelection.width),
+                                height: Double(dockSelection.height)
+                            ),
+                            obstacles: activeToolbarLayout.map { [$0.placement.frame] } ?? [],
+                            dockWidth: 560,
+                            dockHeight: Double(measuredAgentDockHeight),
+                            expandedHeight: 380,
+                            canvasWidth: Double(geo.size.width),
+                            canvasHeight: Double(geo.size.height),
+                            manualOrigin: controller.agentDockManualOrigin.map { (Double($0.x), Double($0.y)) }
+                        )
+                        let dockFrame = dockPlacement.frame
+                        ScreenshotAgentPromptDockView(
+                            controller: controller,
+                            appState: appState,
+                            session: controller.agentSession,
+                            onOpenAgentSettings: {
+                                NotificationCenter.default.post(
+                                    name: Notification.Name("pasteplus.openAgentSettings"),
+                                    object: nil
+                                )
+                            },
+                            width: CGFloat(dockFrame.width),
+                            maxHeight: CGFloat(dockPlacement.maxHeight),
+                            onHeaderDrag: { translation in
+                                let start = agentDockDragStartOrigin
+                                    ?? CGPoint(x: dockFrame.x, y: dockFrame.y)
+                                agentDockDragStartOrigin = start
+                                controller.agentDockManualOrigin = CGPoint(
+                                    x: start.x + translation.width,
+                                    y: start.y + translation.height
+                                )
+                            },
+                            onHeaderDragEnded: {
+                                agentDockDragStartOrigin = nil
+                                // 保存已夹紧到屏幕内的位置，避免下次拖动从屏幕外的原始坐标起算。
+                                controller.agentDockManualOrigin = CGPoint(x: dockFrame.x, y: dockFrame.y)
+                            }
+                        )
+                        .onGeometryChange(for: CGFloat.self) { geometry in
+                            geometry.size.height
+                        } action: { height in
+                            measuredAgentDockHeight = height
+                        }
+                        .offset(x: CGFloat(dockFrame.x), y: CGFloat(dockFrame.y))
+                        .onChange(of: dockFrame) { _, updated in
+                            controller.agentDockFrame = appKitScreenRect(
+                                fromOverlayLocal: CGRect(x: updated.x, y: updated.y, width: updated.width, height: updated.height),
+                                origin: origin,
+                                screenHeight: screenHeight
+                            )
+                        }
+                        .onAppear {
+                            controller.agentDockFrame = appKitScreenRect(
+                                fromOverlayLocal: CGRect(x: dockFrame.x, y: dockFrame.y, width: dockFrame.width, height: dockFrame.height),
+                                origin: origin,
+                                screenHeight: screenHeight
+                            )
+                        }
+                        .onDisappear {
+                            controller.agentDockFrame = .zero
+                        }
+                        .zIndex(120)
                     }
                     if controller.isPickingColor,
                        controller.shouldRenderColorPickHUD(on: displayID) {
@@ -1701,6 +1862,7 @@ struct ScreenshotOverlayView: View {
         .transaction { $0.animation = nil }
         .onChange(of: controller.phase) { _, phase in
             tooltipState.dismissImmediately()
+            agentQuickBubbleState.dismissImmediately()
             if phase != .annotating {
                 measuredToolsRowWidth = 0
                 measuredOptionsRowWidth = 0
@@ -1709,19 +1871,33 @@ struct ScreenshotOverlayView: View {
         .onChange(of: controller.isDragging) { _, dragging in
             if dragging {
                 tooltipState.dismissImmediately()
+                agentQuickBubbleState.dismissImmediately()
             }
         }
         .onChange(of: controller.showRecordPopover) { _, _ in
             tooltipState.dismissImmediately()
+            agentQuickBubbleState.dismissImmediately()
         }
         .onChange(of: controller.isOCRPresented) { _, _ in
             tooltipState.dismissImmediately()
+            agentQuickBubbleState.dismissImmediately()
         }
         .onChange(of: controller.isPickingColor) { _, _ in
             tooltipState.dismissImmediately()
+            agentQuickBubbleState.dismissImmediately()
+        }
+        .onChange(of: controller.isAgentDockPresented) { _, presented in
+            if presented {
+                tooltipState.dismissImmediately()
+                agentQuickBubbleState.dismissImmediately()
+            }
         }
         .onDisappear {
             tooltipState.dismissImmediately()
+            agentQuickBubbleState.dismissImmediately()
+            controller.agentQuickBubbleFrame = .zero
+            controller.agentDockFrame = .zero
+            controller.agentWorkingBadgeFrame = .zero
             measuredToolsRowWidth = 0
             measuredOptionsRowWidth = 0
             measuredToolbarHeight = 92
@@ -2108,6 +2284,37 @@ struct ScreenshotOverlayView: View {
 
                         Button {
                             tooltipState.dismissImmediately()
+                            agentQuickBubbleState.dismissImmediately()
+                            controller.toggleAgentDock()
+                        } label: {
+                            toolbarIcon(.aiAssistant, title: L("AI 助手", "AI"))
+                        }
+                        .buttonStyle(ScreenshotToolButtonStyle(isSelected: controller.isAgentDockPresented))
+                        .help(L("AI 助手（⌘K）", "AI Assistant (⌘K)"))
+                        .disabled(controller.isLongImageSession)
+                        .opacity(controller.isLongImageSession ? 0.45 : 1)
+                        .onGeometryChange(for: CGRect.self) { geometry in
+                            geometry.frame(in: .named("screenshotOverlay"))
+                        } action: { frame in
+                            agentQuickBubbleState.updateButtonFrame(frame)
+                        }
+                        .onHover { hovering in
+                            if hovering {
+                                tooltipState.dismissImmediately()
+                                if let appState = controller.appState {
+                                    controller.agentSession.refreshInstalledCLIs(appState: appState)
+                                }
+                            }
+                            let canPresent = !controller.isLongImageSession
+                                && !controller.isAgentDockPresented
+                                && !controller.isOCRPresented
+                                && !controller.isPickingColor
+                                && !controller.isDragging
+                            agentQuickBubbleState.iconHoverChanged(hovering, canPresent: canPresent)
+                        }
+
+                        Button {
+                            tooltipState.dismissImmediately()
                             controller.pinToScreen()
                         } label: {
                             toolbarIcon(
@@ -2193,6 +2400,9 @@ struct ScreenshotOverlayView: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
                         .screenshotChipSurface()
+
+                        backdropChip
+                        windowChromeChip
                     }
                     .fixedSize(horizontal: true, vertical: false)
                     .onGeometryChange(for: CGFloat.self) { geometry in
@@ -2393,6 +2603,69 @@ struct ScreenshotOverlayView: View {
         .animation(reduceMotion ? nil : PanelDesign.panelAnimation, value: controller.annotationTool)
     }
 
+    private var backdropChip: some View {
+        Menu {
+            ForEach(ScreenshotBackdropPreset.allCases) { preset in
+                Button {
+                    controller.updateSessionBackdropPreset(preset)
+                } label: {
+                    if controller.liveBackdropPreset == preset {
+                        Label(preset.title, systemImage: "checkmark")
+                    } else {
+                        Text(preset.title)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Image(appSymbol: "paintpalette", pointSize: 10)
+                Text(controller.liveBackdropPreset == .none ? L("背景", "BG") : controller.liveBackdropPreset.title)
+                    .font(.system(size: 8, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(controller.liveBackdropPreset == .none ? ScreenshotToolbarChrome.label : PanelDesign.accent)
+            .fixedSize()
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .screenshotChipSurface()
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help(L("导出背景框（纯色 / 渐变 / 自动取色）", "Backdrop framing for export"))
+    }
+
+    private var windowChromeChip: some View {
+        Menu {
+            ForEach(ScreenshotWindowChrome.allCases) { chrome in
+                Button {
+                    controller.updateSessionWindowChrome(chrome)
+                } label: {
+                    if controller.liveWindowChrome == chrome {
+                        Label(chrome.title, systemImage: "checkmark")
+                    } else {
+                        Text(chrome.title)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Image(appSymbol: "app", pointSize: 10)
+                Text(controller.liveWindowChrome == .none ? L("顶栏", "Bar") : controller.liveWindowChrome.title)
+                    .font(.system(size: 8, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(controller.liveWindowChrome == .none ? ScreenshotToolbarChrome.label : PanelDesign.accent)
+            .fixedSize()
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .screenshotChipSurface()
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help(L("窗口装饰顶栏（浅色 / 深色 / 极简）", "Window chrome header bar for export"))
+    }
+
+    @ViewBuilder
     private var highlighterStyleChip: some View {
         HStack(spacing: 3) {
             Text(L("模式", "Mode"))
@@ -2679,25 +2952,64 @@ struct ScreenshotOverlayView: View {
             if let result = controller.translationResult {
                 Divider()
                     .overlay(ScreenshotToolbarChrome.panelStroke)
-                Text(L("\(scope.displayName) · 简体中文", "\(scope.displayName) · 繁體中文", "\(scope.displayName) · English"))
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(ScreenshotToolbarChrome.labelMuted)
-                if scope == .selection {
-                    Text(result.sourceText)
-                        .font(.system(size: 10))
+                HStack(spacing: 6) {
+                    Text(L("\(scope.displayName) · 简体中文", "\(scope.displayName) · 繁體中文", "\(scope.displayName) · English"))
+                        .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(ScreenshotToolbarChrome.labelMuted)
-                        .lineLimit(2)
+                    Spacer()
+                    if controller.canRenderTranslatedOverlay {
+                        Picker("", selection: $controller.translationDisplayMode) {
+                            Text(L("文本", "Text")).tag(ScreenshotCaptureController.ScreenshotTranslationDisplayMode.text)
+                            Text(L("原位图", "Image")).tag(ScreenshotCaptureController.ScreenshotTranslationDisplayMode.inPlaceImage)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 112)
+                        .onChange(of: controller.translationDisplayMode) { _, mode in
+                            if mode == .inPlaceImage {
+                                controller.ensureTranslatedOverlayRendered()
+                            }
+                        }
+                    }
                 }
-                ScreenshotSelectableTextView(
-                    text: result.translatedText,
-                    fontSize: 12,
-                    textColor: ScreenshotToolbarChrome.label,
-                    accessibilityLabel: L("OCR 中文译文", "OCR Translation"),
-                    onCopySelection: controller.copyOCRSelection
-                )
-                .frame(maxHeight: 90)
-                .padding(8)
-                .screenshotChipSurface(role: .control, corner: 8)
+                if controller.translationDisplayMode == .inPlaceImage {
+                    if let overlayImage = controller.translatedOverlayImage {
+                        Image(nsImage: overlayImage)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(maxWidth: .infinity, maxHeight: 200)
+                            .clipShape(PanelChromeShape(role: .control, corner: 6))
+                            .padding(4)
+                            .screenshotChipSurface(role: .control, corner: 8)
+                    } else {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text(L("正在渲染原位译文图…", "Rendering translated image…"))
+                                .font(.system(size: 11))
+                                .foregroundStyle(ScreenshotToolbarChrome.labelMuted)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 72)
+                        .screenshotChipSurface(role: .control, corner: 8)
+                    }
+                } else {
+                    if scope == .selection {
+                        Text(result.sourceText)
+                            .font(.system(size: 10))
+                            .foregroundStyle(ScreenshotToolbarChrome.labelMuted)
+                            .lineLimit(2)
+                    }
+                    ScreenshotSelectableTextView(
+                        text: result.translatedText,
+                        fontSize: 12,
+                        textColor: ScreenshotToolbarChrome.label,
+                        accessibilityLabel: L("OCR 中文译文", "OCR Translation"),
+                        onCopySelection: controller.copyOCRSelection
+                    )
+                    .frame(maxHeight: 90)
+                    .padding(8)
+                    .screenshotChipSurface(role: .control, corner: 8)
+                }
             }
 
         case let .failed(message):
@@ -2743,8 +3055,30 @@ struct ScreenshotOverlayView: View {
             .help(
                 controller.isTranslationAvailable
                     ? L("将 OCR 全文翻译为简体中文", "將 OCR 全文翻譯為繁體中文", "Translate OCR text to English")
-                    : L("系统翻译需要 macOS 15 或更高版本", "Translation requires macOS 15 or later")
+                    : L("系统翻译需要 macOS 15+，或在「设置 → 截图」选择模型端点", "Requires macOS 15+ or a model endpoint in Settings → Screenshot")
             )
+
+            Menu {
+                Button(L("复制为 Markdown 表格", "Copy Markdown Table")) {
+                    controller.copyOCRAsMarkdownTable()
+                }
+                Button(L("复制为 TSV（贴入 Excel）", "Copy TSV (Excel/Sheets)")) {
+                    controller.copyOCRAsTSVTable()
+                }
+                Divider()
+                Button(L("去除行号复制代码", "Copy Clean Code")) {
+                    controller.copyOCRAsCleanCode()
+                }
+            } label: {
+                Image(appSymbol: "text.alignleft", pointSize: 13)
+                    .foregroundStyle(ScreenshotToolbarChrome.label)
+                    .frame(width: 26, height: 26)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(L("按 Markdown/TSV 表格或去行号代码格式复制", "Copy structured Markdown/TSV table or clean code"))
 
             if controller.translationResult != nil {
                 Button {
@@ -2756,6 +3090,16 @@ struct ScreenshotOverlayView: View {
                 .help(L("复制译文", "Copy translation"))
             }
 
+            if controller.canRenderTranslatedOverlay {
+                Button {
+                    controller.copyTranslatedImage()
+                } label: {
+                    Label(L("复制译文图", "Copy Image"), appSymbol: "photo")
+                }
+                .buttonStyle(ScreenshotToolButtonStyle(isSelected: false))
+                .help(L("复制原位译文图片", "Copy translated image overlay"))
+            }
+
             Spacer(minLength: 0)
         }
         .labelStyle(.iconOnly)
@@ -2765,6 +3109,7 @@ struct ScreenshotOverlayView: View {
     private var translationTaskHost: some View {
         #if canImport(Translation)
         if #available(macOS 15.0, *),
+           case .appleSystem = controller.resolvedTranslationProvider,
            let request = controller.translationRequest,
            case .translating = controller.translationState {
             ScreenshotAppleTranslationTaskHost(
@@ -3048,6 +3393,7 @@ private enum ScreenshotToolbarIcon {
     case longScreenshot
     case ocr
     case translate
+    case aiAssistant
     case pin
     case copy
     case cancel
@@ -3084,6 +3430,7 @@ private enum ScreenshotToolbarIcon {
         case .longScreenshot: "arrow.up.and.down"
         case .ocr: "text.viewfinder"
         case .translate: "translate"
+        case .aiAssistant: "sparkles"
         case .pin: "pin.fill"
         case .copy: "doc.on.clipboard"
         case .cancel: "xmark"

@@ -403,6 +403,105 @@ public sealed partial class HistoryWindow
         }
     }
 
+    private void ShowPasteQueueFlyout(FrameworkElement target)
+    {
+        if (_enqueuePasteQueue is null || _multiSelection.Count < 2 || _destroying) return;
+        _activeToolbarMenu?.Hide();
+        var selectedRecords = _multiSelection
+            .Select(FindRecord)
+            .OfType<ClipboardRecord>()
+            .ToList();
+        if (selectedRecords.Count < 2) return;
+
+        var menu = new MenuFlyout { ShouldConstrainToRootBounds = false };
+        var fifoItem = new MenuFlyoutItem
+        {
+            Text = L("正序队列（依次粘贴）", "Queue in Order (FIFO)"),
+            Icon = new FontIcon { Glyph = Icons.Paste },
+        };
+        fifoItem.Click += (_, _) =>
+        {
+            _enqueuePasteQueue(selectedRecords, PasteQueueOrder.Fifo);
+            ExitMultiSelect();
+        };
+        menu.Items.Add(fifoItem);
+
+        var lifoItem = new MenuFlyoutItem
+        {
+            Text = L("倒序队列（反向粘贴）", "Queue in Reverse (LIFO)"),
+            Icon = new FontIcon { Glyph = Icons.Paste },
+        };
+        lifoItem.Click += (_, _) =>
+        {
+            _enqueuePasteQueue(selectedRecords, PasteQueueOrder.Lifo);
+            ExitMultiSelect();
+        };
+        menu.Items.Add(lifoItem);
+
+        if (_hasActivePasteQueue?.Invoke() == true && _pasteNextFromQueue is not null)
+        {
+            menu.Items.Add(new MenuFlyoutSeparator());
+            var nextItem = new MenuFlyoutItem
+            {
+                Text = L("粘贴队列下一项", "Paste Next in Queue"),
+                Icon = new FontIcon { Glyph = Icons.Arrow },
+            };
+            nextItem.Click += async (_, _) =>
+            {
+                try
+                {
+                    ExitMultiSelect();
+                    HideForQuickAction();
+                    await _pasteNextFromQueue();
+                }
+                catch (Exception error)
+                {
+                    Log.Error("粘贴队列下一项失败", error);
+                }
+            };
+            menu.Items.Add(nextItem);
+        }
+
+        menu.Opening += (_, _) =>
+        {
+            _toolbarMenuOpen = true;
+            _activeToolbarMenu = menu;
+        };
+        menu.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_activeToolbarMenu, menu))
+            {
+                _toolbarMenuOpen = false;
+                _activeToolbarMenu = null;
+            }
+            ScheduleToolbarCollapse();
+            DrainPendingReload();
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!_destroying && AppWindow.IsVisible && !_contextMenuOpen && !_toolbarMenuOpen
+                    && _groupEditor is null && _deleteDialog is null && _folderGrid?.IsOpen != true)
+                {
+                    FocusInput();
+                }
+            });
+        };
+        _toolbarMenuOpen = true;
+        _activeToolbarMenu = menu;
+        try
+        {
+            menu.ShowAt(target);
+        }
+        catch (Exception error)
+        {
+            Log.Error("打开顺序粘贴菜单失败", error);
+            if (ReferenceEquals(_activeToolbarMenu, menu))
+            {
+                _toolbarMenuOpen = false;
+                _activeToolbarMenu = null;
+            }
+        }
+    }
+
     // ───────────── 多选模式 ─────────────
 
     private Grid BuildMultiSelectHeader(bool compact)
@@ -520,8 +619,20 @@ public sealed partial class HistoryWindow
         var max = Math.Max(start, end);
         for (var i = min; i <= max; i++)
         {
-            if (_items[i] is HistoryCard hc) CheckRecord(hc.Record, targetId);
+            if (_items[i] is HistoryCard hc && _multiSelectedRecords.ContainsKey(hc.Id))
+            {
+                _multiSelection.Remove(hc.Id);
+            }
         }
+        for (var i = min; i <= max; i++)
+        {
+            if (_items[i] is HistoryCard hc)
+            {
+                _multiSelectedRecords[hc.Id] = hc.Record;
+                _multiSelection.Add(hc.Id);
+            }
+        }
+        _selectionAnchorId = targetId;
     }
 
     private bool MultiSelectionFavoritesAll => _multiSelection.Any(id => _multiSelectedRecords.TryGetValue(id, out var r) && !r.IsFavorite);
@@ -601,6 +712,12 @@ public sealed partial class HistoryWindow
             addBtn = ActionPillButton(_palette, L("收藏到", "To Folder"), Icons.Folder, () => ShowAddToFolderFlyout(addBtn, [.. _multiSelection]), enabled: count > 0);
             _multiActionsHost.Children.Add(addBtn);
             _multiActionsHost.Children.Add(ActionPillButton(_palette, L("新建收藏夹", "New Folder"), Icons.FolderAdd, BeginNewGroupFromSelection, enabled: count > 0));
+            if (_enqueuePasteQueue is not null && count >= 2)
+            {
+                Border queueBtn = null!;
+                queueBtn = ActionPillButton(_palette, L("顺序粘贴", "Paste Queue"), Icons.Paste, () => ShowPasteQueueFlyout(queueBtn), enabled: count >= 2);
+                _multiActionsHost.Children.Add(queueBtn);
+            }
             _multiActionsHost.Children.Add(ActionPillButton(_palette, MultiSelectionFavoritesAll ? L("收藏", "Star") : L("取消收藏", "Unstar"), Icons.Favorite, () => _ = FavoriteMultiSelectionAsync(), enabled: count > 0));
             _multiActionsHost.Children.Add(ActionPillButton(_palette, _confirmingMultiDelete ? L($"确认删除 {count} 条", $"Delete {count}") : L("删除", "Delete"), Icons.Delete, () => _ = DeleteMultiSelectionAsync(), danger: true, enabled: count > 0));
             var done = ActionPillButton(_palette, L("完成", "Done"), null, () => ExitMultiSelect(), prominent: true);

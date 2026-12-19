@@ -135,6 +135,11 @@ struct SettingsPanelView: View {
                 handleWindowClosed()
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("pasteplus.openAgentSettings"))) { _ in
+            SettingsPanelNavigation.pendingSection = nil
+            searchQuery = ""
+            selectedSection = .agents
+        }
         .onChange(of: selectedSection) { oldSection, newSection in
             if oldSection != newSection {
                 markBadgesSeen(
@@ -195,6 +200,7 @@ struct SettingsPanelView: View {
             case "screenshot", "截图", "截圖": selectedSection = .screenshot
             case "history", "storage", "历史", "历史与存储", "歷史", "歷史與儲存": selectedSection = .history
             case "recording", "录屏", "錄屏", "錄影": selectedSection = .recording
+            case "agents", "agent", "ai", "ai 与 agent", "ai & agents": selectedSection = .agents
             case "shortcuts", "hotkeys", "快捷键", "快速鍵": selectedSection = .shortcuts
             case "permissions", "权限", "權限": selectedSection = .permissions
             case "diagnostics", "诊断", "診斷": selectedSection = .diagnostics
@@ -240,8 +246,17 @@ struct SettingsPanelView: View {
                 .padding(.bottom, 12)
         }
         .background(
-            PanelBackdrop(level: .sidebar)
-                .ignoresSafeArea(.container, edges: .top)
+            Group {
+                if PanelTheme.usesNativeLiquidGlass && !reduceTransparency {
+                    NativeLiquidGlass.contentCanvasFill(
+                        for: PanelDesign.bgSidebar,
+                        reduceTransparency: reduceTransparency
+                    )
+                } else {
+                    PanelBackdrop(level: .sidebar)
+                }
+            }
+            .ignoresSafeArea(.container, edges: .top)
         )
     }
 
@@ -330,6 +345,10 @@ struct SettingsPanelView: View {
                     .lineLimit(1)
 
                 Spacer(minLength: 4)
+
+                if section.isBeta {
+                    SettingsBetaBadge(compact: true)
+                }
 
                 sidebarIndicatorDot(for: section)
             }
@@ -463,11 +482,16 @@ struct SettingsPanelView: View {
                             onClear: { searchQuery = "" }
                         )
                     } else {
-                        Text(selectedSection.title)
-                            .font(PanelDesign.pageTitleFont)
-                            .foregroundStyle(PanelDesign.textPrimary)
-                            .padding(.top, 26)
-                            .padding(.bottom, 2)
+                        HStack(alignment: .center, spacing: 8) {
+                            Text(selectedSection.title)
+                                .font(PanelDesign.pageTitleFont)
+                                .foregroundStyle(PanelDesign.textPrimary)
+                            if selectedSection.isBeta {
+                                SettingsBetaBadge()
+                            }
+                        }
+                        .padding(.top, 26)
+                        .padding(.bottom, 2)
 
                         if let persistenceMessage = appState.persistenceMessage {
                             Label(persistenceMessage, appSymbol: "exclamationmark.triangle.fill")
@@ -493,6 +517,8 @@ struct SettingsPanelView: View {
                                 historyStorageSettings
                             case .recording:
                                 recordingSettings
+                            case .agents:
+                                agentsSettings
                             case .shortcuts:
                                 shortcutSettings
                             case .permissions:
@@ -554,6 +580,11 @@ struct SettingsPanelView: View {
     }
 
     private func syncWindowOpenState() {
+        if let pending = SettingsPanelNavigation.pendingSection {
+            SettingsPanelNavigation.pendingSection = nil
+            searchQuery = ""
+            selectedSection = pending
+        }
         syncShortcutDraftsFromSettings()
         historyDraft = appState.settings.historyLimits
         loadHistoryDraftFields()
@@ -692,10 +723,15 @@ enum SettingsSidebarGroup: CaseIterable, Identifiable {
     var sections: [SettingsSection] {
         switch self {
         case .preferences: [.general, .appearance, .shortcuts]
-        case .features: [.history, .screenshot, .recording]
+        case .features: [.history, .screenshot, .recording, .agents]
         case .system: [.permissions, .diagnostics]
         }
     }
+}
+
+@MainActor
+enum SettingsPanelNavigation {
+    static var pendingSection: SettingsSection?
 }
 
 enum SettingsSection: CaseIterable, Identifiable {
@@ -705,6 +741,7 @@ enum SettingsSection: CaseIterable, Identifiable {
     case history
     case screenshot
     case recording
+    case agents
     case permissions
     case diagnostics
 
@@ -718,6 +755,7 @@ enum SettingsSection: CaseIterable, Identifiable {
         case .history: .history
         case .screenshot: .screenshot
         case .recording: .recording
+        case .agents: .agents
         case .permissions: .permissions
         case .diagnostics: .diagnostics
         }
@@ -731,9 +769,14 @@ enum SettingsSection: CaseIterable, Identifiable {
         case .history: L("历史与存储", "History & Storage")
         case .screenshot: L("截图", "Screenshot")
         case .recording: L("录屏", "Recording")
+        case .agents: L("AI 与 Agent", "AI & Agents")
         case .permissions: L("权限", "Permissions")
         case .diagnostics: L("诊断", "Diagnostics")
         }
+    }
+
+    var isBeta: Bool {
+        self == .agents
     }
 
     var systemImage: String {
@@ -744,6 +787,7 @@ enum SettingsSection: CaseIterable, Identifiable {
         case .history: "externaldrive"
         case .screenshot: "camera.viewfinder"
         case .recording: "record.circle"
+        case .agents: "sparkles"
         case .permissions: "hand.raised"
         case .diagnostics: "stethoscope"
         }

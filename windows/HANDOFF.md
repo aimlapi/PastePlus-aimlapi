@@ -177,6 +177,14 @@
     - **与 mac 同步的小修**：`PasteQueueState.ToggleOrder` 只反转未贴部分，进度保持（不再从 1 重数）；`ClipboardTextTransforms.AvailableTransforms` 对超过 64 KB 的文本不提供处理（右键菜单要逐项试跑）。
     - **验证状态**：macOS 上 `bash windows/scripts/check-on-mac.sh` 通过（`PastePlus.Tests` **794/794**，新增库版本回读测试、`%2B` 链接清理用例并改了默认值断言；解决方案与 `PastePlus.MediaChecks` 0 错误、0 代码告警）；Windows x64 打包与 CI 冒烟测试通过（`gh workflow run windows-x64-package.yml --ref fix/wave1-review-issues`，run `49450421216`，提交 `c9523d8`，产物在该 run 的 Artifacts）。
 
+34. **Waves 1–4 核心与桌面能力对齐 + 审计全量修复（离线图片 OCR 索引、开发者文本工具、顺序粘贴队列、AI Agent 生态、结构化 OCR 与长图智能分页，分支 `feat/wave4-smart-pager-and-windows-parity`）**：
+    - **Wave 1（Core + App 接入）**：保持 7 表 `schemaVersion = 2`（向下兼容回退）SQLite 不变，`HistoryStore.FetchUnindexedImages`/`UpdateImageOcrText` + `App.Services.BackgroundImageOcrIndexer` 实现后台离线图片文字索引与历史搜索（`SettingsWindow.Ocr.cs` 提供默认关闭开关）；`HistoryWindow` 与 `TrayWindow` 右键菜单补齐「复制图中文字」「文本处理（6 项 `ClipboardTextTransforms`：去追踪链接参数、密钥脱敏、时间戳/ISO 转换、格式化 JSON、压缩 JSON、合并换行）」；`HistoryWindow.Groups` 多选栏补齐「顺序粘贴（FIFO/LIFO `PasteQueueState`）」与全局快捷键 `PasteQueueNextHotKey`。
+    - **Wave 2（AI Agent 出站与核心注册表）**：`Core.Services.AgentRegistry` 与 `ModelEndpointPolicy` 对齐 14 个内置桌面/CLI Agent、自定义描述符、8 个本地（Ollama `:11434` / LM Studio `:1234`）及云端预设；`App.Services.AgentOutboundService` 落地「发送到 AI」与「复制 CLI 引用 (`@path`)」并接入 `HistoryWindow`、`TrayWindow`、`PinWindow` 右键菜单及 `QuickAction.SendToPreferredAgent`。
+    - **Wave 3（结构化 OCR + 核心策略对齐）**：新增 `Core.Services.StructuredOcrFormatter`、`ChatPrivacyRedactionPolicy` 与 `ScreenshotStyle` Backdrop/WindowChrome 设置编解码；`PixelImages.RecognizeDetailedAsync`、`PpOcrEngine.RecognizeDetailed` 与 `OcrService.RecognizeDetailedAsync` 返回词块坐标，并在 `TextResultDialog` 新增「复制 Markdown 表格」「复制 TSV」「去行号代码」按钮（自动检测表格行结构）。
+    - **Wave 4（长图智能分页与审计加固）**：新增 `Core.Services.LongImagePagePlanner`（RGBA/BGRA 通道无关行能量统计与空白行谷底切分）及 `CollageWindow.Pager.cs`（「长图切页…」比例选择、预览与批量导出到指定目录），并完成 Waves 2–4 多 Agent 审计全部并发、安全与性能缺陷修复。
+    - **与 mac 的差异 / 待扩展项**：macOS 端额外提供基于 `AF_UNIX` `0600` 本地 Socket 的 `pasteplus` CLI / `pasteplus mcp` Server 与 `⌘K` 截图标注 AI 助手（`ScreenshotCanvasAgentSurface`）、截屏背景框与窗口顶栏（`ScreenshotRenderer`）、离线一键聊天隐私打码（`ScreenshotChatPrivacyRedactor`）与原地译文覆盖图；Windows 端目前完成了出站发送到 AI、`@path`、后台 OCR 索引、文本处理、顺序粘贴、结构化 OCR 与长图分页，其余本地 Socket 守护进程与图形合成渲染留待后续 Windows 专项按需跟进。
+    - **验证状态**：通过 `bash windows/scripts/check-on-mac.sh` 检查全套 `PastePlus.Tests` 单元测试与 `PastePlus.Windows.sln` + `PastePlus.MediaChecks` 编译；Windows x64 实际安装包打包与真机 UI 交互验收待打包后确认。
+
 界面规格（字号、间距、圆角、配色、动效、交互、文案和取舍原则）整理在 [DESIGN.md](DESIGN.md)，数值来自 mac Swift 源码；
 两者不一致时以 mac 源码为准并修正 DESIGN.md。文末有 Swift ↔ C# 文件对照。
 

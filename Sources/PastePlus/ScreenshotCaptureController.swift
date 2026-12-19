@@ -278,9 +278,12 @@ final class ScreenshotCaptureController: ObservableObject {
     @Published private(set) var phase: Phase = .idle
     /// 覆盖层出现的时刻，仅用于会话结束日志里的时长。
     private var sessionBeganAt: CFAbsoluteTime?
-    /// 工具栏实际屏幕区域，避免边缘布局被误判为截图画布。
+    /// 工具栏及 AI 浮窗实际屏幕区域，避免边缘布局被误判为截图画布。
     var annotationToolbarFrame: CGRect = .zero
     var annotationToolbarDragHandleFrame: CGRect = .zero
+    var agentQuickBubbleFrame: CGRect = .zero
+    var agentDockFrame: CGRect = .zero
+    var agentWorkingBadgeFrame: CGRect = .zero
     @Published var toolbarManualCenter: CGPoint?
     private(set) var isDraggingToolbar = false
     @Published var annotationTool: ScreenshotAnnotationKind = .rectangle
@@ -376,20 +379,37 @@ final class ScreenshotCaptureController: ObservableObject {
     @Published private(set) var isDragging = false
     @Published var statusMessage: String?
 
+    enum ScreenshotTranslationDisplayMode: Equatable {
+        case text
+        case inPlaceImage
+    }
+
     // OCR / Live Text
     @Published private(set) var isOCRPresented = false
+    @Published var isAgentDockPresented = false
+    /// 用户手动拖动 ⌘K 助手浮窗后的左上角位置（画布局部坐标）；新一轮截图时重置。
+    @Published var agentDockManualOrigin: CGPoint?
+    /// 当前截图会话共享的 AI 助手状态（悬停快捷指令与对话浮窗共用同一运行态与历史）。
+    let agentSession = ScreenshotAgentSessionState()
     @Published private(set) var ocrState: ScreenshotOCRState = .idle
     @Published private(set) var ocrResult: ScreenshotOCRResult?
     @Published private(set) var translationRequest: ScreenshotTranslationRequest?
     @Published private(set) var translationResult: ScreenshotTranslationResult?
     @Published private(set) var translationState: ScreenshotTranslationState = .idle
     @Published private(set) var shouldAutoTranslateAfterOCR = false
+    @Published var translationDisplayMode: ScreenshotTranslationDisplayMode = .text
+    @Published private(set) var translatedOverlayImage: NSImage?
+    @Published private(set) var translatedOverlayPNGData: Data?
+    @Published private(set) var isRenderingTranslatedOverlay = false
+    @Published private(set) var hasStructuredOCRTable = false
 
     // Live export style fields (published individually so slider edits cannot desync nested structs).
     @Published var liveCornerRadius: Double = 0
     @Published var liveShadowEnabled: Bool = false
     @Published var liveShadowBlur: Double = 18
     @Published var liveContentPadding: Double = 24
+    @Published var liveBackdropPreset: ScreenshotBackdropPreset = .none
+    @Published var liveWindowChrome: ScreenshotWindowChrome = .none
 
     // Eyedropper
     @Published var isPickingColor = false
@@ -512,7 +532,13 @@ final class ScreenshotCaptureController: ObservableObject {
     private var imageRenderTask: Task<Void, Never>?
     private var savePrerenderTask: Task<Data?, Never>?
     private var ocrTask: Task<Void, Never>?
-    private var captureSessionID = UUID()
+    private var translationTask: Task<Void, Never>?
+    private var translationRenderTask: Task<Void, Never>?
+    private var structuredOCRTask: Task<Void, Never>?
+    private var agentDockTask: Task<Void, Never>?
+    private var cachedStructuredOCRBlocks: (sessionID: UUID, selection: ScreenshotRect, blocks: [StructuredOCRBlock])?
+    private var translatedOverlayCGImage: CGImage?
+    private(set) var captureSessionID = UUID()
     /// Single-flight state coalescing repeated screenshot triggers while capture is in progress.
     private var captureFlight = ScreenshotCaptureFlightState()
     private var captureTask: Task<Void, Never>?
@@ -536,14 +562,25 @@ final class ScreenshotCaptureController: ObservableObject {
 
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
-    var isEditingText: Bool { textDraft != nil }
+    var isEditingText: Bool { textDraft != nil || isAgentDockPresented }
     var isTextTool: Bool { annotationTool == .text }
     var isMosaicTool: Bool { annotationTool == .mosaic }
     var isHighlighterTool: Bool { annotationTool == .highlighter }
     var isEraserTool: Bool { annotationTool == .eraser }
     var isStepStampTool: Bool { annotationTool == .stepStamp }
+    var resolvedTranslationProvider: ScreenshotTranslationProviderKind? {
+        ScreenshotTranslationProviderResolver.resolve(settings: appState?.settings ?? AppSettings())
+    }
     var isTranslationAvailable: Bool {
-        ScreenshotTranslationProviderResolver.preferredProvider != nil
+        resolvedTranslationProvider != nil
+    }
+    var canRenderTranslatedOverlay: Bool {
+        guard let result = translationResult,
+              result.scope == .fullTranscript,
+              !result.segments.isEmpty else {
+            return false
+        }
+        return true
     }
     var isTranslationInProgress: Bool {
         if case .translating = translationState { return true }
@@ -705,7 +742,8 @@ final class ScreenshotCaptureController: ObservableObject {
         case resizeNESW
     }
 
-    private weak var appState: AppState?
+    weak var appState: AppState?
+    private var agentUndoBaseSnapshot: [ScreenshotAnnotation]?
     private var panel: ScreenshotOverlayPanel?
     private var overlayPanels: [ScreenshotOverlayPanel] = []
     /// 保存对话框独占交互，阻止快捷键重开截图或修改待保存选区。
@@ -1033,6 +1071,7 @@ final class ScreenshotCaptureController: ObservableObject {
         }
         annotationInteractionState.isToolbarDimmedForInteraction = false
         toolbarManualCenter = nil
+        agentDockManualOrigin = nil
         isDraggingToolbar = false
         annotationToolbarDragHandleFrame = .zero
         isDraggingMove = false
@@ -1122,6 +1161,14 @@ final class ScreenshotCaptureController: ObservableObject {
             leaveClickThroughScrollingChrome(restoreAnnotating: false)
         }
         dismissRecordPopover()
+        structuredOCRTask?.cancel()
+        structuredOCRTask = nil
+        cachedStructuredOCRBlocks = nil
+        agentDockTask?.cancel()
+        agentDockTask = nil
+        isAgentDockPresented = false
+        agentSession.reset()
+        agentUndoBaseSnapshot = nil
         tearDownSession(caller: "cancel<-\(caller)")
     }
 
@@ -1140,6 +1187,7 @@ final class ScreenshotCaptureController: ObservableObject {
         draftSelection = nil
         dragSession = nil
         toolbarManualCenter = nil
+        agentDockManualOrigin = nil
         isDraggingToolbar = false
         commitSelectingRegion(clamped)
     }
@@ -1171,6 +1219,7 @@ final class ScreenshotCaptureController: ObservableObject {
         draftSelection = nil
         dragSession = nil
         toolbarManualCenter = nil
+        agentDockManualOrigin = nil
         isDraggingToolbar = false
         commitSelectingRegion(
             clipped,
@@ -1350,6 +1399,8 @@ final class ScreenshotCaptureController: ObservableObject {
                 var pinStyle = snapshot.style
                 pinStyle.contentPadding = 0
                 pinStyle.shadowEnabled = false
+                pinStyle.backdropPreset = .none
+                pinStyle.windowChrome = .none
                 let renderPinStyle = pinStyle
                 let pinResult: PinRenderResult? = await Task.detached(priority: .userInitiated) {
                     autoreleasepool {
@@ -1548,6 +1599,7 @@ final class ScreenshotCaptureController: ObservableObject {
     func copyAndClose() {
         guard phase == .annotating, activeSavePanel == nil else { return }
         guard commitTextDraft() else { return }
+        cancelAgentDockTask()
         guard let snapshot = currentRenderSnapshot() else {
             statusMessage = L("导出图片失败。", "Failed to export image.")
             return
@@ -1610,6 +1662,7 @@ final class ScreenshotCaptureController: ObservableObject {
             return
         }
         guard commitTextDraft() else { return }
+        cancelAgentDockTask()
         guard let selection else {
             statusMessage = L("导出图片失败。", "Failed to export image.")
             return
@@ -1618,6 +1671,8 @@ final class ScreenshotCaptureController: ObservableObject {
         var pinStyle = sessionStyle
         pinStyle.contentPadding = 0
         pinStyle.shadowEnabled = false
+        pinStyle.backdropPreset = .none
+        pinStyle.windowChrome = .none
         guard let snapshot = currentRenderSnapshot(style: pinStyle) else {
             statusMessage = L("导出图片失败。", "Failed to export image.")
             return
@@ -1810,6 +1865,7 @@ final class ScreenshotCaptureController: ObservableObject {
         isDraggingMove = false
         annotationInteractionState.isToolbarDimmedForInteraction = false
         toolbarManualCenter = nil
+        agentDockManualOrigin = nil
         isDraggingToolbar = false
         annotationToolbarDragHandleFrame = .zero
         dragSession = nil
@@ -1845,6 +1901,7 @@ final class ScreenshotCaptureController: ObservableObject {
 
     private func saveEditedPinAndClose() {
         guard commitTextDraft() else { return }
+        cancelAgentDockTask()
         guard let pinID = editingPinID,
               let baseImage = editingBaseCGImage,
               let selection else {
@@ -1854,6 +1911,8 @@ final class ScreenshotCaptureController: ObservableObject {
         var pinStyle = currentSessionStyle
         pinStyle.contentPadding = 0
         pinStyle.shadowEnabled = false
+        pinStyle.backdropPreset = .none
+        pinStyle.windowChrome = .none
         let renderPinStyle = pinStyle
         let wrappedBase = ScreenshotStoredImage(image: baseImage)
         let updatedAnnotations = annotations + (draftAnnotation.map { [$0] } ?? [])
@@ -1931,6 +1990,7 @@ final class ScreenshotCaptureController: ObservableObject {
     func download() {
         guard phase == .annotating, activeSavePanel == nil else { return }
         guard commitTextDraft() else { return }
+        cancelAgentDockTask()
         guard let snapshot = currentRenderSnapshot() else {
             statusMessage = L("导出图片失败。", "Failed to export image.")
             return
@@ -2068,6 +2128,7 @@ final class ScreenshotCaptureController: ObservableObject {
             stopColorPicker(copy: false)
         }
         dismissRecordPopover()
+        isAgentDockPresented = false
         statusMessage = nil
         shouldAutoTranslateAfterOCR = false
 
@@ -2092,6 +2153,7 @@ final class ScreenshotCaptureController: ObservableObject {
             stopColorPicker(copy: false)
         }
         dismissRecordPopover()
+        isAgentDockPresented = false
         statusMessage = nil
 
         if ocrSelection != selection {
@@ -2120,6 +2182,10 @@ final class ScreenshotCaptureController: ObservableObject {
     func closeOCR() {
         shouldAutoTranslateAfterOCR = false
         isOCRPresented = false
+        translationTask?.cancel()
+        translationTask = nil
+        translationRenderTask?.cancel()
+        translationRenderTask = nil
         if case .translating = translationState {
             translationRequest = nil
             translationState = .idle
@@ -2165,6 +2231,212 @@ final class ScreenshotCaptureController: ObservableObject {
         }
     }
 
+    func ensureTranslatedOverlayRendered() {
+        guard translatedOverlayImage == nil,
+              !isRenderingTranslatedOverlay,
+              let output = translationResult,
+              output.scope == .fullTranscript,
+              !output.segments.isEmpty,
+              let snapshot = currentRenderSnapshot() else {
+            return
+        }
+        let translatedLines = output.segments.map(\.translatedText)
+        let sessionID = captureSessionID
+        let requestID = output.requestID
+        let targetSelection = snapshot.selection
+        isRenderingTranslatedOverlay = true
+        translationRenderTask?.cancel()
+        translationRenderTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let blocks = await self.resolveStructuredOCRBlocks(for: targetSelection, snapshot: snapshot)
+            guard !Task.isCancelled,
+                  self.captureSessionID == sessionID,
+                  self.translationResult?.requestID == requestID else {
+                self.isRenderingTranslatedOverlay = false
+                return
+            }
+            guard !blocks.isEmpty else {
+                self.isRenderingTranslatedOverlay = false
+                self.translationRenderTask = nil
+                return
+            }
+            let work = Task.detached(priority: .userInitiated) { () -> CGImage? in
+                autoreleasepool {
+                    guard !Task.isCancelled,
+                          let cropped = Self.cropImage(snapshot: snapshot) else {
+                        return nil
+                    }
+                    guard !Task.isCancelled else { return nil }
+                    return ScreenshotInPlaceTranslationRenderer.renderCGImageOnly(
+                        cropped: cropped,
+                        blocks: blocks,
+                        translatedLines: translatedLines
+                    )
+                }
+            }
+            let renderedCG = await withTaskCancellationHandler {
+                await work.value
+            } onCancel: {
+                work.cancel()
+            }
+            guard !Task.isCancelled,
+                  self.captureSessionID == sessionID,
+                  self.translationResult?.requestID == requestID else {
+                self.isRenderingTranslatedOverlay = false
+                return
+            }
+            self.isRenderingTranslatedOverlay = false
+            self.translationRenderTask = nil
+            guard let renderedCG else { return }
+            self.translatedOverlayCGImage = renderedCG
+            self.translatedOverlayImage = NSImage(
+                cgImage: renderedCG,
+                size: NSSize(width: renderedCG.width, height: renderedCG.height)
+            )
+        }
+    }
+
+    func copyTranslatedImage() {
+        if let pngData = translatedOverlayPNGData {
+            if ClipboardCoordinator.shared.writePNG(pngData, policy: .ingestOnce(.image(data: pngData, fileExtension: "png"))) {
+                statusMessage = L("已复制原位译文图", "Copied translated image")
+            } else {
+                statusMessage = L("无法写入系统剪贴板。", "Could not write to system clipboard.")
+            }
+            return
+        }
+        guard canRenderTranslatedOverlay,
+              let output = translationResult,
+              let snapshot = currentRenderSnapshot() else { return }
+        let existingCG = translatedOverlayCGImage
+        let translatedLines = output.segments.map(\.translatedText)
+        let sessionID = captureSessionID
+        let requestID = output.requestID
+        let targetSelection = snapshot.selection
+        statusMessage = L("正在生成原位译文图…", "Rendering translated image…")
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let blocks = existingCG == nil
+                ? await self.resolveStructuredOCRBlocks(for: targetSelection, snapshot: snapshot)
+                : []
+            struct SendableCG: @unchecked Sendable { let image: CGImage? }
+            let preRendered = SendableCG(image: existingCG)
+            let result = await Task.detached(priority: .userInitiated) { () -> (cgImage: CGImage, pngData: Data)? in
+                autoreleasepool {
+                    if let cg = preRendered.image {
+                        guard let data = ImageExportEncoder.encode(cg, format: .png) else { return nil }
+                        return (cg, data)
+                    }
+                    guard !blocks.isEmpty,
+                          let cropped = Self.cropImage(snapshot: snapshot) else { return nil }
+                    return ScreenshotInPlaceTranslationRenderer.renderCGImage(
+                        cropped: cropped,
+                        blocks: blocks,
+                        translatedLines: translatedLines
+                    )
+                }
+            }.value
+            guard self.captureSessionID == sessionID,
+                  self.translationResult?.requestID == requestID,
+                  let result else { return }
+            self.translatedOverlayCGImage = result.cgImage
+            self.translatedOverlayImage = NSImage(
+                cgImage: result.cgImage,
+                size: NSSize(width: result.cgImage.width, height: result.cgImage.height)
+            )
+            self.translatedOverlayPNGData = result.pngData
+            if ClipboardCoordinator.shared.writePNG(result.pngData, policy: .ingestOnce(.image(data: result.pngData, fileExtension: "png"))) {
+                self.statusMessage = L("已复制原位译文图", "Copied translated image")
+            } else {
+                self.statusMessage = L("无法写入系统剪贴板。", "Could not write to system clipboard.")
+            }
+        }
+    }
+
+    private func resolveStructuredOCRBlocks(
+        for targetSelection: ScreenshotRect,
+        snapshot: ScreenshotRenderSnapshot
+    ) async -> [StructuredOCRBlock] {
+        if let cached = cachedStructuredOCRBlocks,
+           cached.sessionID == captureSessionID,
+           cached.selection == targetSelection {
+            return cached.blocks
+        }
+        let sessionID = captureSessionID
+        let work = Task.detached(priority: .userInitiated) { () -> [StructuredOCRBlock] in
+            guard !Task.isCancelled,
+                  let cropped = Self.cropImage(snapshot: snapshot) else { return [] }
+            guard !Task.isCancelled else { return [] }
+            return AgentRuntimeHost.recognizeTextBoxes(in: cropped).map { entry in
+                StructuredOCRBlock(
+                    text: entry.text,
+                    x: Double(entry.box.minX),
+                    y: Double(entry.box.minY),
+                    width: Double(entry.box.width),
+                    height: Double(entry.box.height)
+                )
+            }
+        }
+        let blocks = await withTaskCancellationHandler {
+            await work.value
+        } onCancel: {
+            work.cancel()
+        }
+        if !Task.isCancelled, captureSessionID == sessionID {
+            cachedStructuredOCRBlocks = (sessionID, targetSelection, blocks)
+            hasStructuredOCRTable = StructuredOCRFormatter.looksLikeTable(blocks)
+        }
+        return blocks
+    }
+
+    private func copyStructuredOCR(
+        successMessage: String,
+        format: @escaping @Sendable ([StructuredOCRBlock], String) -> String
+    ) {
+        let transcript = ocrResult?.transcript ?? ""
+        guard let snapshot = currentRenderSnapshot() else {
+            guard !transcript.isEmpty else { return }
+            if ClipboardCoordinator.shared.writeString(transcript, policy: .ingestOnce(.text(transcript))) {
+                statusMessage = successMessage
+            }
+            return
+        }
+        let sessionID = captureSessionID
+        let targetSelection = snapshot.selection
+        structuredOCRTask?.cancel()
+        structuredOCRTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let blocks = await self.resolveStructuredOCRBlocks(for: targetSelection, snapshot: snapshot)
+            guard !Task.isCancelled, self.captureSessionID == sessionID else { return }
+            let formatted = await Task.detached(priority: .userInitiated) {
+                format(blocks, transcript)
+            }.value
+            guard !Task.isCancelled, self.captureSessionID == sessionID, !formatted.isEmpty else { return }
+            self.structuredOCRTask = nil
+            if ClipboardCoordinator.shared.writeString(formatted, policy: .ingestOnce(.text(formatted))) {
+                self.statusMessage = successMessage
+            }
+        }
+    }
+
+    func copyOCRAsMarkdownTable() {
+        copyStructuredOCR(successMessage: L("已复制为 Markdown 表格", "Copied as Markdown table")) { blocks, transcript in
+            blocks.isEmpty ? transcript : StructuredOCRFormatter.formatTable(blocks, format: .markdown)
+        }
+    }
+
+    func copyOCRAsTSVTable() {
+        copyStructuredOCR(successMessage: L("已复制为 TSV 表格（可直接贴入 Excel）", "Copied as TSV table")) { blocks, transcript in
+            blocks.isEmpty ? transcript : StructuredOCRFormatter.formatTable(blocks, format: .tsv)
+        }
+    }
+
+    func copyOCRAsCleanCode() {
+        copyStructuredOCR(successMessage: L("已去除行号并复制代码", "Copied code without line numbers")) { blocks, transcript in
+            blocks.isEmpty ? transcript : StructuredOCRFormatter.formatCode(blocks)
+        }
+    }
+
     func requestFullTranslation() {
         guard let text = ocrResult?.transcript, !text.isEmpty else { return }
         requestTranslation(text, scope: .fullTranscript)
@@ -2189,8 +2461,21 @@ final class ScreenshotCaptureController: ObservableObject {
         case let .success(output):
             translationResult = output
             translationState = .ready(output.scope)
+            translatedOverlayCGImage = nil
+            translatedOverlayImage = nil
+            translatedOverlayPNGData = nil
+            isRenderingTranslatedOverlay = false
+            if translationDisplayMode == .inPlaceImage {
+                ensureTranslatedOverlayRendered()
+            }
         case let .failure(error):
+            translationRenderTask?.cancel()
+            translationRenderTask = nil
+            isRenderingTranslatedOverlay = false
+            translatedOverlayCGImage = nil
             translationResult = nil
+            translatedOverlayImage = nil
+            translatedOverlayPNGData = nil
             translationState = .failed(L("翻译失败：\(error.localizedDescription)", "Translation failed: \(error.localizedDescription)"))
         }
     }
@@ -2206,18 +2491,128 @@ final class ScreenshotCaptureController: ObservableObject {
     }
 
     private func requestTranslation(_ rawText: String, scope: ScreenshotTranslationScope) {
-        guard isTranslationAvailable else {
-            translationState = .failed(L("系统翻译需要 macOS 15 或更高版本。", "System Translation requires macOS 15 or later."))
+        guard let provider = resolvedTranslationProvider else {
+            translationState = .failed(L("系统翻译需要 macOS 15 或更高版本，或在「设置 → 截图」选择已配置的 AI 模型端点。", "System Translation requires macOS 15+, or choose a model endpoint in Settings → Screenshot."))
             return
         }
         guard !isTranslationInProgress else { return }
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        let request = ScreenshotTranslationRequest(text: text, scope: scope)
-        translationRequest = request
-        translationResult = nil
+
+        if case let .localAgent(.endpoint(endpoint)) = provider,
+           let appState,
+           !appState.settings.hasAcceptedRemoteAgentPrivacyNotice,
+           let url = URL(string: endpoint.baseURL),
+           let host = url.host,
+           !ModelEndpointPolicy.isLoopbackHost(host) {
+            let sessionID = captureSessionID
+            let restoreOverlay = suspendOverlayForModalDialog()
+            let alert = NSAlert()
+            alert.alertStyle = .informational
+            alert.messageText = L(
+                "首次使用远程模型翻译隐私提示",
+                "Remote Model Translation Privacy Notice"
+            )
+            alert.informativeText = L(
+                "即将把截图识别到的文字发送到你配置的远程模型「\(endpoint.name)」（\(host)）进行翻译。你可以在「设置 → 截图」切换为系统离线翻译或本机 Ollama。",
+                "OCR text from this capture will be sent to your configured remote endpoint \"\(endpoint.name)\" (\(host)) for translation. You can switch to System Translation or local Ollama in Settings → Screenshot."
+            )
+            alert.addButton(withTitle: L("了解并继续", "Continue"))
+            alert.addButton(withTitle: L("取消", "Cancel"))
+            let response = alert.runModal()
+            restoreOverlay()
+            guard captureSessionID == sessionID, phase == .annotating else { return }
+            guard response == .alertFirstButtonReturn else {
+                translationState = .failed(L(
+                    "已取消远程模型翻译：尚未确认远程隐私提示。",
+                    "Remote translation canceled: privacy notice not accepted."
+                ))
+                return
+            }
+            appState.updateSettings { $0.hasAcceptedRemoteAgentPrivacyNotice = true }
+        }
+
+        translationTask?.cancel()
+        translationTask = nil
+        translationRenderTask?.cancel()
+        translationRenderTask = nil
+        isRenderingTranslatedOverlay = false
+        translatedOverlayCGImage = nil
+        translatedOverlayImage = nil
+        translatedOverlayPNGData = nil
+        translationDisplayMode = .text
         translationState = .translating(scope)
         statusMessage = nil
+
+        let sessionID = captureSessionID
+        let snapshotForBlocks = scope == .fullTranscript ? currentRenderSnapshot() : nil
+        translationTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let segments: [ScreenshotTranslationSegment]
+            if scope == .fullTranscript, let snapshot = snapshotForBlocks {
+                let blocks = await self.resolveStructuredOCRBlocks(for: snapshot.selection, snapshot: snapshot)
+                guard !Task.isCancelled, self.captureSessionID == sessionID else { return }
+                if !blocks.isEmpty, blocks.count <= 80 {
+                    segments = blocks.map { ScreenshotTranslationSegment(id: UUID(), sourceText: $0.text) }
+                } else {
+                    segments = []
+                }
+            } else {
+                segments = []
+            }
+
+            let request = ScreenshotTranslationRequest(
+                text: text,
+                scope: scope,
+                segments: segments
+            )
+            self.translationRequest = request
+            self.translationResult = nil
+
+            if case let .localAgent(agentTarget) = provider {
+                let sourceTexts = segments.isEmpty ? [text] : segments.map(\.sourceText)
+                let pair = request.pair
+                do {
+                    let translated = try await LocalAgentTranslationService.translateTexts(
+                        sourceTexts,
+                        sourceLanguage: pair.source.identifier,
+                        targetLanguage: pair.target.identifier,
+                        target: agentTarget,
+                        preference: self.appState.flatMap { agentTarget.defaultPreference(in: $0.settings) }
+                    )
+                    guard !Task.isCancelled,
+                          self.captureSessionID == sessionID,
+                          self.translationRequest?.id == request.id else { return }
+                    self.translationTask = nil
+                    let mappedSegments: [ScreenshotTranslatedSegment] = segments.enumerated().map { idx, seg in
+                        let target = idx < translated.count ? translated[idx] : seg.sourceText
+                        return ScreenshotTranslatedSegment(id: seg.id, sourceText: seg.sourceText, translatedText: target)
+                    }
+                    let joined = mappedSegments.isEmpty
+                        ? translated.joined(separator: "\n")
+                        : mappedSegments.map(\.translatedText).joined(separator: "\n")
+                    let output = ScreenshotTranslationResult(
+                        requestID: request.id,
+                        sourceText: text,
+                        translatedText: joined,
+                        scope: scope,
+                        pair: pair,
+                        segments: mappedSegments
+                    )
+                    self.finishTranslation(requestID: request.id, result: .success(output))
+                } catch is CancellationError {
+                    return
+                } catch {
+                    guard !Task.isCancelled,
+                          self.captureSessionID == sessionID,
+                          self.translationRequest?.id == request.id else { return }
+                    self.translationTask = nil
+                    self.finishTranslation(requestID: request.id, result: .failure(error))
+                }
+            } else {
+                self.translationTask = nil
+            }
+        }
     }
 
     private func startOCRRecognition() {
@@ -2228,6 +2623,9 @@ final class ScreenshotCaptureController: ObservableObject {
         ocrResult = nil
         translationRequest = nil
         translationResult = nil
+        translatedOverlayImage = nil
+        translatedOverlayPNGData = nil
+        translationDisplayMode = .text
         translationState = .idle
         guard let snapshot = currentRenderSnapshot(),
               let cropped = Self.cropImage(snapshot: snapshot) else {
@@ -2289,6 +2687,16 @@ final class ScreenshotCaptureController: ObservableObject {
     private func invalidateOCRCache() {
         ocrTask?.cancel()
         ocrTask = nil
+        structuredOCRTask?.cancel()
+        structuredOCRTask = nil
+        cachedStructuredOCRBlocks = nil
+        hasStructuredOCRTable = false
+        translationTask?.cancel()
+        translationTask = nil
+        translationRenderTask?.cancel()
+        translationRenderTask = nil
+        isRenderingTranslatedOverlay = false
+        translatedOverlayCGImage = nil
         ocrRequestID = UUID()
         ocrSelection = nil
         ocrResult = nil
@@ -2297,6 +2705,9 @@ final class ScreenshotCaptureController: ObservableObject {
         isOCRPresented = false
         translationRequest = nil
         translationResult = nil
+        translatedOverlayImage = nil
+        translatedOverlayPNGData = nil
+        translationDisplayMode = .text
         translationState = .idle
         restoreTranslationPanelLevel()
     }
@@ -2325,6 +2736,16 @@ final class ScreenshotCaptureController: ObservableObject {
 
     func updateSessionShadowEnabled(_ enabled: Bool) {
         liveShadowEnabled = enabled
+        persistSessionStyle()
+    }
+
+    func updateSessionBackdropPreset(_ preset: ScreenshotBackdropPreset) {
+        liveBackdropPreset = preset
+        persistSessionStyle()
+    }
+
+    func updateSessionWindowChrome(_ chrome: ScreenshotWindowChrome) {
+        liveWindowChrome = chrome
         persistSessionStyle()
     }
 
@@ -2486,6 +2907,7 @@ final class ScreenshotCaptureController: ObservableObject {
         guard commitTextDraft() else { return }
         closeOCR()
         dismissRecordPopover()
+        isAgentDockPresented = false
         isPickingColor = true
         dragSession = nil
         draftAnnotation = nil
@@ -2525,6 +2947,9 @@ final class ScreenshotCaptureController: ObservableObject {
         guard phase == .annotating, let previous = undoStack.popLast() else { return }
         redoStack.append(annotations)
         annotations = previous
+        if annotations.contains(where: { $0.kind == .mosaic }) {
+            ensureMosaicPreviewReady()
+        }
         draftAnnotation = nil
         textDraft = nil
         persistActiveRegionState()
@@ -2535,6 +2960,9 @@ final class ScreenshotCaptureController: ObservableObject {
         guard phase == .annotating, let next = redoStack.popLast() else { return }
         undoStack.append(annotations)
         annotations = next
+        if annotations.contains(where: { $0.kind == .mosaic }) {
+            ensureMosaicPreviewReady()
+        }
         draftAnnotation = nil
         textDraft = nil
         persistActiveRegionState()
@@ -2651,11 +3079,13 @@ final class ScreenshotCaptureController: ObservableObject {
 
     func resetToolbarManualCenter() {
         toolbarManualCenter = nil
+        agentDockManualOrigin = nil
     }
 
     func setToolbarDragging(_ dragging: Bool) {
         if dragging && showRecordPopover {
             dismissRecordPopover()
+            isAgentDockPresented = false
         }
         guard isDraggingToolbar != dragging else { return }
         isDraggingToolbar = dragging
@@ -3257,6 +3687,7 @@ final class ScreenshotCaptureController: ObservableObject {
         if showRecordPopover {
             if event.keyCode == 53 {
                 dismissRecordPopover()
+                isAgentDockPresented = false
                 return true
             }
             return false
@@ -3305,6 +3736,30 @@ final class ScreenshotCaptureController: ObservableObject {
                 return true
             }
             return false
+        }
+
+        // ⌘K: toggle AI canvas assistant dock (and Esc closes it when active).
+        if phase == .annotating,
+           textDraft == nil,
+           flags.contains(.command),
+           !flags.contains(.option),
+           !flags.contains(.control),
+           !flags.contains(.shift),
+           event.charactersIgnoringModifiers?.lowercased() == "k" {
+            guard !event.isARepeat else { return true }
+            toggleAgentDock()
+            return true
+        }
+
+        if isAgentDockPresented && event.keyCode == 53 {
+            isAgentDockPresented = false
+            return true
+        }
+
+        if agentSession.isRunning && event.keyCode == 53 {
+            agentSession.cancel(controller: self)
+            statusMessage = L("已停止 AI 处理。", "Stopped AI processing.")
+            return true
         }
 
         // 其余文本输入保留原生快捷键。
@@ -3704,6 +4159,8 @@ final class ScreenshotCaptureController: ObservableObject {
             return
         }
         dismissRecordPopover()
+        cancelAgentDockTask()
+        isAgentDockPresented = false
         if isOCRPresented { closeOCR() }
         if isPickingColor { stopColorPicker(copy: false) }
         guard commitTextDraft() else { return }
@@ -3735,7 +4192,7 @@ final class ScreenshotCaptureController: ObservableObject {
 
         let session = ScrollingCaptureSession()
         scrollingSession = session
-        Task { @MainActor in
+        Task { @MainActor [weak self] in
             do {
                 try await session.start(
                     selection: selection,
@@ -3777,7 +4234,7 @@ final class ScreenshotCaptureController: ObservableObject {
                     }
                 )
             } catch {
-                guard self.scrollingSessionID == sessionID else { return }
+                guard let self, self.scrollingSessionID == sessionID else { return }
                 self.failScrollingCapture(message: error.localizedDescription)
             }
         }
@@ -3800,7 +4257,8 @@ final class ScreenshotCaptureController: ObservableObject {
         statusMessage = L("正在拼接长图…", "Stitching long screenshot…")
         refreshScrollingChrome()
 
-        Task { @MainActor in
+        Task { @MainActor [weak self] in
+            guard let self else { return }
             let stitchResult = await self.scrollingSession?.stop(export: true)
             guard self.scrollingSessionID == sessionID else { return }
             self.scrollingSession = nil
@@ -3839,7 +4297,8 @@ final class ScreenshotCaptureController: ObservableObject {
 
     private func failScrollingCapture(message: String) {
         scrollingSessionID = UUID()
-        Task { @MainActor in
+        Task { @MainActor [weak self] in
+            guard let self else { return }
             _ = await self.scrollingSession?.stop(export: false)
             self.scrollingSession = nil
             self.restorePreScrollSession(message: message)
@@ -3909,6 +4368,7 @@ final class ScreenshotCaptureController: ObservableObject {
         isDraggingMove = false
         annotationInteractionState.isToolbarDimmedForInteraction = false
         toolbarManualCenter = nil
+        agentDockManualOrigin = nil
         isDraggingToolbar = false
         annotationToolbarDragHandleFrame = .zero
         dragSession = nil
@@ -4126,6 +4586,8 @@ final class ScreenshotCaptureController: ObservableObject {
             return
         }
         dismissRecordPopover()
+        cancelAgentDockTask()
+        isAgentDockPresented = false
         recordDraft.durationSeconds = ScreenRecordSettings.clampDuration(
             recordDraft.durationSeconds,
             format: recordDraft.exportFormat
@@ -5423,6 +5885,9 @@ final class ScreenshotCaptureController: ObservableObject {
         phase = .annotating
         restoreAnnotationTool()
         annotations = restoredAnnotations
+        if annotations.contains(where: { $0.kind == .mosaic }) {
+            ensureMosaicPreviewReady()
+        }
         undoStack = []
         redoStack = []
         draftAnnotation = nil
@@ -5431,6 +5896,7 @@ final class ScreenshotCaptureController: ObservableObject {
         isDraggingMove = false
         annotationInteractionState.isToolbarDimmedForInteraction = false
         toolbarManualCenter = nil
+        agentDockManualOrigin = nil
         isDraggingToolbar = false
         annotationToolbarDragHandleFrame = .zero
         dragSession = nil
@@ -5485,11 +5951,24 @@ final class ScreenshotCaptureController: ObservableObject {
         pickLoupePixels = sampled.loupe
     }
 
-    /// 使用工具栏实际布局，包含贴近屏幕底部时移入选区的部分。
+    /// 使用工具栏及 AI 浮窗实际布局，包含贴近屏幕底部时移入选区的部分。
     private func isPointerOverAnnotationChrome(x: Double, y: Double) -> Bool {
-        phase == .annotating
-            && !annotationInteractionState.isToolbarDimmedForInteraction
-            && annotationToolbarFrame.contains(CGPoint(x: x, y: y))
+        guard phase == .annotating else { return false }
+        let point = CGPoint(x: x, y: y)
+        if !annotationInteractionState.isToolbarDimmedForInteraction,
+           annotationToolbarFrame.contains(point) {
+            return true
+        }
+        if agentQuickBubbleFrame.contains(point) {
+            return true
+        }
+        if isAgentDockPresented && agentDockFrame.contains(point) {
+            return true
+        }
+        if agentSession.isRunning && agentWorkingBadgeFrame.contains(point) {
+            return true
+        }
+        return false
     }
 
     private func updateToolbarDimmingForActiveDrag(active: Bool) {
@@ -5539,6 +6018,172 @@ final class ScreenshotCaptureController: ObservableObject {
             recomputeNumberedTextBounds(in: selection)
         }
         persistActiveRegionState()
+    }
+
+    // MARK: - AI Canvas Assistant Dock
+
+    func toggleAgentDock() {
+        guard phase == .annotating, !isLongImageSession, selection != nil else { return }
+        guard commitTextDraft() else { return }
+        if isPickingColor {
+            stopColorPicker(copy: false)
+        }
+        dismissRecordPopover()
+        isAgentDockPresented.toggle()
+        if isAgentDockPresented {
+            setCursor(.arrow)
+        }
+    }
+
+    func isAgentSessionActive(_ sessionID: UUID) -> Bool {
+        phase == .annotating && captureSessionID == sessionID
+    }
+
+    func registerAgentDockTask(_ task: Task<Void, Never>) {
+        agentDockTask?.cancel()
+        agentDockTask = task
+    }
+
+    func cancelAgentDockTask() {
+        agentDockTask?.cancel()
+        agentDockTask = nil
+        if phase == .annotating {
+            commitAgentUndoTransaction()
+        } else {
+            agentUndoBaseSnapshot = nil
+        }
+    }
+
+    /// 后台一次性完成截图裁图、OCR 缓存复用及按需单次 PNG 缩放编码，避免主线程卡顿与多份全尺寸位图叠加。
+    func prepareAgentSurfacePayload(
+        includeImage: Bool,
+        maxPixelEdge: Int
+    ) async -> (textItems: [AgentSceneTextItem], imageData: Data?, selection: ScreenshotRect)? {
+        guard let selection,
+              let snapshot = currentRenderSnapshot() else {
+            return nil
+        }
+        let sessionID = captureSessionID
+        let cachedBlocks: [StructuredOCRBlock]?
+        if let cached = cachedStructuredOCRBlocks,
+           cached.sessionID == sessionID,
+           cached.selection == selection {
+            cachedBlocks = cached.blocks
+        } else {
+            cachedBlocks = nil
+        }
+
+        let work = Task.detached(priority: .userInitiated) { () -> (blocks: [StructuredOCRBlock], imageData: Data?)? in
+            autoreleasepool {
+                guard !Task.isCancelled else { return nil }
+                if let cachedBlocks, !includeImage {
+                    return (cachedBlocks, nil)
+                }
+                guard let cropped = Self.cropImage(snapshot: snapshot) else { return nil }
+                guard !Task.isCancelled else { return nil }
+                let resolvedBlocks: [StructuredOCRBlock]
+                if let cachedBlocks {
+                    resolvedBlocks = cachedBlocks
+                } else {
+                    resolvedBlocks = AgentRuntimeHost.recognizeTextBoxes(in: cropped).map { entry in
+                        StructuredOCRBlock(
+                            text: entry.text,
+                            x: Double(entry.box.minX),
+                            y: Double(entry.box.minY),
+                            width: Double(entry.box.width),
+                            height: Double(entry.box.height)
+                        )
+                    }
+                }
+                guard !Task.isCancelled else { return nil }
+                let imageData = includeImage
+                    ? AgentOutboundService.downscaleCGImageToPNG(cropped, maxPixelEdge: maxPixelEdge)
+                    : nil
+                return (resolvedBlocks, imageData)
+            }
+        }
+        guard let computed = await withTaskCancellationHandler(operation: {
+            await work.value
+        }, onCancel: {
+            work.cancel()
+        }) else {
+            return nil
+        }
+        guard !Task.isCancelled, captureSessionID == sessionID else {
+            return nil
+        }
+        if cachedBlocks == nil {
+            cachedStructuredOCRBlocks = (sessionID, selection, computed.blocks)
+            hasStructuredOCRTable = StructuredOCRFormatter.looksLikeTable(computed.blocks)
+        }
+        let textItems = computed.blocks.enumerated().map { idx, entry in
+            AgentSceneTextItem(
+                id: "t\(idx)",
+                text: entry.text,
+                rect: [entry.x, entry.y, entry.width, entry.height]
+            )
+        }
+        return (textItems, computed.imageData, selection)
+    }
+
+    func beginAgentUndoTransaction() {
+        if agentUndoBaseSnapshot == nil {
+            agentUndoBaseSnapshot = annotations
+        }
+    }
+
+    func appendAgentAnnotation(_ annotation: ScreenshotAnnotation, sessionID: UUID? = nil) {
+        appendAgentAnnotations([annotation], sessionID: sessionID)
+    }
+
+    func appendAgentAnnotations(_ newAnnotations: [ScreenshotAnnotation], sessionID: UUID? = nil) {
+        guard !newAnnotations.isEmpty else { return }
+        if let sessionID, !isAgentSessionActive(sessionID) {
+            return
+        }
+        guard phase == .annotating else { return }
+        if newAnnotations.contains(where: { $0.kind == .mosaic }) {
+            ensureMosaicPreviewReady()
+        }
+        annotations.append(contentsOf: newAnnotations)
+        persistActiveRegionState()
+    }
+
+    @discardableResult
+    func removeAgentCreatedAnnotations(ids: Set<UUID>, sessionID: UUID? = nil) -> Int {
+        if let sessionID, !isAgentSessionActive(sessionID) {
+            return 0
+        }
+        guard phase == .annotating, !ids.isEmpty else { return 0 }
+        let before = annotations.count
+        annotations.removeAll { ids.contains($0.id) }
+        let removed = before - annotations.count
+        if removed > 0 {
+            persistActiveRegionState()
+        }
+        return removed
+    }
+
+    func commitAgentUndoTransaction(sessionID: UUID? = nil) {
+        if let sessionID, !isAgentSessionActive(sessionID) {
+            return
+        }
+        agentDockTask = nil
+        defer { agentUndoBaseSnapshot = nil }
+        guard let base = agentUndoBaseSnapshot, base != annotations else { return }
+        undoStack.append(base)
+        if undoStack.count > 50 {
+            undoStack.removeFirst(undoStack.count - 50)
+        }
+        redoStack.removeAll()
+    }
+
+    func rollbackEmptyAgentUndoTransaction(sessionID: UUID? = nil) {
+        if let sessionID, !isAgentSessionActive(sessionID) {
+            return
+        }
+        agentDockTask = nil
+        agentUndoBaseSnapshot = nil
     }
 
     private func recomputeNumberedTextBounds(in selection: ScreenshotRect) {
@@ -5902,7 +6547,9 @@ final class ScreenshotCaptureController: ObservableObject {
             highlighterOpacity: highlighterOpacity,
             eraserMode: eraserMode,
             hdrToneMappingEnabled: appState?.settings.screenshotStyle.hdrToneMappingEnabled ?? true,
-            captureOccludedWindows: appState?.settings.screenshotStyle.captureOccludedWindows ?? false
+            captureOccludedWindows: appState?.settings.screenshotStyle.captureOccludedWindows ?? false,
+            backdropPreset: liveBackdropPreset,
+            windowChrome: liveWindowChrome
         )
     }
 
@@ -5911,6 +6558,8 @@ final class ScreenshotCaptureController: ObservableObject {
         liveShadowEnabled = style.shadowEnabled
         liveShadowBlur = style.shadowBlur
         liveContentPadding = style.contentPadding
+        liveBackdropPreset = style.backdropPreset
+        liveWindowChrome = style.windowChrome
         mosaicBlockSize = style.mosaicBlockSize
         numberedTextEnabled = style.numberedTextEnabled
         arrowCurved = style.arrowCurved
@@ -5926,6 +6575,18 @@ final class ScreenshotCaptureController: ObservableObject {
         let sizes = style.toolSizes(forDisplay: toolSizeDisplayKey)
         strokeWidthNormalized = sizes.strokeWidthNormalized
         textFontNormalized = sizes.textFontNormalized
+    }
+
+    private func ensureMosaicPreviewReady() {
+        let needsRebuild: Bool
+        if isEditingPin || isLongImageSession || displaySnapshots.isEmpty {
+            needsRebuild = mosaicPreviewImage == nil
+        } else {
+            needsRebuild = mosaicPreviewImage == nil || displaySnapshots.contains(where: { $0.mosaicPreviewImage == nil })
+        }
+        if needsRebuild {
+            _ = rebuildMosaicPreviews(blockSize: mosaicBlockSize)
+        }
     }
 
     @discardableResult
@@ -6950,6 +7611,11 @@ final class ScreenshotCaptureController: ObservableObject {
         invalidateOCRCache()
         removeMonitors()
         dismissRecordPopover()
+        agentDockTask?.cancel()
+        agentDockTask = nil
+        isAgentDockPresented = false
+        agentSession.reset()
+        agentUndoBaseSnapshot = nil
         recordFramePanel?.orderOut(nil)
         recordFramePanel?.close()
         recordFramePanel = nil
@@ -6976,7 +7642,11 @@ final class ScreenshotCaptureController: ObservableObject {
         editingBasePreviewImage = nil
         annotationToolbarFrame = .zero
         annotationToolbarDragHandleFrame = .zero
+        agentQuickBubbleFrame = .zero
+        agentDockFrame = .zero
+        agentWorkingBadgeFrame = .zero
         toolbarManualCenter = nil
+        agentDockManualOrigin = nil
         isDraggingToolbar = false
         pendingPostSelectionAction = .none
         activeQuickPreset = nil

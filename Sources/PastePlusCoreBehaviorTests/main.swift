@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import ImageIO
+import PastePlusAgentWire
 import PastePlusCore
 import SQLite3
 import UniformTypeIdentifiers
@@ -9,7 +10,7 @@ import UniformTypeIdentifiers
 @main
 struct PastePlusCoreBehaviorTests {
     @MainActor
-    static func main() throws {
+    static func main() async throws {
         AppLocalization.setPreference(.zhHans)
         if CommandLine.arguments.contains("--clipboard-source-data") {
             try clipboardSourceDataRoundTripsWithoutFlattening()
@@ -231,6 +232,11 @@ struct PastePlusCoreBehaviorTests {
         try wave1SqliteOcrIndexAndSettingsRoundTrip()
         wave1TextTransformsAndPasteQueue()
         try ocrColumnsKeepSchemaVersionReadableByOlderBuilds()
+        try await wave2AgentEcosystemAndWireProtocol()
+        try wave3BackdropPrivacyStructuredOcrAndTranslation()
+        wave4LongImagePagePlanner()
+        try wave2To4AuditRegressions()
+        localAgentProtocolAndParsers()
         #if PASTEPLUS_DEBUG_TOOLS
         launchOptionsParsingAndSafetyGuards()
         debugDataDirectoryPolicyProtectsProductionData()
@@ -11342,5 +11348,716 @@ extension PastePlusCoreBehaviorTests {
         expectTrue(ClipboardTextTransforms.apply(.minifyJSON, to: hugeJSON) != nil || ClipboardTextTransforms.apply(.formatJSON, to: hugeJSON) != nil)
         let smallRecord = ClipboardRecord(kind: .text, preview: "[", text: "[1, 2]", contentHash: "small-json", createdAt: Date())
         expectTrue(ClipboardTextTransforms.availableTransforms(for: smallRecord).contains(.formatJSON))
+    }
+
+    @MainActor
+    private static func wave2AgentEcosystemAndWireProtocol() async throws {
+        // 1. AgentRegistry & path reference formatting
+        let customAgent = AgentDescriptor(
+            id: "custom-coder",
+            displayName: "Custom Coder",
+            cliCommandNames: ["coder"],
+            capabilities: [.acceptsCLIPathReference],
+            pathReferenceStyle: .atPrefix,
+            isBuiltIn: false,
+            isEnabled: true
+        )
+        let disabledOverride = AgentDescriptor(
+            id: "claude-desktop",
+            displayName: "Should Not Override",
+            isBuiltIn: false,
+            isEnabled: false
+        )
+        let merged = AgentRegistry.mergedDescriptors(custom: [customAgent, disabledOverride])
+        expectTrue(merged.contains(where: { $0.id == "custom-coder" }))
+        expectEqual(AgentRegistry.descriptor(id: "claude-desktop", custom: [disabledOverride])?.displayName, "Claude")
+        expectEqual(AgentPathReferenceStyle.atPrefix.format(path: "/tmp/a b.png"), "@\"/tmp/a b.png\" ")
+        expectEqual(AgentPathReferenceStyle.markdownImage.format(path: "/tmp/shot.png"), "![image](/tmp/shot.png)")
+
+        // 2. ModelEndpointPolicy
+        switch ModelEndpointPolicy.normalizeEndpoint("http://api.example.com/v1") {
+        case .failure(.insecureScheme):
+            break
+        default:
+            expectTrue(false, "Expected insecure remote URL rejection")
+        }
+        switch ModelEndpointPolicy.normalizeEndpoint("http://127.0.0.1:11434/v1") {
+        case .success(let url):
+            expectEqual(url.absoluteString, "http://127.0.0.1:11434/v1/chat/completions")
+        case .failure:
+            expectTrue(false, "Expected loopback HTTP endpoint to succeed")
+        }
+        expectEqual(
+            ModelEndpointPolicy.deriveModelsURL(from: "https://api.openai.com/v1")?.absoluteString,
+            "https://api.openai.com/v1/models"
+        )
+        let modelsPayload = Data(#"{"data":[{"id":"gpt-4.1-mini"},{"id":"deepseek-chat"}]}"#.utf8)
+        expectEqual(ModelEndpointPolicy.parseModelIdentifiers(from: modelsPayload), ["deepseek-chat", "gpt-4.1-mini"])
+
+        // 3. PersistentSettings Wave 2 + QuickAction.sendToPreferredAgent round-trip
+        var settings = AppSettings()
+        settings.preferredOutboundAgentID = "codex-cli"
+        settings.agentImageMaxPixelEdge = 9000 // clamps to 4096
+        settings.enableAgentCLI = true
+        settings.customAgentDescriptors = [customAgent]
+        settings.agentEndpoints = [
+            ModelEndpointConfiguration(
+                id: "ep1",
+                name: "Local Ollama",
+                baseURL: "http://127.0.0.1:11434/v1",
+                modelIdentifier: "qwen2.5:7b"
+            )
+        ]
+        settings.activeAgentProviderID = "ep1"
+        settings.sendImageToAgent = false
+        settings.hasAcceptedRemoteAgentPrivacyNotice = true
+        settings.quickActions = [
+            QuickActionBinding(action: .sendToPreferredAgent, source: .image, position: 1, hotKey: .unset)
+        ]
+        let encoded = try JSONEncoder().encode(PersistentSettings(settings: settings))
+        let decoded = try JSONDecoder().decode(PersistentSettings.self, from: encoded).domainSettings
+        expectEqual(decoded.preferredOutboundAgentID, "codex-cli")
+        expectEqual(decoded.agentImageMaxPixelEdge, 4096)
+        expectTrue(decoded.enableAgentCLI)
+        expectEqual(decoded.customAgentDescriptors.count, 1)
+        expectEqual(decoded.agentEndpoints.first?.modelIdentifier, "qwen2.5:7b")
+        expectEqual(decoded.activeAgentProviderID, "ep1")
+        expectFalse(decoded.sendImageToAgent)
+        expectTrue(decoded.hasAcceptedRemoteAgentPrivacyNotice)
+        expectEqual(decoded.quickActions.first?.action, .sendToPreferredAgent)
+
+        // 4. PastePlusAgentWire socket fallback + MCP dispatcher round-trip
+        let resolvedDefault = AgentWireSocketPath.resolve(environment: [:])
+        expectTrue(resolvedDefault.path.utf8.count < AgentWireConstants.maxUnixSocketPathBytes)
+
+        final class MockSurface: AgentActionSurface {
+            let surfaceID = "mock.canvas"
+            let surfaceInstructions = "Annotate mock scene."
+            let toolDefinitions = [
+                AgentToolDefinition(
+                    name: "add_box",
+                    summary: "Draw box",
+                    inputJSONSchema: "{\"type\":\"object\"}",
+                    isReadOnly: false
+                )
+            ]
+            var calls = 0
+            func currentSceneContext() -> AgentSceneContext {
+                AgentSceneContext(surfaceID: surfaceID, imageSize: [100, 100])
+            }
+            func invoke(tool: String, argumentsJSON: String) async throws -> AgentToolOutput {
+                calls += 1
+                return AgentToolOutput(text: "ok:\(tool)", didMutate: true)
+            }
+        }
+
+        struct StubMCPDispatcher: MCPToolDispatching {
+            let surface: MockSurface
+            func listTools() async throws -> [AgentMCPToolDescriptor] {
+                [AgentMCPToolDescriptor(name: "pasteplus_status", description: "Status", inputSchema: .object(["type": .string("object")]))]
+            }
+            func callTool(name: String, arguments: [String: AgentWireJSON]) async throws -> AgentMCPToolResult {
+                if name == "boom" { throw NSError(domain: "test", code: 9, userInfo: [NSLocalizedDescriptionKey: "boom"]) }
+                return .text("ran:\(name)")
+            }
+        }
+
+        let mockSurface = MockSurface()
+        let out = try await mockSurface.invoke(tool: "add_box", argumentsJSON: "{}")
+        expectTrue(out.didMutate)
+        expectEqual(mockSurface.calls, 1)
+
+        let server = AgentMCPServer(dispatcher: StubMCPDispatcher(surface: mockSurface), serverName: "PastePlus", serverVersion: "1.0.0")
+        let initResp = await server.handleLine(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}"#)
+        expectTrue(initResp?.contains("2025-11-25") == true)
+        let toolsResp = await server.handleLine(#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#)
+        expectTrue(toolsResp?.contains("pasteplus_status") == true)
+        let errResp = await server.handleLine(#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"boom","arguments":{}}}"#)
+        expectTrue(errResp?.contains("\"isError\":true") == true)
+    }
+
+    @MainActor
+    private static func wave3BackdropPrivacyStructuredOcrAndTranslation() throws {
+        // 1. ScreenshotStyle backdrop & window chrome backward compatibility + round-trip
+        let defaultStyle = ScreenshotStyle.default
+        expectEqual(defaultStyle.backdropPreset, .none)
+        expectEqual(defaultStyle.windowChrome, .none)
+
+        let legacyStyleJSON = Data(#"{"cornerRadius":12,"shadowEnabled":true,"contentPadding":24}"#.utf8)
+        let decodedLegacyStyle = try JSONDecoder().decode(ScreenshotStyle.self, from: legacyStyleJSON)
+        expectEqual(decodedLegacyStyle.backdropPreset, .none)
+        expectEqual(decodedLegacyStyle.windowChrome, .none)
+        expectEqual(decodedLegacyStyle.cornerRadius, 12)
+
+        var styled = ScreenshotStyle.default
+        styled.backdropPreset = .arcticAurora
+        styled.windowChrome = .macosDark
+        let styleData = try JSONEncoder().encode(styled)
+        let decodedStyled = try JSONDecoder().decode(ScreenshotStyle.self, from: styleData)
+        expectEqual(decodedStyled.backdropPreset, .arcticAurora)
+        expectEqual(decodedStyled.windowChrome, .macosDark)
+
+        // 2. AppSettings screenshotTranslationProviderID round-trip
+        var settings = AppSettings()
+        settings.screenshotTranslationProviderID = "ep-deepseek"
+        let encodedSettings = try JSONEncoder().encode(PersistentSettings(settings: settings))
+        let decodedSettings = try JSONDecoder().decode(PersistentSettings.self, from: encodedSettings).domainSettings
+        expectEqual(decodedSettings.screenshotTranslationProviderID, "ep-deepseek")
+
+        // 4. StructuredOCRFormatter tables + clean code
+        let tableBlocks = [
+            StructuredOCRBlock(text: "Name", x: 0.05, y: 0.10, width: 0.12, height: 0.03),
+            StructuredOCRBlock(text: "Role", x: 0.35, y: 0.10, width: 0.12, height: 0.03),
+            StructuredOCRBlock(text: "Region", x: 0.70, y: 0.10, width: 0.14, height: 0.03),
+            StructuredOCRBlock(text: "Kai", x: 0.05, y: 0.16, width: 0.10, height: 0.03),
+            StructuredOCRBlock(text: "Tokyo", x: 0.70, y: 0.16, width: 0.12, height: 0.03),
+            StructuredOCRBlock(text: "Lin", x: 0.05, y: 0.22, width: 0.10, height: 0.03),
+            StructuredOCRBlock(text: "Ops", x: 0.35, y: 0.22, width: 0.10, height: 0.03),
+            StructuredOCRBlock(text: "Seoul", x: 0.70, y: 0.22, width: 0.12, height: 0.03)
+        ]
+        expectTrue(StructuredOCRFormatter.looksLikeTable(tableBlocks))
+        let md = StructuredOCRFormatter.formatTable(tableBlocks, format: .markdown)
+        expectTrue(md.contains("| Name | Role | Region |"))
+        expectTrue(md.contains("| Kai |  | Tokyo |"))
+        let tsv = StructuredOCRFormatter.formatTable(tableBlocks, format: .tsv)
+        expectTrue(tsv.contains("Kai\t\tTokyo"))
+
+        let codeBlocks = [
+            StructuredOCRBlock(text: "10", x: 0.04, y: 0.10, width: 0.03, height: 0.03),
+            StructuredOCRBlock(text: "func greet() {", x: 0.12, y: 0.10, width: 0.30, height: 0.03),
+            StructuredOCRBlock(text: "11", x: 0.04, y: 0.15, width: 0.03, height: 0.03),
+            StructuredOCRBlock(text: "return 42", x: 0.18, y: 0.15, width: 0.22, height: 0.03),
+            StructuredOCRBlock(text: "12", x: 0.04, y: 0.20, width: 0.03, height: 0.03),
+            StructuredOCRBlock(text: "}", x: 0.12, y: 0.20, width: 0.04, height: 0.03)
+        ]
+        let cleanCode = StructuredOCRFormatter.formatCode(codeBlocks)
+        expectFalse(cleanCode.contains("10"))
+        expectTrue(cleanCode.hasPrefix("func greet() {"))
+        expectTrue(cleanCode.contains("\n  return 42\n}") || cleanCode.contains("\n    return 42\n}"))
+    }
+
+    private static func wave4LongImagePagePlanner() {
+        // 1. Short image within single-page threshold stays intact as 1 slice
+        let shortSlices = LongImagePagePlanner.planPages(
+            imageWidth: 900,
+            imageHeight: 1300,
+            rowEnergies: [Double](repeating: 0.4, count: 1300),
+            aspect: .threeByFour
+        )
+        expectEqual(shortSlices, [LongImagePageSlice(index: 0, startY: 0, height: 1300)])
+
+        // 2. Synthetic long image with alternating text bands (high energy) and whitespace gaps (0 energy)
+        let width = 600
+        let height = 2400
+        let targetH = LongImagePageAspectRatio.threeByFour.heightForWidth(width) // 800
+        expectEqual(targetH, 800)
+
+        var rowEnergies = [Double](repeating: 0.85, count: height)
+        // Whitespace valleys placed deliberately slightly off nominal cuts (760..790 and 1510..1545)
+        for y in 760...790 { rowEnergies[y] = 0.0 }
+        for y in 1510...1545 { rowEnergies[y] = 0.0 }
+
+        let planned = LongImagePagePlanner.planPages(
+            imageWidth: width,
+            imageHeight: height,
+            rowEnergies: rowEnergies,
+            aspect: .threeByFour
+        )
+        expectTrue(planned.count >= 3, "expected at least 3 pages for 2400px tall image at 600px width")
+        expectEqual(planned.first?.startY, 0)
+        expectEqual(planned.last?.endY, height)
+        for idx in 1..<planned.count {
+            expectEqual(planned[idx].startY, planned[idx - 1].endY)
+        }
+        // Every cut boundary (except 0 and height) should land inside one of the zero-energy valleys
+        expectTrue((760...790).contains(planned[0].endY), "first cut \(planned[0].endY) should snap into whitespace valley 760..790")
+        expectTrue((1510...1545).contains(planned[1].endY), "second cut \(planned[1].endY) should snap into whitespace valley 1510..1545")
+
+        // 3. Pixel buffer energy profile distinguishes alternating stripes from flat background
+        let testW = 32
+        let testH = 120
+        let bytesPerRow = testW * 4
+        var rgba = [UInt8](repeating: 255, count: testH * bytesPerRow)
+        for y in 20..<40 {
+            for x in 0..<testW where (x + y) % 2 == 0 {
+                let idx = y * bytesPerRow + x * 4
+                rgba[idx] = 20
+                rgba[idx + 1] = 20
+                rgba[idx + 2] = 20
+            }
+        }
+        let energies = rgba.withUnsafeBufferPointer { buf in
+            LongImagePagePlanner.computeRowEnergyProfile(
+                pixels: buf,
+                width: testW,
+                height: testH,
+                bytesPerRow: bytesPerRow
+            )
+        }
+        expectEqual(energies.count, testH)
+        expectTrue(energies[30] > 0.5, "high-contrast text-like band should yield high row energy")
+        expectEqual(energies[5], 0.0, "flat whitespace row should have zero energy")
+        expectEqual(energies[80], 0.0, "flat whitespace row below band should have zero energy")
+    }
+
+    private static func wave2To4AuditRegressions() throws {
+        // 1. StructuredOCRFormatter: CSV RFC 4180 quoting, multiline expansion, and NaN/Infinity safety
+        let csvBlocks = [
+            StructuredOCRBlock(text: "Name", x: 0.10, y: 0.10, width: 0.12, height: 0.03),
+            StructuredOCRBlock(text: "Notes", x: 0.40, y: 0.10, width: 0.16, height: 0.03),
+            StructuredOCRBlock(text: "City", x: 0.72, y: 0.10, width: 0.10, height: 0.03),
+            StructuredOCRBlock(text: "Alice, Jr.", x: 0.10, y: 0.16, width: 0.16, height: 0.03),
+            StructuredOCRBlock(text: "Says \"Hi\"", x: 0.40, y: 0.16, width: 0.16, height: 0.03),
+            StructuredOCRBlock(text: "Tokyo", x: 0.72, y: 0.16, width: 0.12, height: 0.03),
+            StructuredOCRBlock(text: "Bob\nCarol", x: 0.10, y: 0.22, width: 0.12, height: 0.06),
+            StructuredOCRBlock(text: "A, B", x: 0.40, y: 0.22, width: 0.12, height: 0.03),
+            StructuredOCRBlock(text: "NYC", x: 0.72, y: 0.22, width: 0.10, height: 0.03),
+            StructuredOCRBlock(text: "NaNCell", x: .nan, y: 0.16, width: 0.10, height: 0.03),
+            StructuredOCRBlock(text: "InfCell", x: 0.40, y: .infinity, width: 0.10, height: 0.03),
+            StructuredOCRBlock(text: "ValidAfterInf", x: 0.40, y: 0.25, width: .infinity, height: .nan)
+        ]
+        let csv = StructuredOCRFormatter.formatTable(csvBlocks, format: .csv)
+        expectTrue(csv.contains("\"Alice, Jr.\""), "CSV should quote cells containing commas")
+        expectTrue(csv.contains("\"Says \"\"Hi\"\"\""), "CSV should escape embedded double quotes per RFC 4180")
+        expectTrue(csv.contains("\"A, B\""), "CSV should quote comma cell alongside multiline expansion")
+        expectFalse(csv.contains("NaNCell"), "NaN x coordinate block should be filtered")
+        expectFalse(csv.contains("InfCell"), "Infinity y coordinate block should be filtered")
+        expectTrue(csv.contains("ValidAfterInf"), "Finite x/y with non-finite width/height should survive with clamped 0 size")
+
+        let clusteredWithNonFinite = StructuredOCRFormatter.clusterRows([
+            StructuredOCRBlock(text: "Bad", x: .nan, y: 0.1, width: 0.1, height: 0.03),
+            StructuredOCRBlock(text: "Good", x: 0.1, y: 0.1, width: .infinity, height: .nan)
+        ])
+        expectEqual(clusteredWithNonFinite.count, 1)
+        expectEqual(clusteredWithNonFinite[0].map(\.text), ["Good"])
+        expectEqual(clusteredWithNonFinite[0][0].width, 0)
+        expectEqual(clusteredWithNonFinite[0][0].height, 0)
+
+        let codeWithExtremeCoords = StructuredOCRFormatter.formatCode([
+            StructuredOCRBlock(text: "let a = 1", x: 0.10, y: 0.10, width: 0.10, height: 0.03),
+            StructuredOCRBlock(text: "let b = 2", x: 1e6, y: 0.15, width: 0.10, height: 0.03),
+            StructuredOCRBlock(text: "let c = 3", x: 0.10, y: 0.20, width: 0.10, height: 0.03),
+            StructuredOCRBlock(text: "bad", x: .nan, y: 0.25, width: 0.10, height: 0.03)
+        ])
+        expectTrue(codeWithExtremeCoords.contains("let b = 2"))
+        expectFalse(codeWithExtremeCoords.contains("bad"))
+
+        // 2. LongImagePagePlanner: empty/mismatched rowEnergies, non-finite params, stride bounds, ultra-tall images
+        let emptyEnergySlices = LongImagePagePlanner.planPages(
+            imageWidth: 600,
+            imageHeight: 2400,
+            rowEnergies: [],
+            aspect: .threeByFour
+        )
+        expectTrue(emptyEnergySlices.count >= 3)
+        expectEqual(emptyEnergySlices.first?.startY, 0)
+        expectEqual(emptyEnergySlices.last?.endY, 2400)
+
+        let mismatchedEnergySlices = LongImagePagePlanner.planPages(
+            imageWidth: 600,
+            imageHeight: 2400,
+            rowEnergies: [0.2, 0.8],
+            aspect: .threeByFour,
+            searchWindowFraction: .nan,
+            minimumSliceHeightFraction: .infinity
+        )
+        expectTrue(mismatchedEnergySlices.count >= 3)
+        expectEqual(mismatchedEnergySlices.first?.startY, 0)
+        expectEqual(mismatchedEnergySlices.last?.endY, 2400)
+
+        var noisyEnergies = [Double](repeating: 0.5, count: 2400)
+        noisyEnergies[795] = .nan
+        noisyEnergies[800] = .infinity
+        let nanEnergySlices = LongImagePagePlanner.planPages(
+            imageWidth: 600,
+            imageHeight: 2400,
+            rowEnergies: noisyEnergies,
+            aspect: .threeByFour,
+            searchWindowFraction: -.infinity,
+            minimumSliceHeightFraction: .nan
+        )
+        expectEqual(nanEnergySlices.first?.startY, 0)
+        expectEqual(nanEnergySlices.last?.endY, 2400)
+
+        let shortBuf = [UInt8](repeating: 255, count: 16)
+        shortBuf.withUnsafeBufferPointer { buf in
+            expectEqual(LongImagePagePlanner.computeRowEnergyProfile(pixels: buf, width: 8, height: 4, bytesPerRow: 16), [])
+            expectEqual(LongImagePagePlanner.computeRowEnergyProfile(pixels: buf, width: 4, height: 4, bytesPerRow: 0), [])
+            expectEqual(LongImagePagePlanner.computeRowEnergyProfile(pixels: buf, width: 4, height: 4, bytesPerRow: -16), [])
+            expectEqual(LongImagePagePlanner.computeRowEnergyProfile(pixels: buf, width: 4, height: 4, bytesPerRow: 16), [])
+        }
+
+        let ultraTallSlices = LongImagePagePlanner.planPages(
+            imageWidth: 100,
+            imageHeight: 25_000,
+            rowEnergies: [Double](repeating: 0.3, count: 25_000),
+            aspect: .nineBySixteen
+        )
+        expectTrue(ultraTallSlices.count > 100)
+        expectEqual(ultraTallSlices.first?.startY, 0)
+        expectEqual(ultraTallSlices.last?.endY, 25_000)
+        for idx in 1..<ultraTallSlices.count {
+            expectTrue(ultraTallSlices[idx - 1].height > 0)
+            expectEqual(ultraTallSlices[idx].startY, ultraTallSlices[idx - 1].endY)
+        }
+
+        // 3. PersistentSettings / QuickAction: lossy array decode, unknown backdrop/chrome fallback, non-finite safety
+        let validQuickID = UUID().uuidString
+        let invalidActionID = UUID().uuidString
+        let invalidPosID = UUID().uuidString
+        let lossySettingsJSON = Data("""
+        {
+          "schemaVersion": 1,
+          "isMonitoringPaused": true,
+          "quickActions": [
+            {"id":"\(validQuickID)","action":"sendToPreferredAgent","source":"image","position":2,"hotKey":{"keyCode":0,"modifierFlags":0}},
+            {"id":"\(invalidActionID)","action":"unknownFutureAction","source":"all","position":1,"hotKey":{"keyCode":0,"modifierFlags":0}},
+            {"id":"\(invalidPosID)","action":"paste","source":"all","position":9,"hotKey":{"keyCode":0,"modifierFlags":0}},
+            "corrupt-item"
+          ],
+          "customAgentDescriptors": [
+            {"id":"valid-agent","displayName":"Valid Agent","macosBundleIdentifiers":[],"macosAppNames":[],"windowsExecutableHints":[],"cliCommandNames":["valid"],"capabilities":4,"pathReferenceStyle":"atPrefix","isBuiltIn":false,"isEnabled":true},
+            {"id":"missing-name"},
+            123
+          ],
+          "agentEndpoints": [
+            {"id":"ep-valid","name":"Local","baseURL":"http://127.0.0.1:11434/v1","modelIdentifier":"qwen2.5","protocolKind":"openAICompatible"},
+            {"id":"ep-corrupt","name":42},
+            false
+          ],
+          "screenshotStyle": {
+            "backdropPreset": "unknownFutureBackdrop",
+            "windowChrome": "unknownFutureChrome"
+          }
+        }
+        """.utf8)
+        let decodedLossy = try JSONDecoder().decode(PersistentSettings.self, from: lossySettingsJSON).domainSettings
+        expectTrue(decodedLossy.isMonitoringPaused)
+        expectEqual(decodedLossy.quickActions.count, 1)
+        expectEqual(decodedLossy.quickActions.first?.id.uuidString, validQuickID)
+        expectEqual(decodedLossy.quickActions.first?.action, .sendToPreferredAgent)
+        expectEqual(decodedLossy.customAgentDescriptors.map(\.id), ["valid-agent"])
+        expectEqual(decodedLossy.agentEndpoints.map(\.id), ["ep-valid"])
+        expectEqual(decodedLossy.screenshotStyle.backdropPreset, .none)
+        expectEqual(decodedLossy.screenshotStyle.windowChrome, .none)
+
+        let nonFiniteStyle = ScreenshotStyle(
+            cornerRadius: .nan,
+            shadowBlur: .infinity,
+            contentPadding: -.infinity,
+            strokeWidthNormalized: .nan,
+            textFontNormalized: .infinity,
+            mosaicBlockSize: .nan,
+            rectangleCornerRadius: .infinity,
+            highlighterOpacity: .nan
+        )
+        expectEqual(nonFiniteStyle.cornerRadius, 0)
+        expectEqual(nonFiniteStyle.shadowBlur, 18)
+        expectEqual(nonFiniteStyle.contentPadding, 24)
+        expectEqual(nonFiniteStyle.strokeWidthNormalized, ScreenshotStyle.defaultStrokeWidthNormalized)
+        expectEqual(nonFiniteStyle.textFontNormalized, ScreenshotStyle.defaultTextFontNormalized)
+        expectEqual(nonFiniteStyle.mosaicBlockSize, ScreenshotStyle.defaultMosaicBlockSize)
+        expectEqual(nonFiniteStyle.rectangleCornerRadius, 0)
+        expectEqual(nonFiniteStyle.highlighterOpacity, ScreenshotStyle.defaultHighlighterOpacity)
+
+        // 4. ModelEndpointPolicy: Anthropic deriveModelsURL, scalar error fallback, empty userinfo, loopback host checks
+        expectEqual(
+            ModelEndpointPolicy.deriveModelsURL(from: "https://api.anthropic.com/v1", protocolKind: .anthropicMessages)?.absoluteString,
+            "https://api.anthropic.com/v1/models"
+        )
+        expectEqual(
+            ModelEndpointPolicy.deriveModelsURL(from: "https://api.anthropic.com/v1/messages", protocolKind: .anthropicMessages)?.absoluteString,
+            "https://api.anthropic.com/v1/models"
+        )
+        expectEqual(
+            ModelEndpointPolicy.extractErrorMessage(from: Data(#"{"error":"rate_limit","message":"Too many requests"}"#.utf8)),
+            "Too many requests"
+        )
+        expectEqual(
+            ModelEndpointPolicy.extractErrorMessage(from: Data(#"{"error":{"message":400},"detail":"Bad input"}"#.utf8)),
+            "Bad input"
+        )
+        switch ModelEndpointPolicy.normalizeEndpoint("https://@api.openai.com/v1") {
+        case .failure(.embeddedCredentials):
+            break
+        default:
+            expectTrue(false, "Expected empty-userinfo URL to fail with embeddedCredentials")
+        }
+        expectTrue(ModelEndpointPolicy.isLoopbackHost("localhost"))
+        expectTrue(ModelEndpointPolicy.isLoopbackHost("127.0.0.1"))
+        expectTrue(ModelEndpointPolicy.isLoopbackHost("::1"))
+        expectTrue(ModelEndpointPolicy.isLoopbackHost("[::1]"))
+        expectFalse(ModelEndpointPolicy.isLoopbackHost("127.0.0.2"))
+        expectFalse(ModelEndpointPolicy.isLoopbackHost("api.openai.com"))
+
+        // 6. Headless adapter ID parity check
+        let headlessIDs = Set(
+            AgentRegistry.builtInDescriptors
+                .filter { $0.capabilities.contains(.supportsHeadlessExecution) }
+                .map(\.id)
+        )
+        for expectedID in ["claude-code-cli", "codex-cli", "antigravity-cli", "gemini-cli", "opencode-cli", "qwen-cli", "kimi-cli"] {
+            expectTrue(headlessIDs.contains(expectedID), "Expected built-in headless descriptor '\(expectedID)'")
+        }
+    }
+
+    private static func localAgentProtocolAndParsers() {
+        // 1. Provider ID encoding & parsing
+        let cliID = LocalAgentProviderID.cliID(for: "claude-code-cli")
+        expectEqual(cliID, "cli:claude-code-cli")
+        expectEqual(LocalAgentProviderID.parseCLIID(from: cliID), "claude-code-cli")
+        expectTrue(LocalAgentProviderID.isCLI(cliID))
+        expectNil(LocalAgentProviderID.parseCLIID(from: "endpoint-openai-1"))
+        expectNil(LocalAgentProviderID.parseCLIID(from: "cli:   "))
+
+        // 2. Claude stream-json parsing
+        let claudeAssistant = #"{"type":"assistant","message":{"content":[{"type":"text","text":"hello"}]}}"#
+        expectEqual(
+            LocalAgentStreamParser.parseLine(claudeAssistant, format: .claudeStreamJSON),
+            [.textSnapshot("hello")]
+        )
+        let claudeResult = #"{"type":"result","is_error":false,"result":"final answer"}"#
+        expectEqual(
+            LocalAgentStreamParser.parseLine(claudeResult, format: .claudeStreamJSON),
+            [.finalText("final answer"), .completed]
+        )
+        let claudeErr = #"{"type":"result","is_error":true,"result":"rate limited"}"#
+        expectEqual(
+            LocalAgentStreamParser.parseLine(claudeErr, format: .claudeStreamJSON),
+            [.error("rate limited"), .completed]
+        )
+
+        // 3. Codex JSONL parsing
+        let codexMsg = #"{"type":"item.completed","item":{"type":"agent_message","text":"codex reply"}}"#
+        expectEqual(
+            LocalAgentStreamParser.parseLine(codexMsg, format: .codexJSONL),
+            [.finalText("codex reply")]
+        )
+        expectEqual(
+            LocalAgentStreamParser.parseLine(#"{"type":"turn.completed","usage":{}}"#, format: .codexJSONL),
+            [.completed]
+        )
+        expectEqual(
+            LocalAgentStreamParser.parseLine(#"{"type":"item.started","item":{"type":"command_execution","command":"ls"}}"#, format: .codexJSONL),
+            [.status("running_tool")]
+        )
+        let codexReason = #"{"type":"item.completed","item":{"type":"reasoning","text":"thinking"}}"#
+        expectEqual(
+            LocalAgentStreamParser.parseLine(codexReason, format: .codexJSONL),
+            [.status("thinking")]
+        )
+
+        // 4. Antigravity stream-json parsing (live `event` schema + fallback)
+        let agyNativeDelta = #"{"event":"step_update","step_update":{"step_type":"agent_response","state":"ACTIVE","text_delta":"OK"}}"#
+        expectEqual(
+            LocalAgentStreamParser.parseLine(agyNativeDelta, format: .agyStreamJSON),
+            [.textDelta("OK")]
+        )
+        let agyNativeResult = #"{"event":"result","result":{"status":"SUCCESS","response":"OK\n"}}"#
+        expectEqual(
+            LocalAgentStreamParser.parseLine(agyNativeResult, format: .agyStreamJSON),
+            [.finalText("OK"), .completed]
+        )
+        let agyNativeError = #"{"event":"result","result":{"status":"ERROR","error":"quota exceeded"}}"#
+        expectEqual(
+            LocalAgentStreamParser.parseLine(agyNativeError, format: .agyStreamJSON),
+            [.error("quota exceeded"), .completed]
+        )
+
+        // 4c. CLI model / effort preferences: sanitizing, defaults, upsert, legacy settings decode
+        expectEqual(LocalAgentCLIPreference.sanitizedModel(" sonnet "), "sonnet")
+        expectEqual(LocalAgentCLIPreference.sanitizedModel("dipath/gpt-6.2-sol"), "dipath/gpt-6.2-sol")
+        expectEqual(LocalAgentCLIPreference.sanitizedModel("--dangerously-skip-permissions"), "")
+        expectEqual(LocalAgentCLIPreference.sanitizedModel("opus; rm -rf"), "")
+        expectEqual(LocalAgentCLIPreference.normalizedEffort("HIGH"), "high")
+        expectEqual(LocalAgentCLIPreference.normalizedEffort("ultra-mega"), "")
+        let defaultPref = LocalAgentCLIPreference.preference(for: "codex-cli", in: [])
+        expectEqual(defaultPref.model, "")
+        expectEqual(defaultPref.effort, "low")
+        let upserted = LocalAgentCLIPreference.upserting(
+            LocalAgentCLIPreference(agentID: "claude-code-cli", model: "haiku", effort: "medium"),
+            into: [LocalAgentCLIPreference(agentID: "claude-code-cli", model: "opus", effort: "max")]
+        )
+        expectEqual(upserted, [LocalAgentCLIPreference(agentID: "claude-code-cli", model: "haiku", effort: "medium")])
+        let legacySettings = try! JSONDecoder().decode(PersistentSettings.self, from: Data("{}".utf8)).domainSettings
+        expectEqual(legacySettings.localAgentCLIPreferences, [])
+        var roundTripSettings = AppSettings()
+        roundTripSettings.localAgentCLIPreferences = upserted
+        let roundTripped = try! JSONDecoder().decode(
+            PersistentSettings.self,
+            from: try! JSONEncoder().encode(PersistentSettings(settings: roundTripSettings))
+        ).domainSettings
+        expectEqual(roundTripped.localAgentCLIPreferences, upserted)
+
+        // 4d. Model catalog parsers
+        let codexCatalog = #"{"models":[{"slug":"gpt-a","display_name":"GPT A","visibility":"list"},{"slug":"hidden","visibility":"hide"},{"slug":"gpt-a"}]}"#
+        expectEqual(
+            LocalAgentModelCatalogParser.parseCodexModels(codexCatalog),
+            [LocalAgentModelOption(id: "gpt-a", displayName: "GPT A")]
+        )
+        let agyCatalog = "Fetching available models...\ngemini-4-neon-low\tGemini Neon (Low)\nclaude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)\n"
+        expectEqual(
+            LocalAgentModelCatalogParser.parseAgyModels(agyCatalog),
+            [
+                LocalAgentModelOption(id: "gemini-4-neon-low", displayName: "Gemini Neon (Low)"),
+                LocalAgentModelOption(id: "claude-sonnet-5-5-low", displayName: "Claude Sonnet 5.5 (Low)")
+            ]
+        )
+
+        let agyOptions = LocalAgentModelCatalogParser.parseAgyModels(
+            "gemini-4-neon-high\tNeon (High)\ngemini-4-neon-low\tNeon (Low)\nclaude-sonnet-5-5-low\tSonnet (Low)\n"
+        )
+        expectEqual(LocalAgentCLIPreference.suggestedDefaultModel(agentID: "antigravity-cli", options: agyOptions), "gemini-4-neon-low")
+        expectNil(LocalAgentCLIPreference.suggestedDefaultModel(agentID: "codex-cli", options: agyOptions))
+
+        // 4e. ⌘K dock placement: stays on screen and grows away from the selection
+        let smallSelection = ScreenshotRect(x: 400, y: 200, width: 300, height: 200)
+        let belowDock = ScreenshotAgentDockPlacement.resolve(
+            selection: smallSelection,
+            obstacles: [ScreenshotRect(x: 350, y: 410, width: 400, height: 44)],
+            dockWidth: 560, dockHeight: 120, expandedHeight: 380,
+            canvasWidth: 1440, canvasHeight: 900
+        )
+        expectEqual(belowDock.frame.y, 464, "dock should sit under the toolbar")
+        expectEqual(belowDock.frame.midX, smallSelection.midX)
+        let bottomSelection = ScreenshotRect(x: 100, y: 600, width: 300, height: 250)
+        let aboveShort = ScreenshotAgentDockPlacement.resolve(
+            selection: bottomSelection, dockWidth: 560, dockHeight: 120, expandedHeight: 380,
+            canvasWidth: 1440, canvasHeight: 900
+        )
+        let aboveTall = ScreenshotAgentDockPlacement.resolve(
+            selection: bottomSelection, dockWidth: 560, dockHeight: 360, expandedHeight: 380,
+            canvasWidth: 1440, canvasHeight: 900
+        )
+        expectEqual(aboveShort.frame.maxY, 590, "dock above selection keeps its bottom edge anchored")
+        expectEqual(aboveTall.frame.maxY, 590, "growing conversation extends upward, not off screen")
+        expectEqual(aboveShort.frame.x, 12, "dock is clamped inside the left screen margin")
+        let fullScreen = ScreenshotAgentDockPlacement.resolve(
+            selection: ScreenshotRect(x: 0, y: 0, width: 1440, height: 900),
+            dockWidth: 560, dockHeight: 2000, expandedHeight: 380,
+            canvasWidth: 1440, canvasHeight: 900
+        )
+        expectTrue(fullScreen.frame.minY >= 12 && fullScreen.frame.maxY <= 888, "dock never overflows the screen")
+        let dragged = ScreenshotAgentDockPlacement.resolve(
+            selection: smallSelection, dockWidth: 560, dockHeight: 300, expandedHeight: 380,
+            canvasWidth: 1440, canvasHeight: 900, manualOrigin: (x: 1300, y: 850)
+        )
+        expectEqual(dragged.frame.x, 1440 - 12 - 560)
+        expectEqual(dragged.frame.maxY, 888)
+
+        // 4a. Hover quick-action bubble placement: prefers below toolbar, flips above to avoid selection
+        let normalSel = ScreenshotRect(x: 300, y: 120, width: 600, height: 320)
+        let toolbarBelow = ScreenshotRect(x: 320, y: 452, width: 560, height: 76)
+        let aiButtonBelow = ScreenshotRect(x: 720, y: 456, width: 32, height: 32)
+        let bubbleBelow = ScreenshotAgentQuickBubblePlacement.resolve(
+            buttonFrame: aiButtonBelow,
+            toolbarFrame: toolbarBelow,
+            selection: normalSel,
+            bubbleWidth: 460,
+            bubbleHeight: 38,
+            canvasWidth: 1440,
+            canvasHeight: 900
+        )
+        expectEqual(bubbleBelow.edge, .below, "bubble appears below toolbar when room is clear of selection")
+        expectTrue(bubbleBelow.frame.minY > toolbarBelow.maxY)
+        expectNil(bubbleBelow.frame.intersection(with: normalSel))
+
+        let bottomSel = ScreenshotRect(x: 300, y: 520, width: 600, height: 340)
+        let toolbarAbove = ScreenshotRect(x: 320, y: 430, width: 560, height: 76)
+        let aiButtonAbove = ScreenshotRect(x: 720, y: 434, width: 32, height: 32)
+        let bubbleAbove = ScreenshotAgentQuickBubblePlacement.resolve(
+            buttonFrame: aiButtonAbove,
+            toolbarFrame: toolbarAbove,
+            selection: bottomSel,
+            bubbleWidth: 460,
+            bubbleHeight: 38,
+            canvasWidth: 1440,
+            canvasHeight: 900
+        )
+        expectEqual(bubbleAbove.edge, .above, "bubble flips above toolbar so it never covers the selection below")
+        expectTrue(bubbleAbove.frame.maxY < toolbarAbove.minY)
+        expectNil(bubbleAbove.frame.intersection(with: bottomSel))
+
+        // 4a-2. Top-left AI working badge placement: prefers outside top-left, tucks inside when near top edge
+        let badgeOuter = ScreenshotAgentWorkingBadgePlacement.resolve(
+            selection: normalSel,
+            previewPadding: 0,
+            badgeWidth: 160,
+            badgeHeight: 24,
+            obstacles: [toolbarBelow],
+            canvasWidth: 1440,
+            canvasHeight: 900
+        )
+        expectEqual(badgeOuter.minX, normalSel.minX)
+        expectTrue(badgeOuter.maxY < normalSel.minY)
+
+        let topEdgeSel = ScreenshotRect(x: 100, y: 8, width: 500, height: 300)
+        let badgeInner = ScreenshotAgentWorkingBadgePlacement.resolve(
+            selection: topEdgeSel,
+            previewPadding: 0,
+            badgeWidth: 160,
+            badgeHeight: 24,
+            obstacles: [],
+            canvasWidth: 1440,
+            canvasHeight: 900
+        )
+        expectTrue(badgeInner.minY >= topEdgeSel.minY, "tucks inside top-left when selection touches screen top")
+        expectTrue(badgeInner.minX >= topEdgeSel.minX)
+
+        // 4b. OpenCode `run --format json` parsing (text parts + error events that exit 0)
+        let ocText = #"{"type":"text","sessionID":"s","part":{"type":"text","text":"OK"}}"#
+        expectEqual(
+            LocalAgentStreamParser.parseLine(ocText, format: .opencodeJSON),
+            [.textDelta("OK")]
+        )
+        let ocError = #"{"type":"error","error":{"name":"APIError","data":{"message":"Update OpenCode","statusCode":426}}}"#
+        expectEqual(
+            LocalAgentStreamParser.parseLine(ocError, format: .opencodeJSON),
+            [.error("Update OpenCode")]
+        )
+
+        // 5. Action plan parser: strict JSON, fenced JSON with inline args, and plain-text Q&A fallback
+        let strictPlan = LocalAgentActionPlanParser.parse(
+            #"{"message":"已打码","actions":[{"tool":"add_mosaic","arguments":{"targets":["alice@example.com"]}}]}"#
+        )
+        expectTrue(strictPlan.usedStructuredJSON)
+        expectEqual(strictPlan.message, "已打码")
+        expectEqual(strictPlan.actions.count, 1)
+        expectEqual(strictPlan.actions.first?.tool, "add_mosaic")
+
+        let fencedPlan = LocalAgentActionPlanParser.parse("""
+        好的，已为您规划标注：
+        ```json
+        {"message": "标出报错位置", "actions": [{"tool": "add_highlight_box", "targetText": "NullPointerException", "color": "red"}]}
+        ```
+        """)
+        expectTrue(fencedPlan.usedStructuredJSON)
+        expectEqual(fencedPlan.message, "标出报错位置")
+        expectEqual(fencedPlan.actions.count, 1)
+        expectEqual(fencedPlan.actions.first?.tool, "add_highlight_box")
+        expectTrue(fencedPlan.actions.first?.argumentsJSON.contains("NullPointerException") == true)
+
+        let plainQA = LocalAgentActionPlanParser.parse("这个报错是因为端口号 8080 已被占用。")
+        expectFalse(plainQA.usedStructuredJSON)
+        expectEqual(plainQA.message, "这个报错是因为端口号 8080 已被占用。")
+        expectEqual(plainQA.actions.count, 0)
+
+        // 6. Translation parser
+        expectEqual(
+            LocalAgentTranslationParser.parse(#"{"translations":["你好","世界"]}"#, expectedCount: 2),
+            ["你好", "世界"]
+        )
+        expectEqual(
+            LocalAgentTranslationParser.parse("```json\n[\"保存\",\"取消\"]\n```", expectedCount: 2),
+            nil
+        )
+        expectEqual(
+            LocalAgentTranslationParser.parse(#"["保存","取消"]"#, expectedCount: 2),
+            ["保存", "取消"]
+        )
+        expectEqual(
+            LocalAgentTranslationParser.parse("这是一段单行翻译", expectedCount: 1),
+            ["这是一段单行翻译"]
+        )
     }
 }

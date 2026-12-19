@@ -521,6 +521,30 @@ final class HistoryPanelViewModel: ObservableObject {
         }
     }
 
+    func sendRecordToAgent(_ record: ClipboardRecord, agentID: String) {
+        onClose()
+        AgentOutboundService.sendRecord(record, to: agentID, appState: appState) { [weak self] result in
+            switch result {
+            case let .success(message):
+                self?.showFeedback(.agentDeliveryMessage(message))
+            case let .failure(error):
+                self?.appState.permissionMessage = error.localizedDescription
+                self?.showFeedback(.agentDeliveryMessage(error.localizedDescription))
+            }
+        }
+    }
+
+    func copyRecordCLIReference(_ record: ClipboardRecord, agentID: String) {
+        AgentOutboundService.copyCLIReferenceAsync(for: record, agentID: agentID, appState: appState) { [weak self] result in
+            switch result {
+            case let .success(message):
+                self?.showFeedback(.agentDeliveryMessage(message))
+            case let .failure(error):
+                self?.showFeedback(.agentDeliveryMessage(error.localizedDescription))
+            }
+        }
+    }
+
     // MARK: - Record mutations
 
     /// 收藏状态以持久化结果为准，失败沿用面板内反馈；取消收藏会立即移出所有收藏夹。

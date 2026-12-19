@@ -1,3 +1,4 @@
+using PastePlus.App.Services;
 using PastePlus.Core.Diagnostics;
 using PastePlus.Core.Models;
 using PastePlus.Core.Records;
@@ -160,6 +161,125 @@ public sealed partial class HistoryWindow
             if (_destroying) return;
             if (AppWindow.IsVisible) ShowBanner(RecordExportActions.DownloadFailedMessage, Icons.Warning, _palette.Danger);
             else Notice?.Invoke(this, RecordExportActions.DownloadFailedMessage);
+        }
+    }
+
+    private async Task CopyImageOcrTextAsync(ClipboardRecord record)
+    {
+        if (_destroying) return;
+        try
+        {
+            string text = record.OcrText?.Trim() ?? "";
+            if (text.Length == 0)
+            {
+                var path = _history.ImageFilePath(record);
+                var bytes = path is null
+                    ? null
+                    : await Task.Run(async () => File.Exists(path) ? await File.ReadAllBytesAsync(path).ConfigureAwait(false) : null);
+                if (bytes is null)
+                {
+                    if (!_destroying) ShowBanner(L("图片文件已不存在", "Image file no longer exists"), Icons.Warning, _palette.Danger);
+                    return;
+                }
+                text = (await OcrService.RecognizeAsync(bytes)).Trim();
+                await Task.Run(() =>
+                {
+                    _store.UpdateImageOcrText(record.Id, text, DateTimeOffset.UtcNow);
+                    _history.NotifyStoreUpdated();
+                });
+            }
+            if (_destroying) return;
+            if (text.Length == 0)
+            {
+                ShowBanner(L("未识别到图片文字", "No text recognized in image"), Icons.Info, _palette.TextSecondary);
+                return;
+            }
+            await _history.CopyTextAsync(text);
+            if (!_destroying) ShowBanner(L("已复制图中文字", "Copied text from image"), Icons.Ocr, _palette.Success);
+        }
+        catch (Exception error)
+        {
+            Log.Error("复制图中文字失败", error);
+            if (!_destroying) ShowBanner(L($"识别失败：{error.Message}", $"OCR failed: {error.Message}"), Icons.Warning, _palette.Danger);
+        }
+    }
+
+    private async Task ApplyTextTransformAsync(ClipboardRecord record, ClipboardTextTransformKind kind)
+    {
+        if (_destroying) return;
+        try
+        {
+            var source = ClipboardTextTransforms.SourceText(record);
+            if (source is null || ClipboardTextTransforms.Apply(kind, source) is not { } result)
+                return;
+
+            await _history.CopyTextAsync(result.Output);
+            if (!_destroying) ShowBanner(result.Summary, Icons.Copy, _palette.Success);
+        }
+        catch (Exception error)
+        {
+            Log.Error("文本处理失败", error);
+            if (!_destroying) ShowBanner(L($"文本处理失败：{error.Message}", $"Text action failed: {error.Message}"), Icons.Warning, _palette.Danger);
+        }
+    }
+
+    private async Task SendRecordToAgentAsync(ClipboardRecord record, AgentDescriptor agent)
+    {
+        if (_destroying || _clipboard is null) return;
+        try
+        {
+            HideForQuickAction();
+            var notice = await AgentOutboundService.SendToAgentAsync(
+                record,
+                agent,
+                _history,
+                _clipboard,
+                _pasteTarget,
+                _settings.Current.AgentImageMaxPixelEdge);
+            if (!_destroying)
+            {
+                if (AppWindow.IsVisible) ShowBanner(notice, Icons.Export, _palette.Success);
+                else Notice?.Invoke(this, notice);
+            }
+        }
+        catch (Exception error)
+        {
+            Log.Error("发送到 AI 失败", error);
+            if (!_destroying)
+            {
+                var message = L($"发送到 {agent.DisplayName} 失败：{error.Message}", $"Failed to send to {agent.DisplayName}: {error.Message}");
+                if (AppWindow.IsVisible) ShowBanner(message, Icons.Warning, _palette.Danger);
+                else Notice?.Invoke(this, message);
+            }
+        }
+    }
+
+    private async Task CopyRecordCliReferenceAsync(ClipboardRecord record)
+    {
+        if (_destroying || _clipboard is null) return;
+        try
+        {
+            await AgentOutboundService.CopyCliPathReferenceAsync(
+                record,
+                _history,
+                _clipboard,
+                maxImagePixelEdge: _settings.Current.AgentImageMaxPixelEdge);
+            if (!_destroying)
+            {
+                var message = L("已复制 CLI 引用 (@path)", "Copied CLI reference (@path)");
+                if (AppWindow.IsVisible) ShowBanner(message, Icons.Copy, _palette.Success);
+                else Notice?.Invoke(this, message);
+            }
+        }
+        catch (Exception error)
+        {
+            Log.Error("复制 CLI 引用失败", error);
+            if (!_destroying)
+            {
+                var message = L($"复制 CLI 引用失败：{error.Message}", $"Failed to copy CLI reference: {error.Message}");
+                if (AppWindow.IsVisible) ShowBanner(message, Icons.Warning, _palette.Danger);
+                else Notice?.Invoke(this, message);
+            }
         }
     }
 }

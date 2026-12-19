@@ -15,6 +15,11 @@ private enum CollageDropPayload {
     case file(URL)
 }
 
+private enum CollageWorkspaceMode: String {
+    case grid
+    case longPager
+}
+
 struct CollagePanelView: View {
     @ObservedObject var appState: AppState
     var onClose: () -> Void
@@ -44,6 +49,19 @@ struct CollagePanelView: View {
     @State private var isSpacePressed = false
     @State private var viewportPanSession = ViewportPanSession()
     @State private var viewportPinchSession = ViewportPinchSession()
+
+    /// Smart Long-Image Pager state.
+    @State private var workspaceMode: CollageWorkspaceMode = .grid
+    @State private var pagerSourceImage: CollageSlotImage?
+    @State private var pagerSourcePixelSize: CGSize?
+    @State private var pagerAspect: LongImagePageAspectRatio = .threeByFour
+    @State private var pagerAnalysis: CollageRenderer.LongImagePagerAnalysis?
+    @State private var selectedPagerSliceIndex: Int = 0
+    @State private var isAnalyzingPager = false
+    @State private var isDropTargetedPager = false
+    @State private var pagerAnalyzeTask: Task<Void, Never>?
+    @State private var pagerAnalysisToken: UInt64 = 0
+    @State private var defaultPagerPickTask: Task<Void, Never>?
 
     static let slotDragPrefix = "collage-slot:"
 
@@ -131,19 +149,39 @@ struct CollagePanelView: View {
                     CollageSourcePanel(
                         imageRecords: imageRecords,
                         slotNumberByRecordID: slotNumberByRecordID,
-                        canAutoFill: canAutoFill,
+                        selectedPagerRecordID: workspaceMode == .longPager ? pagerSourceImage?.recordID : nil,
+                        canAutoFill: canAutoFill && workspaceMode == .grid,
+                        isLongPagerMode: workspaceMode == .longPager,
                         themeRevision: theme.revision,
                         onAutoFill: autoFill,
-                        onSelectRecord: fillFromRecord
+                        onSelectRecord: { record in
+                            if workspaceMode == .longPager {
+                                selectPagerRecord(record)
+                            } else {
+                                fillFromRecord(record)
+                            }
+                        }
                     )
                     .equatable()
                     .frame(width: 212)
                     Rectangle().fill(PanelDesign.hairline).frame(width: 1)
-                    canvas
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    Group {
+                        if workspaceMode == .longPager {
+                            longPagerCanvas
+                        } else {
+                            canvas
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     Rectangle().fill(PanelDesign.hairline).frame(width: 1)
-                    inspector
-                        .frame(width: 252)
+                    Group {
+                        if workspaceMode == .longPager {
+                            longPagerInspector
+                        } else {
+                            inspector
+                        }
+                    }
+                    .frame(width: 252)
                 }
             } else {
                 Color.clear
@@ -219,9 +257,28 @@ struct CollagePanelView: View {
         .onChange(of: exportScale) {
             persistCollagePreferences()
         }
+        .onChange(of: workspaceMode) {
+            if workspaceMode == .longPager {
+                ensureDefaultPagerSource()
+            }
+        }
+        .onChange(of: pagerAspect) {
+            if let existing = pagerAnalysis, existing.path == pagerSourceImage?.path {
+                let replanned = CollageRenderer.replanLongImagePages(from: existing, aspect: pagerAspect)
+                pagerAnalysis = replanned
+                selectedPagerSliceIndex = min(max(selectedPagerSliceIndex, 0), max(0, replanned.slices.count - 1))
+            } else {
+                schedulePagerAnalysis()
+            }
+        }
         .onDisappear {
             renderTask?.cancel()
             renderTask = nil
+            pagerAnalyzeTask?.cancel()
+            pagerAnalyzeTask = nil
+            defaultPagerPickTask?.cancel()
+            defaultPagerPickTask = nil
+            isAnalyzingPager = false
             statusTask?.cancel()
             statusTask = nil
         }
@@ -307,7 +364,7 @@ struct CollagePanelView: View {
     // MARK: - Header
 
     private var header: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             HStack(spacing: 8) {
                 Image(appSymbol: "rectangle.grid.2x2", pointSize: 14)
                     .foregroundStyle(PanelDesign.accent)
@@ -317,44 +374,85 @@ struct CollagePanelView: View {
             }
 
             SettingsSegmentedPicker(
-                selection: aspectSelection,
-                options: CollageAspectPreset.all.map { .init(value: $0.id, title: $0.title) }
+                selection: $workspaceMode,
+                options: [
+                    .init(value: CollageWorkspaceMode.grid, title: L("拼图版式", "Grid")),
+                    .init(value: CollageWorkspaceMode.longPager, title: L("长图分页", "Smart Pager"))
+                ]
             )
             .fixedSize()
-            .help(L("画布比例（切换时保留当前版式）", "Canvas aspect ratio (preserves current layout)"))
+            .help(L("在宫格拼图与长图智能分页之间切换", "Switch between grid collage and smart long-image paging"))
 
-            Spacer(minLength: 8)
+            if workspaceMode == .grid {
+                SettingsSegmentedPicker(
+                    selection: aspectSelection,
+                    options: CollageAspectPreset.all.map { .init(value: $0.id, title: $0.title) }
+                )
+                .fixedSize()
+                .help(L("画布比例（切换时保留当前版式）", "Canvas aspect ratio (preserves current layout)"))
 
-            HStack(spacing: 8) {
-                Text(L("导出", "Export"))
-                    .font(PanelDesign.captionFont)
-                    .foregroundStyle(PanelDesign.textMuted)
-                    .fixedSize()
-                CollageScalePicker(selection: $exportScale)
-                Text(exportPixelLabel)
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(PanelDesign.textDim)
-                    .frame(minWidth: 82, alignment: .leading)
-                    .help(L("导出像素尺寸", "Export pixel dimensions"))
-            }
+                Spacer(minLength: 8)
 
-            HStack(spacing: 6) {
-                CollageCommandButton(
-                    title: L("复制", "Copy"),
-                    systemImage: "doc.on.doc",
-                    help: L("复制拼图到剪贴板（⌘C）", "Copy collage to clipboard (⌘C)"),
-                    isEnabled: !isRendering
-                ) {
-                    copyCollage()
+                HStack(spacing: 8) {
+                    Text(L("导出", "Export"))
+                        .font(PanelDesign.captionFont)
+                        .foregroundStyle(PanelDesign.textMuted)
+                        .fixedSize()
+                    CollageScalePicker(selection: $exportScale)
+                    Text(exportPixelLabel)
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(PanelDesign.textDim)
+                        .frame(minWidth: 82, alignment: .leading)
+                        .help(L("导出像素尺寸", "Export pixel dimensions"))
                 }
-                CollageCommandButton(
-                    title: isRendering ? L("合成中…", "Rendering…") : L("导出 \(appState.settings.imageExportFormat.displayName)", "Export \(appState.settings.imageExportFormat.displayName)"),
-                    systemImage: isRendering ? "hourglass" : "square.and.arrow.down",
-                    help: L("保存为 \(appState.settings.imageExportFormat.displayName)（⌘S）", "Save as \(appState.settings.imageExportFormat.displayName) (⌘S)"),
-                    isProminent: true,
-                    isEnabled: !isRendering
-                ) {
-                    exportCollage()
+
+                HStack(spacing: 6) {
+                    CollageCommandButton(
+                        title: L("复制", "Copy"),
+                        systemImage: "doc.on.doc",
+                        help: L("复制拼图到剪贴板（⌘C）", "Copy collage to clipboard (⌘C)"),
+                        isEnabled: !isRendering
+                    ) {
+                        copyCollage()
+                    }
+                    CollageCommandButton(
+                        title: isRendering ? L("合成中…", "Rendering…") : L("导出 \(appState.settings.imageExportFormat.displayName)", "Export \(appState.settings.imageExportFormat.displayName)"),
+                        systemImage: isRendering ? "hourglass" : "square.and.arrow.down",
+                        help: L("保存为 \(appState.settings.imageExportFormat.displayName)（⌘S）", "Save as \(appState.settings.imageExportFormat.displayName) (⌘S)"),
+                        isProminent: true,
+                        isEnabled: !isRendering
+                    ) {
+                        exportCollage()
+                    }
+                }
+            } else {
+                Spacer(minLength: 8)
+
+                if let analysis = pagerAnalysis {
+                    Text(L("共 \(analysis.slices.count) 页 · \(analysis.pixelWidth)×\(analysis.pixelHeight)", "\(analysis.slices.count) pages · \(analysis.pixelWidth)×\(analysis.pixelHeight)"))
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(PanelDesign.textDim)
+                        .lineLimit(1)
+                }
+
+                HStack(spacing: 6) {
+                    CollageCommandButton(
+                        title: L("复制当前页", "Copy Page"),
+                        systemImage: "doc.on.doc",
+                        help: L("复制当前选中页到剪贴板（⌘C）", "Copy selected page to clipboard (⌘C)"),
+                        isEnabled: !isRendering && !isAnalyzingPager && !(pagerAnalysis?.slices.isEmpty ?? true)
+                    ) {
+                        copySelectedPagerSlice()
+                    }
+                    CollageCommandButton(
+                        title: isRendering ? L("导出中…", "Exporting…") : L("导出全部页…", "Export All…"),
+                        systemImage: isRendering ? "hourglass" : "square.and.arrow.down",
+                        help: L("按 \(appState.settings.imageExportFormat.displayName) 批量导出全部分页到指定文件夹（⌘S）", "Batch-export all pages as \(appState.settings.imageExportFormat.displayName) (⌘S)"),
+                        isProminent: true,
+                        isEnabled: !isRendering && !isAnalyzingPager && !(pagerAnalysis?.slices.isEmpty ?? true)
+                    ) {
+                        exportAllPagerSlices()
+                    }
                 }
             }
 
@@ -662,6 +760,352 @@ struct CollagePanelView: View {
         }
     }
 
+    // MARK: - Smart Long-Image Pager Canvas & Inspector
+
+    private var longPagerCanvas: some View {
+        ZStack {
+            (PanelTheme.usesNativeLiquidGlass && !reduceTransparency
+                ? NativeLiquidGlass.contentCanvasFill(
+                    for: PanelDesign.bgBase,
+                    reduceTransparency: reduceTransparency
+                )
+                : PanelDesign.bgBase)
+
+            if let source = pagerSourceImage {
+                GeometryReader { geometry in
+                    let availableW = max(geometry.size.width - 56, 220)
+                    let aspectHeight = pagerAnalysis.map {
+                        availableW * CGFloat($0.pixelHeight) / CGFloat(max(1, $0.pixelWidth))
+                    }
+                    let artWidth = min(availableW, 460)
+                    let artHeight: CGFloat = {
+                        if let analysis = pagerAnalysis, analysis.pixelWidth > 0 {
+                            return artWidth * CGFloat(analysis.pixelHeight) / CGFloat(analysis.pixelWidth)
+                        }
+                        if let size = pagerSourcePixelSize, size.width > 0 {
+                            return artWidth * CGFloat(size.height) / CGFloat(size.width)
+                        }
+                        return max(artWidth * 1.4, (aspectHeight ?? 480) * 0.6)
+                    }()
+
+                    ScrollView {
+                        VStack(spacing: 12) {
+                            ZStack(alignment: .topLeading) {
+                                AsyncImagePreview(path: source.path, maxPixelSize: 1600) { image, _ in
+                                    if let image {
+                                        Image(nsImage: image)
+                                            .resizable()
+                                            .interpolation(.high)
+                                            .aspectRatio(contentMode: .fit)
+                                            .frame(width: artWidth, height: artHeight)
+                                    } else {
+                                        Rectangle()
+                                            .fill(PanelDesign.bgElevated)
+                                            .frame(width: artWidth, height: artHeight)
+                                            .overlay {
+                                                ProgressView().controlSize(.small)
+                                            }
+                                    }
+                                }
+
+                                if let analysis = pagerAnalysis, analysis.pixelHeight > 0 {
+                                    let scale = artHeight / CGFloat(analysis.pixelHeight)
+                                    ForEach(analysis.slices) { slice in
+                                        let sliceY = CGFloat(slice.startY) * scale
+                                        let sliceH = max(18, CGFloat(slice.height) * scale)
+                                        let isSelected = slice.index == selectedPagerSliceIndex
+
+                                        Button {
+                                            selectedPagerSliceIndex = slice.index
+                                        } label: {
+                                            ZStack(alignment: .topLeading) {
+                                                Rectangle()
+                                                    .fill(
+                                                        isSelected
+                                                            ? PanelDesign.accent.opacity(0.10)
+                                                            : Color.clear
+                                                    )
+                                                    .overlay(
+                                                        Rectangle()
+                                                            .strokeBorder(
+                                                                isSelected ? PanelDesign.accent : Color.clear,
+                                                                lineWidth: 2
+                                                            )
+                                                    )
+
+                                                HStack(spacing: 6) {
+                                                    Text("P\(slice.pageNumber)")
+                                                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                                                        .foregroundStyle(isSelected ? PanelDesign.accentForeground : PanelDesign.textPrimary)
+                                                        .padding(.horizontal, 7)
+                                                        .padding(.vertical, 3)
+                                                        .background(
+                                                            Capsule(style: .continuous)
+                                                                .fill(isSelected ? PanelDesign.accent : PanelDesign.bgElevated.opacity(0.92))
+                                                        )
+                                                    Text("\(analysis.pixelWidth)×\(slice.height)")
+                                                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                                                        .foregroundStyle(PanelDesign.textPrimary)
+                                                        .padding(.horizontal, 6)
+                                                        .padding(.vertical, 2)
+                                                        .background(
+                                                            Capsule(style: .continuous)
+                                                                .fill(PanelDesign.bgElevated.opacity(0.88))
+                                                        )
+                                                }
+                                                .padding(8)
+                                            }
+                                            .frame(width: artWidth, height: sliceH)
+                                            .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .offset(y: sliceY)
+
+                                        if slice.index > 0 {
+                                            Rectangle()
+                                                .fill(Color.clear)
+                                                .frame(width: artWidth, height: 2)
+                                                .overlay(
+                                                    Path { path in
+                                                        path.move(to: .zero)
+                                                        path.addLine(to: CGPoint(x: artWidth, y: 0))
+                                                    }
+                                                    .stroke(
+                                                        PanelDesign.accent,
+                                                        style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])
+                                                    )
+                                                )
+                                                .offset(y: sliceY)
+                                                .allowsHitTesting(false)
+                                        }
+                                    }
+                                }
+                            }
+                            .frame(width: artWidth, height: artHeight)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .stroke(
+                                        isDropTargetedPager ? PanelDesign.accent : PanelDesign.borderSubtle,
+                                        lineWidth: isDropTargetedPager ? 2 : 1
+                                    )
+                            )
+                            .shadow(color: .black.opacity(0.20), radius: 16, y: 6)
+                            .padding(.vertical, 24)
+                            .frame(maxWidth: .infinity)
+                        }
+                    }
+                }
+            } else {
+                VStack(spacing: 12) {
+                    Image(appSymbol: "scissors", pointSize: 28)
+                        .foregroundStyle(PanelDesign.accent)
+                    Text(L("长图智能分页", "Smart Long-Image Pager"))
+                        .font(PanelDesign.sectionTitleFont)
+                        .foregroundStyle(PanelDesign.textPrimary)
+                    Text(L("点击左侧长截图或拖入任意图片，自动识别段落空白处切分，避免截断一行文字。", "Click a long screenshot on the left or drop an image here. Automatically snaps cuts to whitespace gaps to avoid slicing through text."))
+                        .font(PanelDesign.captionFont)
+                        .foregroundStyle(PanelDesign.textMuted)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 320)
+                    CollageCommandButton(
+                        title: L("选择图片文件…", "Choose Image File…"),
+                        systemImage: "photo",
+                        help: L("从磁盘选择长图进行智能分页", "Choose a long image file from disk")
+                    ) {
+                        pickPagerSourceFile()
+                    }
+                }
+                .padding(24)
+            }
+        }
+        .onDrop(of: [.fileURL, .text], isTargeted: $isDropTargetedPager) { providers in
+            Task { @MainActor in
+                let payloads = await CollageDropLoader.load(providers)
+                handlePagerDrop(payloads)
+            }
+            return true
+        }
+        .overlay(alignment: .bottom) {
+            if let analysis = pagerAnalysis {
+                HStack(spacing: 8) {
+                    Text(L("共 \(analysis.slices.count) 页", "\(analysis.slices.count) pages"))
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .foregroundStyle(PanelDesign.accent)
+                    Text(
+                        analysis.slices.count <= 1
+                            ? L("当前图片高度适合单页展示，无需切分", "Image fits in a single page at this ratio")
+                            : L("切线已避开文字行 · 点击预览页或右侧卡片切换", "Cuts aligned to whitespace gaps · Click any page to select")
+                    )
+                    .font(PanelDesign.captionFont)
+                    .foregroundStyle(PanelDesign.textMuted)
+                    .lineLimit(1)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .collageFloatingSurface()
+                .padding(.bottom, 14)
+            }
+        }
+    }
+
+    private var longPagerInspector: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                CollageInspectorSection(title: L("目标比例", "Page Ratio")) {
+                    EmptyView()
+                } content: {
+                    VStack(spacing: 6) {
+                        ForEach(LongImagePageAspectRatio.allCases) { ratio in
+                            let isSelected = ratio == pagerAspect
+                            Button {
+                                pagerAspect = ratio
+                            } label: {
+                                HStack {
+                                    Text(ratio.title)
+                                        .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                                        .foregroundStyle(isSelected ? PanelDesign.textPrimary : PanelDesign.textSecondary)
+                                    Spacer()
+                                    Text(ratio.shortLabel)
+                                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(isSelected ? PanelDesign.accent : PanelDesign.textDim)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(
+                                    PanelChromeShape(role: .control, corner: 7)
+                                        .fill(isSelected ? PanelDesign.accent.opacity(0.12) : PanelDesign.bgHighlight)
+                                )
+                                .overlay(
+                                    PanelChromeBorder(
+                                        role: .control,
+                                        color: isSelected ? PanelDesign.accent : PanelDesign.borderSubtle,
+                                        calibrationColor: PanelDesign.accentSecondary,
+                                        corner: 7
+                                    )
+                                )
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    Text(L("自动在目标高度附近寻找最平滑空白行切分，尽量不把同一行文字切到两页。", "Finds the quietest whitespace gap near each target page height so text lines stay intact."))
+                        .font(PanelDesign.captionFont)
+                        .foregroundStyle(PanelDesign.textDim)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if let source = pagerSourceImage {
+                    CollageInspectorSection(title: L("原图", "Source")) {
+                        Button(L("换图…", "Change…")) {
+                            pickPagerSourceFile()
+                        }
+                        .buttonStyle(.plain)
+                        .font(PanelDesign.captionFont)
+                        .foregroundStyle(PanelDesign.accent)
+                    } content: {
+                        HStack {
+                            Text(URL(fileURLWithPath: source.path).lastPathComponent)
+                                .font(PanelDesign.captionFont)
+                                .foregroundStyle(PanelDesign.textSecondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer()
+                            if let analysis = pagerAnalysis {
+                                Text("\(analysis.pixelWidth)×\(analysis.pixelHeight)")
+                                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(PanelDesign.textDim)
+                            }
+                        }
+                    }
+                }
+
+                if isAnalyzingPager {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(L("正在分析空白行边界…", "Analyzing whitespace valleys…"))
+                            .font(PanelDesign.captionFont)
+                            .foregroundStyle(PanelDesign.textMuted)
+                    }
+                } else if let analysis = pagerAnalysis {
+                    CollageInspectorSection(title: L("分页结果", "Pages")) {
+                        Text(L("\(analysis.slices.count) 页", "\(analysis.slices.count)"))
+                            .font(PanelDesign.captionFont)
+                            .foregroundStyle(PanelDesign.textDim)
+                    } content: {
+                        VStack(spacing: 6) {
+                            ForEach(analysis.slices) { slice in
+                                let isSelected = slice.index == selectedPagerSliceIndex
+                                HStack(spacing: 8) {
+                                    Button {
+                                        selectedPagerSliceIndex = slice.index
+                                    } label: {
+                                        HStack(spacing: 8) {
+                                            Text("P\(slice.pageNumber)")
+                                                .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                                .foregroundStyle(isSelected ? PanelDesign.accentForeground : PanelDesign.textPrimary)
+                                                .frame(minWidth: 26)
+                                                .padding(.vertical, 3)
+                                                .background(
+                                                    Capsule(style: .continuous)
+                                                        .fill(isSelected ? PanelDesign.accent : PanelDesign.bgHighlight)
+                                                )
+                                            VStack(alignment: .leading, spacing: 1) {
+                                                Text("\(analysis.pixelWidth) × \(slice.height)")
+                                                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                                    .foregroundStyle(PanelDesign.textPrimary)
+                                                Text("y: \(slice.startY)–\(slice.endY)")
+                                                    .font(.system(size: 9.5, design: .monospaced))
+                                                    .foregroundStyle(PanelDesign.textDim)
+                                            }
+                                            Spacer(minLength: 4)
+                                        }
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    CollageCommandButton(
+                                        title: L("复制", "Copy"),
+                                        systemImage: "doc.on.doc",
+                                        help: L("复制第 \(slice.pageNumber) 页", "Copy page \(slice.pageNumber)"),
+                                        isCompact: true,
+                                        isEnabled: !isRendering
+                                    ) {
+                                        selectedPagerSliceIndex = slice.index
+                                        copyPagerSlice(at: slice.index)
+                                    }
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 6)
+                                .background(
+                                    PanelChromeShape(role: .control, corner: 8)
+                                        .fill(isSelected ? PanelDesign.accent.opacity(0.08) : PanelDesign.bgHighlight.opacity(0.6))
+                                )
+                                .overlay(
+                                    PanelChromeBorder(
+                                        role: .control,
+                                        color: isSelected ? PanelDesign.accent : PanelDesign.borderSubtle,
+                                        calibrationColor: PanelDesign.accentSecondary,
+                                        corner: 8
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(14)
+        }
+        .background(
+            PanelTheme.usesNativeLiquidGlass && !reduceTransparency
+                ? NativeLiquidGlass.contentCanvasFill(
+                    for: PanelDesign.bgSidebar,
+                    reduceTransparency: reduceTransparency
+                )
+                : PanelDesign.bgSidebar
+        )
+    }
+
     // MARK: - Inspector
 
     private var inspector: some View {
@@ -808,6 +1252,313 @@ struct CollagePanelView: View {
         appState.updateSettings { $0.favoriteCollageTemplateIDs = next }
     }
 
+    // MARK: - Long-Image Pager Actions
+
+    private func ensureDefaultPagerSource() {
+        if pagerSourceImage != nil {
+            if pagerAnalysis == nil && !isAnalyzingPager {
+                schedulePagerAnalysis()
+            }
+            return
+        }
+        if let selectedSlotID, let existing = slotImages[selectedSlotID] {
+            pagerSourceImage = existing
+            pagerSourcePixelSize = nil
+            schedulePagerAnalysis()
+            return
+        }
+        if let firstAssigned = slotImages.sorted(by: { $0.key < $1.key }).first?.value {
+            pagerSourceImage = firstAssigned
+            pagerSourcePixelSize = nil
+            schedulePagerAnalysis()
+            return
+        }
+        let candidates: [(id: UUID, path: String)] = imageRecords.prefix(24).compactMap { record in
+            record.imagePath.map { (record.id, $0) }
+        }
+        guard !candidates.isEmpty else { return }
+
+        defaultPagerPickTask?.cancel()
+        defaultPagerPickTask = Task { @MainActor in
+            let work = Task.detached(priority: .userInitiated) { () -> (id: UUID, path: String, size: CGSize?)? in
+                var best: (id: UUID, path: String, size: CGSize?)?
+                var bestAspectRatio = 0.0
+                for candidate in candidates {
+                    if Task.isCancelled { return nil }
+                    guard let rawSize = ImagePreviewCache.pixelSize(at: candidate.path),
+                          rawSize.width > 0 else {
+                        continue
+                    }
+                    let cgSize = CGSize(width: rawSize.width, height: rawSize.height)
+                    let aspect = Double(rawSize.height) / Double(rawSize.width)
+                    if best == nil || aspect > bestAspectRatio {
+                        best = (candidate.id, candidate.path, cgSize)
+                        bestAspectRatio = aspect
+                    }
+                }
+                if let best {
+                    return best
+                }
+                guard let fallback = candidates.first else { return nil }
+                return (fallback.id, fallback.path, nil)
+            }
+            let picked = await withTaskCancellationHandler {
+                await work.value
+            } onCancel: {
+                work.cancel()
+            }
+            guard !Task.isCancelled, pagerSourceImage == nil, let picked else { return }
+            defaultPagerPickTask = nil
+            pagerSourceImage = CollageSlotImage(recordID: picked.id, path: picked.path)
+            pagerSourcePixelSize = picked.size
+            selectedPagerSliceIndex = 0
+            schedulePagerAnalysis()
+        }
+    }
+
+    private func selectPagerRecord(_ record: ClipboardRecord) {
+        guard let path = record.imagePath else { return }
+        defaultPagerPickTask?.cancel()
+        defaultPagerPickTask = nil
+        pagerSourceImage = CollageSlotImage(recordID: record.id, path: path)
+        pagerSourcePixelSize = nil
+        selectedPagerSliceIndex = 0
+        schedulePagerAnalysis()
+    }
+
+    private func pickPagerSourceFile() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.title = L("选择需要分页的长图", "Choose Long Image for Paging")
+        guard panel.runModal() == .OK, let url = panel.url else {
+            return
+        }
+        defaultPagerPickTask?.cancel()
+        defaultPagerPickTask = nil
+        pagerSourceImage = CollageSlotImage(recordID: nil, path: url.path)
+        pagerSourcePixelSize = nil
+        selectedPagerSliceIndex = 0
+        schedulePagerAnalysis()
+    }
+
+    private func handlePagerDrop(_ payloads: [CollageDropPayload]) {
+        for payload in payloads {
+            switch payload {
+            case let .text(raw):
+                if let recordID = UUID(uuidString: raw),
+                   let record = imageRecords.first(where: { $0.id == recordID }),
+                   let path = record.imagePath {
+                    defaultPagerPickTask?.cancel()
+                    defaultPagerPickTask = nil
+                    pagerSourceImage = CollageSlotImage(recordID: recordID, path: path)
+                    pagerSourcePixelSize = nil
+                    selectedPagerSliceIndex = 0
+                    schedulePagerAnalysis()
+                    return
+                }
+            case let .file(url):
+                if let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image) {
+                    defaultPagerPickTask?.cancel()
+                    defaultPagerPickTask = nil
+                    pagerSourceImage = CollageSlotImage(recordID: nil, path: url.path)
+                    pagerSourcePixelSize = nil
+                    selectedPagerSliceIndex = 0
+                    schedulePagerAnalysis()
+                    return
+                }
+            }
+        }
+        showStatus(L("只能拖入图片文件", "Only image files can be dropped here"))
+    }
+
+    private func schedulePagerAnalysis() {
+        pagerAnalyzeTask?.cancel()
+        pagerAnalyzeTask = nil
+        pagerAnalysisToken &+= 1
+        let token = pagerAnalysisToken
+        let sourceChanged = pagerAnalysis?.path != pagerSourceImage?.path
+        pagerAnalysis = nil
+        if sourceChanged {
+            selectedPagerSliceIndex = 0
+        }
+        guard let source = pagerSourceImage else {
+            pagerSourcePixelSize = nil
+            isAnalyzingPager = false
+            return
+        }
+        let path = source.path
+        let aspect = pagerAspect
+        isAnalyzingPager = true
+        pagerAnalyzeTask = Task { @MainActor in
+            let work = Task.detached(priority: .userInitiated) { () -> (analysis: CollageRenderer.LongImagePagerAnalysis?, pixelSize: CGSize?) in
+                guard !Task.isCancelled else { return (nil, nil) }
+                let rawSize = ImagePreviewCache.pixelSize(at: path).map {
+                    CGSize(width: $0.width, height: $0.height)
+                }
+                let analysis = CollageRenderer.analyzeLongImagePages(at: path, aspect: aspect)
+                return (analysis, rawSize)
+            }
+            let outcome = await withTaskCancellationHandler {
+                await work.value
+            } onCancel: {
+                work.cancel()
+            }
+            guard !Task.isCancelled, pagerAnalysisToken == token else { return }
+            isAnalyzingPager = false
+            pagerAnalyzeTask = nil
+            pagerAnalysis = outcome.analysis
+            if let analysis = outcome.analysis {
+                pagerSourcePixelSize = CGSize(width: analysis.pixelWidth, height: analysis.pixelHeight)
+            } else {
+                pagerSourcePixelSize = outcome.pixelSize
+            }
+            if let count = outcome.analysis?.slices.count, count > 0 {
+                selectedPagerSliceIndex = min(max(selectedPagerSliceIndex, 0), count - 1)
+            } else {
+                selectedPagerSliceIndex = 0
+            }
+        }
+    }
+
+    private func copySelectedPagerSlice() {
+        copyPagerSlice(at: selectedPagerSliceIndex)
+    }
+
+    private func copyPagerSlice(at sliceIndex: Int) {
+        guard !isRendering,
+              !isAnalyzingPager,
+              let source = pagerSourceImage,
+              let analysis = pagerAnalysis,
+              analysis.slices.contains(where: { $0.index == sliceIndex }) else {
+            return
+        }
+        isRendering = true
+        let path = source.path
+        let slices = analysis.slices
+        renderTask?.cancel()
+        renderTask = Task { @MainActor in
+            let work = Task.detached(priority: .userInitiated) {
+                CollageRenderer.exportLongImageSlices(
+                    at: path,
+                    slices: slices,
+                    format: .png,
+                    onlyIndex: sliceIndex
+                )
+            }
+            let exported = await withTaskCancellationHandler {
+                await work.value
+            } onCancel: {
+                work.cancel()
+            }
+            renderTask = nil
+            isRendering = false
+            guard !Task.isCancelled else { return }
+            guard let item = exported?.first else {
+                showStatus(L("切片复制失败，请重试", "Could not copy page slice. Please try again."))
+                return
+            }
+            if ClipboardCoordinator.shared.writePNG(
+                item.data,
+                policy: .ingestOnce(.image(data: item.data, fileExtension: "png"))
+            ) {
+                showStatus(L("已复制第 \(item.slice.pageNumber) 页（\(analysis.pixelWidth)×\(item.slice.height)）", "Copied page \(item.slice.pageNumber) (\(analysis.pixelWidth)×\(item.slice.height))"))
+            } else {
+                showStatus(L("无法写入系统剪贴板", "Could not write to system clipboard"))
+            }
+        }
+    }
+
+    private func exportAllPagerSlices() {
+        guard !isRendering,
+              !isAnalyzingPager,
+              let source = pagerSourceImage,
+              let analysis = pagerAnalysis,
+              !analysis.slices.isEmpty else {
+            return
+        }
+
+        let exportFormat = appState.settings.imageExportFormat
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.title = L("选择长图分页导出文件夹", "Choose Export Folder for Pages")
+        panel.prompt = L("导出 \(analysis.slices.count) 页", "Export \(analysis.slices.count) Pages")
+        panel.directoryURL = ClipboardRecordExport.resolvedDirectory(
+            configuredPath: appState.settings.exportDirectoryPath
+        )
+        guard panel.runModal() == .OK, let folderURL = panel.url else {
+            return
+        }
+
+        isRendering = true
+        let path = source.path
+        let slices = analysis.slices
+        let basePrefix = "\(L("长图分页", "Paged"))-\(Self.exportDateFormatter.string(from: Date()))"
+
+        renderTask?.cancel()
+        renderTask = Task { @MainActor in
+            let work = Task.detached(priority: .userInitiated) { () -> Int in
+                let fm = FileManager.default
+                var uniquePrefix = basePrefix
+                var suffix = 2
+                while slices.contains(where: { slice in
+                    let candidateName = String(
+                        format: "%@-P%02d.%@",
+                        uniquePrefix,
+                        slice.pageNumber,
+                        exportFormat.pathExtension
+                    )
+                    return fm.fileExists(atPath: folderURL.appendingPathComponent(candidateName).path)
+                }) {
+                    uniquePrefix = "\(basePrefix)-\(suffix)"
+                    suffix += 1
+                }
+
+                var writtenURLs: [URL] = []
+                let ok = CollageRenderer.exportLongImageSlices(
+                    at: path,
+                    slices: slices,
+                    format: exportFormat
+                ) { slice, data in
+                    let filename = String(
+                        format: "%@-P%02d.%@",
+                        uniquePrefix,
+                        slice.pageNumber,
+                        exportFormat.pathExtension
+                    )
+                    let targetURL = folderURL.appendingPathComponent(filename)
+                    try data.write(to: targetURL, options: .atomic)
+                    writtenURLs.append(targetURL)
+                }
+                if !ok {
+                    for url in writtenURLs {
+                        try? fm.removeItem(at: url)
+                    }
+                    return -1
+                }
+                return writtenURLs.count
+            }
+            let exported = await withTaskCancellationHandler {
+                await work.value
+            } onCancel: {
+                work.cancel()
+            }
+            renderTask = nil
+            isRendering = false
+            guard !Task.isCancelled else { return }
+            if exported > 0 {
+                showStatus(L("已导出 \(exported) 页到「\(folderURL.lastPathComponent)」", "Exported \(exported) pages to \"\(folderURL.lastPathComponent)\""))
+            } else {
+                showStatus(L("分页导出失败，请检查写入权限", "Failed to export pages. Check folder permissions."))
+            }
+        }
+    }
+
     // MARK: - Slot editing
 
     private func fillFromRecord(_ record: ClipboardRecord) {
@@ -951,10 +1702,20 @@ struct CollagePanelView: View {
         if flags == .command {
             switch event.keyCode {
             case 8: // C
-                copyCollage()
+                if workspaceMode == .longPager {
+                    guard !isAnalyzingPager, pagerAnalysis != nil else { return true }
+                    copySelectedPagerSlice()
+                } else {
+                    copyCollage()
+                }
                 return true
             case 1: // S
-                exportCollage()
+                if workspaceMode == .longPager {
+                    guard !isAnalyzingPager, pagerAnalysis != nil else { return true }
+                    exportAllPagerSlices()
+                } else {
+                    exportCollage()
+                }
                 return true
             case 29: // 0
                 resetViewport()
@@ -964,6 +1725,23 @@ struct CollagePanelView: View {
             }
         }
         guard flags.isDisjoint(with: [.command, .control, .option]) else { return false }
+        if workspaceMode == .longPager {
+            switch event.keyCode {
+            case 125, 124: // ↓ / → next slice
+                guard !isAnalyzingPager, let count = pagerAnalysis?.slices.count, count > 0 else { return false }
+                selectedPagerSliceIndex = (selectedPagerSliceIndex + 1) % count
+                return true
+            case 126, 123: // ↑ / ← previous slice
+                guard !isAnalyzingPager, let count = pagerAnalysis?.slices.count, count > 0 else { return false }
+                selectedPagerSliceIndex = (selectedPagerSliceIndex - 1 + count) % count
+                return true
+            case 53: // escape
+                onClose()
+                return true
+            default:
+                return false
+            }
+        }
         switch event.keyCode {
         case 51, 117: // delete / forward delete
             guard let selectedSlotID, slotImages[selectedSlotID] != nil else {
@@ -1210,7 +1988,9 @@ struct CollagePanelView: View {
 private struct CollageSourcePanel: View, Equatable {
     let imageRecords: [ClipboardRecord]
     let slotNumberByRecordID: [UUID: Int]
+    let selectedPagerRecordID: UUID?
     let canAutoFill: Bool
+    let isLongPagerMode: Bool
     let themeRevision: UInt
     let onAutoFill: () -> Void
     let onSelectRecord: (ClipboardRecord) -> Void
@@ -1218,7 +1998,9 @@ private struct CollageSourcePanel: View, Equatable {
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.imageRecords == rhs.imageRecords
             && lhs.slotNumberByRecordID == rhs.slotNumberByRecordID
+            && lhs.selectedPagerRecordID == rhs.selectedPagerRecordID
             && lhs.canAutoFill == rhs.canAutoFill
+            && lhs.isLongPagerMode == rhs.isLongPagerMode
             && lhs.themeRevision == rhs.themeRevision
     }
 
@@ -1235,14 +2017,16 @@ private struct CollageSourcePanel: View, Equatable {
                         .foregroundStyle(PanelDesign.textDim)
                 }
                 Spacer(minLength: 4)
-                CollageCommandButton(
-                    title: L("自动填充", "Auto Fill"),
-                    systemImage: "sparkles",
-                    help: L("用最近的图片按顺序填满空格", "Fill empty slots with recent images"),
-                    isCompact: true,
-                    isEnabled: canAutoFill
-                ) {
-                    onAutoFill()
+                if !isLongPagerMode {
+                    CollageCommandButton(
+                        title: L("自动填充", "Auto Fill"),
+                        systemImage: "sparkles",
+                        help: L("用最近的图片按顺序填满空格", "Fill empty slots with recent images"),
+                        isCompact: true,
+                        isEnabled: canAutoFill
+                    ) {
+                        onAutoFill()
+                    }
                 }
             }
             .padding(.horizontal, 12)
@@ -1276,7 +2060,8 @@ private struct CollageSourcePanel: View, Equatable {
                         ForEach(imageRecords) { record in
                             CollageSourceThumbnail(
                                 path: record.imagePath,
-                                slotNumber: slotNumberByRecordID[record.id]
+                                slotNumber: isLongPagerMode ? nil : slotNumberByRecordID[record.id],
+                                isSelectedHighlight: isLongPagerMode && selectedPagerRecordID == record.id
                             ) {
                                 onSelectRecord(record)
                             }
@@ -1287,7 +2072,11 @@ private struct CollageSourcePanel: View, Equatable {
                     .padding(.bottom, 12)
                 }
 
-                Text(L("点击依次填入 · 拖到指定格子", "Click to fill · Drag to a slot"))
+                Text(
+                    isLongPagerMode
+                        ? L("点击载入长图 · 或拖图到画布", "Click to load · Or drop onto canvas")
+                        : L("点击依次填入 · 拖到指定格子", "Click to fill · Drag to a slot")
+                )
                     .font(PanelDesign.captionFont)
                     .foregroundStyle(PanelDesign.textDim)
                     .frame(maxWidth: .infinity)
@@ -1856,6 +2645,7 @@ private struct CollageTemplateTile: View {
 private struct CollageSourceThumbnail: View {
     var path: String?
     var slotNumber: Int?
+    var isSelectedHighlight: Bool = false
     var action: () -> Void
 
     @ObservedObject private var themeController = PanelThemeController.shared
@@ -1886,10 +2676,10 @@ private struct CollageSourceThumbnail: View {
                 .overlay(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .strokeBorder(
-                            slotNumber != nil
+                            (slotNumber != nil || isSelectedHighlight)
                                 ? PanelDesign.accent
                                 : (isHovering ? PanelDesign.accent.opacity(0.5) : PanelDesign.borderSubtle),
-                            lineWidth: slotNumber != nil ? 2 : 1
+                            lineWidth: (slotNumber != nil || isSelectedHighlight) ? 2 : 1
                         )
                 )
                 .overlay(alignment: .topLeading) {

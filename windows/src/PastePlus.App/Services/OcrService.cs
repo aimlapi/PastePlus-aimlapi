@@ -28,6 +28,9 @@ public static class OcrService
     private static PpOcrEngine? _engine;
     private static string? _engineKey;
     private static Timer? _idle;
+    private static int _foregroundRequests;
+
+    public static bool HasActiveForegroundRequest => Volatile.Read(ref _foregroundRequests) > 0;
 
     public static bool IsSupportedArchitecture => OcrPackLayout.IsCurrentArchitectureSupported;
 
@@ -59,14 +62,25 @@ public static class OcrService
 
     public static void Shutdown()
     {
-        lock (Gate)
+        if (Gate.TryEnter(TimeSpan.FromMilliseconds(500)))
         {
-            DisposeEngine();
-            _idle?.Dispose();
-            _idle = null;
-            _settings = null;
-            _paths = null;
+            try
+            {
+                DisposeEngine();
+                _idle?.Dispose();
+                _idle = null;
+                _settings = null;
+                _paths = null;
+            }
+            finally
+            {
+                Gate.Exit();
+            }
+            return;
         }
+        _idle?.Change(Timeout.Infinite, Timeout.Infinite);
+        _settings = null;
+        _paths = null;
     }
 
     /// <summary>离线引擎是否可用（受支持架构 + 运行时 + 指定档位模型都在）。耗时涉及磁盘读取，应在后台线程调用。</summary>
@@ -92,50 +106,168 @@ public static class OcrService
             : OcrEngineKind.System;
     }
 
-    public static async Task<string> RecognizeAsync(byte[] png)
+    public static async Task<string> RecognizeAsync(
+        byte[] png,
+        bool isBackground = false,
+        CancellationToken cancellationToken = default)
     {
-        var settings = _settings?.Current;
-        if (settings is { OcrEnginePreference: OcrEngineKind.PpOcrV6 } && IsSupportedArchitecture)
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!isBackground) Interlocked.Increment(ref _foregroundRequests);
+        try
         {
-            var variant = settings.OcrModelVariant;
-            var ready = await Task.Run(() => IsOfflineReady(variant)).ConfigureAwait(false);
-            if (ready)
+            var settings = _settings?.Current;
+            if (settings is { OcrEnginePreference: OcrEngineKind.PpOcrV6 } && IsSupportedArchitecture)
             {
-                try
+                var variant = settings.OcrModelVariant;
+                var ready = await Task.Run(() => IsOfflineReady(variant), cancellationToken).ConfigureAwait(false);
+                if (ready)
                 {
-                    Log.Info($"离线识别：{OcrPackLayout.Label(variant)}");
-                    var decoded = await PixelImages.DecodeAsync(png).ConfigureAwait(false);
-                    if (decoded.Width <= 0 || decoded.Height <= 0) return "";
-                    return await Task.Run(() => RecognizeOfflineDecoded(decoded.Pixels, decoded.Width, decoded.Height, variant)).ConfigureAwait(false);
+                    try
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        Log.Info($"离线识别：{OcrPackLayout.Label(variant)}");
+                        var decoded = await PixelImages.DecodeAsync(png).ConfigureAwait(false);
+                        if (decoded.Width <= 0 || decoded.Height <= 0) return "";
+                        cancellationToken.ThrowIfCancellationRequested();
+                        return await Task.Run(
+                            () => RecognizeOfflineTextDecoded(decoded.Pixels, decoded.Width, decoded.Height, variant, cancellationToken),
+                            cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (Exception error)
+                    {
+                        Log.Info($"离线识别不可用，改用系统 OCR：{error.Message}");
+                    }
                 }
-                catch (Exception error)
+                else
                 {
-                    Log.Info($"离线识别不可用，改用系统 OCR：{error.Message}");
+                    Log.Info("离线识别组件未安装，改用系统 OCR");
                 }
             }
-            else
-            {
-                Log.Info("离线识别组件未安装，改用系统 OCR");
-            }
+            cancellationToken.ThrowIfCancellationRequested();
+            return await PixelImages.RecognizeAsync(png).ConfigureAwait(false);
         }
-        return await PixelImages.RecognizeAsync(png).ConfigureAwait(false);
+        finally
+        {
+            if (!isBackground) Interlocked.Decrement(ref _foregroundRequests);
+        }
     }
 
-    private static string RecognizeOfflineDecoded(byte[] bgra, int width, int height, OcrModelVariant variant)
+    public static async Task<(string Text, IReadOnlyList<StructuredOcrBlock> Blocks)> RecognizeDetailedAsync(byte[] png)
     {
-        // 整个识别都在锁里：空闲计时器要释放引擎，必须等这次识别结束，不能在用着的时候 Dispose。
+        Interlocked.Increment(ref _foregroundRequests);
+        try
+        {
+            var settings = _settings?.Current;
+            if (settings is { OcrEnginePreference: OcrEngineKind.PpOcrV6 } && IsSupportedArchitecture)
+            {
+                var variant = settings.OcrModelVariant;
+                var ready = await Task.Run(() => IsOfflineReady(variant)).ConfigureAwait(false);
+                if (ready)
+                {
+                    try
+                    {
+                        Log.Info($"离线识别：{OcrPackLayout.Label(variant)}");
+                        var decoded = await PixelImages.DecodeAsync(png).ConfigureAwait(false);
+                        if (decoded.Width <= 0 || decoded.Height <= 0) return ("", []);
+                        return await Task.Run(() => RecognizeOfflineDetailedDecoded(decoded.Pixels, decoded.Width, decoded.Height, variant)).ConfigureAwait(false);
+                    }
+                    catch (Exception error)
+                    {
+                        Log.Info($"离线识别不可用，改用系统 OCR：{error.Message}");
+                    }
+                }
+                else
+                {
+                    Log.Info("离线识别组件未安装，改用系统 OCR");
+                }
+            }
+            return await PixelImages.RecognizeDetailedAsync(png).ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _foregroundRequests);
+        }
+    }
+
+    private static string RecognizeOfflineTextDecoded(
+        byte[] bgra,
+        int width,
+        int height,
+        OcrModelVariant variant,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
         lock (Gate)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var engine = EnsureEngine(variant);
             try
             {
-                return engine.Recognize(bgra, width, height, width * 4);
+                return engine.Recognize(bgra, width, height, checked(width * 4));
             }
             finally
             {
                 ScheduleIdleRelease();
             }
         }
+    }
+
+    private static (string Text, IReadOnlyList<StructuredOcrBlock> Blocks) RecognizeOfflineDetailedDecoded(
+        byte[] bgra,
+        int width,
+        int height,
+        OcrModelVariant variant)
+    {
+        // 整个识别都在锁里：空闲计时器要释放引擎，必须等这次识别结束，不能在用着的时候 Dispose。
+        IReadOnlyList<PpOcrDetailedLine> detailedLines;
+        lock (Gate)
+        {
+            var engine = EnsureEngine(variant);
+            try
+            {
+                detailedLines = engine.RecognizeDetailed(bgra, width, height, checked(width * 4));
+            }
+            finally
+            {
+                ScheduleIdleRelease();
+            }
+        }
+
+        if (detailedLines.Count == 0)
+            return ("", []);
+
+        double imgW = Math.Max(1, width);
+        double imgH = Math.Max(1, height);
+        var lines = new List<string>(detailedLines.Count);
+        var blocks = new List<StructuredOcrBlock>(detailedLines.Count);
+
+        for (int i = 0; i < detailedLines.Count; i++)
+        {
+            var line = detailedLines[i];
+            if (string.IsNullOrEmpty(line.Text))
+                continue;
+
+            lines.Add(line.Text);
+            if (string.IsNullOrWhiteSpace(line.Text))
+                continue;
+
+            double minX = Math.Clamp(line.MinX / imgW, 0, 1);
+            double minY = Math.Clamp(line.MinY / imgH, 0, 1);
+            double maxX = Math.Clamp(line.MaxX / imgW, 0, 1);
+            double maxY = Math.Clamp(line.MaxY / imgH, 0, 1);
+            blocks.Add(new StructuredOcrBlock(
+                line.Text,
+                minX,
+                minY,
+                Math.Max(0, maxX - minX),
+                Math.Max(0, maxY - minY)));
+        }
+
+        return (string.Join(Environment.NewLine, lines), blocks);
     }
 
     private static PpOcrEngine EnsureEngine(OcrModelVariant variant)

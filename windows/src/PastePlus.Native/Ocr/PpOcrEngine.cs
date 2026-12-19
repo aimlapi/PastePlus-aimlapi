@@ -8,6 +8,8 @@ using Windows.Win32.System.LibraryLoader;
 
 namespace PastePlus.Native.Ocr;
 
+public readonly record struct PpOcrDetailedLine(string Text, float MinX, float MinY, float MaxX, float MaxY);
+
 /// <summary>
 /// 离线 PP-OCRv6 的推理运行时封装（lw.PPOCR.C，MIT）。
 /// </summary>
@@ -166,6 +168,29 @@ public sealed unsafe class PpOcrEngine : IDisposable
     public string Recognize(byte[] bgra, int width, int height, int stride)
     {
         if (width <= 0 || height <= 0) return "";
+        ExecuteRun(bgra, width, height, stride, includeBoxes: false, out var text, out _);
+        return text ?? "";
+    }
+
+    /// <summary>
+    /// 识别一张 BGRA 图，返回按行排列的文本与外接像素框（供结构化 OCR 表格/代码对齐使用）。
+    /// </summary>
+    public IReadOnlyList<PpOcrDetailedLine> RecognizeDetailed(byte[] bgra, int width, int height, int stride)
+    {
+        if (width <= 0 || height <= 0) return [];
+        ExecuteRun(bgra, width, height, stride, includeBoxes: true, out _, out var lines);
+        return lines ?? [];
+    }
+
+    private void ExecuteRun(
+        byte[] bgra,
+        int width,
+        int height,
+        int stride,
+        bool includeBoxes,
+        out string? joinedText,
+        out IReadOnlyList<PpOcrDetailedLine>? detailedLines)
+    {
         if (stride < checked(width * 4) || bgra.Length < checked((long)stride * height))
             throw new ArgumentException(L("图像像素缓冲区大小与尺寸不匹配。", "Image pixel buffer does not match the specified dimensions."), nameof(bgra));
         var bgrStride = checked(width * 3);
@@ -210,7 +235,18 @@ public sealed unsafe class PpOcrEngine : IDisposable
                         }
                         throw new InvalidOperationException(Describe(_statusString, status, ref rawError, "识别", "Recognition"));
                     }
-                    return ReadLines(result);
+
+                    if (includeBoxes)
+                    {
+                        joinedText = null;
+                        detailedLines = ReadDetailedLines(result);
+                    }
+                    else
+                    {
+                        joinedText = ReadLines(result);
+                        detailedLines = null;
+                    }
+                    return;
                 }
                 throw new InvalidOperationException(L("离线识别缓冲区不足。", "Offline OCR output buffer was insufficient."));
             }
@@ -239,6 +275,45 @@ public sealed unsafe class PpOcrEngine : IDisposable
         }
         return builder.ToString();
     }
+
+    private IReadOnlyList<PpOcrDetailedLine> ReadDetailedLines(in OcrResult result)
+    {
+        var text = (byte*)_text;
+        var capacity = (long)_textCapacity;
+        var count = (int)Math.Min(result.LineCount, _lineCapacity);
+        if (count <= 0) return [];
+        var list = new List<PpOcrDetailedLine>(count);
+        var lines = (OcrLine*)_lines;
+        for (var index = 0; index < count; index++)
+        {
+            var line = lines[index];
+            var offset = (long)line.TextOffset;
+            var length = (long)line.TextLength;
+            if (offset < 0 || length <= 0 || offset >= capacity) continue;
+            if (length > capacity - offset) length = capacity - offset;
+            var lineText = Encoding.UTF8.GetString(text + offset, (int)length);
+            var box = line.Box;
+            float minX = Min4(box.X1, box.X2, box.X3, box.X4);
+            float minY = Min4(box.Y1, box.Y2, box.Y3, box.Y4);
+            float maxX = Max4(box.X1, box.X2, box.X3, box.X4);
+            float maxY = Max4(box.Y1, box.Y2, box.Y3, box.Y4);
+            if (!float.IsFinite(minX) || !float.IsFinite(minY) || !float.IsFinite(maxX) || !float.IsFinite(maxY))
+            {
+                minX = 0;
+                minY = 0;
+                maxX = 0;
+                maxY = 0;
+            }
+            list.Add(new PpOcrDetailedLine(lineText, minX, minY, maxX, maxY));
+        }
+        return list;
+    }
+
+    private static float Min4(float a, float b, float c, float d) =>
+        Math.Min(Math.Min(a, b), Math.Min(c, d));
+
+    private static float Max4(float a, float b, float c, float d) =>
+        Math.Max(Math.Max(a, b), Math.Max(c, d));
 
     private void EnsureCapacity(long lineCapacity, long textCapacity)
     {

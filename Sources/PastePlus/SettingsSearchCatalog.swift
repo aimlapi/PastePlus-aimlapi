@@ -296,9 +296,9 @@ enum SettingsSearchCatalog {
                 id: "cap.style",
                 section: .screenshot,
                 groupTitle: L("输出样式", "Output Style"),
-                title: L("截图圆角、外边距与阴影", "Corner Radius, Padding & Shadow"),
-                summary: L("设置复制与导出截图的默认圆角、留白边距和立体阴影", "Configure default corner rounding, padding, and drop shadow"),
-                keywords: "corner radius padding shadow 圆角 间距 边距 阴影"
+                title: L("截图圆角、背景框、窗口顶栏与翻译引擎", "Corner Radius, Backdrop, Window Chrome & Translation"),
+                summary: L("设置截图圆角边距、美化背景衬底、窗口顶栏及 OCR 自定义翻译模型", "Configure corner rounding, backdrop framing, window chrome, and OCR translation engine"),
+                keywords: "corner radius padding shadow backdrop chrome translate 圆角 间距 阴影 背景 渐变 窗口栏 顶栏 翻译 隐私打码"
             ),
             SettingsSearchEntry(
                 id: "cap.pins",
@@ -359,6 +359,24 @@ enum SettingsSearchCatalog {
                 title: L("录屏帧率（FPS）、倒计时、点击波纹与按键显示", "Frame Rate (FPS), Countdown, Click Effects & Keystroke HUD"),
                 summary: L("配置 30/60 fps 以及光标、点击特效与安全按键提示", "Configure FPS, countdown, cursor visibility, click ripples, and key HUD"),
                 keywords: "fps 60fps cursor click keystroke hud 帧率 倒计时 光标 点击波纹 按键显示",
+                expandAdvanced: true
+            ),
+
+            SettingsSearchEntry(
+                id: "agents.outbound",
+                section: .agents,
+                groupTitle: L("外发与端点", "AI & Endpoints"),
+                title: L("默认外发 AI、自定义 Agent 与大模型端点", "Preferred AI Target, Custom Agents & Model Endpoints"),
+                summary: L("配置发送到 Claude/ChatGPT/CLI 引用、Ollama 本地模型与 API Key", "Configure Send to AI targets, Ollama loopback discovery, and API keys"),
+                keywords: "ai agent claude chatgpt ollama lm studio openai anthropic mcp cli token"
+            ),
+            SettingsSearchEntry(
+                id: "agents.cli",
+                section: .agents,
+                groupTitle: L("高级设置", "Advanced"),
+                title: L("自定义 Agent、本机 pasteplus CLI 与 MCP 服务", "Custom Agents, Local pasteplus CLI & MCP Service"),
+                summary: L("添加自定义应用目标、开启 CLI/MCP 接口、安装命令行工具与管理已授权调用方", "Add custom agent targets, enable local CLI/MCP service, install CLI, or revoke authorized callers"),
+                keywords: "cli mcp socket skill pasteplus command authorize custom agent 自定义",
                 expandAdvanced: true
             ),
 

@@ -56,6 +56,10 @@ public struct ScreenshotStyle: Equatable, Sendable, Codable {
     public var hdrToneMappingEnabled: Bool
     /// 自动吸附到下方被遮挡窗口或其元素时，透视预览并截取该窗口无遮挡的实际画面，默认关闭。
     public var captureOccludedWindows: Bool
+    /// 截图外框背景样式预设（默认无背景，不改变现有直出导出样式）。
+    public var backdropPreset: ScreenshotBackdropPreset
+    /// 截图模拟窗口顶栏样式（默认无顶栏）。
+    public var windowChrome: ScreenshotWindowChrome
 
     public static let `default` = ScreenshotStyle()
 
@@ -121,6 +125,8 @@ public struct ScreenshotStyle: Equatable, Sendable, Codable {
         case eraserMode
         case hdrToneMappingEnabled
         case captureOccludedWindows
+        case backdropPreset
+        case windowChrome
         /// Legacy key — migrated into `contentPadding` when present.
         case shadowPadding
     }
@@ -150,24 +156,32 @@ public struct ScreenshotStyle: Equatable, Sendable, Codable {
         highlighterOpacity: Double = ScreenshotStyle.defaultHighlighterOpacity,
         eraserMode: ScreenshotEraserMode = .vector,
         hdrToneMappingEnabled: Bool = true,
-        captureOccludedWindows: Bool = false
+        captureOccludedWindows: Bool = false,
+        backdropPreset: ScreenshotBackdropPreset = .none,
+        windowChrome: ScreenshotWindowChrome = .none
     ) {
-        self.cornerRadius = min(max(cornerRadius, 0), 200)
+        self.cornerRadius = cornerRadius.isFinite ? min(max(cornerRadius, 0), 200) : 0
         self.shadowEnabled = shadowEnabled
-        self.shadowBlur = min(max(shadowBlur, 0), 60)
-        self.contentPadding = min(max(contentPadding, 0), 120)
-        self.strokeWidthNormalized = min(
-            max(strokeWidthNormalized, Self.strokeWidthRange.lowerBound),
-            Self.strokeWidthRange.upperBound
-        )
-        self.textFontNormalized = min(
-            max(textFontNormalized, Self.textFontRange.lowerBound),
-            Self.textFontRange.upperBound
-        )
-        self.mosaicBlockSize = min(
-            max(mosaicBlockSize, Self.mosaicBlockSizeRange.lowerBound),
-            Self.mosaicBlockSizeRange.upperBound
-        )
+        self.shadowBlur = shadowBlur.isFinite ? min(max(shadowBlur, 0), 60) : 18
+        self.contentPadding = contentPadding.isFinite ? min(max(contentPadding, 0), 120) : 24
+        self.strokeWidthNormalized = strokeWidthNormalized.isFinite
+            ? min(
+                max(strokeWidthNormalized, Self.strokeWidthRange.lowerBound),
+                Self.strokeWidthRange.upperBound
+            )
+            : Self.defaultStrokeWidthNormalized
+        self.textFontNormalized = textFontNormalized.isFinite
+            ? min(
+                max(textFontNormalized, Self.textFontRange.lowerBound),
+                Self.textFontRange.upperBound
+            )
+            : Self.defaultTextFontNormalized
+        self.mosaicBlockSize = mosaicBlockSize.isFinite
+            ? min(
+                max(mosaicBlockSize, Self.mosaicBlockSizeRange.lowerBound),
+                Self.mosaicBlockSizeRange.upperBound
+            )
+            : Self.defaultMosaicBlockSize
         self.numberedTextEnabled = numberedTextEnabled
         self.renumberNumberedTextOnDelete = renumberNumberedTextOnDelete
         self.arrowCurved = arrowCurved
@@ -191,6 +205,8 @@ public struct ScreenshotStyle: Equatable, Sendable, Codable {
         self.eraserMode = eraserMode
         self.hdrToneMappingEnabled = hdrToneMappingEnabled
         self.captureOccludedWindows = captureOccludedWindows
+        self.backdropPreset = backdropPreset
+        self.windowChrome = windowChrome
     }
 
     /// 进入标注时选中的工具：记住上次时用上次的工具，否则用设置里的默认工具。
@@ -294,7 +310,15 @@ public struct ScreenshotStyle: Equatable, Sendable, Codable {
             captureOccludedWindows: (try? container.decodeIfPresent(
                 Bool.self,
                 forKey: .captureOccludedWindows
-            )) ?? false
+            )) ?? false,
+            backdropPreset: (try? container.decodeIfPresent(
+                ScreenshotBackdropPreset.self,
+                forKey: .backdropPreset
+            )) ?? .none,
+            windowChrome: (try? container.decodeIfPresent(
+                ScreenshotWindowChrome.self,
+                forKey: .windowChrome
+            )) ?? .none
         )
     }
 
@@ -325,6 +349,82 @@ public struct ScreenshotStyle: Equatable, Sendable, Codable {
         try container.encode(eraserMode, forKey: .eraserMode)
         try container.encode(hdrToneMappingEnabled, forKey: .hdrToneMappingEnabled)
         try container.encode(captureOccludedWindows, forKey: .captureOccludedWindows)
+        try container.encode(backdropPreset, forKey: .backdropPreset)
+        try container.encode(windowChrome, forKey: .windowChrome)
+    }
+}
+
+/// 截图包装背景预设：用于导出的美化衬底与自动取色渐变（默认 `.none`）。
+public enum ScreenshotBackdropPreset: String, Codable, Equatable, Sendable, CaseIterable, Identifiable {
+    case none
+    case autoDominant
+    case arcticAurora
+    case midnightSlate
+    case warmSunset
+    case mintBreeze
+    case graphiteStudio
+    case paperCream
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .none: L("无背景", "None")
+        case .autoDominant: L("自动取色", "Auto Color")
+        case .arcticAurora: L("极光冰蓝", "Arctic Aurora")
+        case .midnightSlate: L("午夜岩灰", "Midnight Slate")
+        case .warmSunset: L("暖日落霞", "Warm Sunset")
+        case .mintBreeze: L("薄荷微风", "Mint Breeze")
+        case .graphiteStudio: L("石墨暗室", "Graphite Studio")
+        case .paperCream: L("米白纸感", "Paper Cream")
+        }
+    }
+
+    /// 静态预设对应的渐变双色端点（sRGB 0...1）；`.none` 与 `.autoDominant` 返回 nil。
+    public var gradientRGBStops: (start: (Double, Double, Double), end: (Double, Double, Double))? {
+        switch self {
+        case .none, .autoDominant:
+            return nil
+        case .arcticAurora:
+            return ((0.33, 0.56, 0.96), (0.48, 0.85, 0.92))
+        case .midnightSlate:
+            return ((0.11, 0.14, 0.22), (0.22, 0.27, 0.39))
+        case .warmSunset:
+            return ((0.95, 0.45, 0.36), (0.97, 0.72, 0.39))
+        case .mintBreeze:
+            return ((0.20, 0.72, 0.65), (0.58, 0.89, 0.77))
+        case .graphiteStudio:
+            return ((0.15, 0.16, 0.18), (0.26, 0.27, 0.30))
+        case .paperCream:
+            return ((0.96, 0.95, 0.91), (0.91, 0.88, 0.82))
+        }
+    }
+}
+
+/// 截图窗口装饰顶栏风格（默认 `.none`）。
+public enum ScreenshotWindowChrome: String, Codable, Equatable, Sendable, CaseIterable, Identifiable {
+    case none
+    case macosLight
+    case macosDark
+    case minimalBar
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .none: L("无窗口栏", "None")
+        case .macosLight: L("浅色窗口栏", "Light Chrome")
+        case .macosDark: L("深色窗口栏", "Dark Chrome")
+        case .minimalBar: L("极简眉栏", "Minimal Bar")
+        }
+    }
+
+    public var headerHeightPoints: Double {
+        switch self {
+        case .none: 0
+        case .macosLight, .macosDark: 28
+        case .minimalBar: 20
+        }
     }
 }
 
@@ -471,14 +571,18 @@ public struct ScreenshotToolSizes: Equatable, Sendable, Codable {
     public var textFontNormalized: Double
 
     public init(strokeWidthNormalized: Double, textFontNormalized: Double) {
-        self.strokeWidthNormalized = min(
-            max(strokeWidthNormalized, ScreenshotStyle.strokeWidthRange.lowerBound),
-            ScreenshotStyle.strokeWidthRange.upperBound
-        )
-        self.textFontNormalized = min(
-            max(textFontNormalized, ScreenshotStyle.textFontRange.lowerBound),
-            ScreenshotStyle.textFontRange.upperBound
-        )
+        self.strokeWidthNormalized = strokeWidthNormalized.isFinite
+            ? min(
+                max(strokeWidthNormalized, ScreenshotStyle.strokeWidthRange.lowerBound),
+                ScreenshotStyle.strokeWidthRange.upperBound
+            )
+            : ScreenshotStyle.defaultStrokeWidthNormalized
+        self.textFontNormalized = textFontNormalized.isFinite
+            ? min(
+                max(textFontNormalized, ScreenshotStyle.textFontRange.lowerBound),
+                ScreenshotStyle.textFontRange.upperBound
+            )
+            : ScreenshotStyle.defaultTextFontNormalized
     }
 
     public init(from decoder: Decoder) throws {
@@ -3227,5 +3331,222 @@ public enum ScreenshotStrokeWidth: Int, CaseIterable, Equatable, Sendable {
 
     public var next: ScreenshotStrokeWidth? {
         ScreenshotStrokeWidth(rawValue: rawValue + 1)
+    }
+}
+
+/// 截图 ⌘K AI 助手浮窗的定位策略（画布局部坐标，左上角原点）：
+/// - 优先贴在选区与工具栏的下方，其次上方，避免遮挡截图内容；
+/// - 贴在上方时以底边为锚点向上生长，贴在下方时以顶边为锚点向下生长，对话变长也不会被推出屏幕；
+/// - 用户手动拖动后使用手动位置，并始终限制在屏幕安全边距内。
+public enum ScreenshotAgentDockPlacement {
+    public static let screenMargin: Double = 12
+    public static let gap: Double = 10
+    /// 浮窗外侧空间低于该高度时不再贴边，改为浮在屏幕顶部（可拖动）。
+    public static let minimumUsefulHeight: Double = 170
+
+    public struct Result: Equatable, Sendable {
+        public let frame: ScreenshotRect
+        /// 浮窗允许的最大高度，供对话区据此收缩并改为滚动。
+        public let maxHeight: Double
+
+        public init(frame: ScreenshotRect, maxHeight: Double) {
+            self.frame = frame
+            self.maxHeight = maxHeight
+        }
+    }
+
+    public static func resolve(
+        selection: ScreenshotRect,
+        obstacles: [ScreenshotRect] = [],
+        dockWidth: Double,
+        dockHeight: Double,
+        expandedHeight: Double,
+        canvasWidth: Double,
+        canvasHeight: Double,
+        manualOrigin: (x: Double, y: Double)? = nil
+    ) -> Result {
+        let margin = screenMargin
+        let width = max(1, min(dockWidth, canvasWidth - margin * 2))
+        let screenMaxHeight = max(1, canvasHeight - margin * 2)
+
+        func clampX(_ x: Double) -> Double {
+            min(max(x, margin), max(margin, canvasWidth - margin - width))
+        }
+        func clampedFrame(x: Double, y: Double, maxHeight: Double) -> Result {
+            let height = max(1, min(dockHeight, maxHeight))
+            let clampedY = min(max(y, margin), max(margin, canvasHeight - margin - height))
+            return Result(
+                frame: ScreenshotRect(x: clampX(x), y: clampedY, width: width, height: height),
+                maxHeight: maxHeight
+            )
+        }
+
+        if let manual = manualOrigin {
+            return clampedFrame(x: manual.x, y: manual.y, maxHeight: screenMaxHeight)
+        }
+
+        var top = selection.minY
+        var bottom = selection.maxY
+        for rect in obstacles where rect.area > 0 {
+            top = min(top, rect.minY)
+            bottom = max(bottom, rect.maxY)
+        }
+        let x = selection.midX - width / 2
+        let spaceBelow = canvasHeight - margin - (bottom + gap)
+        let spaceAbove = top - gap - margin
+        let reference = min(max(expandedHeight, dockHeight), screenMaxHeight)
+
+        func below(maxHeight: Double) -> Result {
+            clampedFrame(x: x, y: bottom + gap, maxHeight: maxHeight)
+        }
+        func above(maxHeight: Double) -> Result {
+            let height = max(1, min(dockHeight, maxHeight))
+            return clampedFrame(x: x, y: top - gap - height, maxHeight: maxHeight)
+        }
+
+        if spaceBelow >= reference { return below(maxHeight: spaceBelow) }
+        if spaceAbove >= reference { return above(maxHeight: spaceAbove) }
+        let larger = max(spaceAbove, spaceBelow)
+        if larger >= minimumUsefulHeight {
+            return spaceBelow >= spaceAbove ? below(maxHeight: spaceBelow) : above(maxHeight: spaceAbove)
+        }
+        // 选区几乎占满屏幕：浮在屏幕顶部，用户可拖开。
+        return clampedFrame(x: x, y: margin, maxHeight: min(screenMaxHeight, max(reference, canvasHeight * 0.6)))
+    }
+}
+
+/// 截图工具栏 AI 助手图标悬停快捷气泡的定位策略（画布局部坐标，左上角原点）：
+/// - 优先出现在工具栏下方，其次上方；
+/// - 自动避开截图选区（不遮挡框选区域），并保证气泡完全落在画布安全边距内。
+public enum ScreenshotAgentQuickBubblePlacement {
+    public static let screenMargin: Double = 12
+    public static let gap: Double = 8
+
+    public enum Edge: Equatable, Sendable {
+        case below
+        case above
+    }
+
+    public struct Result: Equatable, Sendable {
+        public let frame: ScreenshotRect
+        public let edge: Edge
+
+        public init(frame: ScreenshotRect, edge: Edge) {
+            self.frame = frame
+            self.edge = edge
+        }
+    }
+
+    public static func resolve(
+        buttonFrame: ScreenshotRect,
+        toolbarFrame: ScreenshotRect,
+        selection: ScreenshotRect,
+        bubbleWidth: Double,
+        bubbleHeight: Double,
+        canvasWidth: Double,
+        canvasHeight: Double
+    ) -> Result {
+        let margin = screenMargin
+        let width = max(1, min(bubbleWidth, canvasWidth - margin * 2))
+        let height = max(1, min(bubbleHeight, canvasHeight - margin * 2))
+        let anchor = toolbarFrame.area > 0 ? toolbarFrame : buttonFrame
+        let anchorCenterX = buttonFrame.area > 0 ? buttonFrame.midX : anchor.midX
+        let x = min(max(anchorCenterX - width / 2, margin), max(margin, canvasWidth - margin - width))
+
+        let belowY = anchor.maxY + gap
+        let aboveY = anchor.minY - gap - height
+        let belowRect = ScreenshotRect(x: x, y: belowY, width: width, height: height)
+        let aboveRect = ScreenshotRect(x: x, y: aboveY, width: width, height: height)
+
+        let belowInBounds = belowY >= margin && (belowY + height) <= (canvasHeight - margin)
+        let aboveInBounds = aboveY >= margin && (aboveY + height) <= (canvasHeight - margin)
+        let sel = selection.standardized
+        let belowClearOfSelection = belowRect.intersection(with: sel) == nil
+        let aboveClearOfSelection = aboveRect.intersection(with: sel) == nil
+
+        // 1. 优先下方且不遮挡选区；2. 否则上方且不遮挡选区。
+        if belowInBounds && belowClearOfSelection {
+            return Result(frame: belowRect, edge: .below)
+        }
+        if aboveInBounds && aboveClearOfSelection {
+            return Result(frame: aboveRect, edge: .above)
+        }
+        // 3. 若因选区极大导致工具栏本就位于选区内，仍优先放在屏幕内不裁切的一侧。
+        if belowInBounds {
+            return Result(frame: belowRect, edge: .below)
+        }
+        if aboveInBounds {
+            return Result(frame: aboveRect, edge: .above)
+        }
+        let clampedBelowY = min(max(belowY, margin), max(margin, canvasHeight - margin - height))
+        let clampedAboveY = min(max(aboveY, margin), max(margin, canvasHeight - margin - height))
+        let spaceBelow = canvasHeight - margin - anchor.maxY
+        let spaceAbove = anchor.minY - margin
+        if spaceBelow >= spaceAbove {
+            return Result(frame: ScreenshotRect(x: x, y: clampedBelowY, width: width, height: height), edge: .below)
+        }
+        return Result(frame: ScreenshotRect(x: x, y: clampedAboveY, width: width, height: height), edge: .above)
+    }
+}
+
+/// 截图选区左上方「当前正在处理的 AI」状态徽章定位（画布局部坐标，左上角原点）：
+/// - 优先放在选区左上角外侧，避开尺寸胶囊与工具栏；
+/// - 贴近屏幕顶边或与工具栏/尺寸胶囊重叠时，自动内收到选区左上角内侧。
+public enum ScreenshotAgentWorkingBadgePlacement {
+    public static let screenMargin: Double = 8
+    public static let outerGap: Double = 8
+    public static let innerInset: Double = 10
+
+    public static func resolve(
+        selection: ScreenshotRect,
+        previewPadding: Double,
+        badgeWidth: Double,
+        badgeHeight: Double,
+        obstacles: [ScreenshotRect] = [],
+        canvasWidth: Double,
+        canvasHeight: Double
+    ) -> ScreenshotRect {
+        let sel = selection.standardized
+        let width = max(1, min(badgeWidth, canvasWidth - screenMargin * 2))
+        let height = max(1, min(badgeHeight, canvasHeight - screenMargin * 2))
+
+        func clamp(_ x: Double, _ y: Double) -> ScreenshotRect {
+            let cx = min(max(x, screenMargin), max(screenMargin, canvasWidth - screenMargin - width))
+            let cy = min(max(y, screenMargin), max(screenMargin, canvasHeight - screenMargin - height))
+            return ScreenshotRect(x: cx, y: cy, width: width, height: height)
+        }
+
+        func isClear(_ candidate: ScreenshotRect) -> Bool {
+            let padded = ScreenshotRect(
+                x: candidate.x - 4,
+                y: candidate.y - 4,
+                width: candidate.width + 8,
+                height: candidate.height + 8
+            )
+            return obstacles.allSatisfy { $0.area <= 0 || padded.intersection(with: $0) == nil }
+        }
+
+        // 1. 选区左上角外侧
+        let outerY = sel.minY - previewPadding - outerGap - height
+        if outerY >= screenMargin {
+            let outer = clamp(sel.minX, outerY)
+            if isClear(outer) {
+                return outer
+            }
+        }
+
+        // 2. 选区左上角内侧
+        let inner = clamp(sel.minX + innerInset, sel.minY + innerInset)
+        if isClear(inner) {
+            return inner
+        }
+
+        // 3. 退回左下角内侧（避免被顶部工具栏遮挡）
+        let innerBottom = clamp(sel.minX + innerInset, sel.maxY - innerInset - height)
+        if isClear(innerBottom) {
+            return innerBottom
+        }
+
+        return inner
     }
 }

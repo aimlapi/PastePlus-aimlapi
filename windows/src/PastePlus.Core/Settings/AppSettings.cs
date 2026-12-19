@@ -1,3 +1,5 @@
+using PastePlus.Core.Services;
+
 namespace PastePlus.Core.Settings;
 
 public sealed record RecordingPreferences
@@ -477,8 +479,14 @@ public sealed record AppSettings
     public uint ScreenshotBackground { get; init; }
     public double ScreenshotStrokeSize { get; init; } = 4.8;
     public double ScreenshotTextSize { get; init; } = 18;
+    /// 截图外框背景预设（与 mac screenshotStyle.backdropPreset 对齐，默认 none）。
+    public string ScreenshotBackdropPreset { get; init; } = "none";
+    /// 截图窗口装饰顶栏样式（与 mac screenshotStyle.windowChrome 对齐，默认 none）。
+    public string ScreenshotWindowChrome { get; init; } = "none";
     public string TranslationEndpoint { get; init; } = "https://api.openai.com/v1/chat/completions";
     public string TranslationModel { get; init; } = "gpt-4.1-mini";
+    /// 截图翻译使用的端点 ID（与 mac screenshotTranslationProviderID 对齐）。
+    public string ScreenshotTranslationProviderID { get; init; } = "";
     public HotKey OcrHotKey { get; init; } = new(0x4F, HotKey.ModControl | HotKey.ModAlt);
     /// <summary>全局直接翻译截图（选区后自动识别并翻译），默认未分配。</summary>
     public HotKey TranslateHotKey { get; init; } = HotKey.Unset;
@@ -656,6 +664,22 @@ public sealed record AppSettings
     public bool IndexClipboardImagesWithOcr { get; init; } = false;
     /// <summary>顺序粘贴队列粘贴下一条的全局快捷键（与 mac pasteQueueNextHotKey 键对齐）。</summary>
     public HotKey PasteQueueNextHotKey { get; init; } = HotKey.Unset;
+    /// <summary>自定义 AI Agent 描述列表（与 mac customAgentDescriptors 键对齐）。</summary>
+    public IReadOnlyList<AgentDescriptor> CustomAgentDescriptors { get; init; } = Array.Empty<AgentDescriptor>();
+    /// <summary>默认外发目标 AI Agent ID（与 mac preferredOutboundAgentID 键对齐）。</summary>
+    public string PreferredOutboundAgentID { get; init; } = "claude-desktop";
+    /// <summary>外发图片给 AI 的最大长边像素上限（640..4096，与 mac agentImageMaxPixelEdge 键对齐）。</summary>
+    public int AgentImageMaxPixelEdge { get; init; } = 1600;
+    /// <summary>是否启用生产级 CLI / MCP 入站服务（与 mac enableAgentCLI 键对齐）。</summary>
+    public bool EnableAgentCli { get; init; }
+    /// <summary>AI 模型端点配置列表（与 mac agentEndpoints 键对齐）。</summary>
+    public IReadOnlyList<ModelEndpointConfiguration> AgentEndpoints { get; init; } = Array.Empty<ModelEndpointConfiguration>();
+    /// <summary>当前激活的模型端点 ID（与 mac activeAgentProviderID 键对齐）。</summary>
+    public string ActiveAgentProviderID { get; init; } = "";
+    /// <summary>向 AI 发送截图辅助任务时是否附带图像（与 mac sendImageToAgent 键对齐）。</summary>
+    public bool SendImageToAgent { get; init; } = true;
+    /// <summary>是否已确认首次使用远程模型端点时的隐私提示（与 mac hasAcceptedRemoteAgentPrivacyNotice 键对齐）。</summary>
+    public bool HasAcceptedRemoteAgentPrivacyNotice { get; init; }
     public IReadOnlyList<QuickActionBinding> QuickActions { get; init; } = Array.Empty<QuickActionBinding>();
     public SettingsGuidance Guidance { get; init; } = new();
 

@@ -92,6 +92,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         clipboardCoordinator.configure(appState: appState)
         PasteQueueController.shared.configure(appState: appState, externalApplicationTracker: externalApplicationTracker)
         ScreenshotPinBoard.shared.configure(appState: appState)
+        InstalledAgentMenuCache.shared.refreshIfNeeded(custom: appState.settings.customAgentDescriptors)
+        AgentRuntimeHost.shared.configure(
+            appState: appState,
+            launchedByCLI: CommandLine.arguments.contains("--launched-by-cli")
+        )
+        NotificationCenter.default.addObserver(
+            forName: Notification.Name("pasteplus.openAgentSettings"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.openAgentSettings()
+            }
+        }
         ScreenshotPinBoard.shared.onEditPinRequested = { [weak self] pinID, payload, pinFrame, screen in
             self?.screenshotController.startPinEdit(
                 pinID: pinID,
@@ -149,6 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         appState.onSettingsChanged = { [weak self] change, nextSettings in
+            AgentRuntimeHost.shared.refreshSocketState(enableCLI: nextSettings.enableAgentCLI)
             if change.autoHideChanged {
                 self?.applyAutoHideSetting()
             }
@@ -177,6 +192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         CrashDiagnosticsMonitor.shared.recordTerminationBegan()
+        AgentRuntimeHost.shared.stopListening()
         #if PASTEPLUS_DEBUG_TOOLS
         debugTools.stopControlPlane()
         #endif
@@ -511,6 +527,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                     self.menuBarDropdown?.hide()
                     self.historyPanel?.hide(reason: "quickAction")
+                case .sendToPreferredAgent:
+                    self.menuBarDropdown?.hide()
+                    self.historyPanel?.hide(reason: "quickAction")
+                    AgentOutboundService.sendRecord(
+                        record,
+                        to: self.appState.settings.preferredOutboundAgentID,
+                        appState: self.appState
+                    ) { [weak self] result in
+                        switch result {
+                        case let .success(message):
+                            self?.appState.permissionMessage = message
+                        case let .failure(error):
+                            self?.appState.permissionMessage = error.localizedDescription
+                            NSSound.beep()
+                        }
+                    }
                 case .download:
                     let configuredPath = self.appState.settings.exportDirectoryPath
                     let exportFormat = self.appState.settings.imageExportFormat
@@ -873,6 +905,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.historyPanel?.setMouseEventsEnabled(true)
             }
         }
+    }
+
+    private func openAgentSettings() {
+        if settingsPanel?.isVisible != true {
+            SettingsPanelNavigation.pendingSection = .agents
+        }
+        showSettingsPanel()
     }
 
     private func showSettingsPanel() {

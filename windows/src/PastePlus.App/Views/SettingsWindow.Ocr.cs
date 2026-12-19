@@ -144,6 +144,12 @@ public sealed partial class SettingsWindow
             }
         }
 
+        rows.Add(Row(
+            L("索引剪贴板图片文字", "Index Clipboard Image Text"),
+            null,
+            Toggle(current.IndexClipboardImagesWithOcr, on => _settings.Update(s => s with { IndexClipboardImagesWithOcr = on })),
+            help: L("后台离线识别复制图片里的文字，使历史搜索可直接搜出截图内容。", "Recognize text in copied images offline in the background so History search finds screenshots by text.")));
+
         var group = Group(L("文字识别", "Text Recognition"), null, rows.ToArray());
         _ocrGroup = group;
         RegisterSearchTarget("screenshot_ocr", group);

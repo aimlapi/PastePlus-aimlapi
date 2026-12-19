@@ -2,8 +2,8 @@ using PastePlus.Core.Models;
 
 namespace PastePlus.Core.Settings;
 
-/// <summary>快速操作支持粘贴、下载和钉图。</summary>
-public enum QuickAction { Paste, Download, Pin }
+/// <summary>快速操作支持粘贴、下载、钉图与发送到 AI。</summary>
+public enum QuickAction { Paste, Download, Pin, SendToPreferredAgent }
 
 /// <summary>从完整历史中取记录的范围，文本包含链接。</summary>
 public enum QuickActionSource { All, Text, Image, Favorites }
@@ -18,14 +18,14 @@ public sealed record QuickActionBinding
     public HotKey HotKey { get; init; } = HotKey.Unset;
 
     public string Title => L(
-        $"{Action switch { QuickAction.Paste => "粘贴", QuickAction.Pin => "钉图", _ => "下载" }} · {Source switch
+        $"{Action switch { QuickAction.Paste => "粘贴", QuickAction.Pin => "钉图", QuickAction.SendToPreferredAgent => "发送到 AI", _ => "下载" }} · {Source switch
         {
             QuickActionSource.Text => "文本",
             QuickActionSource.Image => "图片",
             QuickActionSource.Favorites => "收藏",
             _ => "全部",
         }} · 第 {Position} 项",
-        $"{Action switch { QuickAction.Paste => "Paste", QuickAction.Pin => "Pin", _ => "Download" }} · {Source switch
+        $"{Action switch { QuickAction.Paste => "Paste", QuickAction.Pin => "Pin", QuickAction.SendToPreferredAgent => "Send to AI", _ => "Download" }} · {Source switch
         {
             QuickActionSource.Text => "Text",
             QuickActionSource.Image => "Images",
@@ -41,5 +41,5 @@ public sealed record QuickActionBinding
             _ => HistoryFilter.All,
         },
         FavoritesOnly: Source == QuickActionSource.Favorites,
-        Offset: Position - 1, Limit: 1);
+        Offset: Math.Clamp(Position, 1, 5) - 1, Limit: 1);
 }

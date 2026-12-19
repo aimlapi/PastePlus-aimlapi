@@ -53,6 +53,45 @@ extension SettingsPanelView {
                 ) {
                     SettingsToggle(isOn: screenshotShadowBinding)
                 }
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title: L("默认背景框", "Default Backdrop"),
+                    detail: L("导出与复制截图时可叠加纯色、渐变或自动取色衬底。", "Optional solid, gradient, or auto-tinted framing behind exports.")
+                ) {
+                    Picker(L("默认背景框", "Default Backdrop"), selection: screenshotBackdropBinding) {
+                        ForEach(ScreenshotBackdropPreset.allCases) { preset in
+                            Text(preset.title).tag(preset)
+                        }
+                    }
+                    .settingsMenuPicker()
+                }
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title: L("默认窗口顶栏", "Default Window Chrome"),
+                    detail: L("在截图上方附加浅色/深色窗口栏或极简眉栏。", "Optionally prepend a window header chrome bar on export.")
+                ) {
+                    Picker(L("默认窗口顶栏", "Default Window Chrome"), selection: screenshotWindowChromeBinding) {
+                        ForEach(ScreenshotWindowChrome.allCases) { chrome in
+                            Text(chrome.title).tag(chrome)
+                        }
+                    }
+                    .settingsMenuPicker()
+                }
+            }
+
+            SettingsGroup(
+                title: L("文字识别与翻译", "OCR & Translation"),
+                help: L("截图提字后可直接触发翻译与原位译文图；支持系统离线翻译、本机 CLI Agent（Claude / Codex / Antigravity）及自定义大模型。", "Translate recognized screenshot text via Apple system translation, local CLI agents (Claude / Codex / Antigravity), or configured model endpoints.")
+            ) {
+                ScreenshotTranslationEngineSettingsRow(
+                    appState: appState,
+                    selection: screenshotTranslationProviderBinding,
+                    onConfigureModels: { navigateTo(section: .agents) }
+                )
             }
 
             SettingsGroup(title: L("截图记忆", "Capture Memory")) {
@@ -485,6 +524,89 @@ extension SettingsPanelView {
             appState.updateSettings {
                 $0.screenshotStyle.captureOccludedWindows = value
             }
+        }
+    }
+
+    private var screenshotBackdropBinding: Binding<ScreenshotBackdropPreset> {
+        Binding {
+            appState.settings.screenshotStyle.backdropPreset
+        } set: { value in
+            appState.updateSettings {
+                $0.screenshotStyle.backdropPreset = value
+            }
+        }
+    }
+
+    private var screenshotWindowChromeBinding: Binding<ScreenshotWindowChrome> {
+        Binding {
+            appState.settings.screenshotStyle.windowChrome
+        } set: { value in
+            appState.updateSettings {
+                $0.screenshotStyle.windowChrome = value
+            }
+        }
+    }
+
+    private var screenshotTranslationProviderBinding: Binding<String> {
+        Binding {
+            appState.settings.screenshotTranslationProviderID
+        } set: { value in
+            appState.updateSettings {
+                $0.screenshotTranslationProviderID = value
+            }
+        }
+    }
+}
+
+private struct ScreenshotTranslationEngineSettingsRow: View {
+    @ObservedObject var appState: AppState
+    let selection: Binding<String>
+    let onConfigureModels: () -> Void
+
+    @State private var installedCLIs: [AgentDescriptor] = []
+
+    var body: some View {
+        SettingsRow(
+            title: L("OCR 翻译引擎", "OCR Translation Engine"),
+            detail: L("默认使用 macOS 离线系统翻译；也可直接选用本机 CLI（Claude / Codex / Antigravity）或大模型端点。", "Uses Apple system translation by default, or any local CLI (Claude / Codex / Antigravity) or model endpoint.")
+        ) {
+            HStack(spacing: 8) {
+                Picker(L("OCR 翻译引擎", "OCR Translation Engine"), selection: selection) {
+                    Text(
+                        ScreenshotTranslationProviderResolver.isAppleSystemAvailable
+                            ? L("系统离线翻译（macOS 15+）", "Apple System Translation")
+                            : L("系统离线翻译（需 macOS 15+）", "System Translation (macOS 15+)")
+                    )
+                    .tag("")
+
+                    ForEach(installedCLIs) { cli in
+                        Text("\(cli.displayName) · \(L("本机 CLI", "Local CLI"))")
+                            .tag(LocalAgentProviderID.cliID(for: cli.id))
+                    }
+
+                    ForEach(appState.settings.agentEndpoints) { ep in
+                        Text("\(ep.name) · \(ep.modelIdentifier.isEmpty ? L("未设模型", "No model") : ep.modelIdentifier)")
+                            .tag(ep.id)
+                    }
+                }
+                .settingsMenuPicker(width: 200)
+
+                if installedCLIs.isEmpty && appState.settings.agentEndpoints.isEmpty {
+                    Button(L("配置引擎…", "Configure…")) {
+                        onConfigureModels()
+                    }
+                    .buttonStyle(CapsuleActionButtonStyle(isProminent: false))
+                }
+            }
+        }
+        .task(id: appState.settings.customAgentDescriptors) {
+            let custom = appState.settings.customAgentDescriptors
+            let detected = await Task.detached(priority: .utility) {
+                _ = LoginShellEnvironment.shared.environment()
+                return LocalAgentRuntime.shared.installedSupportedCLIs(custom: custom)
+            }.value
+            guard !Task.isCancelled else { return }
+            installedCLIs = detected
         }
     }
 }

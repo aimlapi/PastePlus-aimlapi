@@ -120,16 +120,75 @@ protocol ScreenshotTranslationProviding {
 
 enum ScreenshotTranslationProviderKind: Equatable, Sendable {
     case appleSystem
+    case localAgent(LocalAgentTarget)
 }
 
 enum ScreenshotTranslationProviderResolver {
-    static var preferredProvider: ScreenshotTranslationProviderKind? {
+    static var isAppleSystemAvailable: Bool {
         #if canImport(Translation)
         if #available(macOS 15.0, *) {
-            return .appleSystem
+            return true
         }
         #endif
-        return nil
+        return false
+    }
+
+    static var preferredProvider: ScreenshotTranslationProviderKind? {
+        isAppleSystemAvailable ? .appleSystem : nil
+    }
+
+    static func resolve(settings: AppSettings) -> ScreenshotTranslationProviderKind? {
+        let configuredID = settings.screenshotTranslationProviderID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !configuredID.isEmpty {
+            if let cliAgentID = LocalAgentProviderID.parseCLIID(from: configuredID),
+               LocalAgentRuntime.shared.supportedCLIIDs.contains(cliAgentID),
+               let descriptor = AgentRegistry.descriptor(id: cliAgentID, custom: settings.customAgentDescriptors),
+               AgentOutboundService.executableURL(for: descriptor) != nil {
+                return .localAgent(.cli(descriptor))
+            }
+            if let endpoint = settings.agentEndpoints.first(where: { $0.id == configuredID }) {
+                return .localAgent(.endpoint(endpoint))
+            }
+        }
+        return preferredProvider
+    }
+}
+
+enum LocalAgentTranslationService {
+    static func translateTexts(
+        _ texts: [String],
+        sourceLanguage: String,
+        targetLanguage: String,
+        target: LocalAgentTarget,
+        preference: LocalAgentCLIPreference? = nil
+    ) async throws -> [String] {
+        guard !texts.isEmpty else { return [] }
+        let payloadData = try JSONSerialization.data(withJSONObject: ["texts": texts], options: [])
+        let payloadJSON = String(data: payloadData, encoding: .utf8) ?? "{\"texts\":[]}"
+
+        let systemPrompt = """
+        You are a precise UI/document translator.
+        Translate every string in the input JSON array from \(sourceLanguage) to \(targetLanguage).
+        Preserve code snippets, identifiers, numbers, and line breaks naturally.
+        Return ONLY valid JSON in the exact shape (no markdown fences, no commentary):
+        {"translations": ["translated string 1", ...]}
+        The `translations` array MUST contain exactly \(texts.count) strings in the same order as `texts`.
+        """
+
+        let result = try await LocalAgentRuntime.shared.run(
+            target: target,
+            request: LocalAgentTurnRequest(
+                systemPrompt: systemPrompt,
+                userPrompt: payloadJSON,
+                imagePNGData: nil,
+                timeoutSeconds: 60
+            ).applying(preference)
+        )
+
+        if let parsed = LocalAgentTranslationParser.parse(result.text, expectedCount: texts.count) {
+            return parsed
+        }
+        throw ModelChatClientError.malformedResponse
     }
 }
 

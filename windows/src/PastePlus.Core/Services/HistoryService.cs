@@ -74,6 +74,9 @@ public sealed class HistoryService : IAsyncDisposable
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>供后台图片 OCR 索引等外部写入方通知面板刷新搜索索引。</summary>
+    public void NotifyStoreUpdated() => NotifyChanged();
+
     public void Start()
     {
         if (Volatile.Read(ref _disposed) != 0) return;

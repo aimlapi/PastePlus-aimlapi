@@ -17,6 +17,7 @@ let package = Package(
     products: [
         // Product name is the on-disk executable (CFBundleExecutable).
         .executable(name: "PastePlus", targets: ["PastePlus"]),
+        .executable(name: "pasteplus", targets: ["PastePlusAgentHelper"]),
         .executable(name: "pasteplus-cli", targets: ["PastePlusCLI"]),
         .executable(name: "PastePlusCoreBehaviorTests", targets: ["PastePlusCoreBehaviorTests"]),
         .library(name: "PastePlusCore", targets: ["PastePlusCore"])
@@ -26,13 +27,18 @@ let package = Package(
     ],
     targets: [
         .target(
+            name: "PastePlusAgentWire"
+        ),
+        .target(
             name: "PastePlusCore",
+            dependencies: ["PastePlusAgentWire"],
             swiftSettings: debugToolsSettings
         ),
         .executableTarget(
             name: "PastePlus",
             dependencies: [
                 "PastePlusCore",
+                "PastePlusAgentWire",
                 .product(name: "Sparkle", package: "Sparkle")
             ],
             exclude: [
@@ -50,8 +56,12 @@ let package = Package(
             ]
         ),
         .executableTarget(
+            name: "PastePlusAgentHelper",
+            dependencies: ["PastePlusAgentWire"]
+        ),
+        .executableTarget(
             name: "PastePlusCoreBehaviorTests",
-            dependencies: ["PastePlusCore"],
+            dependencies: ["PastePlusCore", "PastePlusAgentWire"],
             swiftSettings: debugToolsSettings
         ),
         .executableTarget(
