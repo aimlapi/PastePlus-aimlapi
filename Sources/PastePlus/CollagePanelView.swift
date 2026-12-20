@@ -3,9 +3,15 @@ import PastePlusCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 格子里的图片：来自剪贴板历史（带记录 ID）或从访达拖入的文件。
+/// 拼图左侧列表的一张可选图片：来自 `.image` 记录，或从 `.file` 记录展开出的本地图片文件。
+private struct CollageSourceItem: Identifiable, Hashable, Sendable {
+    var id: String
+    var path: String
+}
+
+/// 格子里的图片：来自剪贴板历史（带来源 ID）或从访达拖入的文件。
 private struct CollageSlotImage: Hashable {
-    var recordID: UUID?
+    var sourceID: String?
     var path: String
 }
 
@@ -41,7 +47,7 @@ struct CollagePanelView: View {
     @State private var statusMessage: String?
     @State private var statusTask: Task<Void, Never>?
     @State private var dragOverSlotID: Int?
-    @State private var pagedImageRecords: [ClipboardRecord] = []
+    @State private var pagedImageSources: [CollageSourceItem] = []
 
     /// Canvas workspace viewport (preview only; does not affect export).
     @State private var viewportZoom: CGFloat = 1
@@ -69,8 +75,8 @@ struct CollagePanelView: View {
         CollageTemplateCatalog.template(id: selectedTemplateID) ?? CollageTemplateCatalog.default
     }
 
-    private var imageRecords: [ClipboardRecord] {
-        pagedImageRecords
+    private var imageSources: [CollageSourceItem] {
+        pagedImageSources
     }
 
     private var selectedAspectID: String {
@@ -111,19 +117,19 @@ struct CollagePanelView: View {
     }
 
     /// 历史图片 → 所在格子序号（从 1 开始），用于缩略图角标。
-    private var slotNumberByRecordID: [UUID: Int] {
-        var result: [UUID: Int] = [:]
+    private var slotNumberBySourceID: [String: Int] {
+        var result: [String: Int] = [:]
         for (slotID, image) in slotImages {
-            guard let recordID = image.recordID else { continue }
-            result[recordID] = min(result[recordID] ?? Int.max, slotID + 1)
+            guard let sourceID = image.sourceID else { continue }
+            result[sourceID] = min(result[sourceID] ?? Int.max, slotID + 1)
         }
         return result
     }
 
     private var canAutoFill: Bool {
         guard filledSlotCount < selectedTemplate.slots.count else { return false }
-        let used = Set(slotImages.values.compactMap(\.recordID))
-        return imageRecords.contains { !used.contains($0.id) }
+        let used = Set(slotImages.values.compactMap(\.sourceID))
+        return imageSources.contains { !used.contains($0.id) }
     }
 
     var body: some View {
@@ -147,18 +153,18 @@ struct CollagePanelView: View {
             if isPanelVisible {
                 HStack(spacing: 0) {
                     CollageSourcePanel(
-                        imageRecords: imageRecords,
-                        slotNumberByRecordID: slotNumberByRecordID,
-                        selectedPagerRecordID: workspaceMode == .longPager ? pagerSourceImage?.recordID : nil,
+                        imageSources: imageSources,
+                        slotNumberBySourceID: slotNumberBySourceID,
+                        selectedPagerSourceID: workspaceMode == .longPager ? pagerSourceImage?.sourceID : nil,
                         canAutoFill: canAutoFill && workspaceMode == .grid,
                         isLongPagerMode: workspaceMode == .longPager,
                         themeRevision: theme.revision,
                         onAutoFill: autoFill,
-                        onSelectRecord: { record in
+                        onSelectItem: { item in
                             if workspaceMode == .longPager {
-                                selectPagerRecord(record)
+                                selectPagerItem(item)
                             } else {
-                                fillFromRecord(record)
+                                fillFromItem(item)
                             }
                         }
                     )
@@ -310,7 +316,8 @@ struct CollagePanelView: View {
         #endif
     }
 
-    /// 查询跟随视图任务取消，旧查询不能覆盖重新打开后的列表。
+    /// 查询跟随视图任务取消，旧查询不能覆盖重新打开后的列表；
+    /// 同时兼容 `.image` 记录与访达/历史中复制的单张或多张图片 `.file` 记录。
     private func reloadImagePage() async {
         let records = await appState.historyRecordWindow(
             kind: .image,
@@ -318,7 +325,39 @@ struct CollagePanelView: View {
             maximumCount: 300
         )
         guard !Task.isCancelled else { return }
-        pagedImageRecords = records.filter { $0.imagePath != nil }
+        let expanded = await Task.detached(priority: .utility) { () -> [CollageSourceItem] in
+            var items: [CollageSourceItem] = []
+            items.reserveCapacity(min(records.count, 300))
+            var seenPaths = Set<String>()
+            let maxItems = 300
+            for record in records {
+                if Task.isCancelled || items.count >= maxItems { break }
+                switch record.kind {
+                case .image:
+                    guard let path = record.imagePath, !path.isEmpty else { continue }
+                    if seenPaths.insert(path).inserted {
+                        items.append(CollageSourceItem(id: record.id.uuidString, path: path))
+                    }
+                case .file:
+                    let imagePaths = ClipboardImageFileClassifier.imageFilePaths(inFileRecordText: record.text)
+                    for (index, path) in imagePaths.enumerated() {
+                        if Task.isCancelled || items.count >= maxItems { break }
+                        guard seenPaths.insert(path).inserted else { continue }
+                        let url = URL(fileURLWithPath: path)
+                        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey]),
+                              values.isRegularFile == true else {
+                            continue
+                        }
+                        items.append(CollageSourceItem(id: "\(record.id.uuidString)#\(index)", path: path))
+                    }
+                case .text, .link:
+                    continue
+                }
+            }
+            return items
+        }.value
+        guard !Task.isCancelled else { return }
+        pagedImageSources = expanded
     }
 
     private func loadCollagePreferencesIfNeeded() {
@@ -1273,15 +1312,13 @@ struct CollagePanelView: View {
             schedulePagerAnalysis()
             return
         }
-        let candidates: [(id: UUID, path: String)] = imageRecords.prefix(24).compactMap { record in
-            record.imagePath.map { (record.id, $0) }
-        }
+        let candidates: [(id: String, path: String)] = imageSources.prefix(24).map { ($0.id, $0.path) }
         guard !candidates.isEmpty else { return }
 
         defaultPagerPickTask?.cancel()
         defaultPagerPickTask = Task { @MainActor in
-            let work = Task.detached(priority: .userInitiated) { () -> (id: UUID, path: String, size: CGSize?)? in
-                var best: (id: UUID, path: String, size: CGSize?)?
+            let work = Task.detached(priority: .userInitiated) { () -> (id: String, path: String, size: CGSize?)? in
+                var best: (id: String, path: String, size: CGSize?)?
                 var bestAspectRatio = 0.0
                 for candidate in candidates {
                     if Task.isCancelled { return nil }
@@ -1309,18 +1346,17 @@ struct CollagePanelView: View {
             }
             guard !Task.isCancelled, pagerSourceImage == nil, let picked else { return }
             defaultPagerPickTask = nil
-            pagerSourceImage = CollageSlotImage(recordID: picked.id, path: picked.path)
+            pagerSourceImage = CollageSlotImage(sourceID: picked.id, path: picked.path)
             pagerSourcePixelSize = picked.size
             selectedPagerSliceIndex = 0
             schedulePagerAnalysis()
         }
     }
 
-    private func selectPagerRecord(_ record: ClipboardRecord) {
-        guard let path = record.imagePath else { return }
+    private func selectPagerItem(_ item: CollageSourceItem) {
         defaultPagerPickTask?.cancel()
         defaultPagerPickTask = nil
-        pagerSourceImage = CollageSlotImage(recordID: record.id, path: path)
+        pagerSourceImage = CollageSlotImage(sourceID: item.id, path: item.path)
         pagerSourcePixelSize = nil
         selectedPagerSliceIndex = 0
         schedulePagerAnalysis()
@@ -1338,7 +1374,7 @@ struct CollagePanelView: View {
         }
         defaultPagerPickTask?.cancel()
         defaultPagerPickTask = nil
-        pagerSourceImage = CollageSlotImage(recordID: nil, path: url.path)
+        pagerSourceImage = CollageSlotImage(sourceID: nil, path: url.path)
         pagerSourcePixelSize = nil
         selectedPagerSliceIndex = 0
         schedulePagerAnalysis()
@@ -1348,12 +1384,10 @@ struct CollagePanelView: View {
         for payload in payloads {
             switch payload {
             case let .text(raw):
-                if let recordID = UUID(uuidString: raw),
-                   let record = imageRecords.first(where: { $0.id == recordID }),
-                   let path = record.imagePath {
+                if let item = imageSources.first(where: { $0.id == raw }) {
                     defaultPagerPickTask?.cancel()
                     defaultPagerPickTask = nil
-                    pagerSourceImage = CollageSlotImage(recordID: recordID, path: path)
+                    pagerSourceImage = CollageSlotImage(sourceID: item.id, path: item.path)
                     pagerSourcePixelSize = nil
                     selectedPagerSliceIndex = 0
                     schedulePagerAnalysis()
@@ -1363,7 +1397,7 @@ struct CollagePanelView: View {
                 if let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image) {
                     defaultPagerPickTask?.cancel()
                     defaultPagerPickTask = nil
-                    pagerSourceImage = CollageSlotImage(recordID: nil, path: url.path)
+                    pagerSourceImage = CollageSlotImage(sourceID: nil, path: url.path)
                     pagerSourcePixelSize = nil
                     selectedPagerSliceIndex = 0
                     schedulePagerAnalysis()
@@ -1561,14 +1595,13 @@ struct CollagePanelView: View {
 
     // MARK: - Slot editing
 
-    private func fillFromRecord(_ record: ClipboardRecord) {
-        guard let path = record.imagePath else { return }
+    private func fillFromItem(_ item: CollageSourceItem) {
         let previous = slotImages
         slotImages = CollageFillPolicy.assignmentsAfterClick(
             current: slotImages,
             slotCount: selectedTemplate.slots.count,
             selectedSlot: selectedSlotID,
-            recordID: CollageSlotImage(recordID: record.id, path: path)
+            recordID: CollageSlotImage(sourceID: item.id, path: item.path)
         )
         // Reset placement for slots whose image actually changed.
         for (slotID, assigned) in slotImages where previous[slotID] != assigned {
@@ -1582,9 +1615,7 @@ struct CollagePanelView: View {
     }
 
     private func autoFill() {
-        let candidates = imageRecords.compactMap { record in
-            record.imagePath.map { CollageSlotImage(recordID: record.id, path: $0) }
-        }
+        let candidates = imageSources.map { CollageSlotImage(sourceID: $0.id, path: $0.path) }
         let previous = slotImages
         slotImages = CollageFillPolicy.autoFilled(
             current: slotImages,
@@ -1650,10 +1681,8 @@ struct CollagePanelView: View {
                     swapSlots(source, slotID)
                     return
                 }
-                if let recordID = UUID(uuidString: raw),
-                   let record = imageRecords.first(where: { $0.id == recordID }),
-                   let path = record.imagePath {
-                    assign(CollageSlotImage(recordID: recordID, path: path), to: slotID)
+                if let item = imageSources.first(where: { $0.id == raw }) {
+                    assign(CollageSlotImage(sourceID: item.id, path: item.path), to: slotID)
                     return
                 }
             case let .file(url):
@@ -1668,9 +1697,9 @@ struct CollagePanelView: View {
             }
             return
         }
-        assign(CollageSlotImage(recordID: nil, path: first.path), to: slotID)
+        assign(CollageSlotImage(sourceID: nil, path: first.path), to: slotID)
         // 多个文件依次填入后续空格。
-        var remaining = files.dropFirst().map { CollageSlotImage(recordID: nil, path: $0.path) }[...]
+        var remaining = files.dropFirst().map { CollageSlotImage(sourceID: nil, path: $0.path) }[...]
         for slot in selectedTemplate.slots where slotImages[slot.id] == nil {
             guard let next = remaining.popFirst() else { break }
             slotImages[slot.id] = next
@@ -1986,19 +2015,19 @@ struct CollagePanelView: View {
 }
 
 private struct CollageSourcePanel: View, Equatable {
-    let imageRecords: [ClipboardRecord]
-    let slotNumberByRecordID: [UUID: Int]
-    let selectedPagerRecordID: UUID?
+    let imageSources: [CollageSourceItem]
+    let slotNumberBySourceID: [String: Int]
+    let selectedPagerSourceID: String?
     let canAutoFill: Bool
     let isLongPagerMode: Bool
     let themeRevision: UInt
     let onAutoFill: () -> Void
-    let onSelectRecord: (ClipboardRecord) -> Void
+    let onSelectItem: (CollageSourceItem) -> Void
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.imageRecords == rhs.imageRecords
-            && lhs.slotNumberByRecordID == rhs.slotNumberByRecordID
-            && lhs.selectedPagerRecordID == rhs.selectedPagerRecordID
+        lhs.imageSources == rhs.imageSources
+            && lhs.slotNumberBySourceID == rhs.slotNumberBySourceID
+            && lhs.selectedPagerSourceID == rhs.selectedPagerSourceID
             && lhs.canAutoFill == rhs.canAutoFill
             && lhs.isLongPagerMode == rhs.isLongPagerMode
             && lhs.themeRevision == rhs.themeRevision
@@ -2011,8 +2040,8 @@ private struct CollageSourcePanel: View, Equatable {
                 Text(L("图片", "Images"))
                     .font(PanelDesign.labelFont)
                     .foregroundStyle(PanelDesign.textPrimary)
-                if !imageRecords.isEmpty {
-                    Text("\(imageRecords.count)")
+                if !imageSources.isEmpty {
+                    Text("\(imageSources.count)")
                         .font(.system(size: 10, weight: .semibold, design: .rounded))
                         .foregroundStyle(PanelDesign.textDim)
                 }
@@ -2033,7 +2062,7 @@ private struct CollageSourcePanel: View, Equatable {
             .padding(.top, 12)
             .padding(.bottom, 10)
 
-            if imageRecords.isEmpty {
+            if imageSources.isEmpty {
                 VStack(spacing: 10) {
                     Image(appSymbol: "photo.on.rectangle.angled", pointSize: 22)
                         .foregroundStyle(PanelDesign.textDim)
@@ -2057,15 +2086,15 @@ private struct CollageSourcePanel: View, Equatable {
                         ],
                         spacing: 8
                     ) {
-                        ForEach(imageRecords) { record in
+                        ForEach(imageSources) { item in
                             CollageSourceThumbnail(
-                                path: record.imagePath,
-                                slotNumber: isLongPagerMode ? nil : slotNumberByRecordID[record.id],
-                                isSelectedHighlight: isLongPagerMode && selectedPagerRecordID == record.id
+                                path: item.path,
+                                slotNumber: isLongPagerMode ? nil : slotNumberBySourceID[item.id],
+                                isSelectedHighlight: isLongPagerMode && selectedPagerSourceID == item.id
                             ) {
-                                onSelectRecord(record)
+                                onSelectItem(item)
                             }
-                            .draggable(record.id.uuidString)
+                            .draggable(item.id)
                         }
                     }
                     .padding(.horizontal, 12)

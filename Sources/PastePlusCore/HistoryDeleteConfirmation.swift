@@ -19,7 +19,7 @@ public struct HistoryDeletion: Equatable, Hashable, Sendable {
     }
 
     public func matches(_ record: ClipboardRecord) -> Bool {
-        guard kind.contains(record.kind) else { return false }
+        guard kind.matches(record) else { return false }
         if favoritesOnly { return record.favoritedAt != nil }
         return includingFavorites || record.favoritedAt == nil
     }
@@ -34,6 +34,15 @@ extension HistoryQuery.Kind {
         case .image: kind == .image
         case .file: kind == .file
         case .textAndLink: kind == .text || kind == .link
+        }
+    }
+
+    public func matches(_ record: ClipboardRecord) -> Bool {
+        switch self {
+        case .image:
+            return ClipboardImageFileClassifier.matchesImageCategory(record)
+        case .all, .text, .link, .file, .textAndLink:
+            return contains(record.kind)
         }
     }
 }

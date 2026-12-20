@@ -140,7 +140,7 @@ private struct ScreenshotSelectingHoverOverlay: View {
     }
 }
 
-/// Isolated dim-mask overlay observing `ScreenshotSelectionDragState` during `.selecting` drag.
+/// Isolated dim-mask & live backdrop/window-chrome overlay observing `ScreenshotSelectionDragState`.
 private struct ScreenshotDimOverlayView: View {
     let phase: CaptureInteractionState
     let selection: ScreenshotRect?
@@ -148,6 +148,7 @@ private struct ScreenshotDimOverlayView: View {
     let origin: CGPoint
     let screenHeight: Double
     let style: ScreenshotStyle
+    let autoBackdropStops: ScreenshotBackdropGradientStops?
 
     private var activeSelection: ScreenshotRect? {
         switch phase {
@@ -163,49 +164,126 @@ private struct ScreenshotDimOverlayView: View {
             let fullBounds = CGRect(origin: .zero, size: canvasSize)
             if let rect = activeSelection {
                 let content = ScreenshotOverlayGeometry.localRect(rect, origin: origin, screenHeight: screenHeight)
-                let radius = ScreenshotOverlayGeometry.previewCornerRadius(style: style, content: content)
-                let padding = ScreenshotOverlayGeometry.previewPadding(style: style)
+                let showFraming = phase == .annotating || phase == .exporting
+                let effectiveStyle = showFraming ? style : ScreenshotStyle(
+                    cornerRadius: style.cornerRadius,
+                    shadowEnabled: false,
+                    contentPadding: style.contentPadding
+                )
+                let layout = ScreenshotExportLayout.framedLayout(
+                    contentWidth: Double(content.width),
+                    contentHeight: Double(content.height),
+                    style: effectiveStyle,
+                    scale: 1.0
+                )
+                let radius = CGFloat(layout.cornerRadius)
+                let chromeH = CGFloat(layout.chromeHeight)
+                let padX = CGFloat(layout.paddingX)
+                let padY = CGFloat(layout.paddingY)
+                let cardRect = CGRect(
+                    x: content.minX,
+                    y: content.minY - chromeH,
+                    width: content.width,
+                    height: content.height + chromeH
+                )
+                let outerRect = CGRect(
+                    x: cardRect.minX - padX,
+                    y: cardRect.minY - padY,
+                    width: CGFloat(layout.canvasWidth),
+                    height: CGFloat(layout.canvasHeight)
+                )
+                let cardPath = Path(roundedRect: cardRect, cornerRadius: radius, style: .continuous)
 
-                if padding > 0.5 {
-                    let outer = content.insetBy(dx: -padding, dy: -padding)
-                    let outerRadius = radius + padding * 0.15
-
+                if showFraming && effectiveStyle.backdropPreset != .none {
                     var outerMask = Path(fullBounds)
-                    outerMask.addRoundedRect(
-                        in: outer,
-                        cornerSize: CGSize(width: outerRadius, height: outerRadius),
-                        style: .continuous
-                    )
+                    outerMask.addRect(outerRect)
                     context.fill(
                         outerMask,
                         with: .color(.black.opacity(0.50)),
                         style: FillStyle(eoFill: true)
                     )
 
-                    var paddingRing = Path(roundedRect: outer, cornerRadius: outerRadius, style: .continuous)
-                    paddingRing.addRoundedRect(
-                        in: content,
-                        cornerSize: CGSize(width: radius, height: radius),
-                        style: .continuous
+                    let colors = ScreenshotBackdropVisuals.gradientColors(
+                        for: effectiveStyle.backdropPreset,
+                        autoStops: autoBackdropStops
                     )
-                    // Matches prior `.destinationOut` white@0.55 over black@0.50: 0.50 * (1 - 0.55) = 0.225.
-                    context.fill(
-                        paddingRing,
-                        with: .color(.black.opacity(0.225)),
-                        style: FillStyle(eoFill: true)
+                    let gradientShading = GraphicsContext.Shading.linearGradient(
+                        Gradient(colors: colors),
+                        startPoint: CGPoint(x: outerRect.minX, y: outerRect.minY),
+                        endPoint: CGPoint(x: outerRect.maxX, y: outerRect.maxY)
                     )
+
+                    var backdropRing = Path(outerRect)
+                    backdropRing.addPath(cardPath)
+                    context.fill(backdropRing, with: gradientShading, style: FillStyle(eoFill: true))
+
+                    if chromeH > 0.5 {
+                        let chromeRect = CGRect(
+                            x: cardRect.minX,
+                            y: cardRect.minY,
+                            width: cardRect.width,
+                            height: chromeH
+                        )
+                        context.drawLayer { layer in
+                            layer.clip(to: cardPath)
+                            if effectiveStyle.windowChrome == .minimalBar {
+                                layer.fill(Path(chromeRect), with: gradientShading)
+                            }
+                            ScreenshotBackdropVisuals.drawWindowChrome(
+                                effectiveStyle.windowChrome,
+                                in: chromeRect,
+                                context: &layer
+                            )
+                        }
+                    }
                 } else {
-                    var mask = Path(fullBounds)
-                    mask.addRoundedRect(
-                        in: content,
-                        cornerSize: CGSize(width: radius, height: radius),
-                        style: .continuous
-                    )
-                    context.fill(
-                        mask,
-                        with: .color(.black.opacity(0.50)),
-                        style: FillStyle(eoFill: true)
-                    )
+                    if padX > 0.5 || padY > 0.5 {
+                        let outerRadius = radius + min(padX, padY) * 0.15
+                        var outerMask = Path(fullBounds)
+                        outerMask.addRoundedRect(
+                            in: outerRect,
+                            cornerSize: CGSize(width: outerRadius, height: outerRadius),
+                            style: .continuous
+                        )
+                        context.fill(
+                            outerMask,
+                            with: .color(.black.opacity(0.50)),
+                            style: FillStyle(eoFill: true)
+                        )
+
+                        var paddingRing = Path(roundedRect: outerRect, cornerRadius: outerRadius, style: .continuous)
+                        paddingRing.addPath(cardPath)
+                        context.fill(
+                            paddingRing,
+                            with: .color(.black.opacity(0.225)),
+                            style: FillStyle(eoFill: true)
+                        )
+                    } else {
+                        var mask = Path(fullBounds)
+                        mask.addPath(cardPath)
+                        context.fill(
+                            mask,
+                            with: .color(.black.opacity(0.50)),
+                            style: FillStyle(eoFill: true)
+                        )
+                    }
+
+                    if showFraming && chromeH > 0.5 {
+                        let chromeRect = CGRect(
+                            x: cardRect.minX,
+                            y: cardRect.minY,
+                            width: cardRect.width,
+                            height: chromeH
+                        )
+                        context.drawLayer { layer in
+                            layer.clip(to: cardPath)
+                            ScreenshotBackdropVisuals.drawWindowChrome(
+                                effectiveStyle.windowChrome,
+                                in: chromeRect,
+                                context: &layer
+                            )
+                        }
+                    }
                 }
             } else {
                 context.fill(Path(fullBounds), with: .color(.black.opacity(0.50)))
@@ -228,6 +306,7 @@ private struct ScreenshotBackdropOverlayView: View {
     let origin: CGPoint
     let screenHeight: Double
     let style: ScreenshotStyle
+    let autoBackdropStops: ScreenshotBackdropGradientStops?
 
     var body: some View {
         if phase == .selecting && selection == nil && selectionDragState.draftSelection == nil {
@@ -246,7 +325,8 @@ private struct ScreenshotBackdropOverlayView: View {
                 selectionDragState: selectionDragState,
                 origin: origin,
                 screenHeight: screenHeight,
-                style: style
+                style: style,
+                autoBackdropStops: autoBackdropStops
             )
         }
     }
@@ -254,16 +334,18 @@ private struct ScreenshotBackdropOverlayView: View {
 
 /// Isolated shadow canvas so 60–120 Hz hoverTarget changes never re-run the Gaussian shadow filter.
 private struct ScreenshotSelectionShadowView: View, Equatable {
-    let localSize: CGSize
+    let cardSize: CGSize
     let outerSize: CGSize
     let outerMid: CGPoint
-    let padding: CGFloat
+    let paddingX: CGFloat
+    let paddingY: CGFloat
     let radius: CGFloat
     let blur: CGFloat
+    let opacity: Double
 
     var body: some View {
-        let content = Path(
-            roundedRect: CGRect(x: padding, y: padding, width: localSize.width, height: localSize.height),
+        let cardPath = Path(
+            roundedRect: CGRect(x: paddingX, y: paddingY, width: cardSize.width, height: cardSize.height),
             cornerRadius: radius,
             style: .continuous
         )
@@ -271,14 +353,14 @@ private struct ScreenshotSelectionShadowView: View, Equatable {
             context.drawLayer { layer in
                 // SwiftUI 的阴影半径约为 Core Graphics 模糊值的一半。
                 layer.addFilter(.shadow(
-                    color: .black.opacity(0.42),
+                    color: .black.opacity(opacity),
                     radius: blur / 2,
                     y: blur * ScreenshotExportLayout.shadowOffsetPerBlur
                 ))
-                layer.fill(content, with: .color(.black))
+                layer.fill(cardPath, with: .color(.black))
             }
             context.blendMode = .destinationOut
-            context.fill(content, with: .color(.black))
+            context.fill(cardPath, with: .color(.black))
         }
         .frame(width: max(outerSize.width, 1), height: max(outerSize.height, 1))
         .position(x: outerMid.x, y: outerMid.y)
@@ -313,8 +395,34 @@ private struct ScreenshotSelectionChromeView: View {
     var body: some View {
         if let rect = activeSelection {
             let local = ScreenshotOverlayGeometry.localRect(rect, origin: origin, screenHeight: screenHeight)
-            let radius = ScreenshotOverlayGeometry.previewCornerRadius(style: style, content: local)
-            let padding = ScreenshotOverlayGeometry.previewPadding(style: style)
+            let showFraming = phase == .annotating || phase == .exporting
+            let effectiveStyle = showFraming ? style : ScreenshotStyle(
+                cornerRadius: style.cornerRadius,
+                shadowEnabled: false,
+                contentPadding: style.contentPadding
+            )
+            let layout = ScreenshotExportLayout.framedLayout(
+                contentWidth: Double(local.width),
+                contentHeight: Double(local.height),
+                style: effectiveStyle,
+                scale: 1.0
+            )
+            let radius = CGFloat(layout.cornerRadius)
+            let chromeH = CGFloat(layout.chromeHeight)
+            let padX = CGFloat(layout.paddingX)
+            let padY = CGFloat(layout.paddingY)
+            let cardRect = CGRect(
+                x: local.minX,
+                y: local.minY - chromeH,
+                width: local.width,
+                height: local.height + chromeH
+            )
+            let outerRect = CGRect(
+                x: cardRect.minX - padX,
+                y: cardRect.minY - padY,
+                width: CGFloat(layout.canvasWidth),
+                height: CGFloat(layout.canvasHeight)
+            )
             let activeBorder: Bool = {
                 switch interactionState.hoverTarget {
                 case .selection, .resize:
@@ -326,33 +434,64 @@ private struct ScreenshotSelectionChromeView: View {
             let borderWidth: CGFloat = activeBorder ? 2.5 : 1.5
 
             ZStack {
-                if padding > 0.5 {
-                    let outer = local.insetBy(dx: -padding, dy: -padding)
-                    RoundedRectangle(cornerRadius: radius + padding * 0.15, style: .continuous)
+                if showFraming && effectiveStyle.backdropPreset != .none {
+                    Rectangle()
+                        .strokeBorder(
+                            effectiveStyle.backdropPreset.isLightSurface
+                                ? Color.black.opacity(0.18)
+                                : Color.white.opacity(0.32),
+                            lineWidth: 1
+                        )
+                        .frame(width: max(outerRect.width, 1), height: max(outerRect.height, 1))
+                        .position(x: outerRect.midX, y: outerRect.midY)
+                } else if padX > 0.5 || padY > 0.5 {
+                    RoundedRectangle(cornerRadius: radius + min(padX, padY) * 0.15, style: .continuous)
                         .strokeBorder(
                             Color.white.opacity(0.35),
                             style: StrokeStyle(lineWidth: 1, dash: [5, 4])
                         )
-                        .frame(width: max(outer.width, 1), height: max(outer.height, 1))
-                        .position(x: outer.midX, y: outer.midY)
+                        .frame(width: max(outerRect.width, 1), height: max(outerRect.height, 1))
+                        .position(x: outerRect.midX, y: outerRect.midY)
                 }
 
-                if style.shadowEnabled, phase == .annotating, padding > 0.5 {
-                    let outer = local.insetBy(dx: -padding, dy: -padding)
-                    let blur = ScreenshotExportLayout.shadowBlurPoints(style: style)
+                if showFraming && layout.shadowBlur > 0.25 {
+                    let shadowOpacity: Double = effectiveStyle.backdropPreset.isLightSurface
+                        ? 0.22
+                        : (effectiveStyle.backdropPreset != .none ? 0.38 : 0.42)
                     ScreenshotSelectionShadowView(
-                        localSize: local.size,
-                        outerSize: outer.size,
-                        outerMid: CGPoint(x: outer.midX, y: outer.midY),
-                        padding: padding,
+                        cardSize: cardRect.size,
+                        outerSize: outerRect.size,
+                        outerMid: CGPoint(x: outerRect.midX, y: outerRect.midY),
+                        paddingX: padX,
+                        paddingY: padY,
                         radius: radius,
-                        blur: blur
+                        blur: CGFloat(layout.shadowBlur),
+                        opacity: shadowOpacity
                     )
                     .equatable()
                 }
 
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(PanelDesign.accent, lineWidth: borderWidth)
+                if showFraming && effectiveStyle.cardBorderEnabled {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .strokeBorder(
+                            ScreenshotBackdropVisuals.cardBorderColor(for: effectiveStyle),
+                            lineWidth: 1
+                        )
+                        .frame(width: max(cardRect.width, 1), height: max(cardRect.height, 1))
+                        .position(x: cardRect.midX, y: cardRect.midY)
+                }
+
+                UnevenRoundedRectangle(
+                    topLeadingRadius: chromeH > 0.5 ? 0 : radius,
+                    bottomLeadingRadius: radius,
+                    bottomTrailingRadius: radius,
+                    topTrailingRadius: chromeH > 0.5 ? 0 : radius,
+                    style: .continuous
+                )
+                    .strokeBorder(
+                        PanelDesign.accent.opacity(showFraming && effectiveStyle.backdropPreset != .none && !activeBorder ? 0.65 : 1),
+                        lineWidth: borderWidth
+                    )
                     .frame(width: max(local.width, 1), height: max(local.height, 1))
                     .position(x: local.midX, y: local.midY)
 
@@ -369,7 +508,8 @@ private struct ScreenshotSelectionChromeView: View {
                         width: Double(local.width),
                         height: Double(local.height)
                     ),
-                    previewPadding: Double(padding),
+                    previewPadding: Double(padY),
+                    topInset: layout.topExtensionFromContent,
                     badgeWidth: Double(measuredSizeBadgeSize.width),
                     badgeHeight: Double(measuredSizeBadgeSize.height),
                     toolbarFrame: toolbarFrame.map {
@@ -384,7 +524,15 @@ private struct ScreenshotSelectionChromeView: View {
                     canvasHeight: Double(canvas.height)
                 )
 
-                Text("\(Int(rect.width.rounded())) × \(Int(rect.height.rounded()))")
+                let cropSizeText = "\(Int(rect.width.rounded())) × \(Int(rect.height.rounded()))"
+                let badgeText: String = {
+                    guard showFraming, layout.expandsCanvas else { return cropSizeText }
+                    let outW = Int(layout.canvasWidth.rounded())
+                    let outH = Int(layout.canvasHeight.rounded())
+                    return "\(cropSizeText) → \(outW) × \(outH)"
+                }()
+
+                Text(badgeText)
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundStyle(ScreenshotToolbarChrome.label)
                     .padding(.horizontal, 8)
@@ -775,6 +923,7 @@ private struct ScreenshotAnnotationLayerView: View {
     let screenHeight: Double
     let canvasSize: CGSize
     let cornerRadius: CGFloat
+    let hasWindowChrome: Bool
     @ObservedObject var interactionState: ScreenshotAnnotationInteractionState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectionPulseOpacity: Double = 1
@@ -845,7 +994,15 @@ private struct ScreenshotAnnotationLayerView: View {
             }
         }
         .frame(width: max(local.width, 1), height: max(local.height, 1))
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .clipShape(
+            UnevenRoundedRectangle(
+                topLeadingRadius: hasWindowChrome ? 0 : cornerRadius,
+                bottomLeadingRadius: cornerRadius,
+                bottomTrailingRadius: cornerRadius,
+                topTrailingRadius: hasWindowChrome ? 0 : cornerRadius,
+                style: .continuous
+            )
+        )
         .position(x: local.midX, y: local.midY)
         .allowsHitTesting(false)
         .task(id: annotationSelectionFeedbackID) {
@@ -1494,6 +1651,7 @@ struct ScreenshotOverlayView: View {
     @State private var toolbarDragStartCenter: CGPoint?
     @State private var measuredAgentDockHeight: CGFloat = 150
     @State private var agentDockDragStartOrigin: CGPoint?
+    @State private var measuredFramingPopoverHeight: CGFloat = 340
     @StateObject private var tooltipState = ScreenshotToolbarTooltipState()
     @StateObject private var agentQuickBubbleState = ScreenshotAgentQuickBubbleState()
 
@@ -1573,7 +1731,8 @@ struct ScreenshotOverlayView: View {
                     size: geo.size,
                     origin: origin,
                     screenHeight: screenHeight,
-                    style: style
+                    style: style,
+                    autoBackdropStops: controller.liveAutoBackdropStops
                 )
 
                 ScreenshotSelectionChromeView(
@@ -1618,6 +1777,7 @@ struct ScreenshotOverlayView: View {
                         screenHeight: screenHeight,
                         canvasSize: geo.size,
                         cornerRadius: ScreenshotOverlayGeometry.previewCornerRadius(style: style, content: local),
+                        hasWindowChrome: style.windowChrome != .none,
                         interactionState: controller.annotationInteractionState
                     )
                     ScreenshotAgentWorkingOverlayHost(
@@ -1747,6 +1907,14 @@ struct ScreenshotOverlayView: View {
                                 }
                             )
                         }
+                        if controller.isFramingPopoverPresented {
+                            framingPopover(
+                                in: geo.size,
+                                toolbarFrame: activeToolbarLayout.placement.frame,
+                                origin: origin,
+                                screenHeight: screenHeight
+                            )
+                        }
                         if controller.isOCRPresented {
                             ocrPopover(
                                 in: geo.size,
@@ -1866,6 +2034,21 @@ struct ScreenshotOverlayView: View {
             if phase != .annotating {
                 measuredToolsRowWidth = 0
                 measuredOptionsRowWidth = 0
+            } else {
+                controller.refreshAutoBackdropStopsIfNeeded()
+            }
+        }
+        .onChange(of: controller.selection) { _, _ in
+            if controller.phase == .annotating, controller.liveBackdropPreset == .autoDominant {
+                controller.refreshAutoBackdropStopsIfNeeded()
+            }
+        }
+        .onChange(of: controller.isFramingPopoverPresented) { _, presented in
+            if presented {
+                tooltipState.dismissImmediately()
+                agentQuickBubbleState.dismissImmediately()
+            } else {
+                controller.framingPopoverFrame = .zero
             }
         }
         .onChange(of: controller.isDragging) { _, dragging in
@@ -2057,8 +2240,14 @@ struct ScreenshotOverlayView: View {
         screenHeight: Double
     ) -> (width: CGFloat, placement: ScreenshotToolbarPlacement.Result) {
         let local = ScreenshotOverlayGeometry.localRect(selection, origin: origin, screenHeight: screenHeight)
-        let pad = ScreenshotOverlayGeometry.previewPadding(style: controller.exportStyle)
-        let baseMinimumWidth: CGFloat = AppLocalization.current == .en ? 780 : ScreenshotToolbarLayout.minimumWidth
+        let style = controller.exportStyle
+        let framed = ScreenshotExportLayout.framedLayout(
+            contentWidth: Double(local.width),
+            contentHeight: Double(local.height),
+            style: style,
+            scale: 1.0
+        )
+        let baseMinimumWidth: CGFloat = AppLocalization.current == .en ? 640 : ScreenshotToolbarLayout.minimumWidth
         let gripAllowance: CGFloat = 20
         let contentWidth = max(
             measuredToolsRowWidth > 0 ? ceil(measuredToolsRowWidth) + gripAllowance + 20 : 0,
@@ -2078,7 +2267,9 @@ struct ScreenshotOverlayView: View {
                 width: Double(local.width),
                 height: Double(local.height)
             ),
-            previewPadding: Double(pad),
+            previewPadding: framed.bottomExtensionFromContent,
+            topInset: framed.topExtensionFromContent,
+            bottomInset: framed.bottomExtensionFromContent,
             toolbarWidth: Double(toolbarWidth),
             toolbarHeight: Double(measuredToolbarHeight),
             canvasWidth: Double(size.width),
@@ -2360,49 +2551,7 @@ struct ScreenshotOverlayView: View {
 
                         toolbarDivider
 
-                        sliderChip(title: L("圆角", "Radius"), icon: .corner) {
-                            ScreenshotCompactSlider(
-                                value: Binding(
-                                    get: { controller.liveCornerRadius },
-                                    set: { controller.updateSessionCornerRadius($0) }
-                                ),
-                                range: ScreenshotCaptureController.cornerRadiusRange,
-                                width: 42
-                            )
-                        }
-
-                        sliderChip(title: L("间距", "Pad"), icon: .padding) {
-                            ScreenshotCompactSlider(
-                                value: Binding(
-                                    get: { controller.liveContentPadding },
-                                    set: { controller.updateSessionContentPadding($0) }
-                                ),
-                                range: ScreenshotCaptureController.contentPaddingRange,
-                                width: 42
-                            )
-                        }
-
-                        HStack(spacing: 4) {
-                            toolbarChipIcon(.shadow, title: L("阴影", "Shadow"))
-                            Text(L("阴影", "Shadow"))
-                                .font(.system(size: 8, weight: .semibold))
-                                .foregroundStyle(ScreenshotToolbarChrome.label)
-                                .lineLimit(1)
-                            ScreenshotCompactToggle(
-                                isOn: Binding(
-                                    get: { controller.liveShadowEnabled },
-                                    set: { controller.updateSessionShadowEnabled($0) }
-                                ),
-                                accessibilityTitle: L("阴影", "Shadow")
-                            )
-                        }
-                        .fixedSize()
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .screenshotChipSurface()
-
-                        backdropChip
-                        windowChromeChip
+                        framingTriggerChip
                     }
                     .fixedSize(horizontal: true, vertical: false)
                     .onGeometryChange(for: CGFloat.self) { geometry in
@@ -2603,66 +2752,145 @@ struct ScreenshotOverlayView: View {
         .animation(reduceMotion ? nil : PanelDesign.panelAnimation, value: controller.annotationTool)
     }
 
-    private var backdropChip: some View {
-        Menu {
-            ForEach(ScreenshotBackdropPreset.allCases) { preset in
-                Button {
-                    controller.updateSessionBackdropPreset(preset)
-                } label: {
-                    if controller.liveBackdropPreset == preset {
-                        Label(preset.title, systemImage: "checkmark")
-                    } else {
-                        Text(preset.title)
-                    }
+    private var framingTriggerChip: some View {
+        let style = controller.exportStyle
+        let isActive = style.hasAnyVisualStyle
+        let summaryLabel: String = {
+            if style.backdropPreset != .none {
+                var parts = [style.backdropPreset.title]
+                if style.windowChrome != .none {
+                    parts.append(L("顶栏", "Bar"))
                 }
+                if style.backdropAspectRatio != .adaptive {
+                    parts.append(style.backdropAspectRatio.title)
+                }
+                return parts.joined(separator: " · ")
             }
-        } label: {
-            HStack(spacing: 3) {
-                Image(appSymbol: "paintpalette", pointSize: 10)
-                Text(controller.liveBackdropPreset == .none ? L("背景", "BG") : controller.liveBackdropPreset.title)
-                    .font(.system(size: 8, weight: .semibold))
-                    .lineLimit(1)
+            if style.windowChrome != .none {
+                return style.windowChrome.title
             }
-            .foregroundStyle(controller.liveBackdropPreset == .none ? ScreenshotToolbarChrome.label : PanelDesign.accent)
-            .fixedSize()
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            .screenshotChipSurface()
+            if style.cornerRadius > 0.5 || style.shadowEnabled || style.contentPadding > 0.5 || style.cardBorderEnabled {
+                return L("外观已调", "Styled")
+            }
+            return L("外观", "Style")
+        }()
+
+        return HStack(spacing: 4) {
+            Button {
+                controller.toggleFramingPopover()
+            } label: {
+                HStack(spacing: 5) {
+                    if style.backdropPreset != .none {
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(
+                                ScreenshotBackdropVisuals.linearGradient(
+                                    for: style.backdropPreset,
+                                    autoStops: controller.liveAutoBackdropStops
+                                )
+                            )
+                            .frame(width: 11, height: 11)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.35), lineWidth: 0.6)
+                            )
+                    } else {
+                        Image(appSymbol: "paintpalette", pointSize: 10)
+                    }
+                    Text(summaryLabel)
+                        .font(.system(size: 9, weight: .semibold))
+                        .lineLimit(1)
+                    Image(
+                        appSymbol: controller.isFramingPopoverPresented ? "chevron.down" : "chevron.up",
+                        pointSize: 7
+                    )
+                    .opacity(0.75)
+                }
+                .foregroundStyle(
+                    (controller.isFramingPopoverPresented || isActive)
+                        ? PanelDesign.accent
+                        : ScreenshotToolbarChrome.label
+                )
+                .fixedSize()
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(
+                    PanelChromeShape(role: .capsule, corner: 5)
+                        .fill(
+                            controller.isFramingPopoverPresented
+                                ? PanelDesign.accent.opacity(0.18)
+                                : Color.clear
+                        )
+                )
+                .screenshotChipSurface()
+            }
+            .buttonStyle(ScreenshotPlainButtonStyle())
+            .help(L("外观与边框：实时预览背景、窗口顶栏、比例、圆角、间距、阴影与描边", "Frame & Style: live preview backdrop, window chrome, ratio, radius, padding, shadow & border"))
+
+            if isActive {
+                Button {
+                    controller.resetSessionFraming()
+                } label: {
+                    Image(appSymbol: "xmark", pointSize: 8)
+                        .foregroundStyle(ScreenshotToolbarChrome.labelMuted)
+                        .frame(width: 18, height: 18)
+                        .screenshotChipSurface()
+                }
+                .buttonStyle(ScreenshotPlainButtonStyle())
+                .help(L("一键还原为直出截图", "Reset to raw screenshot"))
+            }
         }
-        .menuStyle(.borderlessButton)
         .fixedSize()
-        .help(L("导出背景框（纯色 / 渐变 / 自动取色）", "Backdrop framing for export"))
     }
 
-    private var windowChromeChip: some View {
-        Menu {
-            ForEach(ScreenshotWindowChrome.allCases) { chrome in
-                Button {
-                    controller.updateSessionWindowChrome(chrome)
-                } label: {
-                    if controller.liveWindowChrome == chrome {
-                        Label(chrome.title, systemImage: "checkmark")
-                    } else {
-                        Text(chrome.title)
-                    }
-                }
+    private func framingPopover(
+        in canvasSize: CGSize,
+        toolbarFrame: ScreenshotRect,
+        origin: CGPoint,
+        screenHeight: Double
+    ) -> some View {
+        let width = ScreenshotFramingPopoverView.panelWidth
+        let height = measuredFramingPopoverHeight
+        let margin: CGFloat = 12
+        let gap: CGFloat = 8
+
+        let preferredRightX = CGFloat(toolbarFrame.maxX) - width / 2
+        let centerX = min(
+            max(preferredRightX, margin + width / 2),
+            max(margin + width / 2, canvasSize.width - margin - width / 2)
+        )
+        let aboveCenterY = CGFloat(toolbarFrame.minY) - gap - height / 2
+        let belowCenterY = CGFloat(toolbarFrame.maxY) + gap + height / 2
+        let centerY: CGFloat = {
+            if aboveCenterY - height / 2 >= margin {
+                return aboveCenterY
             }
-        } label: {
-            HStack(spacing: 3) {
-                Image(appSymbol: "app", pointSize: 10)
-                Text(controller.liveWindowChrome == .none ? L("顶栏", "Bar") : controller.liveWindowChrome.title)
-                    .font(.system(size: 8, weight: .semibold))
-                    .lineLimit(1)
+            if belowCenterY + height / 2 <= canvasSize.height - margin {
+                return belowCenterY
             }
-            .foregroundStyle(controller.liveWindowChrome == .none ? ScreenshotToolbarChrome.label : PanelDesign.accent)
-            .fixedSize()
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            .screenshotChipSurface()
+            return min(
+                max(aboveCenterY, margin + height / 2),
+                max(margin + height / 2, canvasSize.height - margin - height / 2)
+            )
+        }()
+
+        return ScreenshotFramingPopoverView(
+            controller: controller,
+            onClose: { controller.dismissFramingPopover() }
+        )
+        .onGeometryChange(for: CGRect.self) { geometry in
+            geometry.frame(in: .named("screenshotOverlay"))
+        } action: { frame in
+            if abs(measuredFramingPopoverHeight - frame.height) > 0.5 {
+                measuredFramingPopoverHeight = frame.height
+            }
+            controller.framingPopoverFrame = appKitScreenRect(
+                fromOverlayLocal: frame,
+                origin: origin,
+                screenHeight: screenHeight
+            )
         }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .help(L("窗口装饰顶栏（浅色 / 深色 / 极简）", "Window chrome header bar for export"))
+        .zIndex(125)
+        .position(x: centerX, y: centerY)
     }
 
     @ViewBuilder
@@ -4459,7 +4687,7 @@ private struct ScreenshotCompactToggle: View {
     }
 }
 
-private struct ScreenshotPlainButtonStyle: ButtonStyle {
+struct ScreenshotPlainButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(configuration.isPressed ? 0.82 : 1)

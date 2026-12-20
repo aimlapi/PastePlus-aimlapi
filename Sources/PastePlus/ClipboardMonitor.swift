@@ -1,6 +1,8 @@
 import AppKit
+import ImageIO
 import PastePlusCore
 import Foundation
+import UniformTypeIdentifiers
 
 enum ClipboardWritePolicy: Sendable {
     case ignore
@@ -189,26 +191,73 @@ final class ClipboardCoordinator {
         let sourceName = sourceIsPastePlus ? nil : sourceApplication?.localizedName
         let sourceBundleIdentifier = sourceIsPastePlus ? nil : sourceApplication?.bundleIdentifier
 
-        // Files copied in Finder: keep only their paths (nothing is read into memory).
+        let imageLimit = appState.settings.historyLimits.maximumImageBytes
+        let pasteboardItems = pasteboard.pasteboardItems ?? []
+        let hasImageBitmap = pasteboard.availableType(from: Self.imagePasteboardTypes) != nil
+
+        // Files copied in Finder stay as path-only `.file` records; single images copied from
+        // chat/non-Finder apps (WeChat, QQ, Feishu, DingTalk, etc.) are ingested as `.image`.
         if let urls = pasteboard.readObjects(
             forClasses: [NSURL.self],
             options: [.urlReadingFileURLsOnly: true]
         ) as? [URL], !urls.isEmpty {
             guard pasteboard.changeCount == changeCount else { return }
             let paths = urls.map { ($0 as NSURL).filePathURL?.path ?? $0.path }
-            enqueueClipboardPayload(
-                .files(paths),
-                sourceApplicationName: sourceName,
-                sourceApplicationBundleIdentifier: sourceBundleIdentifier,
-                playsSound: true
+            let decision = ClipboardContentPolicy.decideForFileURLs(
+                paths,
+                hasImageBitmap: hasImageBitmap,
+                sourceBundleIdentifier: sourceBundleIdentifier
             )
-            return
+            switch decision {
+            case .files:
+                enqueueClipboardPayload(
+                    .files(paths),
+                    sourceApplicationName: sourceName,
+                    sourceApplicationBundleIdentifier: sourceBundleIdentifier,
+                    playsSound: true
+                )
+                return
+
+            case let .imageFile(path, fallbackToPasteboardBitmap):
+                if let loaded = Self.loadImagePayloadFromFile(at: path, maximumBytes: imageLimit) {
+                    guard pasteboard.changeCount == changeCount else { return }
+                    enqueueClipboardPayload(
+                        .image(data: loaded.data, fileExtension: loaded.fileExtension, pasteboardData: nil),
+                        sourceApplicationName: sourceName,
+                        sourceApplicationBundleIdentifier: sourceBundleIdentifier,
+                        playsSound: true
+                    )
+                    return
+                }
+                if fallbackToPasteboardBitmap,
+                   let bitmap = Self.readFirstImageBitmap(
+                       from: pasteboard,
+                       items: pasteboardItems,
+                       maximumBytes: imageLimit
+                   ) {
+                    guard pasteboard.changeCount == changeCount else { return }
+                    enqueueClipboardPayload(
+                        .image(data: bitmap.data, fileExtension: bitmap.fileExtension, pasteboardData: nil),
+                        sourceApplicationName: sourceName,
+                        sourceApplicationBundleIdentifier: sourceBundleIdentifier,
+                        playsSound: true
+                    )
+                    return
+                }
+                // 文件不可读或超过单图预算时降级回 `.files`，绝不丢弃用户这次复制。
+                guard pasteboard.changeCount == changeCount else { return }
+                enqueueClipboardPayload(
+                    .files(paths),
+                    sourceApplicationName: sourceName,
+                    sourceApplicationBundleIdentifier: sourceBundleIdentifier,
+                    playsSound: true
+                )
+                return
+            }
         }
 
-        let imageLimit = appState.settings.historyLimits.maximumImageBytes
-        let pasteboardItems = pasteboard.pasteboardItems ?? []
         let imageCandidates: [(NSPasteboard.PasteboardType, String)]
-        if pasteboard.availableType(from: Self.imagePasteboardTypes) != nil {
+        if hasImageBitmap {
             let nativeImageTypes = Set(pasteboardItems.flatMap(\.types))
             let availableBoardTypes = Set(pasteboard.types ?? [])
             imageCandidates = Self.imageTypes.filter { nativeImageTypes.contains($0.0) }
@@ -326,6 +375,77 @@ final class ClipboardCoordinator {
             sourceApplicationBundleIdentifier: sourceBundleIdentifier,
             playsSound: true
         )
+    }
+
+    /// 从非访达应用提供的本地图片文件读取真实字节；对 PNG/JPG/TIFF 原样保留，对 WebP/HEIC/GIF 等转为 PNG 以保证跨应用通用粘贴。
+    private static func loadImagePayloadFromFile(
+        at path: String,
+        maximumBytes: Int64
+    ) -> (data: Data, fileExtension: String)? {
+        let url = URL(fileURLWithPath: path)
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+              values.isRegularFile == true,
+              let fileSize = values.fileSize,
+              fileSize > 0,
+              Int64(fileSize) <= maximumBytes,
+              let rawData = try? Data(contentsOf: url),
+              !rawData.isEmpty,
+              let source = CGImageSourceCreateWithData(rawData as CFData, nil),
+              CGImageSourceGetCount(source) > 0 else {
+            return nil
+        }
+
+        let ext = url.pathExtension.lowercased()
+        switch ext {
+        case "png":
+            return (rawData, "png")
+        case "jpg", "jpeg":
+            return (rawData, "jpg")
+        case "tif", "tiff":
+            return (rawData, "tiff")
+        default:
+            guard let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+                return nil
+            }
+            let output = NSMutableData()
+            guard let destination = CGImageDestinationCreateWithData(
+                output,
+                UTType.png.identifier as CFString,
+                1,
+                nil
+            ) else {
+                return nil
+            }
+            CGImageDestinationAddImage(destination, cgImage, nil)
+            guard CGImageDestinationFinalize(destination) else {
+                return nil
+            }
+            let pngData = output as Data
+            guard !pngData.isEmpty, Int64(pngData.count) <= maximumBytes else {
+                return nil
+            }
+            return (pngData, "png")
+        }
+    }
+
+    private static func readFirstImageBitmap(
+        from pasteboard: NSPasteboard,
+        items: [NSPasteboardItem],
+        maximumBytes: Int64
+    ) -> (data: Data, fileExtension: String)? {
+        let nativeImageTypes = Set(items.flatMap(\.types))
+        let availableBoardTypes = Set(pasteboard.types ?? [])
+        let candidates = Self.imageTypes.filter { nativeImageTypes.contains($0.0) }
+            + Self.imageTypes.filter { !nativeImageTypes.contains($0.0) && availableBoardTypes.contains($0.0) }
+        for (type, fileExtension) in candidates {
+            let data = items.lazy.compactMap { $0.data(forType: type) }.first
+                ?? pasteboard.data(forType: type)
+            guard let data, !data.isEmpty, Int64(data.count) <= maximumBytes else {
+                continue
+            }
+            return (data, fileExtension)
+        }
+        return nil
     }
 
     private func enqueueClipboardPayload(

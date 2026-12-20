@@ -53,7 +53,7 @@ public struct ModelEndpointPreset: Identifiable, Equatable, Sendable {
             name: "OpenAI",
             baseURL: "https://api.openai.com/v1",
             protocolKind: .openAICompatible,
-            defaultModel: "gpt-4.1-mini",
+            defaultModel: "gpt-6-luna",
             isLocalLoopback: false
         ),
         ModelEndpointPreset(
@@ -61,7 +61,7 @@ public struct ModelEndpointPreset: Identifiable, Equatable, Sendable {
             name: "Anthropic",
             baseURL: "https://api.anthropic.com/v1",
             protocolKind: .anthropicMessages,
-            defaultModel: "claude-sonnet-4-20250514",
+            defaultModel: "claude-sonnet-5-5",
             isLocalLoopback: false
         ),
         ModelEndpointPreset(
@@ -77,7 +77,7 @@ public struct ModelEndpointPreset: Identifiable, Equatable, Sendable {
             name: "OpenRouter",
             baseURL: "https://openrouter.ai/api/v1",
             protocolKind: .openAICompatible,
-            defaultModel: "openai/gpt-4.1-mini",
+            defaultModel: "openai/gpt-6-luna",
             isLocalLoopback: false
         ),
         ModelEndpointPreset(
@@ -323,6 +323,38 @@ public enum ModelEndpointPolicy {
             .trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
             .lowercased()
         return host == "localhost" || host == "127.0.0.1" || host == "::1"
+    }
+
+    /// OpenAI 新一代推理/默认推理模型（如 o1/o3/o4、gpt-5/gpt-6）在 Chat Completions 中拒绝非默认 `temperature`。
+    public static func supportsCustomTemperature(forModel rawModelID: String) -> Bool {
+        !isOpenAIReasoningOrNextGenModel(rawModelID)
+    }
+
+    /// OpenAI 新一代模型在 Chat Completions 中使用 `max_completion_tokens` 替代旧参数 `max_tokens`。
+    public static func usesMaxCompletionTokens(forModel rawModelID: String) -> Bool {
+        isOpenAIReasoningOrNextGenModel(rawModelID)
+    }
+
+    private static func isOpenAIReasoningOrNextGenModel(_ rawModelID: String) -> Bool {
+        let trimmed = rawModelID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return false }
+        let normalized: String
+        if let slash = trimmed.lastIndex(of: "/") {
+            normalized = String(trimmed[trimmed.index(after: slash)...])
+        } else {
+            normalized = trimmed
+        }
+        let prefixes = ["o1", "o3", "o4", "gpt-5", "gpt-6", "gpt-7"]
+        for prefix in prefixes where normalized.hasPrefix(prefix) {
+            if normalized.count == prefix.count {
+                return true
+            }
+            let next = normalized[normalized.index(normalized.startIndex, offsetBy: prefix.count)]
+            if next == "-" || next == "." || next == "_" || next == ":" {
+                return true
+            }
+        }
+        return false
     }
 
     private static func normalizePath(_ path: String, protocolKind: ModelProtocolKind) -> String {

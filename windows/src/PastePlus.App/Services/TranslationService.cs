@@ -40,7 +40,7 @@ internal static class TranslationService
 
         var modelName = rawModel?.Trim() ?? string.Empty;
         if (modelName.Length == 0)
-            return new SaveResult(false, uri, TryRetrieveKey(uri, out _), L("请填写模型名称（例如 gpt-4.1-mini）。", "Enter a model name (for example, gpt-4.1-mini)."));
+            return new SaveResult(false, uri, TryRetrieveKey(uri, out _), L("请填写模型名称（例如 gpt-6-luna）。", "Enter a model name (for example, gpt-6-luna)."));
 
         var secret = rawApiKey?.Trim() ?? string.Empty;
         if (secret.Length > 0)
@@ -165,7 +165,7 @@ internal static class TranslationService
 
         var modelName = rawModel?.Trim() ?? string.Empty;
         if (modelName.Length == 0)
-            return (false, uri, L("请先填写模型名称（例如 gpt-4.1-mini）。", "Enter a model name first (for example, gpt-4.1-mini)."));
+            return (false, uri, L("请先填写模型名称（例如 gpt-6-luna）。", "Enter a model name first (for example, gpt-6-luna)."));
 
         var secret = rawApiKey?.Trim() ?? string.Empty;
         if (secret.Length == 0 && !TryRetrieveKey(uri, out secret) && !uri.IsLoopback)
@@ -174,10 +174,13 @@ internal static class TranslationService
         var payload = new JsonObject
         {
             ["model"] = modelName,
-            ["max_tokens"] = 8,
             ["messages"] = new JsonArray(
                 new JsonObject { ["role"] = "user", ["content"] = "Reply with OK." }),
         };
+        if (ModelEndpointPolicy.UsesMaxCompletionTokens(modelName))
+            payload["max_completion_tokens"] = 64;
+        else
+            payload["max_tokens"] = 16;
 
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         try

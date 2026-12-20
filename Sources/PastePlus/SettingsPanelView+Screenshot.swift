@@ -33,8 +33,15 @@ extension SettingsPanelView {
 
             SettingsGroup(
                 title: L("输出样式", "Output Style"),
-                help: L("应用于复制与导出截图；屏幕贴图仅保留圆角，不保留外边距。", "Applies when copying or exporting; screen pins keep corner radius without padding.")
+                help: L("应用于复制与导出截图的默认外观；截图过程中可在工具栏「外观」面板里临时调整并实时预览。", "Default appearance for copied and exported screenshots; you can also live-preview temporary changes from the Style popover during capture.")
             ) {
+                ScreenshotStyleMiniPreview(style: appState.settings.screenshotStyle)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 12)
+                    .padding(.bottom, 6)
+
+                SettingsDivider()
+
                 SettingsRow(title: L("截图圆角", "Corner Radius")) {
                     SettingsNumericControl(value: screenshotCornerBinding, range: 0...200, unit: "pt")
                 }
@@ -57,6 +64,15 @@ extension SettingsPanelView {
                 SettingsDivider()
 
                 SettingsRow(
+                    title: L("卡片细描边", "Card Border"),
+                    help: L("为截图边缘增加 1 pt 半透明描边，深浅背景下轮廓更清晰。", "Adds a subtle 1 pt hairline border so card edges stay crisp against any backdrop.")
+                ) {
+                    SettingsToggle(isOn: screenshotCardBorderBinding)
+                }
+
+                SettingsDivider()
+
+                SettingsRow(
                     title: L("默认背景框", "Default Backdrop"),
                     detail: L("导出与复制截图时可叠加纯色、渐变或自动取色衬底。", "Optional solid, gradient, or auto-tinted framing behind exports.")
                 ) {
@@ -66,6 +82,22 @@ extension SettingsPanelView {
                         }
                     }
                     .settingsMenuPicker()
+                }
+
+                if appState.settings.screenshotStyle.backdropPreset != .none {
+                    SettingsDivider()
+
+                    SettingsRow(
+                        title: L("默认外框比例", "Default Frame Ratio"),
+                        detail: L("仅扩张背景衬底以贴合目标比例，不会裁切截图内容。", "Expands backdrop padding to match the aspect ratio without cropping content.")
+                    ) {
+                        Picker(L("默认外框比例", "Default Frame Ratio"), selection: screenshotBackdropAspectRatioBinding) {
+                            ForEach(ScreenshotBackdropAspectRatio.allCases) { ratio in
+                                Text(ratio.title).tag(ratio)
+                            }
+                        }
+                        .settingsMenuPicker()
+                    }
                 }
 
                 SettingsDivider()
@@ -543,6 +575,26 @@ extension SettingsPanelView {
         } set: { value in
             appState.updateSettings {
                 $0.screenshotStyle.windowChrome = value
+            }
+        }
+    }
+
+    private var screenshotCardBorderBinding: Binding<Bool> {
+        Binding {
+            appState.settings.screenshotStyle.cardBorderEnabled
+        } set: { value in
+            appState.updateSettings {
+                $0.screenshotStyle.cardBorderEnabled = value
+            }
+        }
+    }
+
+    private var screenshotBackdropAspectRatioBinding: Binding<ScreenshotBackdropAspectRatio> {
+        Binding {
+            appState.settings.screenshotStyle.backdropAspectRatio
+        } set: { value in
+            appState.updateSettings {
+                $0.screenshotStyle.backdropAspectRatio = value
             }
         }
     }

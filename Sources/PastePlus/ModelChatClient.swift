@@ -524,13 +524,15 @@ final class ModelChatClient: Sendable {
 
         for _ in 0..<maxTurns {
             try Task.checkCancellation()
-            let body: [String: Any] = [
+            var body: [String: Any] = [
                 "model": modelID,
                 "messages": messages,
                 "tools": toolsJSON,
-                "tool_choice": "auto",
-                "temperature": 0.2
+                "tool_choice": "auto"
             ]
+            if ModelEndpointPolicy.supportsCustomTemperature(forModel: modelID) {
+                body["temperature"] = 0.2
+            }
             let json = try await postJSON(url: endpointURL, protocolKind: .openAICompatible, apiKey: apiKey, body: body)
             try Task.checkCancellation()
             guard let choices = json["choices"] as? [[String: Any]],
@@ -805,14 +807,16 @@ final class ModelChatClient: Sendable {
                     ["type": "image_url", "image_url": ["url": "data:image/png;base64,\(imageBase64)"]]
                 ]
             }
-            let body: [String: Any] = [
+            var body: [String: Any] = [
                 "model": modelID,
                 "messages": [
                     ["role": "system", "content": systemPrompt],
                     ["role": "user", "content": userContent]
-                ],
-                "temperature": 0.2
+                ]
             ]
+            if ModelEndpointPolicy.supportsCustomTemperature(forModel: modelID) {
+                body["temperature"] = 0.2
+            }
             let json = try await postJSON(url: endpointURL, protocolKind: .openAICompatible, apiKey: apiKey, body: body)
             guard let choices = json["choices"] as? [[String: Any]],
                   let message = choices.first?["message"] as? [String: Any],

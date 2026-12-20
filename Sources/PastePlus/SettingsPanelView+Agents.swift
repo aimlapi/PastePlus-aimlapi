@@ -566,7 +566,7 @@ private struct AgentSettingsSectionView: View {
                         .textFieldStyle(.roundedBorder)
 
                     HStack(spacing: 8) {
-                        TextField(L("模型名称（必填，如 gpt-4.1-mini）", "Model Name (required, e.g. gpt-4.1-mini)"), text: $draftEndpointModel)
+                        TextField(L("模型名称（必填，如 gpt-6-luna）", "Model Name (required, e.g. gpt-6-luna)"), text: $draftEndpointModel)
                             .textFieldStyle(.roundedBorder)
                         if !fetchedModels.isEmpty {
                             Menu {

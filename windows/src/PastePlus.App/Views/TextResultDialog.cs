@@ -154,7 +154,7 @@ internal static class TextResultDialog
             var model = new TextBox
             {
                 Header = L("模型", "Model"),
-                PlaceholderText = "gpt-4.1-mini",
+                PlaceholderText = "gpt-6-luna",
                 Text = settings.Current.TranslationModel,
             };
             var key = new PasswordBox

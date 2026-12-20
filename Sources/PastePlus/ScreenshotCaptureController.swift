@@ -281,6 +281,7 @@ final class ScreenshotCaptureController: ObservableObject {
     /// 工具栏及 AI 浮窗实际屏幕区域，避免边缘布局被误判为截图画布。
     var annotationToolbarFrame: CGRect = .zero
     var annotationToolbarDragHandleFrame: CGRect = .zero
+    var framingPopoverFrame: CGRect = .zero
     var agentQuickBubbleFrame: CGRect = .zero
     var agentDockFrame: CGRect = .zero
     var agentWorkingBadgeFrame: CGRect = .zero
@@ -410,6 +411,13 @@ final class ScreenshotCaptureController: ObservableObject {
     @Published var liveContentPadding: Double = 24
     @Published var liveBackdropPreset: ScreenshotBackdropPreset = .none
     @Published var liveWindowChrome: ScreenshotWindowChrome = .none
+    @Published var liveCardBorderEnabled: Bool = false
+    @Published var liveBackdropAspectRatio: ScreenshotBackdropAspectRatio = .adaptive
+    @Published var isFramingPopoverPresented: Bool = false
+    @Published private(set) var liveAutoBackdropStops: ScreenshotBackdropGradientStops?
+    @Published private(set) var framingDefaultSavedFeedback: Bool = false
+    private var autoBackdropTask: Task<Void, Never>?
+    private var framingSavedFeedbackTask: Task<Void, Never>?
 
     // Eyedropper
     @Published var isPickingColor = false
@@ -1401,6 +1409,8 @@ final class ScreenshotCaptureController: ObservableObject {
                 pinStyle.shadowEnabled = false
                 pinStyle.backdropPreset = .none
                 pinStyle.windowChrome = .none
+                pinStyle.cardBorderEnabled = false
+                pinStyle.backdropAspectRatio = .adaptive
                 let renderPinStyle = pinStyle
                 let pinResult: PinRenderResult? = await Task.detached(priority: .userInitiated) {
                     autoreleasepool {
@@ -1673,6 +1683,8 @@ final class ScreenshotCaptureController: ObservableObject {
         pinStyle.shadowEnabled = false
         pinStyle.backdropPreset = .none
         pinStyle.windowChrome = .none
+        pinStyle.cardBorderEnabled = false
+        pinStyle.backdropAspectRatio = .adaptive
         guard let snapshot = currentRenderSnapshot(style: pinStyle) else {
             statusMessage = L("导出图片失败。", "Failed to export image.")
             return
@@ -1913,6 +1925,8 @@ final class ScreenshotCaptureController: ObservableObject {
         pinStyle.shadowEnabled = false
         pinStyle.backdropPreset = .none
         pinStyle.windowChrome = .none
+        pinStyle.cardBorderEnabled = false
+        pinStyle.backdropAspectRatio = .adaptive
         let renderPinStyle = pinStyle
         let wrappedBase = ScreenshotStoredImage(image: baseImage)
         let updatedAnnotations = annotations + (draftAnnotation.map { [$0] } ?? [])
@@ -2718,12 +2732,35 @@ final class ScreenshotCaptureController: ObservableObject {
         restoreAllOverlayPanelsLevel(previousLevel)
     }
 
+    /// 当前会话的输出外观参数是否与用户保存的全局默认一致。
+    var sessionFramingMatchesSavedDefault: Bool {
+        let saved = appState?.settings.screenshotStyle ?? .default
+        return currentSessionStyle.matchesAppearance(of: saved)
+    }
+
+    func toggleFramingPopover() {
+        guard phase == .annotating, selection != nil else { return }
+        if isFramingPopoverPresented {
+            dismissFramingPopover()
+        } else {
+            dismissRecordPopover()
+            isAgentDockPresented = false
+            isFramingPopoverPresented = true
+            setCursor(.arrow)
+            refreshAutoBackdropStopsIfNeeded()
+        }
+    }
+
+    func dismissFramingPopover() {
+        isFramingPopoverPresented = false
+        framingPopoverFrame = .zero
+    }
+
     func updateSessionCornerRadius(_ value: Double) {
         liveCornerRadius = min(
             max(value, Self.cornerRadiusRange.lowerBound),
             Self.cornerRadiusRange.upperBound
         )
-        persistSessionStyle()
     }
 
     func updateSessionContentPadding(_ value: Double) {
@@ -2731,22 +2768,112 @@ final class ScreenshotCaptureController: ObservableObject {
             max(value, Self.contentPaddingRange.lowerBound),
             Self.contentPaddingRange.upperBound
         )
-        persistSessionStyle()
     }
 
     func updateSessionShadowEnabled(_ enabled: Bool) {
         liveShadowEnabled = enabled
-        persistSessionStyle()
     }
 
     func updateSessionBackdropPreset(_ preset: ScreenshotBackdropPreset) {
+        let wasNone = liveBackdropPreset == .none
         liveBackdropPreset = preset
-        persistSessionStyle()
+        // 从「无背景」首次切到背景预设时，若留白/圆角仍为 0，温和给出推荐起点，之后用户仍可自由拉回 0。
+        if wasNone, preset != .none {
+            if liveContentPadding < 1 {
+                liveContentPadding = 28
+            }
+            if liveCornerRadius < 1 {
+                liveCornerRadius = 12
+            }
+            if !liveShadowEnabled {
+                liveShadowEnabled = true
+            }
+        }
+        refreshAutoBackdropStopsIfNeeded()
     }
 
     func updateSessionWindowChrome(_ chrome: ScreenshotWindowChrome) {
+        let wasNone = liveWindowChrome == .none
         liveWindowChrome = chrome
-        persistSessionStyle()
+        if wasNone, chrome != .none, liveCornerRadius < 1 {
+            liveCornerRadius = 10
+        }
+    }
+
+    func updateSessionCardBorderEnabled(_ enabled: Bool) {
+        liveCardBorderEnabled = enabled
+    }
+
+    func updateSessionBackdropAspectRatio(_ ratio: ScreenshotBackdropAspectRatio) {
+        liveBackdropAspectRatio = ratio
+    }
+
+    /// 一键还原为干净直出（仅当前会话生效，不改全局默认）。
+    func resetSessionFraming() {
+        liveCornerRadius = 0
+        liveContentPadding = 0
+        liveShadowEnabled = false
+        liveBackdropPreset = .none
+        liveWindowChrome = .none
+        liveCardBorderEnabled = false
+        liveBackdropAspectRatio = .adaptive
+        liveAutoBackdropStops = nil
+        autoBackdropTask?.cancel()
+        autoBackdropTask = nil
+    }
+
+    /// 显式将当前外观参数保存为全局默认，不覆盖与外观无关的标注习惯设置。
+    func saveSessionFramingAsDefault() {
+        let corner = liveCornerRadius
+        let padding = liveContentPadding
+        let shadow = liveShadowEnabled
+        let backdrop = liveBackdropPreset
+        let chrome = liveWindowChrome
+        let border = liveCardBorderEnabled
+        let aspect = liveBackdropAspectRatio
+        appState?.updateSettings { settings in
+            settings.screenshotStyle.cornerRadius = corner
+            settings.screenshotStyle.contentPadding = padding
+            settings.screenshotStyle.shadowEnabled = shadow
+            settings.screenshotStyle.backdropPreset = backdrop
+            settings.screenshotStyle.windowChrome = chrome
+            settings.screenshotStyle.cardBorderEnabled = border
+            settings.screenshotStyle.backdropAspectRatio = aspect
+        }
+        framingSavedFeedbackTask?.cancel()
+        framingDefaultSavedFeedback = true
+        framingSavedFeedbackTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(1600))
+            guard !Task.isCancelled else { return }
+            self?.framingDefaultSavedFeedback = false
+        }
+    }
+
+    /// 当启用「自动取色」背景时，从当前选区实时采样边缘主色用于画布预览。
+    func refreshAutoBackdropStopsIfNeeded() {
+        autoBackdropTask?.cancel()
+        autoBackdropTask = nil
+        guard phase == .annotating,
+              liveBackdropPreset == .autoDominant,
+              let snapshot = currentRenderSnapshot(style: currentSessionStyle) else {
+            if liveBackdropPreset != .autoDominant {
+                liveAutoBackdropStops = nil
+            }
+            return
+        }
+        let sessionID = captureSessionID
+        autoBackdropTask = Task { @MainActor [weak self] in
+            let computed = await Task.detached(priority: .userInitiated) { () -> ScreenshotBackdropGradientStops? in
+                guard let cropped = Self.cropImage(snapshot: snapshot) else { return nil }
+                let stops = ScreenshotRenderer.dominantBackdropStops(for: cropped)
+                return ScreenshotBackdropGradientStops(start: stops.start, end: stops.end)
+            }.value
+            guard !Task.isCancelled,
+                  let self,
+                  self.captureSessionID == sessionID,
+                  self.liveBackdropPreset == .autoDominant else { return }
+            self.liveAutoBackdropStops = computed
+        }
     }
 
     func updateStrokeWidth(_ value: Double) {
@@ -3197,6 +3324,10 @@ final class ScreenshotCaptureController: ObservableObject {
             }
             // Clicks on the annotation toolbar / popover are handled by SwiftUI — don't start draws.
             if isPointerOverAnnotationChrome(x: x, y: y) {
+                return
+            }
+            if isFramingPopoverPresented {
+                dismissFramingPopover()
                 return
             }
             // Finish open text editor when clicking elsewhere.
@@ -3748,6 +3879,11 @@ final class ScreenshotCaptureController: ObservableObject {
            event.charactersIgnoringModifiers?.lowercased() == "k" {
             guard !event.isARepeat else { return true }
             toggleAgentDock()
+            return true
+        }
+
+        if isFramingPopoverPresented && event.keyCode == 53 {
+            dismissFramingPopover()
             return true
         }
 
@@ -5959,6 +6095,9 @@ final class ScreenshotCaptureController: ObservableObject {
            annotationToolbarFrame.contains(point) {
             return true
         }
+        if isFramingPopoverPresented && framingPopoverFrame.contains(point) {
+            return true
+        }
         if agentQuickBubbleFrame.contains(point) {
             return true
         }
@@ -6549,7 +6688,9 @@ final class ScreenshotCaptureController: ObservableObject {
             hdrToneMappingEnabled: appState?.settings.screenshotStyle.hdrToneMappingEnabled ?? true,
             captureOccludedWindows: appState?.settings.screenshotStyle.captureOccludedWindows ?? false,
             backdropPreset: liveBackdropPreset,
-            windowChrome: liveWindowChrome
+            windowChrome: liveWindowChrome,
+            cardBorderEnabled: liveCardBorderEnabled,
+            backdropAspectRatio: liveBackdropAspectRatio
         )
     }
 
@@ -6560,6 +6701,8 @@ final class ScreenshotCaptureController: ObservableObject {
         liveContentPadding = style.contentPadding
         liveBackdropPreset = style.backdropPreset
         liveWindowChrome = style.windowChrome
+        liveCardBorderEnabled = style.cardBorderEnabled
+        liveBackdropAspectRatio = style.backdropAspectRatio
         mosaicBlockSize = style.mosaicBlockSize
         numberedTextEnabled = style.numberedTextEnabled
         arrowCurved = style.arrowCurved
@@ -6867,7 +7010,20 @@ final class ScreenshotCaptureController: ObservableObject {
     }
 
     private func persistSessionStyle() {
-        appState?.updateSettings { $0.screenshotStyle = currentSessionStyle }
+        let session = currentSessionStyle
+        appState?.updateSettings { settings in
+            // 仅持久化标注工具习惯，保留用户已保存的输出外观默认设置（外观通过「设为默认」显式保存）。
+            var updated = session
+            updated.cornerRadius = settings.screenshotStyle.cornerRadius
+            updated.shadowEnabled = settings.screenshotStyle.shadowEnabled
+            updated.shadowBlur = settings.screenshotStyle.shadowBlur
+            updated.contentPadding = settings.screenshotStyle.contentPadding
+            updated.backdropPreset = settings.screenshotStyle.backdropPreset
+            updated.windowChrome = settings.screenshotStyle.windowChrome
+            updated.cardBorderEnabled = settings.screenshotStyle.cardBorderEnabled
+            updated.backdropAspectRatio = settings.screenshotStyle.backdropAspectRatio
+            settings.screenshotStyle = updated
+        }
     }
 
     private nonisolated static func captureDisplayStatic(
@@ -7611,6 +7767,13 @@ final class ScreenshotCaptureController: ObservableObject {
         invalidateOCRCache()
         removeMonitors()
         dismissRecordPopover()
+        dismissFramingPopover()
+        autoBackdropTask?.cancel()
+        autoBackdropTask = nil
+        liveAutoBackdropStops = nil
+        framingSavedFeedbackTask?.cancel()
+        framingSavedFeedbackTask = nil
+        framingDefaultSavedFeedback = false
         agentDockTask?.cancel()
         agentDockTask = nil
         isAgentDockPresented = false
