@@ -138,7 +138,7 @@ final class DatabasePersistenceCoordinator: @unchecked Sendable {
                         case .all: true
                         case .text: kind == .text
                         case .link: kind == .link
-                        case .image: kind == .image
+                        case .image: ClipboardImageFileClassifier.matchesImageCategory(kind: kind, text: persistent.text)
                         case .file: kind == .file
                         case .textAndLink: kind == .text || kind == .link
                         }

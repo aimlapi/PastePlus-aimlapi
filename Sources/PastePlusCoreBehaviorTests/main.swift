@@ -237,6 +237,8 @@ struct PastePlusCoreBehaviorTests {
         wave4LongImagePagePlanner()
         try wave2To4AuditRegressions()
         localAgentProtocolAndParsers()
+        try screenshotFramingModelsLayoutAndPlacement()
+        try clipboardImageFilePolicyAndSqliteImageFilter()
         #if PASTEPLUS_DEBUG_TOOLS
         launchOptionsParsingAndSafetyGuards()
         debugDataDirectoryPolicyProtectsProductionData()
@@ -12059,5 +12061,260 @@ extension PastePlusCoreBehaviorTests {
             LocalAgentTranslationParser.parse("这是一段单行翻译", expectedCount: 1),
             ["这是一段单行翻译"]
         )
+    }
+
+    private static func screenshotFramingModelsLayoutAndPlacement() throws {
+        // 1. Legacy decode defaults new framing fields safely & round-trips new presets/fields
+        let legacyJSON = #"{"cornerRadius":8,"contentPadding":20,"backdropPreset":"arcticAurora","windowChrome":"macosDark"}"#
+        let decodedLegacy = try JSONDecoder().decode(ScreenshotStyle.self, from: Data(legacyJSON.utf8))
+        expectEqual(decodedLegacy.cardBorderEnabled, false)
+        expectEqual(decodedLegacy.backdropAspectRatio, .adaptive)
+
+        var styled = ScreenshotStyle(
+            cornerRadius: 14,
+            shadowEnabled: true,
+            contentPadding: 32,
+            backdropPreset: .pureWhite,
+            windowChrome: .macosLight,
+            cardBorderEnabled: true,
+            backdropAspectRatio: .sixteenByNine
+        )
+        let encoded = try JSONEncoder().encode(styled)
+        let roundTripped = try JSONDecoder().decode(ScreenshotStyle.self, from: encoded)
+        expectEqual(roundTripped.backdropPreset, .pureWhite)
+        expectEqual(roundTripped.windowChrome, .macosLight)
+        expectEqual(roundTripped.cardBorderEnabled, true)
+        expectEqual(roundTripped.backdropAspectRatio, .sixteenByNine)
+        expectTrue(roundTripped.backdropPreset.isLightSurface)
+        expectFalse(ScreenshotBackdropPreset.obsidianBlack.isLightSurface)
+        expectTrue(roundTripped.matchesAppearance(of: styled))
+
+        // Appearance matching ignores annotation-tool changes so "Session vs Default" stays exact.
+        styled.lastAnnotationTool = .arrow
+        styled.arrowCurved = true
+        expectTrue(roundTripped.matchesAppearance(of: styled))
+        styled.cardBorderEnabled = false
+        expectFalse(roundTripped.matchesAppearance(of: styled))
+
+        // 2. Unified framed layout honors exact slider values (never silently overrides 0 padding/corner)
+        let zeroPadStyle = ScreenshotStyle(
+            cornerRadius: 0,
+            shadowEnabled: false,
+            contentPadding: 0,
+            backdropPreset: .arcticAurora,
+            windowChrome: .macosDark
+        )
+        let zeroPadLayout = ScreenshotExportLayout.framedLayout(
+            contentWidth: 400,
+            contentHeight: 300,
+            style: zeroPadStyle,
+            scale: 1.0
+        )
+        expectEqual(zeroPadLayout.chromeHeight, 28)
+        expectEqual(zeroPadLayout.paddingX, 0)
+        expectEqual(zeroPadLayout.paddingY, 0)
+        expectEqual(zeroPadLayout.cornerRadius, 0)
+        expectEqual(zeroPadLayout.shadowBlur, 0)
+        expectEqual(zeroPadLayout.canvasWidth, 400)
+        expectEqual(zeroPadLayout.canvasHeight, 328)
+        expectEqual(zeroPadLayout.topExtensionFromContent, 28)
+
+        // 3. Fixed outer aspect ratio expands backdrop padding without shrinking content
+        let ratioStyle = ScreenshotStyle(
+            cornerRadius: 12,
+            shadowEnabled: true,
+            contentPadding: 20,
+            backdropPreset: .midnightSlate,
+            windowChrome: .macosDark,
+            cardBorderEnabled: true,
+            backdropAspectRatio: .sixteenByNine
+        )
+        let ratioLayout = ScreenshotExportLayout.framedLayout(
+            contentWidth: 400,
+            contentHeight: 300,
+            style: ratioStyle,
+            scale: 1.0
+        )
+        expectEqual(ratioLayout.cardWidth, 400)
+        expectEqual(ratioLayout.cardHeight, 328)
+        expectTrue(abs((ratioLayout.canvasWidth / ratioLayout.canvasHeight) - (16.0 / 9.0)) < 0.001)
+        expectTrue(ratioLayout.paddingX >= 20 && ratioLayout.paddingY >= 20)
+        expectTrue(ratioLayout.shadowBlur > 0)
+
+        // Pixel-aligned retina export matches 2x framed layout cleanly
+        let retina = ScreenshotExportLayout.pixelAlignedFramedLayout(
+            imageWidth: 800,
+            imageHeight: 600,
+            style: ratioStyle,
+            selectionWidthPoints: 400
+        )
+        expectEqual(retina.scale, 2.0)
+        expectEqual(retina.chromeHeight, 56)
+        expectEqual(retina.cardWidth, 800)
+        expectEqual(retina.cardHeight, 656)
+        expectEqual(retina.canvasWidth, retina.cardWidth + retina.paddingX * 2)
+        expectEqual(retina.canvasHeight, retina.cardHeight + retina.paddingY * 2)
+
+        // 4. Toolbar & size badge respect asymmetric topInset (windowChrome + backdrop padding)
+        let sel = ScreenshotRect(x: 200, y: 200, width: 400, height: 240)
+        let badgeWithoutChrome = ScreenshotToolbarPlacement.sizeBadgeCenter(
+            selection: sel,
+            previewPadding: 20,
+            topInset: 20,
+            badgeWidth: 100,
+            badgeHeight: 22,
+            toolbarFrame: nil,
+            canvasWidth: 1440,
+            canvasHeight: 900
+        )
+        let badgeWithChrome = ScreenshotToolbarPlacement.sizeBadgeCenter(
+            selection: sel,
+            previewPadding: 20,
+            topInset: 48,
+            badgeWidth: 100,
+            badgeHeight: 22,
+            toolbarFrame: nil,
+            canvasWidth: 1440,
+            canvasHeight: 900
+        )
+        expectEqual(badgeWithoutChrome.y - badgeWithChrome.y, 28)
+    }
+
+    private static func clipboardImageFilePolicyAndSqliteImageFilter() throws {
+        // 1. Extension classifier rejects false positives (.png.zip, folder.png/file.txt)
+        expectTrue(ClipboardImageFileClassifier.isImageFilePath("/Users/demo/Desktop/photo.PNG"))
+        expectTrue(ClipboardImageFileClassifier.isImageFilePath("/Users/demo/Desktop/shot.webp"))
+        expectTrue(ClipboardImageFileClassifier.isImageFilePath("/Users/demo/Desktop/pic.heic"))
+        expectFalse(ClipboardImageFileClassifier.isImageFilePath("/Users/demo/Desktop/photo.png.zip"))
+        expectFalse(ClipboardImageFileClassifier.isImageFilePath("/Users/demo/my.png/report.pdf"))
+        expectFalse(ClipboardImageFileClassifier.isImageFilePath("/Users/demo/Desktop/notes.pdf"))
+
+        // 2. Capture policy (Option A):
+        // Finder image copies ALWAYS stay `.files` (even if Finder adds icon TIFF bitmap)
+        expectEqual(
+            ClipboardContentPolicy.decideForFileURLs(
+                ["/Users/demo/Desktop/a.png"],
+                hasImageBitmap: true,
+                sourceBundleIdentifier: "com.apple.finder"
+            ),
+            .files
+        )
+        expectEqual(
+            ClipboardContentPolicy.decideForFileURLs(
+                ["/Users/demo/Desktop/a.png", "/Users/demo/Desktop/b.jpg"],
+                hasImageBitmap: false,
+                sourceBundleIdentifier: "com.apple.finder"
+            ),
+            .files
+        )
+        // WeChat single image file -> ingest as `.image` with bitmap fallback
+        expectEqual(
+            ClipboardContentPolicy.decideForFileURLs(
+                ["/Users/demo/Library/Containers/com.tencent.xinWeChat/Data/Documents/chat.jpg"],
+                hasImageBitmap: true,
+                sourceBundleIdentifier: "com.tencent.xinWeChat"
+            ),
+            .imageFile(
+                path: "/Users/demo/Library/Containers/com.tencent.xinWeChat/Data/Documents/chat.jpg",
+                fallbackToPasteboardBitmap: true
+            )
+        )
+        // WeChat extensionless cache file inside Containers with bitmap -> `.imageFile`
+        expectEqual(
+            ClipboardContentPolicy.decideForFileURLs(
+                ["/Users/demo/Library/Containers/com.tencent.xinWeChat/Data/tmp/img_cache_01"],
+                hasImageBitmap: true,
+                sourceBundleIdentifier: "com.tencent.xinWeChat",
+                homeDirectory: "/Users/demo",
+                temporaryDirectory: "/var/folders/xx/T/"
+            ),
+            .imageFile(
+                path: "/Users/demo/Library/Containers/com.tencent.xinWeChat/Data/tmp/img_cache_01",
+                fallbackToPasteboardBitmap: true
+            )
+        )
+        // WeChat non-image document -> `.files`
+        expectEqual(
+            ClipboardContentPolicy.decideForFileURLs(
+                ["/Users/demo/Library/Containers/com.tencent.xinWeChat/Data/Documents/spec.pdf"],
+                hasImageBitmap: false,
+                sourceBundleIdentifier: "com.tencent.xinWeChat"
+            ),
+            .files
+        )
+        // Non-Finder multiple image files -> `.files`
+        expectEqual(
+            ClipboardContentPolicy.decideForFileURLs(
+                ["/Users/demo/1.png", "/Users/demo/2.png"],
+                hasImageBitmap: false,
+                sourceBundleIdentifier: "com.tencent.xinWeChat"
+            ),
+            .files
+        )
+
+        // 3. SQLite `HistoryQuery.Kind.image` includes `.image` AND image `.file` records (single & multi-select)
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pasteplus-image-filter-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = SQLiteDatabaseStore(
+            databaseURL: dir.appendingPathComponent("pasteplus.sqlite")
+        )
+        try store.open()
+        defer { store.close() }
+
+        let base = Date().addingTimeInterval(-120)
+        let realImage = ClipboardRecord.fixture(
+            kind: .image,
+            preview: "图片 10 KB",
+            imagePath: "real.png",
+            contentHash: "hash-real-image",
+            createdAt: base.addingTimeInterval(10)
+        )
+        let finderSingleImage = try ClipboardRecordFactory.record(
+            from: .files(["/Users/demo/Desktop/photo.PNG"]),
+            now: base.addingTimeInterval(20)
+        )
+        let finderMultiImage = try ClipboardRecordFactory.record(
+            from: .files(["/Users/demo/Desktop/1.jpg", "/Users/demo/Desktop/2.webp"]),
+            now: base.addingTimeInterval(30)
+        )
+        let finderPDF = try ClipboardRecordFactory.record(
+            from: .files(["/Users/demo/Desktop/report.pdf"]),
+            now: base.addingTimeInterval(40)
+        )
+        let fakePngArchive = try ClipboardRecordFactory.record(
+            from: .files(["/Users/demo/Desktop/photo.png.zip"]),
+            now: base.addingTimeInterval(50)
+        )
+        let plainText = try ClipboardRecordFactory.record(
+            from: .text("hello.png"),
+            now: base.addingTimeInterval(60)
+        )
+
+        for record in [realImage, finderSingleImage, finderMultiImage, finderPDF, fakePngArchive, plainText] {
+            _ = try store.upsertRecord(record, limits: .default)
+        }
+
+        let imagePage = try store.fetchHistoryPage(HistoryQuery(kind: .image, limit: 50))
+        let imageIDs = Set(imagePage.records.map(\.id))
+        expectEqual(imagePage.records.count, 3)
+        expectTrue(imageIDs.contains(realImage.id))
+        expectTrue(imageIDs.contains(finderSingleImage.id))
+        expectTrue(imageIDs.contains(finderMultiImage.id))
+        expectFalse(imageIDs.contains(finderPDF.id))
+        expectFalse(imageIDs.contains(fakePngArchive.id))
+        expectFalse(imageIDs.contains(plainText.id))
+
+        // HistoryDeletion count & predicate match SQLite 1:1
+        let imageDeletion = HistoryDeletion(kind: .image, includingFavorites: true)
+        expectEqual(try store.deletionCount(imageDeletion), 3)
+        expectTrue(imageDeletion.matches(realImage))
+        expectTrue(imageDeletion.matches(finderSingleImage))
+        expectTrue(imageDeletion.matches(finderMultiImage))
+        expectFalse(imageDeletion.matches(finderPDF))
+        expectFalse(imageDeletion.matches(fakePngArchive))
+        expectFalse(imageDeletion.matches(plainText))
     }
 }

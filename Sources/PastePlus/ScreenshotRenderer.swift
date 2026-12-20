@@ -293,7 +293,7 @@ enum ScreenshotRenderer {
             selectionWidthPoints: selectionWidthPoints
         )
 
-        if style.backdropPreset != .none || style.windowChrome != .none {
+        if style.hasActiveFraming {
             return renderFramedCompose(
                 cropped: cropped,
                 selectionWidthPoints: selectionWidthPoints,
@@ -1025,23 +1025,20 @@ enum ScreenshotRenderer {
         let containsMosaic = annotations.contains(where: { $0.kind == .mosaic })
         guard !containsMosaic || mosaicSample != nil else { return nil }
 
-        let effectivePaddingPoints = style.backdropPreset != .none
-            ? max(style.contentPadding, 28)
-            : style.contentPadding
-        let scaledPadding = max(0, Int((effectivePaddingPoints * scale).rounded()))
-        let chromeHeightPixels = max(0, Int((style.windowChrome.headerHeightPoints * scale).rounded()))
-        let effectiveCornerPoints = (style.windowChrome != .none || style.backdropPreset != .none)
-            ? max(style.cornerRadius, 10)
-            : style.cornerRadius
-        let cornerRadiusPixels = min(
-            effectiveCornerPoints * scale,
-            min(Double(contentWidth), Double(contentHeight + chromeHeightPixels)) / 2
+        let framed = ScreenshotExportLayout.pixelAlignedFramedLayout(
+            imageWidth: contentWidth,
+            imageHeight: contentHeight,
+            style: style,
+            selectionWidthPoints: selectionWidthPoints
         )
-
-        let cardWidth = contentWidth
-        let cardHeight = contentHeight + chromeHeightPixels
-        let canvasWidth = cardWidth + scaledPadding * 2
-        let canvasHeight = cardHeight + scaledPadding * 2
+        let padX = framed.paddingX
+        let padY = framed.paddingY
+        let chromeHeightPixels = framed.chromeHeight
+        let cornerRadiusPixels = framed.cornerRadius
+        let cardWidth = framed.cardWidth
+        let cardHeight = framed.cardHeight
+        let canvasWidth = framed.canvasWidth
+        let canvasHeight = framed.canvasHeight
         guard canvasWidth > 0, canvasHeight > 0 else {
             return nil
         }
@@ -1109,26 +1106,26 @@ enum ScreenshotRenderer {
         }
 
         let cardRect = CGRect(
-            x: scaledPadding,
-            y: scaledPadding,
+            x: padX,
+            y: padY,
             width: cardWidth,
             height: cardHeight
         )
         let cardPath = continuousRoundedPath(in: cardRect, radius: cornerRadiusPixels)
 
-        let drawsShadow = style.shadowEnabled || style.backdropPreset != .none
-        if drawsShadow {
-            let blurPoints = style.shadowEnabled
-                ? ScreenshotExportLayout.scaledShadowBlur(style: style, pointsToPixels: scale)
-                : max(18.0, effectivePaddingPoints * 0.65) * scale
+        if framed.shadowBlur > 0.25 {
+            let blurPoints = framed.shadowBlur
             let inset: CGFloat = cornerRadiusPixels > 0.25 ? 0.75 : 0
             let casterRect = cardRect.insetBy(dx: inset, dy: inset)
             let casterPath = continuousRoundedPath(in: casterRect, radius: max(0, cornerRadiusPixels - Double(inset)))
+            let shadowAlpha: CGFloat = style.backdropPreset.isLightSurface
+                ? 0.22
+                : (style.backdropPreset != .none ? 0.38 : 0.42)
             cg.saveGState()
             cg.setShadow(
-                offset: CGSize(width: 0, height: -blurPoints * 0.35),
+                offset: CGSize(width: 0, height: -blurPoints * ScreenshotExportLayout.shadowOffsetPerBlur),
                 blur: CGFloat(blurPoints),
-                color: NSColor.black.withAlphaComponent(style.backdropPreset == .paperCream ? 0.22 : 0.38).cgColor
+                color: NSColor.black.withAlphaComponent(shadowAlpha).cgColor
             )
             cg.setFillColor(NSColor.black.cgColor)
             cg.addPath(casterPath)
@@ -1173,6 +1170,25 @@ enum ScreenshotRenderer {
             )
         }
         cg.restoreGState()
+
+        if style.cardBorderEnabled {
+            let lineWidth = max(1, CGFloat(scale))
+            let inset = lineWidth / 2
+            let strokeRect = cardRect.insetBy(dx: inset, dy: inset)
+            let strokePath = continuousRoundedPath(
+                in: strokeRect,
+                radius: max(0, cornerRadiusPixels - Double(inset))
+            )
+            let borderColor = style.backdropPreset.isLightSurface
+                ? NSColor.black.withAlphaComponent(0.14).cgColor
+                : NSColor.white.withAlphaComponent(0.24).cgColor
+            cg.saveGState()
+            cg.addPath(strokePath)
+            cg.setStrokeColor(borderColor)
+            cg.setLineWidth(lineWidth)
+            cg.strokePath()
+            cg.restoreGState()
+        }
 
         NSGraphicsContext.restoreGraphicsState()
         if let opaqueJPEGContext {

@@ -337,6 +337,8 @@ final class ScreenshotPinBoard: ObservableObject {
         pinStyle.shadowEnabled = false
         pinStyle.backdropPreset = .none
         pinStyle.windowChrome = .none
+        pinStyle.cardBorderEnabled = false
+        pinStyle.backdropAspectRatio = .adaptive
         let renderStyle = pinStyle
         let annotations = rec.annotations
         let pngData = await Task.detached(priority: .userInitiated) {

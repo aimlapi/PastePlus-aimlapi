@@ -832,8 +832,11 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
             conditions.append("kind = ?")
             bindings.append(.text(ClipboardHistoryLimitsKind.link.rawValue))
         case .image:
-            conditions.append("kind = ?")
+            conditions.append(
+                "(kind = ? OR (kind = ? AND \(ClipboardImageFileClassifier.sqliteFileTextImageCondition)))"
+            )
             bindings.append(.text(ClipboardHistoryLimitsKind.image.rawValue))
+            bindings.append(.text(ClipboardHistoryLimitsKind.file.rawValue))
         case .file:
             conditions.append("kind = ?")
             bindings.append(.text(ClipboardHistoryLimitsKind.file.rawValue))

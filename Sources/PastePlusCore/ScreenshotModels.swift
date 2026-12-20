@@ -60,6 +60,10 @@ public struct ScreenshotStyle: Equatable, Sendable, Codable {
     public var backdropPreset: ScreenshotBackdropPreset
     /// 截图模拟窗口顶栏样式（默认无顶栏）。
     public var windowChrome: ScreenshotWindowChrome
+    /// 截图卡片细描边（1pt 半透明高光/描边，默认关闭）。
+    public var cardBorderEnabled: Bool
+    /// 开启背景框时的外框输出比例（默认自适应，不裁切截图内容）。
+    public var backdropAspectRatio: ScreenshotBackdropAspectRatio
 
     public static let `default` = ScreenshotStyle()
 
@@ -127,6 +131,8 @@ public struct ScreenshotStyle: Equatable, Sendable, Codable {
         case captureOccludedWindows
         case backdropPreset
         case windowChrome
+        case cardBorderEnabled
+        case backdropAspectRatio
         /// Legacy key — migrated into `contentPadding` when present.
         case shadowPadding
     }
@@ -158,7 +164,9 @@ public struct ScreenshotStyle: Equatable, Sendable, Codable {
         hdrToneMappingEnabled: Bool = true,
         captureOccludedWindows: Bool = false,
         backdropPreset: ScreenshotBackdropPreset = .none,
-        windowChrome: ScreenshotWindowChrome = .none
+        windowChrome: ScreenshotWindowChrome = .none,
+        cardBorderEnabled: Bool = false,
+        backdropAspectRatio: ScreenshotBackdropAspectRatio = .adaptive
     ) {
         self.cornerRadius = cornerRadius.isFinite ? min(max(cornerRadius, 0), 200) : 0
         self.shadowEnabled = shadowEnabled
@@ -207,6 +215,32 @@ public struct ScreenshotStyle: Equatable, Sendable, Codable {
         self.captureOccludedWindows = captureOccludedWindows
         self.backdropPreset = backdropPreset
         self.windowChrome = windowChrome
+        self.cardBorderEnabled = cardBorderEnabled
+        self.backdropAspectRatio = backdropAspectRatio
+    }
+
+    /// 是否启用了背景框、窗口顶栏、细描边或固定比例等外框包装效果。
+    public var hasActiveFraming: Bool {
+        backdropPreset != .none
+            || windowChrome != .none
+            || cardBorderEnabled
+            || (backdropPreset != .none && backdropAspectRatio != .adaptive)
+    }
+
+    /// 是否启用了任意输出外观样式（含圆角、间距、阴影或外框包装）。
+    public var hasAnyVisualStyle: Bool {
+        hasActiveFraming || cornerRadius > 0.5 || shadowEnabled || contentPadding > 0.5
+    }
+
+    /// 判断两组输出外观参数是否一致（用于在截图会话里提示是否与全局默认不同）。
+    public func matchesAppearance(of other: ScreenshotStyle) -> Bool {
+        abs(cornerRadius - other.cornerRadius) < 0.01
+            && abs(contentPadding - other.contentPadding) < 0.01
+            && shadowEnabled == other.shadowEnabled
+            && backdropPreset == other.backdropPreset
+            && windowChrome == other.windowChrome
+            && cardBorderEnabled == other.cardBorderEnabled
+            && backdropAspectRatio == other.backdropAspectRatio
     }
 
     /// 进入标注时选中的工具：记住上次时用上次的工具，否则用设置里的默认工具。
@@ -318,7 +352,15 @@ public struct ScreenshotStyle: Equatable, Sendable, Codable {
             windowChrome: (try? container.decodeIfPresent(
                 ScreenshotWindowChrome.self,
                 forKey: .windowChrome
-            )) ?? .none
+            )) ?? .none,
+            cardBorderEnabled: (try? container.decodeIfPresent(
+                Bool.self,
+                forKey: .cardBorderEnabled
+            )) ?? false,
+            backdropAspectRatio: (try? container.decodeIfPresent(
+                ScreenshotBackdropAspectRatio.self,
+                forKey: .backdropAspectRatio
+            )) ?? .adaptive
         )
     }
 
@@ -351,6 +393,34 @@ public struct ScreenshotStyle: Equatable, Sendable, Codable {
         try container.encode(captureOccludedWindows, forKey: .captureOccludedWindows)
         try container.encode(backdropPreset, forKey: .backdropPreset)
         try container.encode(windowChrome, forKey: .windowChrome)
+        try container.encode(cardBorderEnabled, forKey: .cardBorderEnabled)
+        try container.encode(backdropAspectRatio, forKey: .backdropAspectRatio)
+    }
+}
+
+/// 渐变衬底的双色端点（sRGB 0...1），供实时预览和导出渲染共享。
+public struct ScreenshotBackdropGradientStops: Equatable, Sendable {
+    public var startR: Double
+    public var startG: Double
+    public var startB: Double
+    public var endR: Double
+    public var endG: Double
+    public var endB: Double
+
+    public init(
+        start: (Double, Double, Double),
+        end: (Double, Double, Double)
+    ) {
+        self.startR = start.0
+        self.startG = start.1
+        self.startB = start.2
+        self.endR = end.0
+        self.endG = end.1
+        self.endB = end.2
+    }
+
+    public var tupleStops: (start: (Double, Double, Double), end: (Double, Double, Double)) {
+        ((startR, startG, startB), (endR, endG, endB))
     }
 }
 
@@ -364,6 +434,8 @@ public enum ScreenshotBackdropPreset: String, Codable, Equatable, Sendable, Case
     case mintBreeze
     case graphiteStudio
     case paperCream
+    case pureWhite
+    case obsidianBlack
 
     public var id: String { rawValue }
 
@@ -377,6 +449,16 @@ public enum ScreenshotBackdropPreset: String, Codable, Equatable, Sendable, Case
         case .mintBreeze: L("薄荷微风", "Mint Breeze")
         case .graphiteStudio: L("石墨暗室", "Graphite Studio")
         case .paperCream: L("米白纸感", "Paper Cream")
+        case .pureWhite: L("纯白画布", "Pure White")
+        case .obsidianBlack: L("曜石纯黑", "Obsidian")
+        }
+    }
+
+    /// 浅色背景面，用于调整阴影浓度与细描边配色。
+    public var isLightSurface: Bool {
+        switch self {
+        case .paperCream, .pureWhite: true
+        default: false
         }
     }
 
@@ -397,6 +479,42 @@ public enum ScreenshotBackdropPreset: String, Codable, Equatable, Sendable, Case
             return ((0.15, 0.16, 0.18), (0.26, 0.27, 0.30))
         case .paperCream:
             return ((0.96, 0.95, 0.91), (0.91, 0.88, 0.82))
+        case .pureWhite:
+            return ((0.99, 0.99, 0.99), (0.965, 0.97, 0.98))
+        case .obsidianBlack:
+            return ((0.06, 0.07, 0.09), (0.12, 0.13, 0.16))
+        }
+    }
+
+    public var gradientStops: ScreenshotBackdropGradientStops? {
+        gradientRGBStops.map { ScreenshotBackdropGradientStops(start: $0.start, end: $0.end) }
+    }
+}
+
+/// 截图带背景框时的外框比例（仅扩张衬底，不裁切截图内容）。
+public enum ScreenshotBackdropAspectRatio: String, Codable, Equatable, Sendable, CaseIterable, Identifiable {
+    case adaptive
+    case sixteenByNine
+    case fourByThree
+    case oneByOne
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .adaptive: L("自适应", "Auto")
+        case .sixteenByNine: "16:9"
+        case .fourByThree: "4:3"
+        case .oneByOne: "1:1"
+        }
+    }
+
+    public var ratio: Double? {
+        switch self {
+        case .adaptive: nil
+        case .sixteenByNine: 16.0 / 9.0
+        case .fourByThree: 4.0 / 3.0
+        case .oneByOne: 1.0
         }
     }
 }
@@ -1663,6 +1781,8 @@ public struct ScreenshotToolbarPlacement: Sendable {
     public static func resolve(
         selection: ScreenshotRect,
         previewPadding: Double,
+        topInset: Double? = nil,
+        bottomInset: Double? = nil,
         toolbarWidth: Double,
         toolbarHeight: Double,
         canvasWidth: Double,
@@ -1696,8 +1816,8 @@ public struct ScreenshotToolbarPlacement: Sendable {
             canvasWidth: canvasWidth,
             canvasHeight: canvasHeight
         ).x
-        let outerTop = sel.minY - previewPadding
-        let outerBottom = sel.maxY + previewPadding
+        let outerTop = sel.minY - (topInset ?? previewPadding)
+        let outerBottom = sel.maxY + (bottomInset ?? previewPadding)
 
         // Tier 1: outside below selection.
         let belowTop = outerBottom + selectionGap
@@ -1763,6 +1883,7 @@ public struct ScreenshotToolbarPlacement: Sendable {
     public static func sizeBadgeCenter(
         selection: ScreenshotRect,
         previewPadding: Double,
+        topInset: Double? = nil,
         badgeWidth: Double,
         badgeHeight: Double,
         toolbarFrame: ScreenshotRect?,
@@ -1776,7 +1897,7 @@ public struct ScreenshotToolbarPlacement: Sendable {
         let maxCenterY = max(minCenterY, canvasHeight - badgeHeight / 2 - 8)
 
         let defaultX = min(max(sel.midX, minCenterX), maxCenterX)
-        let defaultY = max(14, sel.minY - previewPadding - 16)
+        let defaultY = max(14, sel.minY - (topInset ?? previewPadding) - 16)
 
         guard let toolbarFrame else {
             return (defaultX, defaultY)
@@ -3006,6 +3127,137 @@ public enum ScreenshotExportLayout {
         pointsToPixels: Double
     ) -> Double {
         shadowBlurPoints(style: style) * max(0, pointsToPixels)
+    }
+
+    /// 预览与导出共享的带框（背景 / 顶栏 / 圆角 / 比例）统一几何布局。
+    /// 预览传 `scale = 1`（屏幕点），导出传 `scale = pointsToPixels`（像素）。
+    public struct FramedLayout: Equatable, Sendable {
+        public var canvasWidth: Double
+        public var canvasHeight: Double
+        public var cardWidth: Double
+        public var cardHeight: Double
+        public var chromeHeight: Double
+        public var paddingX: Double
+        public var paddingY: Double
+        public var cornerRadius: Double
+        public var shadowBlur: Double
+
+        /// 选区内容上方需要向外留出的总高度（顶栏 + 顶边距），用于实时预览与工具栏/角标避让。
+        public var topExtensionFromContent: Double { chromeHeight + paddingY }
+        /// 选区内容下方需要向外留出的总高度。
+        public var bottomExtensionFromContent: Double { paddingY }
+        /// 选区内容左右需要向外留出的宽度。
+        public var horizontalExtensionFromContent: Double { paddingX }
+        /// 最终画布尺寸是否大于原始内容尺寸（用于决定角标是否展示导出尺寸）。
+        public var expandsCanvas: Bool {
+            chromeHeight > 0.5 || paddingX > 0.5 || paddingY > 0.5
+        }
+    }
+
+    /// 计算预览/导出共享的包装布局，忠实遵循用户的圆角、间距、阴影、顶栏与比例设置（不再静默强改滑块值）。
+    public static func framedLayout(
+        contentWidth: Double,
+        contentHeight: Double,
+        style: ScreenshotStyle,
+        scale: Double = 1.0
+    ) -> FramedLayout {
+        let safeScale = max(scale, 0.0001)
+        let safeW = max(1, contentWidth)
+        let safeH = max(1, contentHeight)
+        let chromeHeight = max(0, style.windowChrome.headerHeightPoints * safeScale)
+        let cardWidth = safeW
+        let cardHeight = safeH + chromeHeight
+        let basePad = max(0, style.contentPadding * safeScale)
+        let minCanvasWidth = cardWidth + basePad * 2
+        let minCanvasHeight = cardHeight + basePad * 2
+
+        let canvasWidth: Double
+        let canvasHeight: Double
+        if style.backdropPreset != .none, let targetRatio = style.backdropAspectRatio.ratio {
+            let currentRatio = minCanvasWidth / max(minCanvasHeight, 1)
+            if currentRatio < targetRatio {
+                canvasWidth = minCanvasHeight * targetRatio
+                canvasHeight = minCanvasHeight
+            } else {
+                canvasWidth = minCanvasWidth
+                canvasHeight = minCanvasWidth / targetRatio
+            }
+        } else {
+            canvasWidth = minCanvasWidth
+            canvasHeight = minCanvasHeight
+        }
+
+        let paddingX = max(0, (canvasWidth - cardWidth) / 2)
+        let paddingY = max(0, (canvasHeight - cardHeight) / 2)
+        let maxRadius = min(cardWidth, cardHeight) / 2
+        let cornerRadius = min(max(0, style.cornerRadius * safeScale), maxRadius)
+        let effectivePadPoints = min(paddingX, paddingY) / safeScale
+        let shadowBlur: Double = {
+            guard style.shadowEnabled, effectivePadPoints > 0.5 else { return 0 }
+            let blurPts = min(effectivePadPoints * shadowBlurPerPadding, maxShadowBlurPoints)
+            return blurPts * safeScale
+        }()
+
+        return FramedLayout(
+            canvasWidth: canvasWidth,
+            canvasHeight: canvasHeight,
+            cardWidth: cardWidth,
+            cardHeight: cardHeight,
+            chromeHeight: chromeHeight,
+            paddingX: paddingX,
+            paddingY: paddingY,
+            cornerRadius: cornerRadius,
+            shadowBlur: shadowBlur
+        )
+    }
+
+    /// 导出时使用的像素对齐版本，确保裁剪图落在整数像素边界上无半像素模糊。
+    public static func pixelAlignedFramedLayout(
+        imageWidth: Int,
+        imageHeight: Int,
+        style: ScreenshotStyle,
+        selectionWidthPoints: Double
+    ) -> (
+        canvasWidth: Int,
+        canvasHeight: Int,
+        cardWidth: Int,
+        cardHeight: Int,
+        chromeHeight: Int,
+        paddingX: Int,
+        paddingY: Int,
+        cornerRadius: Double,
+        shadowBlur: Double,
+        scale: Double
+    ) {
+        let clampedW = max(1, imageWidth)
+        let clampedH = max(1, imageHeight)
+        let scale = pointsToPixels(imageWidth: Double(clampedW), selectionWidthPoints: selectionWidthPoints)
+        let continuous = framedLayout(
+            contentWidth: Double(clampedW),
+            contentHeight: Double(clampedH),
+            style: style,
+            scale: scale
+        )
+        let chromeHeight = max(0, Int(continuous.chromeHeight.rounded()))
+        let cardWidth = clampedW
+        let cardHeight = clampedH + chromeHeight
+        let padX = max(0, Int(continuous.paddingX.rounded()))
+        let padY = max(0, Int(continuous.paddingY.rounded()))
+        let canvasWidth = cardWidth + padX * 2
+        let canvasHeight = cardHeight + padY * 2
+        let cornerRadius = min(continuous.cornerRadius, min(Double(cardWidth), Double(cardHeight)) / 2)
+        return (
+            canvasWidth: canvasWidth,
+            canvasHeight: canvasHeight,
+            cardWidth: cardWidth,
+            cardHeight: cardHeight,
+            chromeHeight: chromeHeight,
+            paddingX: padX,
+            paddingY: padY,
+            cornerRadius: cornerRadius,
+            shadowBlur: continuous.shadowBlur,
+            scale: scale
+        )
     }
 }
 
