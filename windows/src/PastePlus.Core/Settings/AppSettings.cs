@@ -484,7 +484,7 @@ public sealed record AppSettings
     /// 截图窗口装饰顶栏样式（与 mac screenshotStyle.windowChrome 对齐，默认 none）。
     public string ScreenshotWindowChrome { get; init; } = "none";
     public string TranslationEndpoint { get; init; } = "https://api.openai.com/v1/chat/completions";
-    public string TranslationModel { get; init; } = "gpt-4.1-mini";
+    public string TranslationModel { get; init; } = "gpt-6-luna";
     /// 截图翻译使用的端点 ID（与 mac screenshotTranslationProviderID 对齐）。
     public string ScreenshotTranslationProviderID { get; init; } = "";
     public HotKey OcrHotKey { get; init; } = new(0x4F, HotKey.ModControl | HotKey.ModAlt);

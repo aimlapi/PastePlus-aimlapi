@@ -46,10 +46,10 @@ public static class ModelEndpointPolicy
     [
         new ModelEndpointPreset("ollama", "Ollama", "http://127.0.0.1:11434/v1", ModelProtocolKind.OpenAICompatible, "", IsLocalLoopback: true),
         new ModelEndpointPreset("lm-studio", "LM Studio", "http://127.0.0.1:1234/v1", ModelProtocolKind.OpenAICompatible, "", IsLocalLoopback: true),
-        new ModelEndpointPreset("openai", "OpenAI", "https://api.openai.com/v1", ModelProtocolKind.OpenAICompatible, "gpt-4.1-mini", IsLocalLoopback: false),
-        new ModelEndpointPreset("anthropic", "Anthropic", "https://api.anthropic.com/v1", ModelProtocolKind.AnthropicMessages, "claude-sonnet-4-20250514", IsLocalLoopback: false),
+        new ModelEndpointPreset("openai", "OpenAI", "https://api.openai.com/v1", ModelProtocolKind.OpenAICompatible, "gpt-6-luna", IsLocalLoopback: false),
+        new ModelEndpointPreset("anthropic", "Anthropic", "https://api.anthropic.com/v1", ModelProtocolKind.AnthropicMessages, "claude-sonnet-5-5", IsLocalLoopback: false),
         new ModelEndpointPreset("deepseek", "DeepSeek", "https://api.deepseek.com/v1", ModelProtocolKind.OpenAICompatible, "deepseek-chat", IsLocalLoopback: false),
-        new ModelEndpointPreset("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", ModelProtocolKind.OpenAICompatible, "openai/gpt-4.1-mini", IsLocalLoopback: false),
+        new ModelEndpointPreset("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", ModelProtocolKind.OpenAICompatible, "openai/gpt-6-luna", IsLocalLoopback: false),
         new ModelEndpointPreset("siliconflow", "SiliconFlow", "https://api.siliconflow.cn/v1", ModelProtocolKind.OpenAICompatible, "Qwen/Qwen2.5-VL-72B-Instruct", IsLocalLoopback: false),
         new ModelEndpointPreset("zhipu-glm", "Zhipu GLM", "https://open.bigmodel.cn/api/paas/v4", ModelProtocolKind.OpenAICompatible, "glm-4v-flash", IsLocalLoopback: false),
     ];
@@ -272,6 +272,35 @@ public static class ModelEndpointPolicy
             return trimmed + suffix;
 
         return path;
+    }
+
+    /// <summary>OpenAI 新一代推理/默认推理模型在 Chat Completions 中拒绝非默认 temperature。</summary>
+    public static bool SupportsCustomTemperature(string? rawModelId)
+        => !IsOpenAIReasoningOrNextGenModel(rawModelId);
+
+    /// <summary>OpenAI 新一代模型在 Chat Completions 中使用 max_completion_tokens 替代 max_tokens。</summary>
+    public static bool UsesMaxCompletionTokens(string? rawModelId)
+        => IsOpenAIReasoningOrNextGenModel(rawModelId);
+
+    private static bool IsOpenAIReasoningOrNextGenModel(string? rawModelId)
+    {
+        var trimmed = rawModelId?.Trim();
+        if (string.IsNullOrEmpty(trimmed))
+            return false;
+        var slash = trimmed.LastIndexOf('/');
+        var normalized = (slash >= 0 ? trimmed[(slash + 1)..] : trimmed).ToLowerInvariant();
+        ReadOnlySpan<string> prefixes = ["o1", "o3", "o4", "gpt-5", "gpt-6", "gpt-7"];
+        foreach (var prefix in prefixes)
+        {
+            if (!normalized.StartsWith(prefix, StringComparison.Ordinal))
+                continue;
+            if (normalized.Length == prefix.Length)
+                return true;
+            var next = normalized[prefix.Length];
+            if (next is '-' or '.' or '_' or ':')
+                return true;
+        }
+        return false;
     }
 
     private static bool IsVersionSegment(string segment)

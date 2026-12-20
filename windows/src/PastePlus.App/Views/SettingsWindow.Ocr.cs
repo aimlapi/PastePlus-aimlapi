@@ -384,7 +384,7 @@ public sealed partial class SettingsWindow
         var model = new TextBox
         {
             Width = 176,
-            PlaceholderText = "gpt-4.1-mini",
+            PlaceholderText = "gpt-6-luna",
             Text = current.TranslationModel,
         };
         var key = new PasswordBox { Width = 260 };

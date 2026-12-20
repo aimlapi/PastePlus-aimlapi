@@ -239,6 +239,7 @@ struct PastePlusCoreBehaviorTests {
         localAgentProtocolAndParsers()
         try screenshotFramingModelsLayoutAndPlacement()
         try clipboardImageFilePolicyAndSqliteImageFilter()
+        modelEndpointPresetsAndParameterCompatibility()
         #if PASTEPLUS_DEBUG_TOOLS
         launchOptionsParsingAndSafetyGuards()
         debugDataDirectoryPolicyProtectsProductionData()
@@ -12316,5 +12317,32 @@ extension PastePlusCoreBehaviorTests {
         expectFalse(imageDeletion.matches(finderPDF))
         expectFalse(imageDeletion.matches(fakePngArchive))
         expectFalse(imageDeletion.matches(plainText))
+    }
+
+    private static func modelEndpointPresetsAndParameterCompatibility() {
+        let presetsByID = Dictionary(
+            uniqueKeysWithValues: ModelEndpointPreset.builtInPresets.map { ($0.id, $0) }
+        )
+        expectEqual(presetsByID["anthropic"]?.defaultModel, "claude-sonnet-5-5")
+        expectEqual(presetsByID["openai"]?.defaultModel, "gpt-6-luna")
+        expectEqual(presetsByID["openrouter"]?.defaultModel, "openai/gpt-6-luna")
+
+        // Next-gen OpenAI / reasoning models reject custom temperature & require max_completion_tokens
+        expectFalse(ModelEndpointPolicy.supportsCustomTemperature(forModel: "gpt-6-luna"))
+        expectFalse(ModelEndpointPolicy.supportsCustomTemperature(forModel: "openai/gpt-6-luna"))
+        expectFalse(ModelEndpointPolicy.supportsCustomTemperature(forModel: "gpt-5"))
+        expectFalse(ModelEndpointPolicy.supportsCustomTemperature(forModel: "gpt-5.2"))
+        expectFalse(ModelEndpointPolicy.supportsCustomTemperature(forModel: "o3-mini"))
+        expectFalse(ModelEndpointPolicy.supportsCustomTemperature(forModel: "o4-mini"))
+        expectTrue(ModelEndpointPolicy.usesMaxCompletionTokens(forModel: "gpt-6-luna"))
+        expectTrue(ModelEndpointPolicy.usesMaxCompletionTokens(forModel: "openai/gpt-6-luna"))
+
+        // Classic / third-party OpenAI-compatible models keep standard temperature & max_tokens
+        expectTrue(ModelEndpointPolicy.supportsCustomTemperature(forModel: "deepseek-chat"))
+        expectTrue(ModelEndpointPolicy.supportsCustomTemperature(forModel: "Qwen/Qwen2.5-VL-72B-Instruct"))
+        expectTrue(ModelEndpointPolicy.supportsCustomTemperature(forModel: "glm-4v-flash"))
+        expectTrue(ModelEndpointPolicy.supportsCustomTemperature(forModel: "claude-sonnet-5-5"))
+        expectFalse(ModelEndpointPolicy.usesMaxCompletionTokens(forModel: "deepseek-chat"))
+        expectFalse(ModelEndpointPolicy.usesMaxCompletionTokens(forModel: "gpt-4o-mini"))
     }
 }

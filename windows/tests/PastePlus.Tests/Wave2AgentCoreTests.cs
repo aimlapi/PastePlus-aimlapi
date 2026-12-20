@@ -109,7 +109,26 @@ public sealed class Wave2AgentCoreTests
         var anthropic = presets.Single(p => p.Id == "anthropic");
         Assert.Equal(ModelProtocolKind.AnthropicMessages, anthropic.ProtocolKind);
         Assert.Equal("https://api.anthropic.com/v1", anthropic.BaseUrl);
-        Assert.Equal("claude-sonnet-4-20250514", anthropic.DefaultModel);
+        Assert.Equal("claude-sonnet-5-5", anthropic.DefaultModel);
+
+        var openAi = presets.Single(p => p.Id == "openai");
+        Assert.Equal("gpt-6-luna", openAi.DefaultModel);
+
+        var openRouter = presets.Single(p => p.Id == "openrouter");
+        Assert.Equal("openai/gpt-6-luna", openRouter.DefaultModel);
+
+        Assert.False(ModelEndpointPolicy.SupportsCustomTemperature("gpt-6-luna"));
+        Assert.False(ModelEndpointPolicy.SupportsCustomTemperature("openai/gpt-6-luna"));
+        Assert.False(ModelEndpointPolicy.SupportsCustomTemperature("o3-mini"));
+        Assert.False(ModelEndpointPolicy.SupportsCustomTemperature("gpt-5.2"));
+        Assert.True(ModelEndpointPolicy.SupportsCustomTemperature("deepseek-chat"));
+        Assert.True(ModelEndpointPolicy.SupportsCustomTemperature("claude-sonnet-5-5"));
+
+        Assert.True(ModelEndpointPolicy.UsesMaxCompletionTokens("gpt-6-luna"));
+        Assert.True(ModelEndpointPolicy.UsesMaxCompletionTokens("openai/gpt-6-luna"));
+        Assert.True(ModelEndpointPolicy.UsesMaxCompletionTokens("o4-mini"));
+        Assert.False(ModelEndpointPolicy.UsesMaxCompletionTokens("deepseek-chat"));
+        Assert.False(ModelEndpointPolicy.UsesMaxCompletionTokens("glm-4v-flash"));
     }
 
     [Theory]
