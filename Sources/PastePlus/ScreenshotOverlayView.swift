@@ -47,10 +47,10 @@ private struct ScreenshotSelectingHoverOverlay: View {
             }()
             ZStack(alignment: .topLeading) {
                 Canvas { context, canvasSize in
-                    if let sample, let occluded = hoverState.occludedPreview {
+                    if let sample, let slice = hoverState.occludedPreview?.slice(for: displayID) {
                         let local = ScreenshotOverlayGeometry.localRect(sample.rect, origin: origin, screenHeight: screenHeight)
                         let windowLocal = ScreenshotOverlayGeometry.localRect(
-                            occluded.unclippedRect,
+                            slice.appKitRect,
                             origin: origin,
                             screenHeight: screenHeight
                         )
@@ -61,7 +61,7 @@ private struct ScreenshotSelectingHoverOverlay: View {
                                 : Path(local)
                             context.drawLayer { layer in
                                 layer.clip(to: clipPath)
-                                layer.draw(Image(nsImage: occluded.previewImage), in: windowLocal)
+                                layer.draw(Image(nsImage: slice.previewImage), in: windowLocal)
                             }
                         }
                     }

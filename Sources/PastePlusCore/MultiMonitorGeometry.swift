@@ -220,4 +220,66 @@ public enum ScreenshotMultiDisplayGeometry {
         let clampedY = min(max(originY, minY), max(minY, maxY))
         return (clampedX, clampedY)
     }
+
+    /// Maps a global AppKit bottom-left `windowRect` onto a single display's global AppKit `displayRect`,
+    /// returning both the ScreenCaptureKit display-local top-left `sourceRect` and the clipped global AppKit rect.
+    /// Touching edges or sub-point slivers (< 1pt) return `nil` so adjacent monitors never bleed into each other.
+    public static func displayLocalTopLeftSourceRect(
+        windowRect rawWindowRect: ScreenshotRect,
+        displayRect rawDisplayRect: ScreenshotRect
+    ) -> (localSourceRect: ScreenshotRect, globalAppKitRect: ScreenshotRect)? {
+        let win = rawWindowRect.standardized
+        let disp = rawDisplayRect.standardized
+        guard win.width > 0, win.height > 0,
+              disp.width > 0, disp.height > 0,
+              let clipped = win.intersection(with: disp),
+              clipped.width >= 1.0,
+              clipped.height >= 1.0 else {
+            return nil
+        }
+        let localX = max(0, clipped.minX - disp.minX)
+        let localY = max(0, disp.maxY - clipped.maxY)
+        return (
+            localSourceRect: ScreenshotRect(
+                x: localX,
+                y: localY,
+                width: clipped.width,
+                height: clipped.height
+            ),
+            globalAppKitRect: clipped
+        )
+    }
+
+    /// Picks the backing scale factor of the display that has the largest area overlap with `windowRect`,
+    /// preventing a 1x external monitor window that touches or slightly crosses onto a 2x Retina display
+    /// from inheriting a 2x capture scale.
+    public static func dominantBackingScale(
+        for rawWindowRect: ScreenshotRect,
+        in displays: [(frame: ScreenshotRect, backingScaleFactor: Double)],
+        fallback: Double = 2.0
+    ) -> Double {
+        let win = rawWindowRect.standardized
+        var bestScale: Double?
+        var bestArea: Double = 0
+        for entry in displays {
+            let disp = entry.frame.standardized
+            guard let overlap = win.intersection(with: disp),
+                  overlap.width >= 0.5,
+                  overlap.height >= 0.5 else {
+                continue
+            }
+            let area = overlap.area
+            if area > bestArea {
+                bestArea = area
+                bestScale = max(1.0, entry.backingScaleFactor)
+            }
+        }
+        if let bestScale {
+            return bestScale
+        }
+        if let first = displays.first {
+            return max(1.0, first.backingScaleFactor)
+        }
+        return max(1.0, fallback)
+    }
 }
