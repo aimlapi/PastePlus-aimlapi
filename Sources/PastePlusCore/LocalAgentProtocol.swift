@@ -59,22 +59,44 @@ public struct LocalAgentTiming: Equatable, Sendable {
     public let totalSeconds: Double
     public let invocationSeconds: Double?
     public let thinkingSeconds: Double?
+    /// 调用模型前的逐行文字识别耗时（截图 AI 助手、全文翻译、表格复制）。已计入 `totalSeconds`。
+    public let recognitionSeconds: Double?
+
+    /// 识别耗时低于这个值时不单独列出，避免「识别 0.2s」之类的噪音。
+    public static let recognitionDisplayThreshold: Double = 0.5
+    /// 识别超过这个秒数仍未完成时，提示用户首次使用需要准备识别模型。
+    public static let recognitionSlowHintDelay: Double = 3
 
     public init(
         totalSeconds: Double,
         invocationSeconds: Double? = nil,
-        thinkingSeconds: Double? = nil
+        thinkingSeconds: Double? = nil,
+        recognitionSeconds: Double? = nil
     ) {
         let clampedTotal = max(0, totalSeconds)
         self.totalSeconds = clampedTotal
+        let clampedRecognition = recognitionSeconds.map { min(max(0, $0), clampedTotal) }
+        self.recognitionSeconds = clampedRecognition
+        let callTotal = max(0, clampedTotal - (clampedRecognition ?? 0))
         if let inv = invocationSeconds, let think = thinkingSeconds, inv >= 0, think >= 0 {
-            let clampedInv = min(inv, clampedTotal)
+            let clampedInv = min(inv, callTotal)
             self.invocationSeconds = clampedInv
-            self.thinkingSeconds = max(0, clampedTotal - clampedInv)
+            self.thinkingSeconds = max(0, callTotal - clampedInv)
         } else {
             self.invocationSeconds = nil
             self.thinkingSeconds = nil
         }
+    }
+
+    /// 把调用前的文字识别耗时并入总用时，保留原有的「调用 / 思考」拆分。
+    public func addingRecognition(_ seconds: Double?) -> LocalAgentTiming {
+        guard let seconds, seconds > 0 else { return self }
+        return LocalAgentTiming(
+            totalSeconds: totalSeconds + seconds,
+            invocationSeconds: invocationSeconds,
+            thinkingSeconds: thinkingSeconds,
+            recognitionSeconds: (recognitionSeconds ?? 0) + seconds
+        )
     }
 
     public static func formatSeconds(_ seconds: Double) -> String {
@@ -91,63 +113,120 @@ public struct LocalAgentTiming: Equatable, Sendable {
         return inv >= 0.05 && think >= 0.05
     }
 
+    /// 文字识别耗时是否值得单独列出。
+    public var hasRecognitionDetail: Bool {
+        (recognitionSeconds ?? 0) >= Self.recognitionDisplayThreshold
+    }
+
     /// 精简总耗时：`用时 4.2s` / `4.2s`
     public var shortSummary: String {
         let total = Self.formatSeconds(totalSeconds)
         return L("用时 \(total)", "\(total)")
     }
 
-    /// 带「调用 / 思考」拆分的精简说明：
-    /// - CLI 有分段：`用时 5.4s（调用 1.8s · 思考 3.6s）` / `5.4s (CLI 1.8s · Model 3.6s)`
-    /// - 无分段（HTTP / 系统翻译 / 纯文本 CLI）：`用时 1.2s` / `1.2s`
+    /// 括号里的分段说明；没有值得列出的分段时为空。
+    /// - 识别 + CLI 分段：`（识别 45.0s · 调用 1.8s · 思考 5.2s）`
+    /// - 只有 CLI 分段：`（调用 1.8s · 思考 3.6s）`
+    /// - 只有识别（HTTP / 系统翻译）：`（含识别 45.0s）`
+    private var breakdownSuffix: String {
+        let recognition = hasRecognitionDetail ? recognitionSeconds.map(Self.formatSeconds) : nil
+        if hasBreakdown, let inv = invocationSeconds, let think = thinkingSeconds {
+            let invStr = Self.formatSeconds(inv)
+            let thinkStr = Self.formatSeconds(think)
+            var zhParts: [String] = []
+            var enParts: [String] = []
+            if let recognition {
+                zhParts.append("识别 \(recognition)")
+                enParts.append("OCR \(recognition)")
+            }
+            zhParts += ["调用 \(invStr)", "思考 \(thinkStr)"]
+            enParts += ["CLI \(invStr)", "Model \(thinkStr)"]
+            return L(
+                "（\(zhParts.joined(separator: " · "))）",
+                " (\(enParts.joined(separator: " · ")))"
+            )
+        }
+        if let recognition {
+            return L("（含识别 \(recognition)）", " (incl. OCR \(recognition))")
+        }
+        return ""
+    }
+
+    /// 带分段的精简说明：`用时 52.0s（识别 45.0s · 调用 1.8s · 思考 5.2s）` / `52.0s (OCR 45.0s · CLI 1.8s · Model 5.2s)`
     public var detailedSummary: String {
         let total = Self.formatSeconds(totalSeconds)
-        guard hasBreakdown, let inv = invocationSeconds, let think = thinkingSeconds else {
-            return L("用时 \(total)", "\(total)")
-        }
-        let invStr = Self.formatSeconds(inv)
-        let thinkStr = Self.formatSeconds(think)
-        return L(
-            "用时 \(total)（调用 \(invStr) · 思考 \(thinkStr)）",
-            "\(total) (CLI \(invStr) · Model \(thinkStr))"
-        )
+        return L("用时 \(total)", "\(total)") + breakdownSuffix
     }
 
     /// 去掉「用时」前缀的紧凑形式，用于窄空间或嵌套上下文。
     public var compactSummary: String {
-        let total = Self.formatSeconds(totalSeconds)
-        guard hasBreakdown, let inv = invocationSeconds, let think = thinkingSeconds else {
-            return total
-        }
-        let invStr = Self.formatSeconds(inv)
-        let thinkStr = Self.formatSeconds(think)
-        return L(
-            "\(total)（调用 \(invStr) · 思考 \(thinkStr)）",
-            "\(total) (CLI \(invStr) · Model \(thinkStr))"
-        )
+        Self.formatSeconds(totalSeconds) + breakdownSuffix
     }
 
     /// 运行中每秒跳动的精简实时计时文本。
+    /// - `totalSeconds`：从开始（含文字识别）到现在的总时长
+    /// - `invocationSeconds`：从开始调用 CLI 到模型首个响应的时长（相对 CLI 调用开始）
+    /// - `recognitionSeconds`：已完成的文字识别耗时
     public static func liveSummary(
         totalSeconds: Double,
         invocationSeconds: Double?,
-        isCLI: Bool
+        isCLI: Bool,
+        recognitionSeconds: Double? = nil
     ) -> String {
         let clampedTotal = max(0, totalSeconds)
         let totalInt = Int(clampedTotal)
+        let clampedRecognition = min(max(0, recognitionSeconds ?? 0), clampedTotal)
+        let callElapsed = max(0, clampedTotal - clampedRecognition)
+        let recognitionStr = clampedRecognition >= recognitionDisplayThreshold
+            ? formatSeconds(clampedRecognition)
+            : nil
         guard isCLI else {
+            if let recognitionStr {
+                return L("\(totalInt)s（含识别 \(recognitionStr)）", "\(totalInt)s (incl. OCR \(recognitionStr))")
+            }
             return "\(totalInt)s"
         }
+        var zhParts: [String] = []
+        var enParts: [String] = []
+        if let recognitionStr {
+            zhParts.append("识别 \(recognitionStr)")
+            enParts.append("OCR \(recognitionStr)")
+        }
         if let inv = invocationSeconds, inv >= 0 {
-            let clampedInv = min(inv, clampedTotal)
-            let thinkInt = Int(max(0, clampedTotal - clampedInv))
+            let clampedInv = min(inv, callElapsed)
+            let thinkInt = Int(max(0, callElapsed - clampedInv))
             let invStr = formatSeconds(clampedInv)
+            zhParts += ["调用 \(invStr)", "思考 \(thinkInt)s"]
+            enParts += ["CLI \(invStr)", "Model \(thinkInt)s"]
+        } else {
+            let callInt = Int(callElapsed)
+            if zhParts.isEmpty {
+                return L("调用 \(callInt)s", "CLI \(callInt)s")
+            }
+            zhParts.append("调用 \(callInt)s")
+            enParts.append("CLI \(callInt)s")
+        }
+        return L(
+            "\(totalInt)s（\(zhParts.joined(separator: " · "))）",
+            "\(totalInt)s (\(enParts.joined(separator: " · ")))"
+        )
+    }
+
+    /// 文字识别进行中的实时计时：`识别 12s` / `OCR 12s`
+    public static func liveRecognitionSummary(elapsedSeconds: Double) -> String {
+        let seconds = Int(max(0, elapsedSeconds))
+        return L("识别 \(seconds)s", "OCR \(seconds)s")
+    }
+
+    /// 文字识别进行中的状态文案；超过 `recognitionSlowHintDelay` 秒说明为什么慢。
+    public static func recognitionStatusText(elapsedSeconds: Double) -> String {
+        if elapsedSeconds >= recognitionSlowHintDelay {
             return L(
-                "\(totalInt)s（调用 \(invStr) · 思考 \(thinkInt)s）",
-                "\(totalInt)s (CLI \(invStr) · Model \(thinkInt)s)"
+                "首次识别需准备模型，可能要 30 秒以上…",
+                "First-time OCR setup, may take 30s+…"
             )
         }
-        return L("调用 \(totalInt)s", "CLI \(totalInt)s")
+        return L("正在识别文字…", "Recognizing text…")
     }
 }
 

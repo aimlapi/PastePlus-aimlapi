@@ -81,19 +81,23 @@ struct ScreenshotTranslationRequest: Identifiable, Equatable, Sendable {
     let scope: ScreenshotTranslationScope
     let pair: ScreenshotTranslationPair
     let segments: [ScreenshotTranslationSegment]
+    /// 翻译前逐行识别文字所用的时间，完成后并入结果的用时。
+    let recognitionSeconds: Double?
 
     init(
         id: UUID = UUID(),
         text: String,
         scope: ScreenshotTranslationScope,
         pair: ScreenshotTranslationPair = .defaultForCurrentLanguage,
-        segments: [ScreenshotTranslationSegment] = []
+        segments: [ScreenshotTranslationSegment] = [],
+        recognitionSeconds: Double? = nil
     ) {
         self.id = id
         self.text = text
         self.scope = scope
         self.pair = pair
         self.segments = segments
+        self.recognitionSeconds = recognitionSeconds
     }
 }
 
@@ -130,15 +134,28 @@ struct ScreenshotTranslationResult: Equatable, Sendable {
 
 enum ScreenshotTranslationState: Equatable {
     case idle
+    /// 全文翻译前先逐行识别文字（拿到分段和位置）；首次使用要准备识别模型，可能较久。
+    case recognizingText(ScreenshotTranslationScope, providerName: String, startedAt: Date)
+    /// `startedAt` 是开始调用翻译服务的时间，不含之前的文字识别；识别耗时记在 `recognitionSeconds`。
     case translating(
         ScreenshotTranslationScope,
         providerName: String,
         isCLI: Bool,
         startedAt: Date,
-        modelPhaseStartedAt: Date? = nil
+        modelPhaseStartedAt: Date? = nil,
+        recognitionSeconds: Double? = nil
     )
     case ready(ScreenshotTranslationScope)
     case failed(String)
+
+    var isInProgress: Bool {
+        switch self {
+        case .recognizingText, .translating:
+            return true
+        case .idle, .ready, .failed:
+            return false
+        }
+    }
 }
 
 @MainActor

@@ -613,6 +613,8 @@ final class ScreenshotAgentSessionState: ObservableObject {
     @Published var runStartedAt: Date?
     @Published var cliCallStartedAt: Date?
     @Published var modelPhaseStartedAt: Date?
+    /// 调用模型前逐行识别截图文字的耗时；识别完成后才有值。
+    @Published var recognitionSeconds: Double?
     @Published var messages: [CanvasAgentChatMessage] = []
     @Published var pendingPrivacyEndpoint: ModelEndpointConfiguration?
     @Published var pendingQuickAction: CanvasAgentQuickAction?
@@ -725,6 +727,7 @@ final class ScreenshotAgentSessionState: ObservableObject {
         runStartedAt = nil
         cliCallStartedAt = nil
         modelPhaseStartedAt = nil
+        recognitionSeconds = nil
         liveStatusText = nil
         livePreviewText = ""
         if appendMessage {
@@ -755,6 +758,7 @@ final class ScreenshotAgentSessionState: ObservableObject {
         runStartedAt = nil
         cliCallStartedAt = nil
         modelPhaseStartedAt = nil
+        recognitionSeconds = nil
         messages.removeAll()
         pendingPrivacyEndpoint = nil
         pendingQuickAction = nil
@@ -789,6 +793,7 @@ final class ScreenshotAgentSessionState: ObservableObject {
         runStartedAt = Date()
         cliCallStartedAt = nil
         modelPhaseStartedAt = nil
+        recognitionSeconds = nil
         activeActionTitle = quickAction?.title
         let initialTarget = activeTarget(appState: appState)
         activeEngineName = initialTarget?.displayName ?? L("AI 助手", "AI")
@@ -804,6 +809,7 @@ final class ScreenshotAgentSessionState: ObservableObject {
                 self.runStartedAt = nil
                 self.cliCallStartedAt = nil
                 self.modelPhaseStartedAt = nil
+                self.recognitionSeconds = nil
                 self.isRunning = false
                 self.activeEngineName = ""
                 self.activeTargetIsCLI = false
@@ -864,6 +870,7 @@ final class ScreenshotAgentSessionState: ObservableObject {
             guard !Task.isCancelled, controller.isAgentSessionActive(sessionID) else {
                 return
             }
+            self.recognitionSeconds = prepared.recognitionSeconds
 
             controller.beginAgentUndoTransaction()
             let surface = ScreenshotCanvasAgentSurface(
@@ -931,6 +938,7 @@ final class ScreenshotAgentSessionState: ObservableObject {
                 }
 
                 guard !Task.isCancelled, controller.isAgentSessionActive(sessionID) else { return }
+                let timing = result.timing.addingRecognition(prepared.recognitionSeconds)
                 let plan = LocalAgentActionPlanParser.parse(result.text)
 
                 var appliedCount = 0
@@ -958,7 +966,7 @@ final class ScreenshotAgentSessionState: ObservableObject {
                         appliedActionCount: appliedCount,
                         isError: false,
                         engineName: target.displayName,
-                        timing: result.timing
+                        timing: timing
                     )
                 )
 
@@ -966,8 +974,8 @@ final class ScreenshotAgentSessionState: ObservableObject {
                 if !controller.isAgentDockPresented {
                     if appliedCount > 0 {
                         controller.statusMessage = L(
-                            "\(target.displayName) 已完成 \(appliedCount) 处标注 · \(result.timing.detailedSummary)（⌘Z 撤销）",
-                            "\(target.displayName) applied \(appliedCount) annotation(s) · \(result.timing.detailedSummary) (⌘Z to undo)"
+                            "\(target.displayName) 已完成 \(appliedCount) 处标注 · \(timing.detailedSummary)（⌘Z 撤销）",
+                            "\(target.displayName) applied \(appliedCount) annotation(s) · \(timing.detailedSummary) (⌘Z to undo)"
                         )
                     } else if !replyText.isEmpty {
                         controller.isAgentDockPresented = true
@@ -992,6 +1000,7 @@ final class ScreenshotAgentSessionState: ObservableObject {
                     } else {
                         failTiming = LocalAgentTiming(totalSeconds: failTotal)
                     }
+                    let failTimingWithRecognition = failTiming.addingRecognition(prepared.recognitionSeconds)
                     self.messages.append(
                         CanvasAgentChatMessage(
                             role: .assistant,
@@ -999,7 +1008,7 @@ final class ScreenshotAgentSessionState: ObservableObject {
                             appliedActionCount: 0,
                             isError: true,
                             engineName: target.displayName,
-                            timing: failTiming
+                            timing: failTimingWithRecognition
                         )
                     )
                     if !controller.isAgentDockPresented {
@@ -1420,25 +1429,46 @@ struct ScreenshotAgentPromptDockView: View {
                                 .controlSize(.small)
                                 .padding(.top, 1)
                             VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Text(session.liveStatusText ?? L("正在等待本机 Agent 响应…", "Waiting for local agent…"))
-                                        .font(.system(size: 11, weight: .medium))
-                                        .foregroundStyle(PanelDesign.textSecondary)
-                                        .lineLimit(1)
-                                        .truncationMode(.tail)
-                                    if let timerOrigin = session.cliCallStartedAt ?? session.runStartedAt {
-                                        TimelineView(.periodic(from: timerOrigin, by: 1)) { context in
-                                            let total = max(0, context.date.timeIntervalSince(timerOrigin))
-                                            let inv = session.modelPhaseStartedAt.map { max(0, $0.timeIntervalSince(timerOrigin)) }
-                                            let showCLIBreakdown = session.activeTargetIsCLI && session.cliCallStartedAt != nil
-                                            Text(LocalAgentTiming.liveSummary(
-                                                totalSeconds: total,
-                                                invocationSeconds: inv,
-                                                isCLI: showCLIBreakdown
-                                            ))
-                                            .font(.system(size: 10.5).monospacedDigit())
-                                            .foregroundStyle(PanelDesign.textMuted)
+                                if session.cliCallStartedAt == nil, let preparingSince = session.runStartedAt {
+                                    // 调用模型前：截图文字识别阶段，首次准备识别模型时会久一些。
+                                    TimelineView(.periodic(from: preparingSince, by: 1)) { context in
+                                        let elapsed = max(0, context.date.timeIntervalSince(preparingSince))
+                                        let status = LocalAgentTiming.recognitionStatusText(elapsedSeconds: elapsed)
+                                        HStack(spacing: 6) {
+                                            Text(status)
+                                                .font(.system(size: 11, weight: .medium))
+                                                .foregroundStyle(PanelDesign.textSecondary)
+                                                .lineLimit(1)
+                                                .truncationMode(.tail)
+                                                .help(status)
+                                            Text(LocalAgentTiming.liveRecognitionSummary(elapsedSeconds: elapsed))
+                                                .font(.system(size: 10.5).monospacedDigit())
+                                                .foregroundStyle(PanelDesign.textMuted)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                } else {
+                                    HStack(spacing: 6) {
+                                        Text(session.liveStatusText ?? L("正在等待本机 Agent 响应…", "Waiting for local agent…"))
+                                            .font(.system(size: 11, weight: .medium))
+                                            .foregroundStyle(PanelDesign.textSecondary)
                                             .lineLimit(1)
+                                            .truncationMode(.tail)
+                                        if let callOrigin = session.cliCallStartedAt {
+                                            TimelineView(.periodic(from: callOrigin, by: 1)) { context in
+                                                let callElapsed = max(0, context.date.timeIntervalSince(callOrigin))
+                                                let recognition = session.recognitionSeconds ?? 0
+                                                let inv = session.modelPhaseStartedAt.map { max(0, $0.timeIntervalSince(callOrigin)) }
+                                                Text(LocalAgentTiming.liveSummary(
+                                                    totalSeconds: callElapsed + recognition,
+                                                    invocationSeconds: inv,
+                                                    isCLI: session.activeTargetIsCLI,
+                                                    recognitionSeconds: recognition
+                                                ))
+                                                .font(.system(size: 10.5).monospacedDigit())
+                                                .foregroundStyle(PanelDesign.textMuted)
+                                                .lineLimit(1)
+                                            }
                                         }
                                     }
                                 }

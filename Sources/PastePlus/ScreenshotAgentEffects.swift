@@ -478,6 +478,9 @@ struct ScreenshotAgentWorkingBadgeView: View {
                         .foregroundStyle(PanelDesign.accent)
 
                     let phaseLabel: String = {
+                        if session.runStartedAt != nil, session.cliCallStartedAt == nil {
+                            return L("正在识别文字", "Reading text")
+                        }
                         if session.activeTargetIsCLI {
                             if session.modelPhaseStartedAt != nil {
                                 return L("\(engineName) 思考中", "\(engineName) thinking")

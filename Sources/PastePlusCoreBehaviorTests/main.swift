@@ -243,6 +243,7 @@ struct PastePlusCoreBehaviorTests {
         modelEndpointPresetsAndParameterCompatibility()
         localAgentTimingFormattingAndStreamPhase()
         ocrTextBoxHelperWireAndDispatch()
+        localAgentTimingRecognitionPhase()
         #if PASTEPLUS_DEBUG_TOOLS
         launchOptionsParsingAndSafetyGuards()
         debugDataDirectoryPolicyProtectsProductionData()
@@ -12686,5 +12687,83 @@ extension PastePlusCoreBehaviorTests {
             OCRTextBoxRecognizer.runHelperCommandIfRequested(["pasteplus", "__ocr-boxes", "/nonexistent/image.png"]),
             1
         )
+    }
+
+    private static func localAgentTimingRecognitionPhase() {
+        // CLI call + slow first-time text recognition: recognition is its own segment and counted in the total.
+        let cliCall = LocalAgentTiming(totalSeconds: 7.0, invocationSeconds: 1.8, thinkingSeconds: 5.2)
+        let withRecognition = cliCall.addingRecognition(45)
+        expectEqual(withRecognition.totalSeconds, 52)
+        expectEqual(withRecognition.recognitionSeconds, 45)
+        expectEqual(withRecognition.invocationSeconds, 1.8)
+        expectTrue(abs((withRecognition.thinkingSeconds ?? 0) - 5.2) < 0.0001)
+        expectTrue(withRecognition.hasRecognitionDetail)
+        AppLocalization.withResolvedLanguage(.zhHans) {
+            expectEqual(withRecognition.detailedSummary, "用时 52.0s（识别 45.0s · 调用 1.8s · 思考 5.2s）")
+            expectEqual(withRecognition.compactSummary, "52.0s（识别 45.0s · 调用 1.8s · 思考 5.2s）")
+            expectEqual(withRecognition.shortSummary, "用时 52.0s")
+        }
+        AppLocalization.withResolvedLanguage(.en) {
+            expectEqual(withRecognition.detailedSummary, "52.0s (OCR 45.0s · CLI 1.8s · Model 5.2s)")
+        }
+
+        // System translation / HTTP endpoint (no CLI split): recognition shown as "included".
+        let system = LocalAgentTiming(totalSeconds: 1.2).addingRecognition(30)
+        AppLocalization.withResolvedLanguage(.zhHans) {
+            expectEqual(system.detailedSummary, "用时 31.2s（含识别 30.0s）")
+        }
+        AppLocalization.withResolvedLanguage(.en) {
+            expectEqual(system.detailedSummary, "31.2s (incl. OCR 30.0s)")
+        }
+
+        // Fast / cached recognition stays out of the summary but still counts toward the total.
+        let fast = cliCall.addingRecognition(0.3)
+        expectFalse(fast.hasRecognitionDetail)
+        AppLocalization.withResolvedLanguage(.zhHans) {
+            expectEqual(fast.detailedSummary, "用时 7.3s（调用 1.8s · 思考 5.2s）")
+        }
+        expectEqual(cliCall.addingRecognition(nil), cliCall)
+        expectEqual(cliCall.addingRecognition(0), cliCall)
+
+        // Live summary after recognition finished: recognition stays fixed, CLI call counted separately.
+        AppLocalization.withResolvedLanguage(.zhHans) {
+            expectEqual(
+                LocalAgentTiming.liveSummary(totalSeconds: 47.5, invocationSeconds: nil, isCLI: true, recognitionSeconds: 45),
+                "47s（识别 45.0s · 调用 2s）"
+            )
+            expectEqual(
+                LocalAgentTiming.liveSummary(totalSeconds: 52.3, invocationSeconds: 1.8, isCLI: true, recognitionSeconds: 45),
+                "52s（识别 45.0s · 调用 1.8s · 思考 5s）"
+            )
+            expectEqual(
+                LocalAgentTiming.liveSummary(totalSeconds: 31.4, invocationSeconds: nil, isCLI: false, recognitionSeconds: 30),
+                "31s（含识别 30.0s）"
+            )
+            // Cached recognition keeps the original compact live text.
+            expectEqual(
+                LocalAgentTiming.liveSummary(totalSeconds: 2.5, invocationSeconds: nil, isCLI: true, recognitionSeconds: 0.2),
+                "调用 2s"
+            )
+            expectEqual(LocalAgentTiming.liveRecognitionSummary(elapsedSeconds: 12.7), "识别 12s")
+            expectEqual(LocalAgentTiming.recognitionStatusText(elapsedSeconds: 1), "正在识别文字…")
+            expectEqual(
+                LocalAgentTiming.recognitionStatusText(elapsedSeconds: 3),
+                "首次识别需准备模型，可能要 30 秒以上…"
+            )
+        }
+        AppLocalization.withResolvedLanguage(.en) {
+            expectEqual(
+                LocalAgentTiming.liveSummary(totalSeconds: 52.3, invocationSeconds: 1.8, isCLI: true, recognitionSeconds: 45),
+                "52s (OCR 45.0s · CLI 1.8s · Model 5s)"
+            )
+            expectEqual(LocalAgentTiming.liveRecognitionSummary(elapsedSeconds: 4), "OCR 4s")
+            expectEqual(LocalAgentTiming.recognitionStatusText(elapsedSeconds: 0.5), "Recognizing text…")
+        }
+
+        // Recognition longer than the reported total is clamped instead of producing negative call time.
+        let clamped = LocalAgentTiming(totalSeconds: 2, invocationSeconds: 1, thinkingSeconds: 1, recognitionSeconds: 5)
+        expectEqual(clamped.recognitionSeconds, 2)
+        expectEqual(clamped.invocationSeconds, 0)
+        expectEqual(clamped.thinkingSeconds, 0)
     }
 }

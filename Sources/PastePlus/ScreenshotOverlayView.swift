@@ -3167,7 +3167,28 @@ struct ScreenshotOverlayView: View {
         case .idle:
             EmptyView()
 
-        case let .translating(scope, providerName, isCLI, startedAt, modelPhaseStartedAt):
+        case let .recognizingText(_, _, startedAt):
+            TimelineView(.periodic(from: startedAt, by: 1)) { context in
+                let elapsed = max(0, context.date.timeIntervalSince(startedAt))
+                let status = LocalAgentTiming.recognitionStatusText(elapsedSeconds: elapsed)
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(status)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(ScreenshotToolbarChrome.labelMuted)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .help(status)
+                    Spacer(minLength: 4)
+                    Text(LocalAgentTiming.liveRecognitionSummary(elapsedSeconds: elapsed))
+                        .font(.system(size: 10, weight: .medium).monospacedDigit())
+                        .foregroundStyle(ScreenshotToolbarChrome.labelMuted)
+                        .lineLimit(1)
+                }
+            }
+
+        case let .translating(scope, providerName, isCLI, startedAt, modelPhaseStartedAt, recognitionSeconds):
             HStack(spacing: 6) {
                 ProgressView()
                     .controlSize(.small)
@@ -3178,9 +3199,14 @@ struct ScreenshotOverlayView: View {
                     .truncationMode(.tail)
                 Spacer(minLength: 4)
                 TimelineView(.periodic(from: startedAt, by: 1)) { context in
-                    let total = max(0, context.date.timeIntervalSince(startedAt))
+                    let callElapsed = max(0, context.date.timeIntervalSince(startedAt))
                     let inv = modelPhaseStartedAt.map { max(0, $0.timeIntervalSince(startedAt)) }
-                    Text(LocalAgentTiming.liveSummary(totalSeconds: total, invocationSeconds: inv, isCLI: isCLI))
+                    Text(LocalAgentTiming.liveSummary(
+                        totalSeconds: callElapsed + (recognitionSeconds ?? 0),
+                        invocationSeconds: inv,
+                        isCLI: isCLI,
+                        recognitionSeconds: recognitionSeconds
+                    ))
                         .font(.system(size: 10, weight: .medium).monospacedDigit())
                         .foregroundStyle(ScreenshotToolbarChrome.labelMuted)
                         .lineLimit(1)
@@ -3281,10 +3307,7 @@ struct ScreenshotOverlayView: View {
     }
 
     private var ocrActionRow: some View {
-        let translating: Bool = {
-            if case .translating = controller.translationState { return true }
-            return false
-        }()
+        let translating = controller.translationState.isInProgress
         // 只显示图标，文字放进悬停提示：部分主题的按钮字号与内边距较大，带文字会被挤出窗口。
         return HStack(spacing: 6) {
             Button {
