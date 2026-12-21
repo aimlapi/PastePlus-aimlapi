@@ -8051,6 +8051,7 @@ final class ScreenshotCaptureController: ObservableObject {
         dragSession = nil
         activeCursorKind = nil
         NSCursor.arrow.set()
+        ProcessMemory.scheduleFreedMemoryRelief()
     }
 
     /// 记录截图会话由哪条路径结束（右键取消、复制、直接保存……）及当时的内存占用，

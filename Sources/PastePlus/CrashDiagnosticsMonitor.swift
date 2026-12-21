@@ -189,4 +189,20 @@ enum ProcessMemory {
         guard result == 0 else { return nil }
         return Int(usage.ri_phys_footprint / 1_048_576)
     }
+
+    @MainActor private static var reliefWorkItem: DispatchWorkItem?
+
+    /// 截图会话结束后释放的整屏位图（单张约 20MB）会被分配器暂留，迟迟不还给系统，
+    /// 活动监视器里就一直显示偏高。会话结束稍等片刻（等视图和图层真正释放）后主动归还空闲页；
+    /// 连续结束多个会话只做一次。
+    @MainActor static func scheduleFreedMemoryRelief(after delay: TimeInterval = 1.5) {
+        reliefWorkItem?.cancel()
+        let item = DispatchWorkItem {
+            DispatchQueue.global(qos: .utility).async {
+                _ = malloc_zone_pressure_relief(nil, 0)
+            }
+        }
+        reliefWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
 }

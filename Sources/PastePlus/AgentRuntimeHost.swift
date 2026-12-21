@@ -8,7 +8,6 @@ import PastePlusAgentWire
 import PastePlusCore
 import ScreenCaptureKit
 import UniformTypeIdentifiers
-import Vision
 
 /// 生产级 Agent 运行时宿主：监听 `0600` 权限本机 Unix Socket，
 /// 通过同 UID 校验证书与单次令牌或用户授权清单提供 CLI / MCP 能力。
@@ -1350,28 +1349,10 @@ final class AgentRuntimeHost: @unchecked Sendable {
         return max(1.0, NSScreen.main?.backingScaleFactor ?? 2.0)
     }
 
+    /// 逐行识别，坐标为左上角原点 [0...1]。识别在辅助进程里完成，避免 Vision 模型常驻主进程。
     nonisolated static func recognizeTextBoxes(in image: CGImage) -> [(text: String, box: CGRect)] {
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = true
-        request.automaticallyDetectsLanguage = true
-        let desiredLanguages = ["zh-Hans", "zh-Hant", "en-US"]
-        if let supported = try? request.supportedRecognitionLanguages() {
-            let supportedSet = Set(supported)
-            let filtered = desiredLanguages.filter { supportedSet.contains($0) }
-            if !filtered.isEmpty {
-                request.recognitionLanguages = filtered
-            }
-        }
-        let handler = VNImageRequestHandler(cgImage: image, options: [:])
-        try? handler.perform([request])
-        let observations = request.results ?? []
-        return observations.compactMap { obs in
-            guard let text = obs.topCandidates(1).first?.string, !text.isEmpty else { return nil }
-            let vb = obs.boundingBox
-            // Convert Vision normalized bottom-left origin to top-left origin [0...1].
-            let topLeftBox = CGRect(x: vb.minX, y: 1.0 - vb.maxY, width: vb.width, height: vb.height)
-            return (text, topLeftBox)
+        OCRTextBoxService.recognize(in: image).map { entry in
+            (entry.text, CGRect(x: entry.x, y: entry.y, width: entry.width, height: entry.height))
         }
     }
 

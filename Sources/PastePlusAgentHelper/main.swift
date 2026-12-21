@@ -1219,5 +1219,10 @@ func runCLI() async -> Int32 {
     }
 }
 
+// 主程序内部使用的逐行 OCR（见 OCRTextBoxRecognizer），不出现在帮助里。
+if let ocrExitCode = OCRTextBoxRecognizer.runHelperCommandIfRequested(CommandLine.arguments) {
+    Darwin.exit(ocrExitCode)
+}
+
 let exitCode = await runCLI()
 Darwin.exit(exitCode)

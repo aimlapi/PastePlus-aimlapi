@@ -242,6 +242,7 @@ struct PastePlusCoreBehaviorTests {
         try clipboardImageFilePolicyAndSqliteImageFilter()
         modelEndpointPresetsAndParameterCompatibility()
         localAgentTimingFormattingAndStreamPhase()
+        ocrTextBoxHelperWireAndDispatch()
         #if PASTEPLUS_DEBUG_TOOLS
         launchOptionsParsingAndSafetyGuards()
         debugDataDirectoryPolicyProtectsProductionData()
@@ -12662,5 +12663,28 @@ extension PastePlusCoreBehaviorTests {
                 "3s"
             )
         }
+    }
+
+    private static func ocrTextBoxHelperWireAndDispatch() {
+        // The app parses the helper's stdout with the same codec the helper writes it with.
+        let boxes = [
+            OCRTextBox(text: "添加文件", x: 0.2, y: 0.25, width: 0.3, height: 0.04),
+            OCRTextBox(text: "Hello \"world\"\n", x: 0, y: 0.9, width: 1, height: 0.1)
+        ]
+        expectEqual(OCRTextBoxRecognizer.decode(OCRTextBoxRecognizer.encode(boxes)), boxes)
+        expectEqual(OCRTextBoxRecognizer.decode(OCRTextBoxRecognizer.encode([])), [])
+        // Garbage or truncated helper output must fall back to in-process OCR, never yield partial results.
+        expectEqual(OCRTextBoxRecognizer.decode(Data("not json".utf8)), nil)
+        expectEqual(OCRTextBoxRecognizer.decode(Data(#"[{"text":"a","x":0"#.utf8)), nil)
+
+        // Hidden subcommand only intercepts its own invocation; normal CLI arguments pass through.
+        expectEqual(OCRTextBoxRecognizer.runHelperCommandIfRequested(["pasteplus"]), nil)
+        expectEqual(OCRTextBoxRecognizer.runHelperCommandIfRequested(["pasteplus", "status"]), nil)
+        expectEqual(OCRTextBoxRecognizer.runHelperCommandIfRequested(["pasteplus", "search", "__ocr-boxes"]), nil)
+        expectEqual(OCRTextBoxRecognizer.runHelperCommandIfRequested(["pasteplus", "__ocr-boxes"]), 2)
+        expectEqual(
+            OCRTextBoxRecognizer.runHelperCommandIfRequested(["pasteplus", "__ocr-boxes", "/nonexistent/image.png"]),
+            1
+        )
     }
 }

@@ -3,9 +3,8 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import PastePlusCore
-import Vision
 
-/// Low-priority background worker that indexes clipboard image records with offline Vision OCR.
+/// Low-priority background worker that indexes clipboard image records with offline Live Text OCR.
 @MainActor
 final class ClipboardImageOCRIndexer {
     private nonisolated static let maximumStoredUTF8Bytes = 16_384
@@ -148,9 +147,10 @@ final class ClipboardImageOCRIndexer {
                 continue
             }
 
-            let recognizedText = await Task.detached(priority: .utility) {
-                Self.recognizeTextIfWorthwhile(atPath: imagePath, preferredLocales: preferredLocales)
+            let preparedImage = await Task.detached(priority: .utility) {
+                Self.prepareImageIfWorthwhile(atPath: imagePath)
             }.value
+            let recognizedText = await Self.recognizeText(in: preparedImage, preferredLocales: preferredLocales)
 
             if Task.isCancelled { return }
 
@@ -175,12 +175,27 @@ final class ClipboardImageOCRIndexer {
         }
     }
 
-    // MARK: - Off-Main Vision Processing
+    // MARK: - Recognition
 
-    private nonisolated static func recognizeTextIfWorthwhile(
-        atPath path: String,
-        preferredLocales: [String]
-    ) -> String {
+    /// 用 VisionKit 的 ImageAnalyzer 识别：识别在系统进程里完成，主进程只多约 3MB；
+    /// 进程内的 VNRecognizeTextRequest 会让约 40MB 的识别模型常驻不释放。
+    private static func recognizeText(in image: CGImage?, preferredLocales: [String]) async -> String {
+        guard let image else { return "" }
+        guard let result = try? await ScreenshotOCRService.recognize(image, preferredLocales: preferredLocales) else {
+            return ""
+        }
+        let lines = result.transcript
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !lines.isEmpty else { return "" }
+        return clampUTF8(lines.joined(separator: "\n"), maxBytes: maximumStoredUTF8Bytes)
+    }
+
+    // MARK: - Off-Main Image Preparation
+
+    /// 读图并过滤掉过小、纯色的图片；超大图缩到长边 2400px，控制识别耗时和内存。
+    private nonisolated static func prepareImageIfWorthwhile(atPath path: String) -> CGImage? {
         autoreleasepool {
             let url = URL(fileURLWithPath: path)
             guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
@@ -189,51 +204,22 @@ final class ClipboardImageOCRIndexer {
                   let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
                   width >= minimumPixelDimension,
                   height >= minimumPixelDimension else {
-                return ""
+                return nil
             }
 
             guard hasSufficientVisualContrast(source: source) else {
-                return ""
+                return nil
             }
 
-            // Cap recognition input at 2400px long edge so huge screenshots stay fast and memory-bounded.
-            let maxDimension = max(width, height)
-            let cgImage: CGImage?
-            if maxDimension > 2400 {
+            if max(width, height) > 2400 {
                 let options: [CFString: Any] = [
                     kCGImageSourceCreateThumbnailFromImageAlways: true,
                     kCGImageSourceThumbnailMaxPixelSize: 2400,
                     kCGImageSourceCreateThumbnailWithTransform: true
                 ]
-                cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-            } else {
-                cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil)
+                return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
             }
-            guard let cgImage else { return "" }
-
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            request.usesLanguageCorrection = true
-            request.minimumTextHeight = 0.01
-            if !preferredLocales.isEmpty {
-                request.recognitionLanguages = preferredLocales
-            }
-            if #available(macOS 13.0, *) {
-                request.automaticallyDetectsLanguage = true
-            }
-
-            let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-            do {
-                try handler.perform([request])
-            } catch {
-                return ""
-            }
-
-            let lines = (request.results ?? [])
-                .compactMap { $0.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
-            guard !lines.isEmpty else { return "" }
-            return clampUTF8(lines.joined(separator: "\n"), maxBytes: maximumStoredUTF8Bytes)
+            return CGImageSourceCreateImageAtIndex(source, 0, nil)
         }
     }
 
