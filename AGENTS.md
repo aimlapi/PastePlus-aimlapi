@@ -56,5 +56,5 @@ The local control plane (`--control-plane`), demo data (`--demo-seed`), self-cap
 - Add focused regression tests for changed core behavior.
 - Use Conventional Commit subjects (`feat:`, `fix:`, `test:`, `docs:`, `chore:`).
 - Keep generated bundles, local databases, `.env`, and diagnostic logs out of commits.
-- Clean up merged branches immediately: once an approved branch is merged into `main`, remove its linked `git worktree` (after confirming clean status) and delete the merged local branch (`git branch -d <branch>`, and the remote branch if pushed).
+- Clean up merged branches immediately: once an approved branch is merged into `main`, remove its linked `git worktree` (after confirming clean status) and delete the merged local branch (`git branch -d <branch>`, and the remote branch if pushed). **Exception for Cindy-managed worktrees** (`.cindy-worktrees/*` / `.xdt-worktrees/*` on `cindy/*` / `xdt/*` branches): do **not** run `git worktree remove` or delete the local `cindy/*` branch from inside the active session (doing so breaks follow-up messages with `WORKDIR_MISSING`); let Cindy clean up the worktree directory on archive/delete or hibernate it, and only delete the remote branch if one was pushed.
 - External contributions are subject to the CLA in `CONTRIBUTING.md`.

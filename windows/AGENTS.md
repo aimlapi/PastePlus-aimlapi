@@ -46,4 +46,4 @@
 - 完成一个明确的需求并通过检查后就提交，只提交本次相关的改动。
 - 提交信息用 Conventional Commit，范围写 `windows`：`feat(windows): …`、`fix(windows): …`、`docs(windows): …`。
 - 不提交生成目录（`bin/`、`obj/`、`dist/`）、截图、本地数据库和日志。推送前先确认用户授权。
-- 获准合并回 `main` 后**必须立即清理**：确认工作区干净后移除对应的 `git worktree`，并删除已合并的本地分支（`git branch -d <branch>`；若已推送远端分支也一并清理）。
+- 获准合并回 `main` 后**必须立即清理**：确认工作区干净后移除对应的 `git worktree`，并删除已合并的本地分支（`git branch -d <branch>`；若已推送远端分支也一并清理）。**Cindy 托管 worktree 例外**（`.cindy-worktrees/*` / `.xdt-worktrees/*` 及对应的 `cindy/*` / `xdt/*` 分支）：**不要**在当前会话内手动执行 `git worktree remove` 或删除本地 `cindy/*` 分支（否则后续追问会触发 `WORKDIR_MISSING`）；交由 Cindy 在归档/删除会话时自动清理目录（或通过休眠回收空间），仅在推送过远端分支时清理远端分支。
