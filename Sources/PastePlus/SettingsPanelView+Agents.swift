@@ -22,6 +22,16 @@ private struct AgentSettingsSectionView: View {
     @State private var localScanStatusMessage: String?
     @State private var isScanningLocal = false
 
+    private enum CLIInstallStatus: Equatable, Sendable {
+        case checking
+        case installed(path: String, inPath: Bool)
+        case outdated(path: String)
+        case broken(path: String)
+        case notInstalled
+    }
+
+    @State private var cliInstallStatus: CLIInstallStatus = .checking
+    @State private var cliStatusTask: Task<Void, Never>?
     @State private var cliFeedbackMessage: String?
     @State private var cliFeedbackIsError = false
 
@@ -113,7 +123,7 @@ private struct AgentSettingsSectionView: View {
             SettingsAdvancedSection(
                 isExpanded: $isAdvancedExpanded,
                 title: L("高级设置", "Advanced"),
-                subtitle: L("自定义 Agent 目标、本机 CLI 与 MCP 服务", "Custom agent targets, local CLI & MCP server"),
+                subtitle: L("自定义目标、本机 CLI 与 MCP", "Custom targets, local CLI & MCP"),
                 customizedCount: advancedCustomizedCount
             ) {
                 customAgentsGroup
@@ -123,12 +133,20 @@ private struct AgentSettingsSectionView: View {
         .onAppear {
             refreshRuntimeStatus()
             refreshInstalledAgents()
+            refreshCLIInstallStatus()
+        }
+        .onChange(of: isAdvancedExpanded) { _, expanded in
+            if expanded {
+                refreshRuntimeStatus()
+                refreshCLIInstallStatus()
+            }
         }
         .onChange(of: appState.settings.customAgentDescriptors) { _, _ in
             refreshInstalledAgents()
         }
         .onDisappear {
             installedProbeTask?.cancel()
+            cliStatusTask?.cancel()
             localScanTask?.cancel()
             endpointTestTask?.cancel()
             unifiedEngineTestTask?.cancel()
@@ -144,8 +162,8 @@ private struct AgentSettingsSectionView: View {
                 .padding(.top, 1)
 
             Text(L(
-                "AI 与 Agent 板块处于 Beta 迭代阶段，交互方式与配置项可能会随版本频繁调整；未主动使用时不会在后台常驻额外服务。",
-                "AI & Agents is in Beta and evolving rapidly. Layout and options may change across releases; nothing runs in the background unless you enable or invoke it."
+                "Beta 功能，未主动调用时不会在后台运行。",
+                "Beta feature. Nothing runs in the background until invoked."
             ))
             .font(PanelDesign.captionFont)
             .foregroundStyle(PanelDesign.textSecondary)
@@ -170,17 +188,17 @@ private struct AgentSettingsSectionView: View {
 
     private var unifiedEngineGroup: some View {
         SettingsGroup(
-            title: L("统一本机 AI 引擎", "Unified Local AI Engine"),
+            title: L("AI 引擎", "AI Engine"),
             help: L(
-                "截图 AI 助手与 OCR 翻译共用同一套本机 Agent 运行时，直接复用已登录的 Claude / Codex / Antigravity CLI 或下方配置的模型端点，App 仅展示结果并执行标注。",
-                "Both the screenshot AI Assistant and OCR Translation share one local runtime—reusing your signed-in Claude / Codex / Antigravity CLI or any configured model endpoint."
+                "供截图 AI 助手与 OCR 翻译共用，支持本机 CLI 或下方配置的模型服务。",
+                "Shared by the screenshot AI Assistant and OCR translation via local CLIs or model services below."
             )
         ) {
             SettingsRow(
-                title: L("默认 AI 引擎", "Default AI Engine"),
+                title: L("默认引擎", "Default Engine"),
                 detail: unifiedTargets.isEmpty
-                    ? L("未检测到已安装的本机 CLI（claude / codex / agy），可在下方添加模型服务。", "No local CLI (claude / codex / agy) detected. Configure a model endpoint below.")
-                    : L("已自动识别本机 CLI 与已配置模型端点，优先用于截图 AI 助手。", "Automatically detects local CLIs and configured endpoints for the AI Assistant.")
+                    ? L("未检测到本机 CLI，可在下方添加模型服务。", "No local CLI detected. Add a model service below.")
+                    : L("用于截图 AI 助手与 OCR 翻译。", "Used by screenshot AI Assistant and OCR translation.")
             ) {
                 HStack(spacing: 8) {
                     if !unifiedTargets.isEmpty {
@@ -247,7 +265,7 @@ private struct AgentSettingsSectionView: View {
 
             SettingsRow(
                 title: L("默认附带截图画面", "Include Screenshot Image"),
-                detail: L("开启后调用支持视觉的引擎（Claude / Codex / Antigravity 及视觉模型）时自动附带压缩后的截图。", "Attaches the downscaled capture when using vision-capable CLIs or endpoints.")
+                detail: L("关闭后仅发送 OCR 文字与坐标。", "When off, sends OCR text and coordinates only.")
             ) {
                 SettingsToggle(isOn: Binding(
                     get: { appState.settings.sendImageToAgent },
@@ -260,10 +278,7 @@ private struct AgentSettingsSectionView: View {
     private func cliModelRow(descriptor: AgentDescriptor, preference: LocalAgentCLIPreference) -> some View {
         SettingsRow(
             title: L("默认模型", "Default Model"),
-            detail: L(
-                "截图问答、翻译这类轻量场景用更快更省的模型就够了；可在 AI 助手里临时切换。",
-                "Light tasks like screenshot Q&A and translation run fine on faster, cheaper models. You can switch temporarily in the AI Assistant."
-            )
+            detail: L("可在 AI 助手中临时切换。", "Can be switched per session in AI Assistant.")
         ) {
             Group {
                 if activeCLIModelOptions.isEmpty && !isLoadingCLIModels {
@@ -307,10 +322,7 @@ private struct AgentSettingsSectionView: View {
     private func cliEffortRow(descriptor: AgentDescriptor, preference: LocalAgentCLIPreference) -> some View {
         SettingsRow(
             title: L("思考强度", "Reasoning Effort"),
-            detail: L(
-                "强度越高回答越慢、消耗越多；默认「低」，复杂问题可在 AI 助手里临时调高。",
-                "Higher effort is slower and costs more. Defaults to Low; raise it temporarily in the AI Assistant for harder questions."
-            )
+            detail: L("默认「低」，可在 AI 助手中临时调高。", "Defaults to Low; raise in AI Assistant when needed.")
         ) {
             Picker("", selection: Binding(
                 get: { preference.effort },
@@ -332,12 +344,12 @@ private struct AgentSettingsSectionView: View {
 
     private var outboundGroup: some View {
         SettingsGroup(
-            title: L("外发到桌面 AI 与终端", "Outbound AI Delivery"),
-            help: L("从历史卡片、悬浮贴图或快捷规则一键将文本与图片发送到常用 AI 应用或命令行。", "Send history items, pinned cards, or quick action targets directly to AI desktop apps or CLI agents.")
+            title: L("外发到 AI 应用", "Send to AI Apps"),
+            help: L("从历史卡片、贴图或快捷规则一键发送到桌面 AI 应用或 CLI。", "Send items from history, pins, or quick actions to desktop AI apps or CLIs.")
         ) {
             SettingsRow(
-                title: L("默认外发目标", "Preferred Target Agent"),
-                detail: L("右键「发送到 AI」与快捷规则优先使用的目标；已安装项自动靠前。", "Default app or CLI for \"Send to AI\" and quick actions. Installed targets appear first.")
+                title: L("默认目标", "Default Target"),
+                detail: L("右键「发送到 AI」默认项，已安装优先。", "Default for \"Send to AI\". Installed apps listed first.")
             ) {
                 Picker("", selection: Binding(
                     get: { appState.settings.preferredOutboundAgentID },
@@ -355,8 +367,8 @@ private struct AgentSettingsSectionView: View {
             SettingsDivider()
 
             SettingsRow(
-                title: L("外发图片长边上限", "Max Image Pixel Edge"),
-                detail: L("发送图片给 AI 前自动等比缩放到此上限，节省上下文 Token。", "Downscale images before sending to AI to save context tokens.")
+                title: L("图片长边上限", "Max Image Edge"),
+                detail: L("发送前等比缩放以节省 Token。", "Downscales images before sending to save tokens.")
             ) {
                 Picker("", selection: Binding(
                     get: { appState.settings.agentImageMaxPixelEdge },
@@ -369,31 +381,19 @@ private struct AgentSettingsSectionView: View {
                 }
                 .settingsMenuPicker(width: 120)
             }
-
-            SettingsDivider()
-
-            SettingsRow(
-                title: L("截图 AI 助手附带画面", "Include Image in AI Assistant"),
-                detail: L("关闭后仅发送本地识别的文字与坐标，不上传截图画面。", "When off, only local OCR text and layout are sent to the model.")
-            ) {
-                SettingsToggle(isOn: Binding(
-                    get: { appState.settings.sendImageToAgent },
-                    set: { val in appState.updateSettings { $0.sendImageToAgent = val } }
-                ))
-            }
         }
     }
 
-    // MARK: - 2. Model Endpoints Group
+    // MARK: - 2. Local Model Services Group
 
     private var endpointsGroup: some View {
         SettingsGroup(
-            title: L("大模型端点", "Model Endpoints"),
-            help: L("供截图 AI 助手与自定义 OCR 翻译共用。API Key 仅保存在系统钥匙串；远程服务强制 HTTPS，本机 Ollama / LM Studio 允许 HTTP。", "Shared by the screenshot AI Assistant and custom OCR translation. API keys stay in macOS Keychain; remote endpoints require HTTPS while localhost allows HTTP.")
+            title: L("本地大模型服务", "Local Model Services"),
+            help: L("连接本机 Ollama / LM Studio 或兼容 API，供截图 AI 与翻译使用。API Key 保存在钥匙串。", "Connect local Ollama / LM Studio or compatible APIs for AI Assistant and translation. API keys stay in Keychain.")
         ) {
             SettingsRow(
-                title: L("添加模型服务", "Add Model Service"),
-                detail: L("可一键扫描本机 Ollama / LM Studio，或从预设与自定义地址创建。", "Scan local Ollama / LM Studio ports, pick a preset, or add a custom endpoint.")
+                title: L("模型服务", "Model Services"),
+                detail: L("扫描本机 Ollama / LM Studio，或添加兼容 API。", "Scan local Ollama / LM Studio or add a compatible API.")
             ) {
                 HStack(spacing: 8) {
                     Menu {
@@ -403,7 +403,7 @@ private struct AgentSettingsSectionView: View {
                             }
                         }
                         Divider()
-                        Button(L("自定义端点…", "Custom Endpoint…")) {
+                        Button(L("自定义服务…", "Custom Service…")) {
                             beginNewCustomEndpoint()
                         }
                     } label: {
@@ -451,8 +451,8 @@ private struct AgentSettingsSectionView: View {
                                     .foregroundStyle(PanelDesign.textPrimary)
                                 Text(
                                     service.models.isEmpty
-                                        ? L("已检测到服务，暂未拉取到模型列表", "Service detected, no models listed yet")
-                                        : L("发现 \(service.models.count) 个可用模型（首选 \(service.models[0])）", "Found \(service.models.count) model(s) (default: \(service.models[0]))")
+                                        ? L("已检测到服务，暂未拉取到模型", "Service detected, no models listed")
+                                        : L("发现 \(service.models.count) 个模型（\(service.models[0])）", "Found \(service.models.count) model(s) (\(service.models[0]))")
                                 )
                                 .font(PanelDesign.captionFont)
                                 .foregroundStyle(PanelDesign.textMuted)
@@ -483,7 +483,7 @@ private struct AgentSettingsSectionView: View {
             if appState.settings.agentEndpoints.isEmpty && editingEndpointID == nil && localDiscoveryResults.isEmpty {
                 SettingsDivider()
                 SettingsInlineHintRow(
-                    message: L("尚未配置模型端点。配置后即可在截图界面按 ⌘K 调用 AI 标注，或在「设置 → 截图」作为翻译引擎使用。", "No model endpoint configured yet. Add one to use ⌘K AI canvas annotations or custom OCR translation.")
+                    message: L("尚未配置模型服务；未配置时优先使用本机已登录 CLI。", "No model service configured; signed-in local CLIs are used first.")
                 )
             }
 
@@ -500,7 +500,7 @@ private struct AgentSettingsSectionView: View {
                                 .foregroundStyle(isActive ? PanelDesign.accent : PanelDesign.textMuted)
                         }
                         .buttonStyle(.plain)
-                        .help(isActive ? L("当前默认模型端点", "Active default endpoint") : L("设为默认模型端点", "Set as default endpoint"))
+                        .help(isActive ? L("当前默认模型服务", "Active default service") : L("设为默认模型服务", "Set as default service"))
 
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
@@ -537,8 +537,8 @@ private struct AgentSettingsSectionView: View {
                             Image(appSymbol: "trash")
                         }
                         .buttonStyle(IconOnlyButtonStyle())
-                        .help(L("删除模型端点", "Delete endpoint"))
-                        .accessibilityLabel(L("删除模型端点：\(ep.name)", "Delete endpoint: \(ep.name)"))
+                        .help(L("删除模型服务", "Delete service"))
+                        .accessibilityLabel(L("删除模型服务：\(ep.name)", "Delete service: \(ep.name)"))
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 9)
@@ -548,7 +548,7 @@ private struct AgentSettingsSectionView: View {
             if editingEndpointID != nil {
                 SettingsDivider()
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(L("配置模型端点", "Configure Model Endpoint"))
+                    Text(L("配置模型服务", "Configure Model Service"))
                         .font(PanelDesign.labelFont)
                         .foregroundStyle(PanelDesign.textPrimary)
 
@@ -637,14 +637,14 @@ private struct AgentSettingsSectionView: View {
 
     private var customAgentsGroup: some View {
         SettingsGroup(
-            title: L("自定义 Agent 扩展", "Custom Agent Targets"),
-            help: L("将未内置的桌面 AI 应用或命令行工具加入「发送到 AI」目标列表。", "Add desktop AI apps or CLI tools not included in the built-in registry.")
+            title: L("自定义目标", "Custom Targets"),
+            help: L("添加内置列表以外的桌面 AI 应用或 CLI。", "Add desktop AI apps or CLIs not in the built-in list.")
         ) {
             SettingsRow(
-                title: L("已注册自定义目标", "Registered Custom Targets"),
+                title: L("自定义目标", "Custom Targets"),
                 detail: appState.settings.customAgentDescriptors.isEmpty
-                    ? L("支持选择本机 .app 应用自动识别，或填写命令行工具名。", "Pick a local .app bundle or enter a CLI command name.")
-                    : L("已添加 \(appState.settings.customAgentDescriptors.count) 个自定义目标。", "\(appState.settings.customAgentDescriptors.count) custom target(s) added.")
+                    ? L("选择本机 .app 或填写 CLI 命令名。", "Pick a local .app or enter a CLI command.")
+                    : L("已添加 \(appState.settings.customAgentDescriptors.count) 项。", "\(appState.settings.customAgentDescriptors.count) added.")
             ) {
                 Button(showAddCustomAgent ? L("收起", "Hide") : L("添加自定义…", "Add Custom…")) {
                     showAddCustomAgent.toggle()
@@ -741,14 +741,14 @@ private struct AgentSettingsSectionView: View {
 
     private var cliMCPGroup: some View {
         SettingsGroup(
-            title: L("命令行 CLI 与 MCP Server（外部 Agent 接入）", "CLI & MCP Server (External Agents)"),
-            help: L("默认关闭。开启后本机当前用户的命令行工具（如 Claude Code、Codex、Gemini CLI、OpenCode、Antigravity）可经授权访问剪贴板搜索、窗口截图与标注能力。", "Disabled by default. When enabled, same-user CLI agents can request approval to search clipboard history, capture windows, and run annotation tools.")
+            title: L("本机 CLI 与 MCP", "Local CLI & MCP"),
+            help: L("默认关闭。开启后本机编码 Agent 可经授权搜索历史或调用截图。", "Off by default. Lets local coding agents search history or capture screenshots with approval.")
         ) {
             SettingsRow(
-                title: L("启用本机 CLI / MCP 服务", "Enable Local CLI & MCP Service"),
+                title: L("启用本机接口", "Enable Local Service"),
                 detail: isRuntimeListening
-                    ? L("运行中（仅限本机当前用户访问）", "Running (local current user only)")
-                    : L("已关闭（不监听任何本机接口）", "Stopped (not listening)")
+                    ? L("运行中（仅本机当前用户）", "Running (current user only)")
+                    : L("已关闭", "Stopped")
             ) {
                 SettingsToggle(isOn: Binding(
                     get: { appState.settings.enableAgentCLI },
@@ -762,30 +762,43 @@ private struct AgentSettingsSectionView: View {
 
             SettingsDivider()
 
-            SettingsRow(
-                title: L("安装 `pasteplus` 命令", "Install `pasteplus` CLI"),
-                detail: L("创建软链接至 ~/.local/bin/pasteplus，或复制标准 MCP 配置。", "Creates a symlink in ~/.local/bin/pasteplus, or copies standard MCP JSON.")
-            ) {
+            HStack(alignment: .center, spacing: 16) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .center, spacing: 6) {
+                        Text(L("pasteplus 命令", "`pasteplus` CLI"))
+                            .font(PanelDesign.bodyFont.weight(.medium))
+                            .foregroundStyle(PanelDesign.textPrimary)
+                        cliInstallStatusBadge
+                    }
+                    Text(cliInstallStatusDetail)
+                        .font(PanelDesign.captionFont)
+                        .foregroundStyle(PanelDesign.textMuted)
+                        .lineSpacing(1.5)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
                 HStack(spacing: 8) {
-                    Button(L("安装命令", "Install CLI")) {
+                    Button(cliInstallButtonTitle) {
                         installCLISymlink()
                     }
-                    .buttonStyle(CapsuleActionButtonStyle(isProminent: true))
+                    .buttonStyle(CapsuleActionButtonStyle(isProminent: cliInstallButtonProminent))
 
-                    Button(L("复制 MCP 配置", "Copy MCP Config")) {
+                    Button(L("复制 MCP 配置", "Copy MCP")) {
                         copyMCPConfigSnippet()
                     }
                     .buttonStyle(CapsuleActionButtonStyle(isProminent: false))
                 }
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
 
             SettingsDivider()
 
             SettingsRow(
-                title: L("Agent Skill 指南（SKILL.md）", "Agent Skill Guide (SKILL.md)"),
-                detail: L("一键复制使用指引到剪贴板，发给任意 coding agent 即可调用。", "Copy usage instructions to paste directly into any coding agent.")
+                title: L("Agent Skill 指南", "Agent Skill Guide"),
+                detail: L("复制 SKILL.md 说明给外部 Agent。", "Copy SKILL.md guide for external agents.")
             ) {
-                Button(L("复制 Skill 内容", "Copy Skill")) {
+                Button(L("复制 Skill", "Copy Skill")) {
                     copyAgentSkillGuide()
                 }
                 .buttonStyle(CapsuleActionButtonStyle(isProminent: false))
@@ -812,8 +825,8 @@ private struct AgentSettingsSectionView: View {
             if authorizedCallerCount > 0 {
                 SettingsDivider()
                 SettingsRow(
-                    title: L("已授权外部调用方", "Authorized External Callers"),
-                    detail: L("已记住 \(authorizedCallerCount) 个「始终允许」的外部工具签名。", "\(authorizedCallerCount) caller signature(s) permanently allowed.")
+                    title: L("已授权外部调用方", "Authorized Callers"),
+                    detail: L("已记住 \(authorizedCallerCount) 个始终允许的工具。", "\(authorizedCallerCount) permanently allowed caller(s).")
                 ) {
                     Button(L("全部撤销", "Reset All")) {
                         AgentRuntimeHost.shared.resetAuthorizedCallers()
@@ -822,6 +835,65 @@ private struct AgentSettingsSectionView: View {
                     .buttonStyle(CapsuleActionButtonStyle(isProminent: false))
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var cliInstallStatusBadge: some View {
+        switch cliInstallStatus {
+        case .checking:
+            EmptyView()
+        case .installed:
+            statusPill(L("已安装", "Installed"), tint: PanelDesign.success)
+        case .outdated:
+            statusPill(L("需更新", "Outdated"), tint: PanelDesign.warning)
+        case .broken:
+            statusPill(L("已失效", "Broken"), tint: PanelDesign.warning)
+        case .notInstalled:
+            statusPill(L("未安装", "Not Installed"), tint: PanelDesign.textMuted)
+        }
+    }
+
+    private func statusPill(_ title: String, tint: Color) -> some View {
+        Text(title)
+            .font(.system(size: 9.5, weight: .semibold))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 5.5)
+            .padding(.vertical, 1.5)
+            .background(tint.opacity(0.14))
+            .clipShape(PanelChromeShape(role: .capsule))
+    }
+
+    private var cliInstallStatusDetail: String {
+        switch cliInstallStatus {
+        case .checking:
+            return L("正在检测安装状态…", "Checking installation status…")
+        case let .installed(path, inPath):
+            return inPath
+                ? L("已安装于 \(path)", "Installed at \(path)")
+                : L("已安装于 \(path)（需将目录加入 PATH）", "Installed at \(path) (add folder to PATH)")
+        case let .outdated(path):
+            return L("\(path) 指向其他应用路径，建议更新。", "\(path) points to another app path. Update recommended.")
+        case let .broken(path):
+            return L("\(path) 软链接已失效，请修复。", "\(path) symlink is broken. Repair needed.")
+        case .notInstalled:
+            return L("将链接至 ~/.local/bin/pasteplus。", "Links to ~/.local/bin/pasteplus.")
+        }
+    }
+
+    private var cliInstallButtonTitle: String {
+        switch cliInstallStatus {
+        case .installed: L("重新安装", "Reinstall")
+        case .outdated: L("更新链接", "Update")
+        case .broken: L("修复安装", "Repair")
+        case .checking, .notInstalled: L("安装命令", "Install CLI")
+        }
+    }
+
+    private var cliInstallButtonProminent: Bool {
+        switch cliInstallStatus {
+        case .installed, .checking: false
+        case .outdated, .broken, .notInstalled: true
         }
     }
 
@@ -1118,6 +1190,82 @@ private struct AgentSettingsSectionView: View {
         return nil
     }
 
+    private func refreshCLIInstallStatus() {
+        cliStatusTask?.cancel()
+        let bundledHelper = bundledHelperExecutableURL()
+        cliStatusTask = Task {
+            let status = await Task.detached(priority: .utility) { () -> CLIInstallStatus in
+                let env = LoginShellEnvironment.shared.environment()
+                return Self.probeCLIInstallStatus(
+                    bundledHelperURL: bundledHelper,
+                    pathEnv: env["PATH"] ?? ProcessInfo.processInfo.environment["PATH"] ?? ""
+                )
+            }.value
+            guard !Task.isCancelled else { return }
+            cliInstallStatus = status
+        }
+    }
+
+    private nonisolated static func probeCLIInstallStatus(
+        bundledHelperURL: URL?,
+        pathEnv: String
+    ) -> CLIInstallStatus {
+        let fm = FileManager.default
+        let homeURL = fm.homeDirectoryForCurrentUser
+        let homePath = homeURL.path
+        func compactPath(_ raw: String) -> String {
+            if raw == homePath { return "~" }
+            if raw.hasPrefix(homePath + "/") {
+                return "~" + String(raw.dropFirst(homePath.count))
+            }
+            return raw
+        }
+
+        let normalizedPathDirs: [String] = pathEnv
+            .split(separator: ":")
+            .map { raw -> String in
+                let s = String(raw)
+                if s == "~" { return homePath }
+                if s.hasPrefix("~/") { return homePath + String(s.dropFirst()) }
+                return s
+            }
+            .map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+        let pathDirSet = Set(normalizedPathDirs)
+
+        let managedDir = homeURL.appendingPathComponent(".local/bin", isDirectory: true)
+        let managedTarget = managedDir.appendingPathComponent("pasteplus")
+        var st = stat()
+        if Darwin.lstat(managedTarget.path, &st) == 0 {
+            let display = compactPath(managedTarget.path)
+            guard fm.isExecutableFile(atPath: managedTarget.path) else {
+                return .broken(path: display)
+            }
+            if let bundled = bundledHelperURL {
+                let resolvedManaged = managedTarget.resolvingSymlinksInPath().standardizedFileURL.path
+                let resolvedBundled = bundled.resolvingSymlinksInPath().standardizedFileURL.path
+                if resolvedManaged != resolvedBundled {
+                    return .outdated(path: display)
+                }
+            }
+            let inPath = pathDirSet.contains(managedDir.standardizedFileURL.path)
+            return .installed(path: display, inPath: inPath)
+        }
+
+        var searchDirs = normalizedPathDirs
+        for fallback in ["/usr/local/bin", "/opt/homebrew/bin"] where !pathDirSet.contains(fallback) {
+            searchDirs.append(fallback)
+        }
+        for dir in searchDirs where !dir.isEmpty {
+            let candidate = URL(fileURLWithPath: dir, isDirectory: true)
+                .appendingPathComponent("pasteplus").path
+            if fm.isExecutableFile(atPath: candidate) {
+                let inPath = pathDirSet.contains(URL(fileURLWithPath: dir).standardizedFileURL.path)
+                return .installed(path: compactPath(candidate), inPath: inPath)
+            }
+        }
+        return .notInstalled
+    }
+
     private func installCLISymlink() {
         guard let helperURL = bundledHelperExecutableURL() else {
             cliFeedbackIsError = true
@@ -1133,15 +1281,21 @@ private struct AgentSettingsSectionView: View {
                 try FileManager.default.removeItem(at: target)
             }
             try FileManager.default.createSymbolicLink(at: target, withDestinationURL: helperURL)
-            let pathEnv = ProcessInfo.processInfo.environment["PATH"] ?? ""
-            let inPath = pathEnv.split(separator: ":").contains { String($0) == binDir.path }
+            let pathEnv = LoginShellEnvironment.shared.environment()["PATH"]
+                ?? ProcessInfo.processInfo.environment["PATH"]
+                ?? ""
+            let status = Self.probeCLIInstallStatus(bundledHelperURL: helperURL, pathEnv: pathEnv)
+            cliInstallStatus = status
             cliFeedbackIsError = false
-            cliFeedbackMessage = inPath
-                ? L("已安装到 ~/.local/bin/pasteplus，可直接在终端执行。", "Installed at ~/.local/bin/pasteplus and ready to use.")
-                : L("已安装到 ~/.local/bin/pasteplus（若终端提示找不到命令，请将 ~/.local/bin 加入 PATH）。", "Installed at ~/.local/bin/pasteplus (add ~/.local/bin to your shell PATH if needed).")
+            if case let .installed(_, inPath) = status, inPath {
+                cliFeedbackMessage = L("已安装到 ~/.local/bin/pasteplus，可直接在终端执行。", "Installed at ~/.local/bin/pasteplus and ready to use.")
+            } else {
+                cliFeedbackMessage = L("已安装到 ~/.local/bin/pasteplus（若终端提示找不到命令，请将 ~/.local/bin 加入 PATH）。", "Installed at ~/.local/bin/pasteplus (add ~/.local/bin to your shell PATH if needed).")
+            }
         } catch {
             cliFeedbackIsError = true
             cliFeedbackMessage = L("安装失败：\(error.localizedDescription)", "Install failed: \(error.localizedDescription)")
+            refreshCLIInstallStatus()
         }
     }
 

@@ -149,17 +149,25 @@ extension SettingsPanelView {
                     }
                     .buttonStyle(CapsuleActionButtonStyle(isProminent: true))
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16)
             }
 
             SettingsGroup {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(L("仅含运行与权限状态，不含剪贴板或截图内容。", "Runtime & permission status only — never clipboard or screenshots."))
-                        .font(.system(size: 12))
-                        .foregroundStyle(PanelDesign.textMuted)
-                        .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(L("诊断日志", "Diagnostic Logs"))
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(PanelDesign.textPrimary)
+                        Text(L("仅含运行与权限状态，不含剪贴板或截图内容。", "Runtime & permission status only — never clipboard or screenshots."))
+                            .font(.system(size: 11))
+                            .foregroundStyle(PanelDesign.textMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
 
                     HStack(spacing: 8) {
+                        Spacer(minLength: 0)
+
                         Button {
                             exportDiagnostics()
                         } label: {
@@ -196,6 +204,7 @@ extension SettingsPanelView {
                         .foregroundStyle(diagnosticsSucceeded ? PanelDesign.success : PanelDesign.danger)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16)
             }
         }

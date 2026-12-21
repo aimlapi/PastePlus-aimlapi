@@ -373,10 +373,10 @@ enum SettingsSearchCatalog {
             SettingsSearchEntry(
                 id: "agents.outbound",
                 section: .agents,
-                groupTitle: L("外发与端点", "AI & Endpoints"),
-                title: L("默认外发 AI、自定义 Agent 与大模型端点", "Preferred AI Target, Custom Agents & Model Endpoints"),
-                summary: L("配置发送到 Claude/ChatGPT/CLI 引用、Ollama 本地模型与 API Key", "Configure Send to AI targets, Ollama loopback discovery, and API keys"),
-                keywords: "ai agent claude chatgpt ollama lm studio openai anthropic mcp cli token"
+                groupTitle: L("AI 与本地大模型", "AI & Model Services"),
+                title: L("默认 AI 引擎、外发应用与本地大模型服务", "Default AI Engine, Outbound Apps & Local Model Services"),
+                summary: L("配置本机 CLI、发送到 AI 应用、Ollama / LM Studio 本地模型与兼容 API", "Configure local CLIs, Send to AI apps, local Ollama / LM Studio, and compatible APIs"),
+                keywords: "ai agent claude chatgpt ollama lm studio openai anthropic mcp cli token 大模型端点 模型端点 本地大模型"
             ),
             SettingsSearchEntry(
                 id: "agents.cli",

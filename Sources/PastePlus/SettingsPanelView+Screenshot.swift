@@ -620,7 +620,7 @@ private struct ScreenshotTranslationEngineSettingsRow: View {
     var body: some View {
         SettingsRow(
             title: L("OCR 翻译引擎", "OCR Translation Engine"),
-            detail: L("默认使用 macOS 离线系统翻译；也可直接选用本机 CLI（Claude / Codex / Antigravity）或大模型端点。", "Uses Apple system translation by default, or any local CLI (Claude / Codex / Antigravity) or model endpoint.")
+            detail: L("默认使用 macOS 离线系统翻译；也可选用本机 CLI 或本地大模型服务。", "Uses Apple system translation by default, or any local CLI or model service.")
         ) {
             HStack(spacing: 8) {
                 Picker(L("OCR 翻译引擎", "OCR Translation Engine"), selection: selection) {

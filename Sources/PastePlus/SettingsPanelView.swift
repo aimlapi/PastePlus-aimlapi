@@ -99,9 +99,12 @@ struct SettingsPanelView: View {
         HStack(spacing: 0) {
             sidebar
                 .frame(width: 206)
-            Rectangle()
-                .fill(PanelDesign.hairline)
-                .frame(width: 1)
+                .overlay(alignment: .trailing) {
+                    Rectangle()
+                        .fill(PanelDesign.hairline)
+                        .frame(width: 1)
+                        .ignoresSafeArea(.container, edges: .top)
+                }
             detail
         }
         .ignoresSafeArea(.container, edges: .top)
@@ -243,8 +246,8 @@ struct SettingsPanelView: View {
             Spacer(minLength: 4)
 
             sidebarFooter
-                .padding(.horizontal, 12)
-                .padding(.bottom, 12)
+                .padding(.horizontal, 8)
+                .padding(.bottom, 10)
         }
         .background(
             Group {
@@ -398,13 +401,13 @@ struct SettingsPanelView: View {
     }
 
     private var sidebarFooter: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 2) {
             SettingsCopyableVersionPill(
                 versionText: Self.packagedVersionLabel,
                 isBeta: Self.isCurrentVersionBeta
             )
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
 
             Menu {
                 Button(L("使用指南 ↗", "User Guide ↗")) {
@@ -421,9 +424,9 @@ struct SettingsPanelView: View {
                     _ = ClipboardCoordinator.shared.writeString(FeedbackMailPolicy.recipient, policy: .ignore)
                 }
             } label: {
-                Image(appSymbol: "questionmark.circle", pointSize: 13)
+                Image(appSymbol: "questionmark.circle", pointSize: 12)
                     .foregroundStyle(PanelDesign.textMuted)
-                    .frame(width: 24, height: 24)
+                    .frame(width: 20, height: 20)
                     .contentShape(Rectangle())
             }
             .menuStyle(.borderlessButton)
@@ -807,25 +810,28 @@ private struct SettingsCopyableVersionPill: View {
 
     var body: some View {
         Button(action: copy) {
-            HStack(spacing: 5) {
+            HStack(spacing: 3) {
                 Text(didCopy ? L("已复制版本号", "Copied Version") : versionText)
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(didCopy ? PanelDesign.accent : (isHovering ? PanelDesign.textPrimary : PanelDesign.textMuted))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+                    .allowsTightening(true)
 
                 if isBeta && !didCopy {
                     Text("BETA")
-                        .font(.system(size: 8.5, weight: .bold))
-                        .tracking(0.3)
+                        .font(.system(size: 7.5, weight: .bold))
+                        .tracking(0.2)
                         .foregroundStyle(PanelDesign.accent)
-                        .padding(.horizontal, 4.5)
-                        .padding(.vertical, 1)
+                        .padding(.horizontal, 3.5)
+                        .padding(.vertical, 0.75)
                         .background(PanelDesign.accent.opacity(0.14))
                         .clipShape(PanelChromeShape(role: .capsule))
+                        .fixedSize()
                 }
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 3)
             .panelHoverSurface(cornerRadius: 6)
             .contentShape(Rectangle())
         }

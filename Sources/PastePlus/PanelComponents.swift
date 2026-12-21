@@ -883,6 +883,7 @@ struct SettingsGroup<Content: View>: View {
             VStack(spacing: 0) {
                 content
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .clipShape(PanelChromeShape(role: .card))
             .background(
                 PanelChromeShape(role: .card)
