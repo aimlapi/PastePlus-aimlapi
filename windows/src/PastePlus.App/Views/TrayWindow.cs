@@ -961,9 +961,9 @@ internal sealed class TrayWindow : Window
     {
         var button = ItemButton(content, padding: _tab == HistoryTab.Image ? 0 : 10, cornerRadius: _tab == HistoryTab.Image ? _palette.CardCorner : _palette.ControlCorner);
         AutomationProperties.SetName(button, record.Preview.Length > 120 ? record.Preview[..120] : record.Preview);
-        button.Click += async (_, _) => await PasteAsync(record);
+        button.Click += async (_, _) => await PasteAsync(record, stripFormatting: IsDown(VirtualKey.Shift));
         button.ContextRequested += (_, args) => ShowContextMenu(button, args, items => PopulateRecordMenuItems(items, record, button));
-        Register(button, () => PasteAsync(record), record);
+        Register(button, () => PasteAsync(record, stripFormatting: IsDown(VirtualKey.Shift)), record);
         return button;
     }
 
@@ -1038,7 +1038,7 @@ internal sealed class TrayWindow : Window
         items.Add(MenuItem(L("粘贴", "Paste"), Icons.Paste, () => PasteAsync(record)));
         if (transforms.Contains(ClipboardTextTransformKind.StripFormatting))
         {
-            items.Add(MenuItem(L("去除格式并粘贴", "Strip Formatting & Paste"), Icons.Edit, () => ApplyTextTransformAsync(record, ClipboardTextTransformKind.StripFormatting, pasteAfter: true)));
+            items.Add(MenuItem(L("去除格式并粘贴（Shift+Enter）", "Strip Formatting & Paste (Shift+Enter)"), Icons.Edit, () => ApplyTextTransformAsync(record, ClipboardTextTransformKind.StripFormatting, pasteAfter: true)));
         }
         items.Add(MenuItem(L("复制", "Copy"), Icons.Copy, async () =>
         {
@@ -1251,8 +1251,13 @@ internal sealed class TrayWindow : Window
         }
     }
 
-    private async Task PasteAsync(ClipboardRecord record)
+    private async Task PasteAsync(ClipboardRecord record, bool stripFormatting = false)
     {
+        if (stripFormatting && ClipboardTextTransforms.HasStrippableFormatting(record))
+        {
+            await ApplyTextTransformAsync(record, ClipboardTextTransformKind.StripFormatting, pasteAfter: true);
+            return;
+        }
         Hide();
         _acting = true;
         try

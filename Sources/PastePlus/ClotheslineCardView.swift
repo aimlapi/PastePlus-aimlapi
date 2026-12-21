@@ -1124,8 +1124,8 @@ struct ClotheslineHangingCard<Content: View>: View {
 struct ClotheslineSlotActions {
     /// 单击卡片，带上按下时的修饰键。
     var select: (HistoryPanelItem, NSEvent.ModifierFlags) -> Void
-    /// 双击：粘贴，或打开收藏夹网格。
-    var activate: (HistoryPanelItem) -> Void
+    /// 双击：粘贴（按住 ⇧ 时去格式粘贴），或打开收藏夹网格。
+    var activate: (HistoryPanelItem, NSEvent.ModifierFlags) -> Void
     /// 打开的收藏夹网格气泡的内容和关闭。
     var folderPopover: () -> AnyView
     var closeFolder: () -> Void
@@ -1266,7 +1266,7 @@ struct ClotheslineSlotView: View, Equatable {
                 record: checkState == nil ? item.pasteRecord : nil,
                 clickID: item.stableUUID,
                 onSelect: { modifiers in actions.select(item, modifiers) },
-                onDoubleTap: { actions.activate(item) },
+                onDoubleTap: { modifiers in actions.activate(item, modifiers) },
                 onDragBegan: { sessionID in actions.dragBegan(item, sessionID) },
                 onDragEnded: { sessionID, point, operation, reason in
                     actions.dragEnded(item, sessionID, point, operation, reason)

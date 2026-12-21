@@ -329,6 +329,18 @@ extension HistoryPanelViewModel {
         multiSelection = []
         multiSelectedRecords = [:]
         selectionAnchor = nil
+        transientShiftMultiSelect = nil
+    }
+
+    /// 若多选仅由同一张卡片上的「⇧ 单击」在双击间隔内刚刚触发，则退出临时多选以便「⇧ 双击」直接粘贴。
+    func consumeTransientShiftMultiSelectIfMatching(_ item: HistoryPanelItem) {
+        guard isMultiSelecting,
+              let transient = transientShiftMultiSelect,
+              transient.itemID == item.id,
+              ProcessInfo.processInfo.systemUptime - transient.timestamp <= max(0.55, NSEvent.doubleClickInterval * 1.5) else {
+            return
+        }
+        exitMultiSelect()
     }
 
     func isChecked(_ item: HistoryPanelItem) -> Bool {
@@ -338,14 +350,23 @@ extension HistoryPanelViewModel {
 
     /// 单击卡片。⌘ / ⇧ 点击记录卡片直接进入多选。
     func handleClick(_ item: HistoryPanelItem, modifiers: NSEvent.ModifierFlags) {
+        let wasMultiSelecting = isMultiSelecting
         let wantsMulti = !modifiers.intersection([.command, .shift]).isEmpty
         if !isMultiSelecting, wantsMulti, item.record != nil, canMultiSelect {
             enterMultiSelect()
         }
         guard isMultiSelecting, let record = item.record else {
+            transientShiftMultiSelect = nil
             selectedItemID = item.id
             if !isMultiSelecting, let summary = item.groupSummary { clickFolder(summary.id) }
             return
+        }
+        if !wasMultiSelecting,
+           modifiers.contains(.shift),
+           !modifiers.contains(.command) {
+            transientShiftMultiSelect = (item.id, ProcessInfo.processInfo.systemUptime)
+        } else if transientShiftMultiSelect?.itemID != item.id || modifiers.contains(.command) {
+            transientShiftMultiSelect = nil
         }
         if modifiers.contains(.shift), let anchor = selectionAnchor {
             checkRange(from: anchor, to: item.id)

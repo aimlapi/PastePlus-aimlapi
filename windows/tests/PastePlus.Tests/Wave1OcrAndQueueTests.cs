@@ -243,7 +243,8 @@ public sealed class Wave1OcrAndQueueTests : IDisposable
         Assert.Equal(ClipboardTextFormattingKind.None, ClipboardTextFormattingInfo.For(plain).Kind);
 
         var rich = ClipboardRecordFactory.Create(new ClipboardPayload.Text("plain text", HasRichText: true), ClipboardHistoryLimits.Default, now);
-        Assert.Equal(ClipboardTextFormattingKind.RichSource, ClipboardTextFormattingInfo.For(rich).Kind);
+        var richInfo = ClipboardTextFormattingInfo.For(rich);
+        Assert.Equal(ClipboardTextFormattingKind.RichSource, richInfo.Kind);
 
         var markup = ClipboardRecordFactory.Create(new ClipboardPayload.Text("**bold**", HasRichText: false), ClipboardHistoryLimits.Default, now);
         var markupInfo = ClipboardTextFormattingInfo.For(markup);
@@ -254,6 +255,11 @@ public sealed class Wave1OcrAndQueueTests : IDisposable
         var bothInfo = ClipboardTextFormattingInfo.For(both);
         Assert.Equal(ClipboardTextFormattingKind.Markup, bothInfo.Kind);
         Assert.True(bothInfo.AlsoRichSource);
+
+        Assert.True(richInfo.BadgeTitle is "已去样式" or "Cleaned");
+        Assert.True(markupInfo.BadgeTitle is "含格式" or "Markup");
+        Assert.Contains("Shift+Enter", markupInfo.Tooltip);
+        Assert.Contains("Shift+", bothInfo.Tooltip);
 
         var color = ClipboardRecordFactory.Create(new ClipboardPayload.Text("#FF8644", HasRichText: true), ClipboardHistoryLimits.Default, now);
         Assert.Equal(ClipboardTextFormattingKind.None, ClipboardTextFormattingInfo.For(color).Kind);

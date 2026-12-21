@@ -17,13 +17,16 @@ final class HistoryMenuActionTarget: NSObject {
         _ title: String,
         isChecked: Bool = false,
         isEnabled: Bool = true,
+        keyEquivalent: String = "",
+        keyModifiers: NSEvent.ModifierFlags = [],
         action: @escaping () -> Void
     ) -> NSMenuItem {
         let item = RetainingMenuItem(
             title: title,
             action: isEnabled ? #selector(performAction(_:)) : nil,
-            keyEquivalent: ""
+            keyEquivalent: keyEquivalent
         )
+        item.keyEquivalentModifierMask = keyModifiers
         item.retainedTarget = self
         item.target = self
         item.tag = actions.count

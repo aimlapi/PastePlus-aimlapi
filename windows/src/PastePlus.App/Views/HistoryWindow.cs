@@ -1477,7 +1477,9 @@ public sealed partial class HistoryWindow : Window
             };
             card.Element.DoubleTapped += async (_, _) =>
             {
-                if (!_isMultiSelecting) await PasteSelectedAsync();
+                var shift = IsDown(VirtualKey.Shift);
+                if (shift) ConsumeTransientShiftMultiSelectIfMatching(created.Record.Id);
+                if (!_isMultiSelecting) await PasteSelectedAsync(stripFormatting: shift);
             };
             card.Element.ContextRequested += (_, args) => ShowCardContextMenu(created.Element, created, args);
             _cardCache[record.Id] = card;
@@ -1649,7 +1651,7 @@ public sealed partial class HistoryWindow : Window
         ];
         if (transforms.Contains(ClipboardTextTransformKind.StripFormatting))
         {
-            items.Add(MenuItem(L("去除格式并粘贴", "Strip Formatting & Paste"), Icons.Edit, () => ApplyTextTransformAsync(record, ClipboardTextTransformKind.StripFormatting, pasteAfter: true)));
+            items.Add(MenuItem(L("去除格式并粘贴（Shift+Enter）", "Strip Formatting & Paste (Shift+Enter)"), Icons.Edit, () => ApplyTextTransformAsync(record, ClipboardTextTransformKind.StripFormatting, pasteAfter: true)));
         }
         items.AddRange(
         [
@@ -1826,7 +1828,7 @@ public sealed partial class HistoryWindow : Window
                 if (SelectedItem is GroupCard gc) OpenFolder(gc.Summary, gc.Element);
                 else if (SelectedItem is TodoCard tc) await ActivateTodoAsync(tc.Todo);
                 else if (SelectedItem is QrCard qc) await CopyQrAsync(qc);
-                else await PasteSelectedAsync();
+                else await PasteSelectedAsync(stripFormatting: shift);
                 return;
             case VirtualKey.Space when !typing:
                 if (_isMultiSelecting && SelectedItem is HistoryCard hc)
@@ -1886,9 +1888,19 @@ public sealed partial class HistoryWindow : Window
 
     // ───────────── 操作 ─────────────
 
-    private async Task PasteSelectedAsync()
+    private async Task PasteSelectedAsync(bool stripFormatting = false)
     {
         if (Selected is not { } record) return;
+        await PasteRecordOrStripAsync(record, stripFormatting);
+    }
+
+    private async Task PasteRecordOrStripAsync(ClipboardRecord record, bool stripFormatting)
+    {
+        if (stripFormatting && ClipboardTextTransforms.HasStrippableFormatting(record))
+        {
+            await ApplyTextTransformAsync(record, ClipboardTextTransformKind.StripFormatting, pasteAfter: true);
+            return;
+        }
         HideNow();
         try
         {

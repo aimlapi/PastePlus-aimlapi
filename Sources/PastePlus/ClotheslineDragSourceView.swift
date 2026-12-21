@@ -18,7 +18,7 @@ struct ClotheslineDragSourceView: NSViewRepresentable {
     var clickID: UUID
     /// 单击选中，带上按下时的修饰键，⌘ / ⇧ 点击用来多选。
     var onSelect: (NSEvent.ModifierFlags) -> Void
-    var onDoubleTap: () -> Void
+    var onDoubleTap: (NSEvent.ModifierFlags) -> Void
     /// 拖拽开始回调，带上本次会话标识，用于挂起面板自动隐藏并让面板淡出。
     var onDragBegan: (UUID) -> Void
     /// 拖拽结束回调：会话标识、落点、系统给出的操作结果与结束原因。
@@ -86,7 +86,7 @@ final class DragSourceNSView: NSView {
     var record: ClipboardRecord?
     var clickID: UUID?
     var onSelect: (NSEvent.ModifierFlags) -> Void = { _ in }
-    var onDoubleTap: () -> Void = {}
+    var onDoubleTap: (NSEvent.ModifierFlags) -> Void = { _ in }
     var onDragBegan: (UUID) -> Void = { _ in }
     var onDragFailed: () -> Void = {}
     var onDragEnded: (UUID, NSPoint, NSDragOperation, ClotheslineDropPolicy.EndReason) -> Void = { _, _, _, _ in }
@@ -271,7 +271,10 @@ final class DragSourceNSView: NSView {
         hasExceededThreshold = false
         dropPoint = NSEvent.mouseLocation
         onPressChange(true)
-        onSelect(event.modifierFlags.intersection(.deviceIndependentFlagsMask))
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if !(isDoubleClickPress && modifiers.contains(.shift)) {
+            onSelect(modifiers)
+        }
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -297,10 +300,10 @@ final class DragSourceNSView: NSView {
             hasExceededThreshold = false
             return
         }
-        // 没有越过阈值就是普通点击：单击选中，双击粘贴。
+        // 没有越过阈值就是普通点击：单击选中，双击粘贴（⇧ 双击去格式粘贴）。
         if isDoubleClickPress {
             isDoubleClickPress = false
-            onDoubleTap()
+            onDoubleTap(event.modifierFlags.intersection(.deviceIndependentFlagsMask))
         }
     }
 
@@ -311,8 +314,8 @@ final class DragSourceNSView: NSView {
             Self.lastPress = nil
             return
         }
-        // ⌘ / ⇧ 点击是多选，不参与双击判定。
-        guard event.modifierFlags.intersection([.command, .shift]).isEmpty else {
+        // ⌘ 点击是多选切换，不参与双击判定；⇧ 允许双击以触发去格式粘贴。
+        guard !event.modifierFlags.contains(.command) else {
             isDoubleClickPress = false
             Self.lastPress = nil
             return

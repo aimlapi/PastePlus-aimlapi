@@ -315,6 +315,7 @@ extension SettingsPanelView {
             ("Tab / ⇧Tab", L("循环切换标签页", "Cycle Tabs")),
             ("← / → / ↑ / ↓", L("移动选中项", "Move Selection")),
             ("Return", L("粘贴选中项", "Paste Selected")),
+            ("⇧Return", L("去除格式并粘贴", "Strip Formatting & Paste")),
             ("Space", L("展开收藏夹 / 多选勾选", "Toggle Folder / Check")),
             ("⌘N", L("将选中项转为待办", "Convert Selection to Todo")),
             ("⌘G", L("新建收藏夹", "New Collection")),

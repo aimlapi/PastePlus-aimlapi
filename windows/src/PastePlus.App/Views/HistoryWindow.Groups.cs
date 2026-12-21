@@ -43,6 +43,7 @@ public sealed partial class HistoryWindow
     private Border _folderToolbarButton = null!;
     private Border _multiSelectToolbarButton = null!;
     private Guid? _renderedCollectingGroupId;
+    private (Guid RecordId, long TickMs)? _transientShiftMultiSelect;
 
     private bool IsFavoritesFilter => _selectedTab == HistoryTab.Favorites;
 
@@ -51,21 +52,7 @@ public sealed partial class HistoryWindow
         if (_folderGrid is not null) return _folderGrid;
         _folderGrid = new FolderGridWindow(_history, _settings, Hwnd, _collectionExport)
         {
-            PasteRequested = async record =>
-            {
-                HideNow();
-                try
-                {
-                    if (await _history.PasteAsync(record, PasteTargetWindow) == PastePlus.Core.Platform.PasteOutcome.CopiedOnly)
-                        Notice?.Invoke(this, L("已复制到剪贴板，请在目标窗口手动粘贴。", "Copied to clipboard. Paste manually in the target window."));
-                    RefreshClotheslineAfterDismiss();
-                }
-                catch (Exception error)
-                {
-                    Log.Error("收藏夹粘贴失败", error);
-                    Notice?.Invoke(this, L($"粘贴失败：{error.Message}", $"Paste failed: {error.Message}"));
-                }
-            },
+            PasteRequested = (record, stripFormatting) => PasteRecordOrStripAsync(record, stripFormatting),
             CopyRequested = async record =>
             {
                 try { await _history.CopyAsync(record); Hide(); }
@@ -554,20 +541,38 @@ public sealed partial class HistoryWindow
         _multiSelection.Clear();
         _multiSelectedRecords.Clear();
         _selectionAnchorId = null;
+        _transientShiftMultiSelect = null;
         if (refreshCards) SyncMultiSelectUI();
         ScheduleToolbarCollapse();
     }
 
+    private void ConsumeTransientShiftMultiSelectIfMatching(Guid recordId)
+    {
+        if (!_isMultiSelecting || _transientShiftMultiSelect is not { } transient) return;
+        if (transient.RecordId != recordId || Environment.TickCount64 - transient.TickMs > 600) return;
+        ExitMultiSelect();
+    }
+
     private void HandleRecordCardClick(HistoryCard card, int index, bool ctrl, bool shift)
     {
+        var wasMultiSelecting = _isMultiSelecting;
         if (!_isMultiSelecting && (ctrl || shift))
         {
             EnterMultiSelect();
         }
         if (!_isMultiSelecting)
         {
+            _transientShiftMultiSelect = null;
             Select(index);
             return;
+        }
+        if (!wasMultiSelecting && shift && !ctrl)
+        {
+            _transientShiftMultiSelect = (card.Record.Id, Environment.TickCount64);
+        }
+        else if (_transientShiftMultiSelect?.RecordId != card.Record.Id || ctrl)
+        {
+            _transientShiftMultiSelect = null;
         }
         if (shift && _selectionAnchorId is { } anchor)
         {

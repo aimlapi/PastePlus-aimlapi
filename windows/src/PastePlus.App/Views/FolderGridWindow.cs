@@ -118,7 +118,7 @@ internal sealed class FolderGridWindow : Window
     public Guid? OpenFolderId => _openFolderId;
     public bool IsDragging => _activeDragSessionId.HasValue;
 
-    public Func<ClipboardRecord, Task>? PasteRequested;
+    public Func<ClipboardRecord, bool, Task>? PasteRequested;
     public Func<ClipboardRecord, Task>? CopyRequested;
     public Func<Guid, ClipboardRecord, DataPackage, Task<bool>>? DragPreparing;
     public Func<Guid, bool>? DragActivated;
@@ -578,7 +578,7 @@ internal sealed class FolderGridWindow : Window
         tile.DoubleTapped += async (_, e) =>
         {
             e.Handled = true;
-            await PasteRecordAsync(record);
+            await PasteRecordAsync(record, stripFormatting: IsDown(VirtualKey.Shift));
         };
         tile.ContextRequested += (_, args) => ShowTileContextMenu(tile, record, index, args);
         if (DragPreparing is { } dragPreparing && DragActivated is { } dragActivated && DragEnded is { } dragEnded)
@@ -794,6 +794,14 @@ internal sealed class FolderGridWindow : Window
         var menu = new MenuFlyout { ShouldConstrainToRootBounds = false };
 
         menu.Items.Add(TileMenuItem(L("粘贴", "Paste"), Icons.Paste, () => PasteRecordAsync(record)));
+        if (record.Kind is ClipboardKind.Text or ClipboardKind.Link
+            && PastePlus.Core.Services.ClipboardTextTransforms.AvailableTransforms(record).Contains(PastePlus.Core.Services.ClipboardTextTransformKind.StripFormatting))
+        {
+            menu.Items.Add(TileMenuItem(
+                L("去除格式并粘贴（Shift+Enter）", "Strip Formatting & Paste (Shift+Enter)"),
+                Icons.Edit,
+                () => PasteRecordAsync(record, stripFormatting: true)));
+        }
         menu.Items.Add(TileMenuItem(L("复制", "Copy"), Icons.Copy, async () =>
         {
             try
@@ -988,13 +996,13 @@ internal sealed class FolderGridWindow : Window
         }
     }
 
-    private async Task PasteRecordAsync(ClipboardRecord record)
+    private async Task PasteRecordAsync(ClipboardRecord record, bool stripFormatting = false)
     {
         ClosePopup(refocusParent: false);
         if (PasteRequested is null) return;
         try
         {
-            await PasteRequested(record);
+            await PasteRequested(record, stripFormatting);
         }
         catch (Exception error)
         {
@@ -1075,7 +1083,7 @@ internal sealed class FolderGridWindow : Window
                 if (_selectedIndex >= 0 && _selectedIndex < _members.Count)
                 {
                     e.Handled = true;
-                    await PasteRecordAsync(_members[_selectedIndex]);
+                    await PasteRecordAsync(_members[_selectedIndex], stripFormatting: IsDown(VirtualKey.Shift));
                 }
                 break;
         }

@@ -186,7 +186,9 @@ struct FolderGridPopover: View {
                     record: drag == nil ? nil : record,
                     clickID: record.id,
                     onSelect: { _ in grid.selectedRecordID = record.id },
-                    onDoubleTap: { grid.paste(record) },
+                    onDoubleTap: { modifiers in
+                        grid.paste(record, stripFormatting: modifiers.contains(.shift))
+                    },
                     onDragBegan: { sessionID in drag?.began(item, sessionID) },
                     onDragEnded: { sessionID, point, operation, reason in
                         drag?.ended(item, sessionID, point, operation, reason)

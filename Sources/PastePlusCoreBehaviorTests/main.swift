@@ -10910,6 +10910,75 @@ extension PastePlusCoreBehaviorTests {
         expectEqual(indexWithOwnSettings.window(atX: 300, y: 300)?.windowID, settingsWinID)
         expectEqual(indexWithOwnSettings.window(atX: 1050, y: 300)?.windowID, 601)
         expectTrue(indexWithOwnSettings.isOccluded(windowID: 601))
+
+        // Mixed-DPI dual-monitor occluded window capture geometry (1920x1080@1x external + 1470x956@2x Retina):
+        let external1080p = ScreenshotRect(x: 0, y: 0, width: 1920, height: 1080)
+        let macbookRetina = ScreenshotRect(x: -1470, y: 0, width: 1470, height: 956)
+        let mixedDisplays: [(frame: ScreenshotRect, backingScaleFactor: Double)] = [
+            (external1080p, 1.0),
+            (macbookRetina, 2.0)
+        ]
+
+        // Full-screen VS Code on external 1920x1080 touches x = 0 edge of Retina display:
+        // must map ONLY to external display (0, 0, 1920, 1080) with 1.0x scale, never bleeding into 2x Retina.
+        let fullScreenExternalWindow = ScreenshotRect(x: 0, y: 0, width: 1920, height: 1080)
+        let extMapped = ScreenshotMultiDisplayGeometry.displayLocalTopLeftSourceRect(
+            windowRect: fullScreenExternalWindow,
+            displayRect: external1080p
+        )
+        expectEqual(extMapped?.localSourceRect, ScreenshotRect(x: 0, y: 0, width: 1920, height: 1080))
+        expectEqual(extMapped?.globalAppKitRect, ScreenshotRect(x: 0, y: 0, width: 1920, height: 1080))
+        expectTrue(
+            ScreenshotMultiDisplayGeometry.displayLocalTopLeftSourceRect(
+                windowRect: fullScreenExternalWindow,
+                displayRect: macbookRetina
+            ) == nil
+        )
+        expectEqual(
+            ScreenshotMultiDisplayGeometry.dominantBackingScale(for: fullScreenExternalWindow, in: mixedDisplays),
+            1.0
+        )
+
+        // Maximized window on 1080p external monitor slightly crossing 2pt onto left Retina monitor:
+        // dominant scale stays 1.0x (largest overlap area), and sub-1pt slivers are ignored.
+        let slightlyCrossing1px = ScreenshotRect(x: -0.5, y: 30, width: 1920, height: 1003)
+        expectTrue(
+            ScreenshotMultiDisplayGeometry.displayLocalTopLeftSourceRect(
+                windowRect: slightlyCrossing1px,
+                displayRect: macbookRetina
+            ) == nil
+        )
+        let crossing2pt = ScreenshotRect(x: -2, y: 30, width: 1920, height: 1003)
+        expectEqual(
+            ScreenshotMultiDisplayGeometry.dominantBackingScale(for: crossing2pt, in: mixedDisplays),
+            1.0
+        )
+        let crossingExtSlice = ScreenshotMultiDisplayGeometry.displayLocalTopLeftSourceRect(
+            windowRect: crossing2pt,
+            displayRect: external1080p
+        )
+        expectEqual(crossingExtSlice?.localSourceRect, ScreenshotRect(x: 0, y: 47, width: 1918, height: 1003))
+        expectEqual(crossingExtSlice?.globalAppKitRect, ScreenshotRect(x: 0, y: 30, width: 1918, height: 1003))
+
+        // Full-screen VS Code on MacBook Retina below 33pt notch menu bar (-1470, 0, 1470, 923):
+        // display-local top-left Y is 956 - 923 = 33pt, scale is 2.0x.
+        let fullScreenRetinaWindow = ScreenshotRect(x: -1470, y: 0, width: 1470, height: 923)
+        let retinaMapped = ScreenshotMultiDisplayGeometry.displayLocalTopLeftSourceRect(
+            windowRect: fullScreenRetinaWindow,
+            displayRect: macbookRetina
+        )
+        expectEqual(retinaMapped?.localSourceRect, ScreenshotRect(x: 0, y: 33, width: 1470, height: 923))
+        expectEqual(retinaMapped?.globalAppKitRect, ScreenshotRect(x: -1470, y: 0, width: 1470, height: 923))
+        expectTrue(
+            ScreenshotMultiDisplayGeometry.displayLocalTopLeftSourceRect(
+                windowRect: fullScreenRetinaWindow,
+                displayRect: external1080p
+            ) == nil
+        )
+        expectEqual(
+            ScreenshotMultiDisplayGeometry.dominantBackingScale(for: fullScreenRetinaWindow, in: mixedDisplays),
+            2.0
+        )
     }
 
     private static func screenRecordConcurrencyAllowsScreenshotAndExcludesRecordChrome() {
@@ -11373,6 +11442,19 @@ extension PastePlusCoreBehaviorTests {
 
         let bothRec = try ClipboardRecordFactory.record(from: .text("**bold**", hasRichText: true), now: now)
         expectEqual(ClipboardTextFormattingState.state(for: bothRec), .markup(alsoRichSource: true))
+
+        AppLocalization.withResolvedLanguage(.zhHans) {
+            expectEqual(ClipboardTextFormattingState.richSource.badgeTitle, "已去样式")
+            expectEqual(ClipboardTextFormattingState.markup(alsoRichSource: false).badgeTitle, "含格式")
+            expectTrue(ClipboardTextFormattingState.markup(alsoRichSource: false).tooltip.contains("⇧↩"))
+            expectTrue(ClipboardTextFormattingState.markup(alsoRichSource: false).tooltip.contains("Shift+双击"))
+        }
+        AppLocalization.withResolvedLanguage(.en) {
+            expectEqual(ClipboardTextFormattingState.richSource.badgeTitle, "Cleaned")
+            expectEqual(ClipboardTextFormattingState.markup(alsoRichSource: true).badgeTitle, "Markup")
+            expectTrue(ClipboardTextFormattingState.markup(alsoRichSource: true).tooltip.contains("⇧↩"))
+            expectTrue(ClipboardTextFormattingState.markup(alsoRichSource: true).tooltip.contains("Shift+double-click"))
+        }
 
         let colorRec = try ClipboardRecordFactory.record(from: .text("#FF8644", hasRichText: true), now: now)
         expectEqual(ClipboardTextFormattingState.state(for: colorRec), .none)

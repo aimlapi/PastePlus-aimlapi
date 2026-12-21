@@ -1715,6 +1715,7 @@ public sealed partial class SettingsWindow : Window
 
                 var builtinGroup = Group(L("历史面板内的固定按键", "Built-in History Controls"), null,
                     ShortcutRow(L("粘贴选中的记录", "Paste selected item"), L("Enter / 双击", "Enter / Double-click")),
+                    ShortcutRow(L("去除格式并粘贴", "Strip formatting & paste"), L("Shift+Enter / Shift+双击", "Shift+Enter / Shift+Double-click")),
                     ShortcutRow(L("选择上一条 / 下一条", "Select previous / next"), "← → / ↑ ↓"),
                     ShortcutRow(L("搜索", "Search"), "Ctrl+F"),
                     ShortcutRow(L("切换筛选", "Switch filter"), "Tab / Ctrl+1–7"),

@@ -35,21 +35,21 @@ public readonly record struct ClipboardTextFormattingInfo(
     public string? BadgeTitle => Kind switch
     {
         ClipboardTextFormattingKind.Markup => L("含格式", "Markup"),
-        ClipboardTextFormattingKind.RichSource => L("带样式", "Rich"),
+        ClipboardTextFormattingKind.RichSource => L("已去样式", "Cleaned"),
         _ => null,
     };
 
     public string Tooltip => Kind switch
     {
         ClipboardTextFormattingKind.Markup when AlsoRichSource => L(
-            "复制时带有富文本样式，且正文包含 Markdown/HTML/不可见格式标记。右键「去除格式并粘贴」或「文本处理」可转为纯文本。",
-            "Copied with rich styling and contains Markdown/HTML/invisible formatting markers. Right-click \"Strip Formatting & Paste\" or \"Text Actions\" to paste plain text."),
+            "复制时带有富文本样式，且正文包含 Markdown/HTML/不可见格式标记。按 Shift+Enter、Shift+双击或右键「去除格式并粘贴」可转为纯文本。",
+            "Copied with rich styling and contains Markdown/HTML/invisible formatting markers. Press Shift+Enter, Shift+double-click, or right-click \"Strip Formatting & Paste\" to paste plain text."),
         ClipboardTextFormattingKind.Markup => L(
-            "正文包含 Markdown/HTML/不可见格式标记。右键「去除格式并粘贴」或「文本处理」可转为纯文本。",
-            "Contains Markdown/HTML/invisible formatting markers. Right-click \"Strip Formatting & Paste\" or \"Text Actions\" to paste plain text."),
+            "正文包含 Markdown/HTML/不可见格式标记。按 Shift+Enter、Shift+双击或右键「去除格式并粘贴」可转为纯文本。",
+            "Contains Markdown/HTML/invisible formatting markers. Press Shift+Enter, Shift+double-click, or right-click \"Strip Formatting & Paste\" to paste plain text."),
         ClipboardTextFormattingKind.RichSource => L(
-            "复制时带有富文本样式；从历史粘贴或按「粘贴为纯文本」快捷键会自动转为纯文本。",
-            "Copied with rich text styling. Pasting from history or using the Paste as Plain Text shortcut pastes plain text."),
+            "复制时带有富文本样式，已自动存为纯文本，直接粘贴即可。",
+            "Copied with rich text styling and automatically saved as plain text. Paste directly."),
         _ => "",
     };
 

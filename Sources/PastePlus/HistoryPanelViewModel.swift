@@ -90,6 +90,8 @@ final class HistoryPanelViewModel: ObservableObject {
     private var needsFolderReloadWhenVisible = false
     /// 面板长时间隐藏进入低内存挂起态时，暂停后台重建，等下次打开再一次性恢复。
     private var isHiddenSuspended = false
+    /// 记录由「⇧ 单击」首次隐式进入多选的卡片与时刻，供紧随其后的「⇧ 双击」撤销临时多选并执行去格式粘贴。
+    var transientShiftMultiSelect: (itemID: HistoryPanelItemID, timestamp: TimeInterval)?
 
     init(
         appState: AppState,
@@ -114,8 +116,8 @@ final class HistoryPanelViewModel: ObservableObject {
         folderGridObservation = folderGrid.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
-        folderGrid.onPaste = { [weak self] folderID, record in
-            self?.activate(.member(groupID: folderID, record: record))
+        folderGrid.onPaste = { [weak self] folderID, record, stripFormatting in
+            self?.activate(.member(groupID: folderID, record: record), stripFormatting: stripFormatting)
         }
         folderGrid.menuEntries = { [weak self] folderID, record in
             self?.menuEntries(for: .member(groupID: folderID, record: record)) ?? []
@@ -604,15 +606,25 @@ final class HistoryPanelViewModel: ObservableObject {
         return true
     }
 
-    func pasteSelectedRecord() {
+    func pasteSelectedRecord(stripFormatting: Bool = false) {
         guard let selectedItem else { return }
-        activate(selectedItem)
+        activate(selectedItem, stripFormatting: stripFormatting)
     }
 
-    /// 双击或回车：收藏夹展开收起，其余粘贴。
-    func activate(_ item: HistoryPanelItem) {
+    /// 双击或回车：收藏夹展开收起，其余粘贴；按住 Shift 时优先去除格式标记再粘贴。
+    func activate(_ item: HistoryPanelItem, stripFormatting: Bool = false) {
+        if stripFormatting {
+            consumeTransientShiftMultiSelectIfMatching(item)
+        }
         // 多选模式下单击负责勾选，双击和回车不粘贴。
         guard !isMultiSelecting else { return }
+        if stripFormatting,
+           let record = item.record,
+           ClipboardTextTransforms.hasStrippableFormatting(in: record) {
+            if case .member = item { closeFolder() }
+            applyTextTransform(.stripFormatting, to: record, pasteAfter: true)
+            return
+        }
         if case .member = item { closeFolder() }
         switch item {
         case .group(let summary):
@@ -878,6 +890,13 @@ final class HistoryPanelViewModel: ObservableObject {
             case 124, 125:
                 moveSelection(by: 1)
                 return true
+            case 36, 76:
+                guard !PanelEventRouting.hasMarkedText(in: event.window),
+                      modifiers.intersection([.command, .option, .control]).isEmpty else {
+                    return false
+                }
+                pasteSelectedRecord(stripFormatting: modifiers.contains(.shift))
+                return selectedItem != nil
             default:
                 return false
             }
@@ -890,8 +909,9 @@ final class HistoryPanelViewModel: ObservableObject {
         case 124, 125:
             moveSelection(by: 1)
             return true
-        case 36:
-            pasteSelectedRecord()
+        case 36, 76:
+            guard modifiers.intersection([.command, .option, .control]).isEmpty else { return false }
+            pasteSelectedRecord(stripFormatting: modifiers.contains(.shift))
             return selectedItem != nil
         case 49:
             guard let item = selectedItem else { return false }

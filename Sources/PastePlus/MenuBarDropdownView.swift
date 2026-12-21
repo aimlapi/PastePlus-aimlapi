@@ -398,8 +398,8 @@ struct MenuBarDropdownView: View {
             moveSelection(by: event.keyCode == 124 ? 1 : -1)
             return true
         case 36, 76:
-            guard modifiers.isEmpty, focusedField != .quickTodo else { return false }
-            return activateSelection()
+            guard (modifiers.isEmpty || modifiers == .shift), focusedField != .quickTodo else { return false }
+            return activateSelection(stripFormatting: modifiers == .shift)
         default:
             return false
         }
@@ -446,25 +446,38 @@ struct MenuBarDropdownView: View {
         selectedIndex = min(selectedIndex, max(0, currentItemIDs.count - 1))
     }
 
-    /// 回车：剪贴板记录直接粘贴，待办切换完成状态，二维码复制图片。
-    private func activateSelection() -> Bool {
+    private func pasteRecord(_ record: ClipboardRecord, stripFormatting: Bool = false) {
+        if stripFormatting, ClipboardTextTransforms.hasStrippableFormatting(in: record) {
+            applyTextTransform(.stripFormatting, to: record, pasteAfter: true)
+        } else {
+            onPaste(record)
+        }
+    }
+
+    private func pasteRecordFromPointer(_ record: ClipboardRecord) {
+        let strip = NSEvent.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(.shift)
+        pasteRecord(record, stripFormatting: strip)
+    }
+
+    /// 回车：剪贴板记录直接粘贴（⇧↩ 去格式粘贴），待办切换完成状态，二维码复制图片。
+    private func activateSelection(stripFormatting: Bool = false) -> Bool {
         switch selectedTab {
         case .all:
             guard allRecords.indices.contains(selectedIndex) else { return false }
-            onPaste(allRecords[selectedIndex])
+            pasteRecord(allRecords[selectedIndex], stripFormatting: stripFormatting)
         case .favorites:
             let items = favoriteEntries
             guard items.indices.contains(selectedIndex) else { return false }
             switch items[selectedIndex] {
             case .folder(let summary): folderGrid.toggle(summary.id, anchor: AnyHashable(summary.id))
-            case .record(let record): onPaste(record)
+            case .record(let record): pasteRecord(record, stripFormatting: stripFormatting)
             }
         case .text:
             guard textRecords.indices.contains(selectedIndex) else { return false }
-            onPaste(textRecords[selectedIndex])
+            pasteRecord(textRecords[selectedIndex], stripFormatting: stripFormatting)
         case .link:
             guard linkRecords.indices.contains(selectedIndex) else { return false }
-            onPaste(linkRecords[selectedIndex])
+            pasteRecord(linkRecords[selectedIndex], stripFormatting: stripFormatting)
         case .image:
             guard imageRecords.indices.contains(selectedIndex) else { return false }
             onPaste(imageRecords[selectedIndex])
@@ -668,7 +681,7 @@ struct MenuBarDropdownView: View {
                     LazyVStack(spacing: 0) {
                         ForEach(records) { record in
                             Button {
-                                onPaste(record)
+                                pasteRecordFromPointer(record)
                             } label: {
                                 allRow(record, isSelected: selected == record.id)
                             }
@@ -829,7 +842,7 @@ struct MenuBarDropdownView: View {
     }
 
     private func favoriteCard(_ record: ClipboardRecord, position: Int, isSelected: Bool) -> some View {
-        Button { onPaste(record) } label: {
+        Button { pasteRecordFromPointer(record) } label: {
             FavoriteHistoryCard(
                 record: record,
                 position: position,
@@ -894,7 +907,9 @@ struct MenuBarDropdownView: View {
 
     /// 网格气泡的粘贴、菜单、编辑、收集都交回小面板处理。
     private func configureFolderGrid() {
-        folderGrid.onPaste = { _, record in onPaste(record) }
+        folderGrid.onPaste = { _, record, stripFormatting in
+            pasteRecord(record, stripFormatting: stripFormatting)
+        }
         folderGrid.menuEntries = { folderID, record in memberMenuEntries(record, folderID: folderID) }
         folderGrid.onEdit = { folder in
             folderEditor = FolderEditorDraft(
@@ -923,7 +938,18 @@ struct MenuBarDropdownView: View {
     /// 网格里一格的右键菜单。
     private func memberMenuEntries(_ record: ClipboardRecord, folderID: UUID) -> [HistoryMenuEntry] {
         var entries: [HistoryMenuEntry] = [
-            .action(L("粘贴", "Paste"), symbol: "doc.on.clipboard") { folderGrid.paste(record) },
+            .action(L("粘贴", "Paste"), symbol: "doc.on.clipboard") { folderGrid.paste(record) }
+        ]
+        if ClipboardTextTransforms.availableTransforms(for: record).contains(.stripFormatting) {
+            entries.append(.action(
+                L("去除格式并粘贴", "Strip Formatting & Paste"),
+                symbol: "wand.and.stars",
+                showsShiftReturnShortcut: true
+            ) {
+                folderGrid.paste(record, stripFormatting: true)
+            })
+        }
+        entries += [
             .action(record.isFavorite ? L("取消收藏", "Unfavorite") : L("收藏", "Favorite"), symbol: record.isFavorite ? "star.slash" : "star") {
                 Task { _ = await appState.toggleFavorite(record) }
             },
@@ -1148,7 +1174,7 @@ struct MenuBarDropdownView: View {
                     LazyVStack(spacing: 0) {
                         ForEach(records) { record in
                             Button {
-                                onPaste(record)
+                                pasteRecordFromPointer(record)
                             } label: {
                                 textRow(record, isSelected: selected == record.id)
                             }
@@ -1232,7 +1258,7 @@ struct MenuBarDropdownView: View {
                     LazyVStack(spacing: 0) {
                         ForEach(records) { record in
                             Button {
-                                onPaste(record)
+                                pasteRecordFromPointer(record)
                             } label: {
                                 textRow(record, isSelected: selected == record.id)
                             }
@@ -1515,6 +1541,7 @@ struct MenuBarDropdownView: View {
             } label: {
                 Label(L("去除格式并粘贴", "Strip Formatting & Paste"), appSymbol: "wand.and.stars")
             }
+            .keyboardShortcut(.return, modifiers: .shift)
         }
         Button {
             Task { @MainActor in

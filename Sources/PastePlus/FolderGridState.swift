@@ -20,7 +20,7 @@ final class FolderGridState: ObservableObject {
     @Published private(set) var isLoaded = false
 
     /// 网格里粘贴一条记录。调用前网格已经关闭。
-    var onPaste: (_ folderID: UUID, _ record: ClipboardRecord) -> Void = { _, _ in }
+    var onPaste: (_ folderID: UUID, _ record: ClipboardRecord, _ stripFormatting: Bool) -> Void = { _, _, _ in }
     /// 网格里一格的右键菜单。
     var menuEntries: (_ folderID: UUID, _ record: ClipboardRecord) -> [HistoryMenuEntry] = { _, _ in [] }
     /// 气泡顶部的「重命名和颜色」。调用前网格已经关闭。
@@ -115,10 +115,10 @@ final class FolderGridState: ObservableObject {
         }
     }
 
-    func paste(_ record: ClipboardRecord) {
+    func paste(_ record: ClipboardRecord, stripFormatting: Bool = false) {
         guard let folderID = openFolderID else { return }
         close()
-        onPaste(folderID, record)
+        onPaste(folderID, record, stripFormatting)
     }
 
     func edit(_ folder: ClipboardGroup) {
@@ -144,7 +144,11 @@ final class FolderGridState: ObservableObject {
         case 126: move(-columns); return true
         case 125: move(columns); return true
         case 36, 76:
-            if let record = selectedRecord { paste(record) }
+            let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            guard modifiers.intersection([.command, .option, .control]).isEmpty else { return false }
+            if let record = selectedRecord {
+                paste(record, stripFormatting: modifiers.contains(.shift))
+            }
             return true
         default:
             if appState.settings.favoriteHotKey.matches(event), let record = selectedRecord {

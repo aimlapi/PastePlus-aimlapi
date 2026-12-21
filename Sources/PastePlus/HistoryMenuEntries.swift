@@ -17,6 +17,7 @@ struct HistoryMenuEntry: Identifiable {
     var isChecked = false
     var isDestructive = false
     var isEnabled = true
+    var showsShiftReturnShortcut = false
     var kind: Kind
 
     static func action(
@@ -25,6 +26,7 @@ struct HistoryMenuEntry: Identifiable {
         isChecked: Bool = false,
         isDestructive: Bool = false,
         isEnabled: Bool = true,
+        showsShiftReturnShortcut: Bool = false,
         perform: @escaping () -> Void
     ) -> HistoryMenuEntry {
         HistoryMenuEntry(
@@ -33,6 +35,7 @@ struct HistoryMenuEntry: Identifiable {
             isChecked: isChecked,
             isDestructive: isDestructive,
             isEnabled: isEnabled,
+            showsShiftReturnShortcut: showsShiftReturnShortcut,
             kind: .action(perform)
         )
     }
@@ -96,7 +99,11 @@ extension HistoryPanelViewModel {
             .action(L("粘贴", "Paste"), symbol: "doc.on.clipboard") { [weak self] in self?.activate(item) }
         ]
         if availableTransforms.contains(.stripFormatting) {
-            entries.append(.action(L("去除格式并粘贴", "Strip Formatting & Paste"), symbol: "wand.and.stars") { [weak self] in
+            entries.append(.action(
+                L("去除格式并粘贴", "Strip Formatting & Paste"),
+                symbol: "wand.and.stars",
+                showsShiftReturnShortcut: true
+            ) { [weak self] in
                 self?.applyTextTransform(.stripFormatting, to: record, pasteAfter: true)
             })
         }
@@ -287,7 +294,14 @@ extension HistoryMenuActionTarget {
                 item.image = entry.symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
                 return item
             case .action(let perform):
-                let item = item(entry.title, isChecked: entry.isChecked, isEnabled: entry.isEnabled, action: perform)
+                let item = item(
+                    entry.title,
+                    isChecked: entry.isChecked,
+                    isEnabled: entry.isEnabled,
+                    keyEquivalent: entry.showsShiftReturnShortcut ? "\r" : "",
+                    keyModifiers: entry.showsShiftReturnShortcut ? [.shift] : [],
+                    action: perform
+                )
                 item.image = entry.symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
                 return item
             }
@@ -311,14 +325,26 @@ struct HistoryMenuContent: View {
                     label(for: entry)
                 }
             case .action(let perform):
-                Button(role: entry.isDestructive ? .destructive : nil, action: perform) {
-                    if entry.isChecked {
-                        Label(entry.title, systemImage: "checkmark")
-                    } else {
-                        label(for: entry)
+                if entry.showsShiftReturnShortcut {
+                    Button(role: entry.isDestructive ? .destructive : nil, action: perform) {
+                        if entry.isChecked {
+                            Label(entry.title, systemImage: "checkmark")
+                        } else {
+                            label(for: entry)
+                        }
                     }
+                    .keyboardShortcut(.return, modifiers: .shift)
+                    .disabled(!entry.isEnabled)
+                } else {
+                    Button(role: entry.isDestructive ? .destructive : nil, action: perform) {
+                        if entry.isChecked {
+                            Label(entry.title, systemImage: "checkmark")
+                        } else {
+                            label(for: entry)
+                        }
+                    }
+                    .disabled(!entry.isEnabled)
                 }
-                .disabled(!entry.isEnabled)
             }
         }
     }

@@ -361,8 +361,8 @@ struct ClotheslineHistoryPanelView: View {
             select: { item, modifiers in
                 model.handleClick(item, modifiers: modifiers)
             },
-            activate: { item in
-                model.activate(item)
+            activate: { item, modifiers in
+                model.activate(item, stripFormatting: modifiers.contains(.shift))
             },
             folderPopover: {
                 guard let summary = model.openFolderSummary else { return AnyView(EmptyView()) }
@@ -522,7 +522,10 @@ struct ClotheslineHistoryPanelView: View {
             text: $model.searchText,
             width: 220,
             focusRequestID: model.searchFocusRequestID,
-            onSubmit: model.pasteSelectedRecord,
+            onSubmit: {
+                let strip = NSEvent.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(.shift)
+                model.pasteSelectedRecord(stripFormatting: strip)
+            },
             onFocusChange: { model.isSearchFocused = $0 }
         )
 

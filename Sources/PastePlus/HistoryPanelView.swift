@@ -436,7 +436,10 @@ struct HistoryPanelView: View {
             placeholder: L("搜索内容或来源应用", "Search content or source app"),
             text: $model.searchText,
             focusRequestID: model.searchFocusRequestID,
-            onSubmit: model.pasteSelectedRecord,
+            onSubmit: {
+                let strip = NSEvent.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(.shift)
+                model.pasteSelectedRecord(stripFormatting: strip)
+            },
             onFocusChange: { model.isSearchFocused = $0 }
         )
 
@@ -563,8 +566,9 @@ struct HistoryPanelView: View {
             emptyDetail: empty.detail,
             folderArrowEdge: folderArrowEdge,
             onActivate: { item in
+                let strip = NSEvent.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(.shift)
                 model.selectedItemID = item.id
-                model.activate(item)
+                model.activate(item, stripFormatting: strip)
             },
             onClick: { item, modifiers in
                 model.handleClick(item, modifiers: modifiers)
