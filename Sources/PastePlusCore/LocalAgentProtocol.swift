@@ -38,6 +38,117 @@ public enum LocalAgentStreamEvent: Equatable, Sendable {
     /// CLI 已明确结束本轮（Claude/Antigravity `result`、Codex `turn.completed`），
     /// 运行时据此立即返回，不再等待可能滞留的进程退出。
     case completed
+
+    /// 是否标志着本机 CLI 已完成启动/初始化，进入模型思考或流式输出阶段。
+    /// 排除 `finalText` / `error` / `completed`，避免把无中间事件、仅在末尾一次性输出的 CLI 误拆为「99% 调用 / 0% 思考」。
+    public var marksModelPhaseStart: Bool {
+        switch self {
+        case .status, .textDelta, .textSnapshot:
+            return true
+        case .finalText, .error, .completed:
+            return false
+        }
+    }
+}
+
+/// 单次 AI 或翻译调用的耗时统计（单位：秒）。
+/// - `totalSeconds`：完整调用总耗时。
+/// - `invocationSeconds`：本机 CLI 启动与调用准备耗时（收到首条模型阶段事件之前）；HTTP 端点或系统翻译为 `nil`。
+/// - `thinkingSeconds`：模型思考与生成耗时（收到首条模型阶段事件至完成）；HTTP 端点或系统翻译为 `nil`。
+public struct LocalAgentTiming: Equatable, Sendable {
+    public let totalSeconds: Double
+    public let invocationSeconds: Double?
+    public let thinkingSeconds: Double?
+
+    public init(
+        totalSeconds: Double,
+        invocationSeconds: Double? = nil,
+        thinkingSeconds: Double? = nil
+    ) {
+        let clampedTotal = max(0, totalSeconds)
+        self.totalSeconds = clampedTotal
+        if let inv = invocationSeconds, let think = thinkingSeconds, inv >= 0, think >= 0 {
+            let clampedInv = min(inv, clampedTotal)
+            self.invocationSeconds = clampedInv
+            self.thinkingSeconds = max(0, clampedTotal - clampedInv)
+        } else {
+            self.invocationSeconds = nil
+            self.thinkingSeconds = nil
+        }
+    }
+
+    public static func formatSeconds(_ seconds: Double) -> String {
+        let clamped = max(0, seconds)
+        if clamped < 0.05 {
+            return "<0.1s"
+        }
+        return String(format: "%.1fs", clamped)
+    }
+
+    /// 是否有有意义的「调用 / 思考」分段（均 ≥ 0.05s，避免无流式事件的 CLI 或瞬时响应产生噪音分段）。
+    public var hasBreakdown: Bool {
+        guard let inv = invocationSeconds, let think = thinkingSeconds else { return false }
+        return inv >= 0.05 && think >= 0.05
+    }
+
+    /// 精简总耗时：`用时 4.2s` / `4.2s`
+    public var shortSummary: String {
+        let total = Self.formatSeconds(totalSeconds)
+        return L("用时 \(total)", "\(total)")
+    }
+
+    /// 带「调用 / 思考」拆分的精简说明：
+    /// - CLI 有分段：`用时 5.4s（调用 1.8s · 思考 3.6s）` / `5.4s (CLI 1.8s · Model 3.6s)`
+    /// - 无分段（HTTP / 系统翻译 / 纯文本 CLI）：`用时 1.2s` / `1.2s`
+    public var detailedSummary: String {
+        let total = Self.formatSeconds(totalSeconds)
+        guard hasBreakdown, let inv = invocationSeconds, let think = thinkingSeconds else {
+            return L("用时 \(total)", "\(total)")
+        }
+        let invStr = Self.formatSeconds(inv)
+        let thinkStr = Self.formatSeconds(think)
+        return L(
+            "用时 \(total)（调用 \(invStr) · 思考 \(thinkStr)）",
+            "\(total) (CLI \(invStr) · Model \(thinkStr))"
+        )
+    }
+
+    /// 去掉「用时」前缀的紧凑形式，用于窄空间或嵌套上下文。
+    public var compactSummary: String {
+        let total = Self.formatSeconds(totalSeconds)
+        guard hasBreakdown, let inv = invocationSeconds, let think = thinkingSeconds else {
+            return total
+        }
+        let invStr = Self.formatSeconds(inv)
+        let thinkStr = Self.formatSeconds(think)
+        return L(
+            "\(total)（调用 \(invStr) · 思考 \(thinkStr)）",
+            "\(total) (CLI \(invStr) · Model \(thinkStr))"
+        )
+    }
+
+    /// 运行中每秒跳动的精简实时计时文本。
+    public static func liveSummary(
+        totalSeconds: Double,
+        invocationSeconds: Double?,
+        isCLI: Bool
+    ) -> String {
+        let clampedTotal = max(0, totalSeconds)
+        let totalInt = Int(clampedTotal)
+        guard isCLI else {
+            return "\(totalInt)s"
+        }
+        if let inv = invocationSeconds, inv >= 0 {
+            let clampedInv = min(inv, clampedTotal)
+            let thinkInt = Int(max(0, clampedTotal - clampedInv))
+            let invStr = formatSeconds(clampedInv)
+            return L(
+                "\(totalInt)s（调用 \(invStr) · 思考 \(thinkInt)s）",
+                "\(totalInt)s (CLI \(invStr) · Model \(thinkInt)s)"
+            )
+        }
+        return L("调用 \(totalInt)s", "CLI \(totalInt)s")
+    }
 }
 
 /// 纯函数 NDJSON 流解析器，将不同 CLI 的结构化输出归一化为统一事件流。

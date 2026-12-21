@@ -2496,6 +2496,12 @@ final class ScreenshotCaptureController: ObservableObject {
                 ensureTranslatedOverlayRendered()
             }
         case let .failure(error):
+            let failureMeta: (providerName: String, elapsed: Double)?
+            if case let .translating(_, providerName, _, startedAt, _) = translationState {
+                failureMeta = (providerName, max(0, Date().timeIntervalSince(startedAt)))
+            } else {
+                failureMeta = nil
+            }
             translationRenderTask?.cancel()
             translationRenderTask = nil
             isRenderingTranslatedOverlay = false
@@ -2503,7 +2509,15 @@ final class ScreenshotCaptureController: ObservableObject {
             translationResult = nil
             translatedOverlayImage = nil
             translatedOverlayPNGData = nil
-            translationState = .failed(L("翻译失败：\(error.localizedDescription)", "Translation failed: \(error.localizedDescription)"))
+            if let meta = failureMeta {
+                let elapsed = LocalAgentTiming(totalSeconds: meta.elapsed).shortSummary
+                translationState = .failed(L(
+                    "\(meta.providerName) 翻译失败（\(elapsed)）：\(error.localizedDescription)",
+                    "\(meta.providerName) translation failed (\(elapsed)): \(error.localizedDescription)"
+                ))
+            } else {
+                translationState = .failed(L("翻译失败：\(error.localizedDescription)", "Translation failed: \(error.localizedDescription)"))
+            }
         }
     }
 
@@ -2567,8 +2581,17 @@ final class ScreenshotCaptureController: ObservableObject {
         translatedOverlayCGImage = nil
         translatedOverlayImage = nil
         translatedOverlayPNGData = nil
+        let providerName = provider.displayName
+        let isCLIProvider = provider.isCLI
+        let startedAt = Date()
         translationDisplayMode = .text
-        translationState = .translating(scope)
+        translationState = .translating(
+            scope,
+            providerName: providerName,
+            isCLI: isCLIProvider,
+            startedAt: startedAt,
+            modelPhaseStartedAt: nil
+        )
         statusMessage = nil
 
         let sessionID = captureSessionID
@@ -2600,17 +2623,36 @@ final class ScreenshotCaptureController: ObservableObject {
                 let sourceTexts = segments.isEmpty ? [text] : segments.map(\.sourceText)
                 let pair = request.pair
                 do {
-                    let translated = try await LocalAgentTranslationService.translateTexts(
+                    let response = try await LocalAgentTranslationService.translateTexts(
                         sourceTexts,
                         sourceLanguage: pair.source.identifier,
                         targetLanguage: pair.target.identifier,
                         target: agentTarget,
-                        preference: self.appState.flatMap { agentTarget.defaultPreference(in: $0.settings) }
+                        preference: self.appState.flatMap { agentTarget.defaultPreference(in: $0.settings) },
+                        onEvent: { [weak self] event in
+                            guard event.marksModelPhaseStart else { return }
+                            Task { @MainActor [weak self] in
+                                guard let self,
+                                      self.captureSessionID == sessionID,
+                                      self.translationRequest?.id == request.id,
+                                      case let .translating(curScope, curProvider, curIsCLI, curStartedAt, nil) = self.translationState else {
+                                    return
+                                }
+                                self.translationState = .translating(
+                                    curScope,
+                                    providerName: curProvider,
+                                    isCLI: curIsCLI,
+                                    startedAt: curStartedAt,
+                                    modelPhaseStartedAt: Date()
+                                )
+                            }
+                        }
                     )
                     guard !Task.isCancelled,
                           self.captureSessionID == sessionID,
                           self.translationRequest?.id == request.id else { return }
                     self.translationTask = nil
+                    let translated = response.translations
                     let mappedSegments: [ScreenshotTranslatedSegment] = segments.enumerated().map { idx, seg in
                         let target = idx < translated.count ? translated[idx] : seg.sourceText
                         return ScreenshotTranslatedSegment(id: seg.id, sourceText: seg.sourceText, translatedText: target)
@@ -2624,7 +2666,9 @@ final class ScreenshotCaptureController: ObservableObject {
                         translatedText: joined,
                         scope: scope,
                         pair: pair,
-                        segments: mappedSegments
+                        segments: mappedSegments,
+                        providerName: providerName,
+                        timing: response.timing
                     )
                     self.finishTranslation(requestID: request.id, result: .success(output))
                 } catch is CancellationError {

@@ -513,6 +513,24 @@ struct CanvasAgentChatMessage: Identifiable, Equatable {
     let text: String
     let appliedActionCount: Int
     let isError: Bool
+    let engineName: String?
+    let timing: LocalAgentTiming?
+
+    init(
+        role: Role,
+        text: String,
+        appliedActionCount: Int,
+        isError: Bool,
+        engineName: String? = nil,
+        timing: LocalAgentTiming? = nil
+    ) {
+        self.role = role
+        self.text = text
+        self.appliedActionCount = appliedActionCount
+        self.isError = isError
+        self.engineName = engineName
+        self.timing = timing
+    }
 }
 
 /// AI 助手里的一键常用操作：按钮上显示短标题，实际发给 Agent 的是更完整的指令。
@@ -588,10 +606,13 @@ struct CanvasAgentQuickAction: Identifiable, Equatable {
 final class ScreenshotAgentSessionState: ObservableObject {
     @Published var isRunning = false
     @Published var activeEngineName = ""
+    @Published var activeTargetIsCLI = false
     @Published var activeActionTitle: String?
     @Published var liveStatusText: String?
     @Published var livePreviewText = ""
     @Published var runStartedAt: Date?
+    @Published var cliCallStartedAt: Date?
+    @Published var modelPhaseStartedAt: Date?
     @Published var messages: [CanvasAgentChatMessage] = []
     @Published var pendingPrivacyEndpoint: ModelEndpointConfiguration?
     @Published var pendingQuickAction: CanvasAgentQuickAction?
@@ -699,8 +720,11 @@ final class ScreenshotAgentSessionState: ObservableObject {
         controller.cancelAgentDockTask()
         isRunning = false
         activeEngineName = ""
+        activeTargetIsCLI = false
         activeActionTitle = nil
         runStartedAt = nil
+        cliCallStartedAt = nil
+        modelPhaseStartedAt = nil
         liveStatusText = nil
         livePreviewText = ""
         if appendMessage {
@@ -724,10 +748,13 @@ final class ScreenshotAgentSessionState: ObservableObject {
         modelOptionsTask = nil
         isRunning = false
         activeEngineName = ""
+        activeTargetIsCLI = false
         activeActionTitle = nil
         liveStatusText = nil
         livePreviewText = ""
         runStartedAt = nil
+        cliCallStartedAt = nil
+        modelPhaseStartedAt = nil
         messages.removeAll()
         pendingPrivacyEndpoint = nil
         pendingQuickAction = nil
@@ -760,8 +787,12 @@ final class ScreenshotAgentSessionState: ObservableObject {
         let priorHistory = messages
         isRunning = true
         runStartedAt = Date()
+        cliCallStartedAt = nil
+        modelPhaseStartedAt = nil
         activeActionTitle = quickAction?.title
-        activeEngineName = activeTarget(appState: appState)?.displayName ?? L("AI 助手", "AI")
+        let initialTarget = activeTarget(appState: appState)
+        activeEngineName = initialTarget?.displayName ?? L("AI 助手", "AI")
+        activeTargetIsCLI = initialTarget?.isCLI ?? false
         liveStatusText = L("正在准备截图与文字上下文…", "Preparing screenshot & OCR context…")
         livePreviewText = ""
         activeTask?.cancel()
@@ -771,8 +802,11 @@ final class ScreenshotAgentSessionState: ObservableObject {
             defer {
                 self.activeTask = nil
                 self.runStartedAt = nil
+                self.cliCallStartedAt = nil
+                self.modelPhaseStartedAt = nil
                 self.isRunning = false
                 self.activeEngineName = ""
+                self.activeTargetIsCLI = false
                 self.activeActionTitle = nil
                 self.liveStatusText = nil
                 self.livePreviewText = ""
@@ -799,6 +833,7 @@ final class ScreenshotAgentSessionState: ObservableObject {
             }
 
             self.activeEngineName = target.displayName
+            self.activeTargetIsCLI = target.isCLI
             self.messages.append(
                 CanvasAgentChatMessage(role: .user, text: displayText, appliedActionCount: 0, isError: false)
             )
@@ -858,10 +893,17 @@ final class ScreenshotAgentSessionState: ObservableObject {
                 timeoutSeconds: 90
             ).applying(preference)
 
+            let callStartedAt = Date()
+            self.cliCallStartedAt = callStartedAt
+            self.modelPhaseStartedAt = nil
+
             do {
                 let result = try await LocalAgentRuntime.shared.run(target: target, request: request) { [weak self] event in
                     Task { @MainActor in
                         guard let self, controller.isAgentSessionActive(sessionID) else { return }
+                        if event.marksModelPhaseStart, self.modelPhaseStartedAt == nil {
+                            self.modelPhaseStartedAt = Date()
+                        }
                         switch event {
                         case let .status(code):
                             if code == "reading_image" {
@@ -914,7 +956,9 @@ final class ScreenshotAgentSessionState: ObservableObject {
                         role: .assistant,
                         text: replyText,
                         appliedActionCount: appliedCount,
-                        isError: false
+                        isError: false,
+                        engineName: target.displayName,
+                        timing: result.timing
                     )
                 )
 
@@ -922,8 +966,8 @@ final class ScreenshotAgentSessionState: ObservableObject {
                 if !controller.isAgentDockPresented {
                     if appliedCount > 0 {
                         controller.statusMessage = L(
-                            "\(target.displayName) 已完成 \(appliedCount) 处标注（可按 ⌘Z 撤销）",
-                            "\(target.displayName) applied \(appliedCount) annotation(s) (⌘Z to undo)"
+                            "\(target.displayName) 已完成 \(appliedCount) 处标注 · \(result.timing.detailedSummary)（⌘Z 撤销）",
+                            "\(target.displayName) applied \(appliedCount) annotation(s) · \(result.timing.detailedSummary) (⌘Z to undo)"
                         )
                     } else if !replyText.isEmpty {
                         controller.isAgentDockPresented = true
@@ -936,12 +980,26 @@ final class ScreenshotAgentSessionState: ObservableObject {
             } catch {
                 if controller.isAgentSessionActive(sessionID) {
                     controller.rollbackEmptyAgentUndoTransaction(sessionID: sessionID)
+                    let failEnd = Date()
+                    let failTotal = max(0, failEnd.timeIntervalSince(callStartedAt))
+                    let failTiming: LocalAgentTiming
+                    if target.isCLI, let modelStart = self.modelPhaseStartedAt {
+                        failTiming = LocalAgentTiming(
+                            totalSeconds: failTotal,
+                            invocationSeconds: max(0, modelStart.timeIntervalSince(callStartedAt)),
+                            thinkingSeconds: max(0, failEnd.timeIntervalSince(modelStart))
+                        )
+                    } else {
+                        failTiming = LocalAgentTiming(totalSeconds: failTotal)
+                    }
                     self.messages.append(
                         CanvasAgentChatMessage(
                             role: .assistant,
                             text: error.localizedDescription,
                             appliedActionCount: 0,
-                            isError: true
+                            isError: true,
+                            engineName: target.displayName,
+                            timing: failTiming
                         )
                     )
                     if !controller.isAgentDockPresented {
@@ -1366,11 +1424,21 @@ struct ScreenshotAgentPromptDockView: View {
                                     Text(session.liveStatusText ?? L("正在等待本机 Agent 响应…", "Waiting for local agent…"))
                                         .font(.system(size: 11, weight: .medium))
                                         .foregroundStyle(PanelDesign.textSecondary)
-                                    if let runStartedAt = session.runStartedAt {
-                                        TimelineView(.periodic(from: runStartedAt, by: 1)) { context in
-                                            Text("\(Int(context.date.timeIntervalSince(runStartedAt)))s")
-                                                .font(.system(size: 10.5, design: .monospaced))
-                                                .foregroundStyle(PanelDesign.textMuted)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                    if let timerOrigin = session.cliCallStartedAt ?? session.runStartedAt {
+                                        TimelineView(.periodic(from: timerOrigin, by: 1)) { context in
+                                            let total = max(0, context.date.timeIntervalSince(timerOrigin))
+                                            let inv = session.modelPhaseStartedAt.map { max(0, $0.timeIntervalSince(timerOrigin)) }
+                                            let showCLIBreakdown = session.activeTargetIsCLI && session.cliCallStartedAt != nil
+                                            Text(LocalAgentTiming.liveSummary(
+                                                totalSeconds: total,
+                                                invocationSeconds: inv,
+                                                isCLI: showCLIBreakdown
+                                            ))
+                                            .font(.system(size: 10.5).monospacedDigit())
+                                            .foregroundStyle(PanelDesign.textMuted)
+                                            .lineLimit(1)
                                         }
                                     }
                                 }
@@ -1434,36 +1502,49 @@ struct ScreenshotAgentPromptDockView: View {
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    HStack(spacing: 8) {
-                        if message.appliedActionCount > 0 {
-                            Text(L(
-                                "已应用 \(message.appliedActionCount) 处标注（⌘Z 撤销）",
-                                "Applied \(message.appliedActionCount) annotation(s) (⌘Z to undo)"
-                            ))
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(PanelDesign.accent)
-                        }
-                        Spacer()
-                        if !message.isError && !message.text.isEmpty {
-                            Button {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(message.text, forType: .string)
-                                copiedMessageID = message.id
-                                Task { @MainActor in
-                                    try? await Task.sleep(nanoseconds: 1_200_000_000)
-                                    if copiedMessageID == message.id {
-                                        copiedMessageID = nil
-                                    }
-                                }
-                            } label: {
-                                Label(
-                                    copiedMessageID == message.id ? L("已复制", "Copied") : L("复制回复", "Copy"),
-                                    appSymbol: copiedMessageID == message.id ? "checkmark" : "doc.on.doc"
-                                )
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(PanelDesign.textSecondary)
+                    if message.appliedActionCount > 0 {
+                        Text(L(
+                            "已应用 \(message.appliedActionCount) 处标注（⌘Z 撤销）",
+                            "Applied \(message.appliedActionCount) annotation(s) (⌘Z to undo)"
+                        ))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(PanelDesign.accent)
+                    }
+
+                    if message.timing != nil || (!message.isError && !message.text.isEmpty) {
+                        HStack(spacing: 8) {
+                            if let timing = message.timing {
+                                let prefix = message.engineName.map { "\($0) · " } ?? ""
+                                let summary = prefix + timing.detailedSummary
+                                Text(summary)
+                                    .font(.system(size: 10.5).monospacedDigit())
+                                    .foregroundStyle(PanelDesign.textMuted)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                    .help(summary)
                             }
-                            .buttonStyle(.plain)
+                            Spacer(minLength: 6)
+                            if !message.isError && !message.text.isEmpty {
+                                Button {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(message.text, forType: .string)
+                                    copiedMessageID = message.id
+                                    Task { @MainActor in
+                                        try? await Task.sleep(nanoseconds: 1_200_000_000)
+                                        if copiedMessageID == message.id {
+                                            copiedMessageID = nil
+                                        }
+                                    }
+                                } label: {
+                                    Label(
+                                        copiedMessageID == message.id ? L("已复制", "Copied") : L("复制回复", "Copy"),
+                                        appSymbol: copiedMessageID == message.id ? "checkmark" : "doc.on.doc"
+                                    )
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(PanelDesign.textSecondary)
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
                     }
                 }

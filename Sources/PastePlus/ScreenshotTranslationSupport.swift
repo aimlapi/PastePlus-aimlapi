@@ -104,11 +104,39 @@ struct ScreenshotTranslationResult: Equatable, Sendable {
     let scope: ScreenshotTranslationScope
     let pair: ScreenshotTranslationPair
     let segments: [ScreenshotTranslatedSegment]
+    let providerName: String
+    let timing: LocalAgentTiming?
+
+    init(
+        requestID: UUID,
+        sourceText: String,
+        translatedText: String,
+        scope: ScreenshotTranslationScope,
+        pair: ScreenshotTranslationPair,
+        segments: [ScreenshotTranslatedSegment],
+        providerName: String = "",
+        timing: LocalAgentTiming? = nil
+    ) {
+        self.requestID = requestID
+        self.sourceText = sourceText
+        self.translatedText = translatedText
+        self.scope = scope
+        self.pair = pair
+        self.segments = segments
+        self.providerName = providerName
+        self.timing = timing
+    }
 }
 
 enum ScreenshotTranslationState: Equatable {
     case idle
-    case translating(ScreenshotTranslationScope)
+    case translating(
+        ScreenshotTranslationScope,
+        providerName: String,
+        isCLI: Bool,
+        startedAt: Date,
+        modelPhaseStartedAt: Date? = nil
+    )
     case ready(ScreenshotTranslationScope)
     case failed(String)
 }
@@ -121,6 +149,22 @@ protocol ScreenshotTranslationProviding {
 enum ScreenshotTranslationProviderKind: Equatable, Sendable {
     case appleSystem
     case localAgent(LocalAgentTarget)
+
+    var displayName: String {
+        switch self {
+        case .appleSystem:
+            return L("系统翻译", "System Translation")
+        case let .localAgent(target):
+            return target.displayName
+        }
+    }
+
+    var isCLI: Bool {
+        if case let .localAgent(target) = self {
+            return target.isCLI
+        }
+        return false
+    }
 }
 
 enum ScreenshotTranslationProviderResolver {
@@ -155,14 +199,22 @@ enum ScreenshotTranslationProviderResolver {
 }
 
 enum LocalAgentTranslationService {
+    struct Response: Equatable, Sendable {
+        let translations: [String]
+        let timing: LocalAgentTiming
+    }
+
     static func translateTexts(
         _ texts: [String],
         sourceLanguage: String,
         targetLanguage: String,
         target: LocalAgentTarget,
-        preference: LocalAgentCLIPreference? = nil
-    ) async throws -> [String] {
-        guard !texts.isEmpty else { return [] }
+        preference: LocalAgentCLIPreference? = nil,
+        onEvent: (@Sendable (LocalAgentStreamEvent) -> Void)? = nil
+    ) async throws -> Response {
+        guard !texts.isEmpty else {
+            return Response(translations: [], timing: LocalAgentTiming(totalSeconds: 0))
+        }
         let payloadData = try JSONSerialization.data(withJSONObject: ["texts": texts], options: [])
         let payloadJSON = String(data: payloadData, encoding: .utf8) ?? "{\"texts\":[]}"
 
@@ -182,11 +234,12 @@ enum LocalAgentTranslationService {
                 userPrompt: payloadJSON,
                 imagePNGData: nil,
                 timeoutSeconds: 60
-            ).applying(preference)
+            ).applying(preference),
+            onEvent: onEvent
         )
 
         if let parsed = LocalAgentTranslationParser.parse(result.text, expectedCount: texts.count) {
-            return parsed
+            return Response(translations: parsed, timing: result.timing)
         }
         throw ModelChatClientError.malformedResponse
     }
@@ -208,6 +261,8 @@ private final class AppleScreenshotTranslationProvider: ScreenshotTranslationPro
     }
 
     func translate(_ request: ScreenshotTranslationRequest) async throws -> ScreenshotTranslationResult {
+        let startedAt = CFAbsoluteTimeGetCurrent()
+        let providerName = ScreenshotTranslationProviderKind.appleSystem.displayName
         setPreparingLanguages(true)
         do {
             try await session.prepareTranslation()
@@ -240,24 +295,30 @@ private final class AppleScreenshotTranslationProvider: ScreenshotTranslationPro
                     translatedText: responsesByID[segment.id.uuidString]?.targetText ?? segment.sourceText
                 )
             }
+            let timing = LocalAgentTiming(totalSeconds: max(0, CFAbsoluteTimeGetCurrent() - startedAt))
             return ScreenshotTranslationResult(
                 requestID: request.id,
                 sourceText: request.text,
                 translatedText: translatedSegments.map(\.translatedText).joined(separator: "\n"),
                 scope: request.scope,
                 pair: request.pair,
-                segments: translatedSegments
+                segments: translatedSegments,
+                providerName: providerName,
+                timing: timing
             )
         }
 
         let response = try await session.translate(request.text)
+        let timing = LocalAgentTiming(totalSeconds: max(0, CFAbsoluteTimeGetCurrent() - startedAt))
         return ScreenshotTranslationResult(
             requestID: request.id,
             sourceText: request.text,
             translatedText: response.targetText,
             scope: request.scope,
             pair: request.pair,
-            segments: []
+            segments: [],
+            providerName: providerName,
+            timing: timing
         )
     }
 }

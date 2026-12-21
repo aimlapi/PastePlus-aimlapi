@@ -333,6 +333,7 @@ struct LocalAgentTurnResult: Equatable, Sendable {
     let text: String
     let targetID: String
     let targetDisplayName: String
+    let timing: LocalAgentTiming
 }
 
 enum LocalAgentRuntimeError: LocalizedError {
@@ -459,8 +460,9 @@ final class LocalAgentRuntime: Sendable {
             workingDirectory: FileManager.default.temporaryDirectory,
             environment: environment,
             timeoutSeconds: 15,
+            runStartedAt: CFAbsoluteTimeGetCurrent(),
             onEvent: nil
-        )) ?? ""
+        ).text) ?? ""
         let options = isCodex
             ? LocalAgentModelCatalogParser.parseCodexModels(output)
             : LocalAgentModelCatalogParser.parseAgyModels(output)
@@ -511,6 +513,7 @@ final class LocalAgentRuntime: Sendable {
         case let .cli(descriptor):
             return try await runCLI(descriptor: descriptor, request: request, onEvent: onEvent)
         case let .endpoint(endpoint):
+            let runStartedAt = CFAbsoluteTimeGetCurrent()
             onEvent?(.status("thinking"))
             let text = try await ModelChatClient.shared.completeText(
                 systemPrompt: request.systemPrompt,
@@ -523,10 +526,12 @@ final class LocalAgentRuntime: Sendable {
                 throw LocalAgentRuntimeError.emptyResponse
             }
             onEvent?(.finalText(trimmed))
+            let timing = LocalAgentTiming(totalSeconds: max(0, CFAbsoluteTimeGetCurrent() - runStartedAt))
             return LocalAgentTurnResult(
                 text: trimmed,
                 targetID: target.id,
-                targetDisplayName: target.displayName
+                targetDisplayName: target.displayName,
+                timing: timing
             )
         }
     }
@@ -542,6 +547,8 @@ final class LocalAgentRuntime: Sendable {
         guard let executableURL = AgentOutboundService.executableURL(for: descriptor) else {
             throw LocalAgentRuntimeError.cliNotInstalled(descriptor.displayName)
         }
+
+        let runStartedAt = CFAbsoluteTimeGetCurrent()
 
         let workDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("pasteplus-agent-\(UUID().uuidString)", isDirectory: true)
@@ -565,22 +572,37 @@ final class LocalAgentRuntime: Sendable {
         )
         let environment = await LoginShellEnvironment.shared.loadEnvironmentAsync()
 
-        let finalText = try await LocalAgentSubprocess.execute(
+        let output = try await LocalAgentSubprocess.execute(
             plan: plan,
             workingDirectory: workDir,
             environment: environment,
             timeoutSeconds: request.timeoutSeconds,
+            runStartedAt: runStartedAt,
             onEvent: onEvent
         )
 
-        let trimmed = finalText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let endedAt = CFAbsoluteTimeGetCurrent()
+        let totalSeconds = max(0, endedAt - runStartedAt)
+        let timing: LocalAgentTiming
+        if let firstModelPhaseAt = output.firstModelPhaseAt {
+            timing = LocalAgentTiming(
+                totalSeconds: totalSeconds,
+                invocationSeconds: max(0, firstModelPhaseAt - runStartedAt),
+                thinkingSeconds: max(0, endedAt - firstModelPhaseAt)
+            )
+        } else {
+            timing = LocalAgentTiming(totalSeconds: totalSeconds)
+        }
+
+        let trimmed = output.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             throw LocalAgentRuntimeError.emptyResponse
         }
         return LocalAgentTurnResult(
             text: trimmed,
             targetID: LocalAgentProviderID.cliID(for: descriptor.id),
-            targetDisplayName: descriptor.displayName
+            targetDisplayName: descriptor.displayName,
+            timing: timing
         )
     }
 }
@@ -599,7 +621,13 @@ enum LocalAgentRunLog {
     private static let queue = DispatchQueue(label: "pasteplus.local-agent-log")
     private static let maxBytes = 512 * 1024
 
-    static func record(plan: LocalAgentCLILaunchPlan, duration: TimeInterval, outcome: Result<String, Error>, stderrTail: String) {
+    static func record(
+        plan: LocalAgentCLILaunchPlan,
+        duration: TimeInterval,
+        invocationDuration: TimeInterval?,
+        outcome: Result<String, Error>,
+        stderrTail: String
+    ) {
         let args = plan.arguments.map { arg -> String in
             if arg.count > 120 || arg.contains("\n") { return "<prompt>" }
             if arg.hasPrefix("--print=") { return "--print=<prompt>" }
@@ -610,8 +638,14 @@ enum LocalAgentRunLog {
         case let .success(text): result = "ok chars=\(text.count)"
         case let .failure(error): result = "error \(error.localizedDescription)"
         }
+        let timingText: String
+        if let inv = invocationDuration, inv >= 0, duration - inv >= 0.05 {
+            timingText = String(format: "%.1fs (cli %.1fs / model %.1fs)", duration, inv, max(0, duration - inv))
+        } else {
+            timingText = String(format: "%.1fs", duration)
+        }
         let stamp = ISO8601DateFormatter().string(from: Date())
-        let line = "\(stamp) \(plan.executableURL.lastPathComponent) \(args.joined(separator: " ")) | \(String(format: "%.1fs", duration)) | \(result)"
+        let line = "\(stamp) \(plan.executableURL.lastPathComponent) \(args.joined(separator: " ")) | \(timingText) | \(result)"
             + (stderrTail.isEmpty ? "" : " | stderr: \(stderrTail)") + "\n"
         queue.async {
             let fm = FileManager.default
@@ -638,6 +672,11 @@ enum LocalAgentRunLog {
 private enum LocalAgentSubprocess {
     private static let maxOutputBytes = 8 * 1024 * 1024
 
+    struct Output: Sendable {
+        let text: String
+        let firstModelPhaseAt: CFAbsoluteTime?
+    }
+
     private final class ExecutionState: @unchecked Sendable {
         private let lock = NSLock()
         private var process: Process?
@@ -647,6 +686,7 @@ private enum LocalAgentSubprocess {
         private var finalText: String?
         private var streamError: String?
         private var completed = false
+        private var firstModelPhaseAt: CFAbsoluteTime?
 
         func attachProcess(_ proc: Process) -> Bool {
             lock.withLock {
@@ -676,7 +716,11 @@ private enum LocalAgentSubprocess {
         }
 
         func apply(event: LocalAgentStreamEvent) {
+            let now = CFAbsoluteTimeGetCurrent()
             lock.withLock {
+                if firstModelPhaseAt == nil, event.marksModelPhaseStart {
+                    firstModelPhaseAt = now
+                }
                 switch event {
                 case let .textDelta(delta):
                     streamedText += delta
@@ -697,6 +741,10 @@ private enum LocalAgentSubprocess {
 
         var isCompleted: Bool {
             lock.withLock { completed }
+        }
+
+        var recordedFirstModelPhaseAt: CFAbsoluteTime? {
+            lock.withLock { firstModelPhaseAt }
         }
 
         func summary() -> (finalText: String?, streamedText: String, streamError: String?) {
@@ -764,8 +812,9 @@ private enum LocalAgentSubprocess {
         workingDirectory: URL,
         environment: [String: String],
         timeoutSeconds: TimeInterval,
+        runStartedAt: CFAbsoluteTime,
         onEvent: (@Sendable (LocalAgentStreamEvent) -> Void)?
-    ) async throws -> String {
+    ) async throws -> Output {
         try Task.checkCancellation()
         let state = ExecutionState()
         let waitSema = DispatchSemaphore(value: 0)
@@ -774,7 +823,6 @@ private enum LocalAgentSubprocess {
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
-                    let startedAt = Date()
                     var stderrTail = ""
                     let outcome: Result<String, Error> = runBlocking(
                         plan: plan,
@@ -787,13 +835,21 @@ private enum LocalAgentSubprocess {
                         onEvent: onEvent,
                         stderrTail: &stderrTail
                     )
+                    let endedAt = CFAbsoluteTimeGetCurrent()
+                    let firstModelPhaseAt = state.recordedFirstModelPhaseAt
                     LocalAgentRunLog.record(
                         plan: plan,
-                        duration: Date().timeIntervalSince(startedAt),
+                        duration: max(0, endedAt - runStartedAt),
+                        invocationDuration: firstModelPhaseAt.map { max(0, $0 - runStartedAt) },
                         outcome: outcome,
                         stderrTail: stderrTail
                     )
-                    continuation.resume(with: outcome)
+                    switch outcome {
+                    case let .success(text):
+                        continuation.resume(returning: Output(text: text, firstModelPhaseAt: firstModelPhaseAt))
+                    case let .failure(error):
+                        continuation.resume(throwing: error)
+                    }
                 }
             }
         } onCancel: {

@@ -3167,37 +3167,60 @@ struct ScreenshotOverlayView: View {
         case .idle:
             EmptyView()
 
-        case let .translating(scope):
-            HStack(spacing: 8) {
+        case let .translating(scope, providerName, isCLI, startedAt, modelPhaseStartedAt):
+            HStack(spacing: 6) {
                 ProgressView()
                     .controlSize(.small)
-                Text(L("正在翻译\(scope.displayName)…", "Translating \(scope.displayName)…"))
-                    .font(.system(size: 10, weight: .medium))
+                Text(L("\(providerName) 正在翻译\(scope.displayName)…", "\(providerName) translating \(scope.displayName)…"))
+                    .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(ScreenshotToolbarChrome.labelMuted)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 4)
+                TimelineView(.periodic(from: startedAt, by: 1)) { context in
+                    let total = max(0, context.date.timeIntervalSince(startedAt))
+                    let inv = modelPhaseStartedAt.map { max(0, $0.timeIntervalSince(startedAt)) }
+                    Text(LocalAgentTiming.liveSummary(totalSeconds: total, invocationSeconds: inv, isCLI: isCLI))
+                        .font(.system(size: 10, weight: .medium).monospacedDigit())
+                        .foregroundStyle(ScreenshotToolbarChrome.labelMuted)
+                        .lineLimit(1)
+                }
             }
 
         case let .ready(scope):
             if let result = controller.translationResult {
                 Divider()
                     .overlay(ScreenshotToolbarChrome.panelStroke)
-                HStack(spacing: 6) {
-                    Text(L("\(scope.displayName) · 简体中文", "\(scope.displayName) · 繁體中文", "\(scope.displayName) · English"))
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(ScreenshotToolbarChrome.labelMuted)
-                    Spacer()
-                    if controller.canRenderTranslatedOverlay {
-                        Picker("", selection: $controller.translationDisplayMode) {
-                            Text(L("文本", "Text")).tag(ScreenshotCaptureController.ScreenshotTranslationDisplayMode.text)
-                            Text(L("原位图", "Image")).tag(ScreenshotCaptureController.ScreenshotTranslationDisplayMode.inPlaceImage)
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(width: 112)
-                        .onChange(of: controller.translationDisplayMode) { _, mode in
-                            if mode == .inPlaceImage {
-                                controller.ensureTranslatedOverlayRendered()
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(L("\(scope.displayName) · 简体中文", "\(scope.displayName) · 繁體中文", "\(scope.displayName) · English"))
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(ScreenshotToolbarChrome.labelMuted)
+                        Spacer()
+                        if controller.canRenderTranslatedOverlay {
+                            Picker("", selection: $controller.translationDisplayMode) {
+                                Text(L("文本", "Text")).tag(ScreenshotCaptureController.ScreenshotTranslationDisplayMode.text)
+                                Text(L("原位图", "Image")).tag(ScreenshotCaptureController.ScreenshotTranslationDisplayMode.inPlaceImage)
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .frame(width: 112)
+                            .onChange(of: controller.translationDisplayMode) { _, mode in
+                                if mode == .inPlaceImage {
+                                    controller.ensureTranslatedOverlayRendered()
+                                }
                             }
                         }
+                    }
+                    if let timing = result.timing {
+                        let prefix = result.providerName.isEmpty ? "" : "\(result.providerName) · "
+                        let summary = prefix + timing.detailedSummary
+                        Text(summary)
+                            .font(.system(size: 10).monospacedDigit())
+                            .foregroundStyle(ScreenshotToolbarChrome.labelMuted)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .help(summary)
                     }
                 }
                 if controller.translationDisplayMode == .inPlaceImage {

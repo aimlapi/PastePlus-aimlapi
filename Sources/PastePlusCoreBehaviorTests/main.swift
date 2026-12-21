@@ -241,6 +241,7 @@ struct PastePlusCoreBehaviorTests {
         try screenshotFramingModelsLayoutAndPlacement()
         try clipboardImageFilePolicyAndSqliteImageFilter()
         modelEndpointPresetsAndParameterCompatibility()
+        localAgentTimingFormattingAndStreamPhase()
         #if PASTEPLUS_DEBUG_TOOLS
         launchOptionsParsingAndSafetyGuards()
         debugDataDirectoryPolicyProtectsProductionData()
@@ -12579,5 +12580,87 @@ extension PastePlusCoreBehaviorTests {
         expectTrue(ModelEndpointPolicy.supportsCustomTemperature(forModel: "claude-sonnet-5-5"))
         expectFalse(ModelEndpointPolicy.usesMaxCompletionTokens(forModel: "deepseek-chat"))
         expectFalse(ModelEndpointPolicy.usesMaxCompletionTokens(forModel: "gpt-4o-mini"))
+    }
+
+    private static func localAgentTimingFormattingAndStreamPhase() {
+        // Stream event phase classification
+        expectTrue(LocalAgentStreamEvent.status("init").marksModelPhaseStart)
+        expectTrue(LocalAgentStreamEvent.status("thinking").marksModelPhaseStart)
+        expectTrue(LocalAgentStreamEvent.textDelta("hi").marksModelPhaseStart)
+        expectTrue(LocalAgentStreamEvent.textSnapshot("hello").marksModelPhaseStart)
+        expectFalse(LocalAgentStreamEvent.finalText("done").marksModelPhaseStart)
+        expectFalse(LocalAgentStreamEvent.error("boom").marksModelPhaseStart)
+        expectFalse(LocalAgentStreamEvent.completed.marksModelPhaseStart)
+
+        // CLI timing with meaningful invocation vs thinking breakdown
+        let cliTiming = LocalAgentTiming(totalSeconds: 5.4, invocationSeconds: 1.8, thinkingSeconds: 3.6)
+        expectTrue(cliTiming.hasBreakdown)
+        AppLocalization.withResolvedLanguage(.zhHans) {
+            expectEqual(cliTiming.shortSummary, "用时 5.4s")
+            expectEqual(cliTiming.detailedSummary, "用时 5.4s（调用 1.8s · 思考 3.6s）")
+            expectEqual(cliTiming.compactSummary, "5.4s（调用 1.8s · 思考 3.6s）")
+        }
+        AppLocalization.withResolvedLanguage(.en) {
+            expectEqual(cliTiming.shortSummary, "5.4s")
+            expectEqual(cliTiming.detailedSummary, "5.4s (CLI 1.8s · Model 3.6s)")
+            expectEqual(cliTiming.compactSummary, "5.4s (CLI 1.8s · Model 3.6s)")
+        }
+
+        // HTTP / System translation timing without CLI breakdown
+        let httpTiming = LocalAgentTiming(totalSeconds: 1.24)
+        expectFalse(httpTiming.hasBreakdown)
+        AppLocalization.withResolvedLanguage(.zhHans) {
+            expectEqual(httpTiming.detailedSummary, "用时 1.2s")
+            expectEqual(httpTiming.compactSummary, "1.2s")
+        }
+        AppLocalization.withResolvedLanguage(.en) {
+            expectEqual(httpTiming.detailedSummary, "1.2s")
+        }
+
+        // Sub-0.05s breakdown collapses cleanly without noisy 0.0s split
+        let tinySplit = LocalAgentTiming(totalSeconds: 3.2, invocationSeconds: 3.19, thinkingSeconds: 0.01)
+        expectFalse(tinySplit.hasBreakdown)
+        AppLocalization.withResolvedLanguage(.zhHans) {
+            expectEqual(tinySplit.detailedSummary, "用时 3.2s")
+        }
+
+        // Sub-0.05s total renders as <0.1s
+        let instantTiming = LocalAgentTiming(totalSeconds: 0.02)
+        AppLocalization.withResolvedLanguage(.zhHans) {
+            expectEqual(instantTiming.shortSummary, "用时 <0.1s")
+        }
+        AppLocalization.withResolvedLanguage(.en) {
+            expectEqual(instantTiming.shortSummary, "<0.1s")
+        }
+
+        // Live ticking summary for CLI vs non-CLI
+        AppLocalization.withResolvedLanguage(.zhHans) {
+            expectEqual(
+                LocalAgentTiming.liveSummary(totalSeconds: 2.3, invocationSeconds: nil, isCLI: true),
+                "调用 2s"
+            )
+            expectEqual(
+                LocalAgentTiming.liveSummary(totalSeconds: 5.7, invocationSeconds: 1.8, isCLI: true),
+                "5s（调用 1.8s · 思考 3s）"
+            )
+            expectEqual(
+                LocalAgentTiming.liveSummary(totalSeconds: 3.4, invocationSeconds: nil, isCLI: false),
+                "3s"
+            )
+        }
+        AppLocalization.withResolvedLanguage(.en) {
+            expectEqual(
+                LocalAgentTiming.liveSummary(totalSeconds: 2.3, invocationSeconds: nil, isCLI: true),
+                "CLI 2s"
+            )
+            expectEqual(
+                LocalAgentTiming.liveSummary(totalSeconds: 5.7, invocationSeconds: 1.8, isCLI: true),
+                "5s (CLI 1.8s · Model 3s)"
+            )
+            expectEqual(
+                LocalAgentTiming.liveSummary(totalSeconds: 3.4, invocationSeconds: nil, isCLI: false),
+                "3s"
+            )
+        }
     }
 }

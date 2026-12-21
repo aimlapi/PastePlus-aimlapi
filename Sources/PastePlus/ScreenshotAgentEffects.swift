@@ -477,17 +477,38 @@ struct ScreenshotAgentWorkingBadgeView: View {
                     Image(appSymbol: "sparkles", pointSize: 10)
                         .foregroundStyle(PanelDesign.accent)
 
-                    Text(L("\(engineName) 处理中", "\(engineName) working"))
+                    let phaseLabel: String = {
+                        if session.activeTargetIsCLI {
+                            if session.modelPhaseStartedAt != nil {
+                                return L("\(engineName) 思考中", "\(engineName) thinking")
+                            }
+                            if session.cliCallStartedAt != nil {
+                                return L("\(engineName) 调用中", "\(engineName) launching")
+                            }
+                        }
+                        return L("\(engineName) 处理中", "\(engineName) working")
+                    }()
+
+                    Text(phaseLabel)
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(ScreenshotToolbarChrome.label)
                         .lineLimit(1)
 
-                    if let startedAt = session.runStartedAt {
-                        TimelineView(.periodic(from: startedAt, by: 1)) { context in
-                            let elapsed = Int(context.date.timeIntervalSince(startedAt))
-                            if elapsed >= 2 {
-                                Text("\(elapsed)s")
-                                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    if let timerOrigin = session.cliCallStartedAt ?? session.runStartedAt {
+                        TimelineView(.periodic(from: timerOrigin, by: 1)) { context in
+                            let elapsed = max(0, context.date.timeIntervalSince(timerOrigin))
+                            if session.activeTargetIsCLI, let modelStart = session.modelPhaseStartedAt {
+                                let inv = max(0, modelStart.timeIntervalSince(timerOrigin))
+                                let thinkInt = Int(max(0, context.date.timeIntervalSince(modelStart)))
+                                Text(L(
+                                    "调用 \(LocalAgentTiming.formatSeconds(inv)) · 思考 \(thinkInt)s",
+                                    "CLI \(LocalAgentTiming.formatSeconds(inv)) · Model \(thinkInt)s"
+                                ))
+                                .font(.system(size: 10, weight: .medium).monospacedDigit())
+                                .foregroundStyle(ScreenshotToolbarChrome.labelMuted)
+                            } else if Int(elapsed) >= 1 {
+                                Text("\(Int(elapsed))s")
+                                    .font(.system(size: 10, weight: .medium).monospacedDigit())
                                     .foregroundStyle(ScreenshotToolbarChrome.labelMuted)
                             }
                         }

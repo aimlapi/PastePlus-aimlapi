@@ -57,6 +57,9 @@ private struct AgentSettingsSectionView: View {
     @State private var isTestingUnifiedEngine = false
     @State private var unifiedEngineTestMessage: String?
     @State private var unifiedEngineTestIsError = false
+    @State private var unifiedEngineTestStartedAt: Date?
+    @State private var unifiedEngineTestModelPhaseAt: Date?
+    @State private var unifiedEngineTestIsCLI = false
     @State private var unifiedEngineTestTask: Task<Void, Never>?
     @State private var activeCLIModelOptions: [LocalAgentModelOption] = []
     @State private var isLoadingCLIModels = false
@@ -250,12 +253,33 @@ private struct AgentSettingsSectionView: View {
             if let message = unifiedEngineTestMessage {
                 SettingsDivider()
                 HStack(spacing: 8) {
-                    Image(appSymbol: unifiedEngineTestIsError ? "exclamationmark.triangle" : "checkmark.circle", pointSize: 12)
-                        .foregroundStyle(unifiedEngineTestIsError ? PanelDesign.warning : PanelDesign.accent)
+                    if isTestingUnifiedEngine {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .frame(width: 12, height: 12)
+                    } else {
+                        Image(appSymbol: unifiedEngineTestIsError ? "exclamationmark.triangle" : "checkmark.circle", pointSize: 12)
+                            .foregroundStyle(unifiedEngineTestIsError ? PanelDesign.warning : PanelDesign.accent)
+                    }
                     Text(message)
                         .font(PanelDesign.captionFont)
                         .foregroundStyle(unifiedEngineTestIsError ? PanelDesign.warning : PanelDesign.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
+                    if isTestingUnifiedEngine, let testStartedAt = unifiedEngineTestStartedAt {
+                        Spacer(minLength: 4)
+                        TimelineView(.periodic(from: testStartedAt, by: 1)) { context in
+                            let total = max(0, context.date.timeIntervalSince(testStartedAt))
+                            let inv = unifiedEngineTestModelPhaseAt.map { max(0, $0.timeIntervalSince(testStartedAt)) }
+                            Text(LocalAgentTiming.liveSummary(
+                                totalSeconds: total,
+                                invocationSeconds: inv,
+                                isCLI: unifiedEngineTestIsCLI
+                            ))
+                            .font(PanelDesign.captionFont.monospacedDigit())
+                            .foregroundStyle(PanelDesign.textMuted)
+                            .lineLimit(1)
+                        }
+                    }
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
@@ -1081,11 +1105,16 @@ private struct AgentSettingsSectionView: View {
         unifiedEngineTestTask?.cancel()
         isTestingUnifiedEngine = true
         unifiedEngineTestIsError = false
+        unifiedEngineTestStartedAt = Date()
+        unifiedEngineTestModelPhaseAt = nil
+        unifiedEngineTestIsCLI = target.isCLI
         unifiedEngineTestMessage = L("正在测试 \(target.displayName)…", "Testing \(target.displayName)…")
-        let startedAt = Date()
+        let startedAt = CFAbsoluteTimeGetCurrent()
         unifiedEngineTestTask = Task { @MainActor in
             defer {
                 isTestingUnifiedEngine = false
+                unifiedEngineTestStartedAt = nil
+                unifiedEngineTestModelPhaseAt = nil
                 unifiedEngineTestTask = nil
             }
             do {
@@ -1096,22 +1125,33 @@ private struct AgentSettingsSectionView: View {
                         userPrompt: "Ping",
                         imagePNGData: nil,
                         timeoutSeconds: 35
-                    ).applying(target.defaultPreference(in: appState.settings))
+                    ).applying(target.defaultPreference(in: appState.settings)),
+                    onEvent: { event in
+                        guard event.marksModelPhaseStart else { return }
+                        Task { @MainActor in
+                            if unifiedEngineTestModelPhaseAt == nil {
+                                unifiedEngineTestModelPhaseAt = Date()
+                            }
+                        }
+                    }
                 )
                 guard !Task.isCancelled else { return }
-                let elapsed = String(format: "%.1fs", Date().timeIntervalSince(startedAt))
                 let preview = result.text.replacingOccurrences(of: "\n", with: " ").prefix(40)
                 unifiedEngineTestIsError = false
                 unifiedEngineTestMessage = L(
-                    "\(target.displayName) 连接正常（\(elapsed)）：\(preview)",
-                    "\(target.displayName) responded (\(elapsed)): \(preview)"
+                    "\(target.displayName) 连接正常 · \(result.timing.detailedSummary)：\(preview)",
+                    "\(target.displayName) responded · \(result.timing.detailedSummary): \(preview)"
                 )
             } catch is CancellationError {
                 return
             } catch {
                 guard !Task.isCancelled else { return }
+                let elapsed = LocalAgentTiming(totalSeconds: max(0, CFAbsoluteTimeGetCurrent() - startedAt)).shortSummary
                 unifiedEngineTestIsError = true
-                unifiedEngineTestMessage = error.localizedDescription
+                unifiedEngineTestMessage = L(
+                    "\(target.displayName) 测试失败（\(elapsed)）：\(error.localizedDescription)",
+                    "\(target.displayName) test failed (\(elapsed)): \(error.localizedDescription)"
+                )
             }
         }
     }
@@ -1156,6 +1196,7 @@ private struct AgentSettingsSectionView: View {
         isTestingEndpoint = true
         endpointTestStatus = nil
         let keySnapshot = draftEndpointAPIKey
+        let startedAt = CFAbsoluteTimeGetCurrent()
         endpointTestTask = Task { @MainActor in
             defer { isTestingEndpoint = false }
             do {
@@ -1164,16 +1205,24 @@ private struct AgentSettingsSectionView: View {
                     apiKeyOverride: keySnapshot
                 )
                 guard !Task.isCancelled else { return }
+                let elapsed = LocalAgentTiming(totalSeconds: max(0, CFAbsoluteTimeGetCurrent() - startedAt)).shortSummary
                 fetchedModels = models
                 if draftEndpointModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                    let first = models.first {
                     draftEndpointModel = first
                 }
                 endpointTestIsError = false
-                endpointTestStatus = L("连接成功，发现 \(models.count) 个可用模型。", "Connected! Found \(models.count) model(s).")
+                endpointTestStatus = L(
+                    "连接成功 · \(elapsed)，发现 \(models.count) 个可用模型。",
+                    "Connected · \(elapsed), found \(models.count) model(s)."
+                )
             } catch {
+                let elapsed = LocalAgentTiming(totalSeconds: max(0, CFAbsoluteTimeGetCurrent() - startedAt)).shortSummary
                 endpointTestIsError = true
-                endpointTestStatus = error.localizedDescription
+                endpointTestStatus = L(
+                    "连接失败（\(elapsed)）：\(error.localizedDescription)",
+                    "Connection failed (\(elapsed)): \(error.localizedDescription)"
+                )
             }
         }
     }
