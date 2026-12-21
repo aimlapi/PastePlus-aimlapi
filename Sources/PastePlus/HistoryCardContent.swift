@@ -89,16 +89,35 @@ struct HistoryCardContent: View {
 
     private var isFile: Bool { record.kind == .file }
 
+    private var formattingState: ClipboardTextFormattingState {
+        guard !isFile, !isColorCard else { return .none }
+        return ClipboardTextFormattingState.state(for: record)
+    }
+
     private var header: some View {
         // File headers carry a specific type plus a size, so they use smaller type and tighter
         // spacing, and never truncate with "…" on the narrow clothesline cards.
-        HStack(alignment: .center, spacing: isFile ? 5 : 8) {
+        HStack(alignment: .center, spacing: isFile ? 5 : 6) {
             Text(headerTitle)
                 .font(.system(size: isFile ? 11 : 12, weight: .semibold))
                 .foregroundStyle(isColorCard ? primaryInk : (fileSummary?.isMissing == true ? PanelDesign.warning : kindTint))
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
                 .layoutPriority(2)
+            if let badgeTitle = formattingState.badgeTitle {
+                let badgeTint = formattingState.isMarkup ? PanelDesign.accent : PanelDesign.kindText
+                Text(badgeTitle)
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(badgeTint)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(badgeTint.opacity(0.14))
+                    .clipShape(PanelChromeShape(role: .capsule))
+                    .help(formattingState.tooltip)
+                    .layoutPriority(1.5)
+            }
             if let size = fileSummary?.sizeText {
                 Text(size)
                     .font(.system(size: 9, weight: .medium))
@@ -112,7 +131,7 @@ struct HistoryCardContent: View {
                 .foregroundStyle(mutedInk)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-            Spacer(minLength: isFile ? 0 : 6)
+            Spacer(minLength: isFile ? 0 : 4)
             if record.isFavorite {
                 Image(appSymbol: "star.fill", pointSize: 10)
                     .foregroundStyle(isColorCard ? mutedInk : PanelDesign.warning)

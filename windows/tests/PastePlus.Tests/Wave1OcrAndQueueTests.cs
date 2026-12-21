@@ -168,4 +168,160 @@ public sealed class Wave1OcrAndQueueTests : IDisposable
         Assert.Equal(r2.Id, queue.Advance()?.Id);
         Assert.False(queue.IsActive);
     }
+
+    [Fact]
+    public void StripFormattingHandlesMarkdownHtmlInvisiblesAndGuardsFalsePositives()
+    {
+        const string md = """
+            # Title ##
+            > **Bold** and *italic* and ***both*** and ~~strike~~
+            - [x] Done task
+            - Bullet item
+            1. Ordered kept
+
+            [PastePlus](https://akang.store) ![logo](https://akang.store/a.png)
+
+            | Col A | Col B |
+            | --- | :---: |
+            | **1** | `x_y` |
+
+            ```csharp
+            var kept = "**not stripped**";
+            ```
+            """;
+        var strippedMd = ClipboardTextTransforms.Apply(ClipboardTextTransformKind.StripFormatting, md)?.Output;
+        Assert.Equal(
+            """
+            Title
+            Bold and italic and both and strike
+            Done task
+            Bullet item
+            1. Ordered kept
+
+            PastePlus logo
+
+            Col A  Col B
+            1  x_y
+
+            var kept = "**not stripped**";
+            """.Replace("\r\n", "\n", StringComparison.Ordinal),
+            strippedMd);
+
+        const string html = "<style>.x{color:red}</style><script>alert(1)</script><div><h1>Hi</h1><p>A&nbsp;&amp;&nbsp;&lt;B&gt;</p><br/><span>Tail</span></div>";
+        Assert.Equal("Hi\nA & <B>\n\nTail", ClipboardTextTransforms.Apply(ClipboardTextTransformKind.StripFormatting, html)?.Output);
+
+        const string invisibles = "\uFEFFHello\u200B\u00A0World\u00AD!\u200E\u200F\u2060\u202FOK";
+        Assert.Equal("Hello World! OK", ClipboardTextTransforms.Apply(ClipboardTextTransformKind.StripFormatting, invisibles)?.Output);
+
+        string[] untouched =
+        [
+            "Plain single line",
+            "Line 1\r\nLine 2\r\nLine 3",
+            "a * b + c * d",
+            "def __init__(self):",
+            "my_var_name",
+            "List<String>",
+            "if a < b && c > d",
+            "#FF8644",
+            "#PastePlus",
+            "https://example.com/a?b=1&c=2",
+            "Family 👨‍👩‍👧‍👦 intact",
+            "1. Keep ordered item",
+            "全角　空格保留",
+        ];
+        foreach (var sample in untouched)
+        {
+            Assert.Null(ClipboardTextTransforms.Apply(ClipboardTextTransformKind.StripFormatting, sample));
+        }
+    }
+
+    [Fact]
+    public void FormattingBadgeAndRichTextPersistenceAndHotKeyRoundTrip()
+    {
+        var now = _clock.GetUtcNow();
+        var plain = ClipboardRecordFactory.Create(new ClipboardPayload.Text("plain text", HasRichText: false), ClipboardHistoryLimits.Default, now);
+        Assert.Equal(ClipboardTextFormattingKind.None, ClipboardTextFormattingInfo.For(plain).Kind);
+
+        var rich = ClipboardRecordFactory.Create(new ClipboardPayload.Text("plain text", HasRichText: true), ClipboardHistoryLimits.Default, now);
+        Assert.Equal(ClipboardTextFormattingKind.RichSource, ClipboardTextFormattingInfo.For(rich).Kind);
+
+        var markup = ClipboardRecordFactory.Create(new ClipboardPayload.Text("**bold**", HasRichText: false), ClipboardHistoryLimits.Default, now);
+        var markupInfo = ClipboardTextFormattingInfo.For(markup);
+        Assert.Equal(ClipboardTextFormattingKind.Markup, markupInfo.Kind);
+        Assert.False(markupInfo.AlsoRichSource);
+
+        var both = ClipboardRecordFactory.Create(new ClipboardPayload.Text("**bold**", HasRichText: true), ClipboardHistoryLimits.Default, now);
+        var bothInfo = ClipboardTextFormattingInfo.For(both);
+        Assert.Equal(ClipboardTextFormattingKind.Markup, bothInfo.Kind);
+        Assert.True(bothInfo.AlsoRichSource);
+
+        var color = ClipboardRecordFactory.Create(new ClipboardPayload.Text("#FF8644", HasRichText: true), ClipboardHistoryLimits.Default, now);
+        Assert.Equal(ClipboardTextFormattingKind.None, ClipboardTextFormattingInfo.For(color).Kind);
+
+        var file = new ClipboardRecord { Id = Guid.NewGuid(), Kind = ClipboardKind.File, Preview = "a.txt", Text = @"C:\a.txt", ContentHash = "file-1", CreatedAt = now, HasRichText = true };
+        Assert.Equal(ClipboardTextFormattingKind.None, ClipboardTextFormattingInfo.For(file).Kind);
+
+        // Legacy SQLite table without has_rich_text upgrades seamlessly without bumping schema version.
+        var dir = Path.Combine(Path.GetTempPath(), $"pasteplus-richtext-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var dbPath = Path.Combine(dir, "history.sqlite3");
+            var images = new ImageFileStore(Path.Combine(dir, "Images"));
+            using (var connection = new SqliteConnection($"Data Source={dbPath}"))
+            {
+                connection.Open();
+                using var cmd = connection.CreateCommand();
+                cmd.CommandText = """
+                    CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                    CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK(id = 1), payload BLOB NOT NULL, updated_at REAL NOT NULL);
+                    CREATE TABLE clipboard_records (id TEXT PRIMARY KEY, kind TEXT NOT NULL, preview TEXT NOT NULL, text TEXT, url_string TEXT, image_path TEXT, source_name TEXT, source_bundle TEXT, content_hash TEXT NOT NULL, created_at REAL NOT NULL, last_used_at REAL, text_bytes INTEGER NOT NULL DEFAULT 0, image_bytes INTEGER NOT NULL DEFAULT 0, search_text TEXT NOT NULL DEFAULT '', favorited_at REAL, ocr_text TEXT, ocr_indexed_at REAL);
+                    PRAGMA user_version = 2;
+                    """;
+                cmd.ExecuteNonQuery();
+            }
+
+            using (var store = HistoryStore.Open(dbPath, images, _clock))
+            {
+                var savedRich = store.Upsert(rich, ClipboardHistoryLimits.Default);
+                Assert.NotNull(savedRich);
+                Assert.True(savedRich!.HasRichText);
+                Assert.True(store.FindById(savedRich.Id)?.HasRichText);
+
+                var plainDup = ClipboardRecordFactory.Create(new ClipboardPayload.Text("plain text", HasRichText: false), ClipboardHistoryLimits.Default, now.AddMinutes(1));
+                var deduped = store.Upsert(plainDup, ClipboardHistoryLimits.Default);
+                Assert.Equal(savedRich.Id, deduped?.Id);
+                Assert.False(deduped!.HasRichText);
+                Assert.False(store.FindById(savedRich.Id)?.HasRichText);
+            }
+
+            using (var connection = new SqliteConnection($"Data Source={dbPath}"))
+            {
+                connection.Open();
+                using var cmd = connection.CreateCommand();
+                cmd.CommandText = "PRAGMA user_version";
+                Assert.Equal(2L, (long)cmd.ExecuteScalar()!);
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
+
+        // SettingsCodec & HotKeyAssignment for PastePlainTextHotKey.
+        var legacySettings = SettingsCodec.Decode(SettingsCodec.Parse("""{"schemaVersion":1}"""u8.ToArray()));
+        Assert.Equal(HotKey.Unset, legacySettings.PastePlainTextHotKey);
+
+        var hotKey = new HotKey(0x56, HotKey.ModControl | HotKey.ModAlt | HotKey.ModShift);
+        var updated = new AppSettings { PastePlainTextHotKey = hotKey };
+        var roundTripped = SettingsCodec.Decode(SettingsCodec.Parse(SettingsCodec.Encode(updated)));
+        Assert.Equal(hotKey, roundTripped.PastePlainTextHotKey);
+
+        var assign = HotKeyAssignment.Assign(new AppSettings(), HotKeySlot.PastePlainText, hotKey);
+        Assert.Equal(hotKey, assign.Settings.PastePlainTextHotKey);
+        var stolen = HotKeyAssignment.Assign(assign.Settings, HotKeySlot.PasteQueueNext, hotKey);
+        Assert.Equal(HotKey.Unset, stolen.Settings.PastePlainTextHotKey);
+        Assert.Equal(hotKey, stolen.Settings.PasteQueueNextHotKey);
+        Assert.Contains(HotKeySlot.PastePlainText, stolen.Cleared);
+    }
 }

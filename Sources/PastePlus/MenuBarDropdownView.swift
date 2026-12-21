@@ -1190,6 +1190,21 @@ struct MenuBarDropdownView: View {
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
+            let formattingState = ClipboardTextFormattingState.state(for: record)
+            if let badgeTitle = formattingState.badgeTitle {
+                let badgeTint = formattingState.isMarkup ? PanelDesign.accent : PanelDesign.kindText
+                Text(badgeTitle)
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(badgeTint)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(badgeTint.opacity(0.14))
+                    .clipShape(PanelChromeShape(role: .capsule))
+                    .help(formattingState.tooltip)
+            }
+
             FolderDots(colorIndexes: appState.groupColorIndexes(for: record.id))
         }
         .padding(.horizontal, 10)
@@ -1488,10 +1503,18 @@ struct MenuBarDropdownView: View {
     @ViewBuilder
     private func recordMenu(_ record: ClipboardRecord) -> some View {
         let folders = (appState.groupMembership[record.id] ?? []).compactMap(appState.group(id:))
+        let availableTransforms = ClipboardTextTransforms.availableTransforms(for: record)
         Button {
             onPaste(record)
         } label: {
             Label(L("粘贴", "Paste"), appSymbol: "doc.on.clipboard")
+        }
+        if availableTransforms.contains(.stripFormatting) {
+            Button {
+                applyTextTransform(.stripFormatting, to: record, pasteAfter: true)
+            } label: {
+                Label(L("去除格式并粘贴", "Strip Formatting & Paste"), appSymbol: "wand.and.stars")
+            }
         }
         Button {
             Task { @MainActor in
@@ -1586,11 +1609,57 @@ struct MenuBarDropdownView: View {
                 Label(L("打开链接", "Open Link"), appSymbol: "arrow.up.right")
             }
         }
+        if !availableTransforms.isEmpty {
+            Menu {
+                ForEach(availableTransforms) { kind in
+                    Menu {
+                        Button {
+                            applyTextTransform(kind, to: record, pasteAfter: false)
+                        } label: {
+                            Label(L("复制结果", "Copy Result"), appSymbol: "doc.on.doc")
+                        }
+                        Button {
+                            applyTextTransform(kind, to: record, pasteAfter: true)
+                        } label: {
+                            Label(L("直接粘贴", "Paste Result"), appSymbol: "doc.on.clipboard")
+                        }
+                    } label: {
+                        Label(kind.title, appSymbol: kind.symbolName)
+                    }
+                }
+            } label: {
+                Label(L("文本处理", "Text Actions"), appSymbol: "wand.and.stars")
+            }
+        }
         Divider()
         Button(role: .destructive) {
             appState.deleteRecord(record)
         } label: {
             Label(L("删除", "Delete"), appSymbol: "trash")
+        }
+    }
+
+    private func applyTextTransform(
+        _ kind: ClipboardTextTransformKind,
+        to record: ClipboardRecord,
+        pasteAfter: Bool
+    ) {
+        guard let source = ClipboardTextTransforms.sourceText(for: record),
+              let result = ClipboardTextTransforms.apply(kind, to: source) else {
+            return
+        }
+        if pasteAfter {
+            let synthetic = ClipboardRecord(
+                id: UUID(),
+                kind: .text,
+                preview: String(result.output.prefix(120)),
+                text: result.output,
+                contentHash: "transformed-\(UUID().uuidString)",
+                createdAt: Date()
+            )
+            onPaste(synthetic)
+        } else if ClipboardCoordinator.shared.writeString(result.output, policy: .ignore) {
+            appState.showClipboardFeedback(result.summary)
         }
     }
 

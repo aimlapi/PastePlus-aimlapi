@@ -22,7 +22,7 @@ public enum ClipboardRecordFactory {
         limits: ClipboardHistoryLimits = .default
     ) throws -> ClipboardRecord {
         switch payload {
-        case let .text(rawText):
+        case let .text(rawText, hasRichText):
             let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else {
                 throw ClipboardRecordFactoryError.emptyText
@@ -41,7 +41,8 @@ public enum ClipboardRecordFactory {
                 text: text,
                 urlString: url,
                 contentHash: ContentHasher.hash(kind: kind, bytes: Data(text.utf8)),
-                createdAt: now
+                createdAt: now,
+                hasRichText: hasRichText
             )
 
         case let .files(rawPaths):

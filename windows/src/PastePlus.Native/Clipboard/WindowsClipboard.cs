@@ -28,6 +28,13 @@ public sealed class WindowsClipboard : IClipboard, IDisposable
     private readonly uint _excludeFromMonitor = PInvoke.RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing");
     private readonly uint _canIncludeInHistory = PInvoke.RegisterClipboardFormat("CanIncludeInClipboardHistory");
     private readonly uint _viewerIgnore = PInvoke.RegisterClipboardFormat("Clipboard Viewer Ignore");
+    private static readonly HashSet<string> RichTextFormatNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Rich Text Format",
+        "Rich Text Format Without Objects",
+        "HTML Format",
+        "text/html",
+    };
     // PastePlus 自己写入后的剪贴板序号，读到相同序号说明内容是自己写的。
     private uint _ownSequence;
 
@@ -56,7 +63,7 @@ public sealed class WindowsClipboard : IClipboard, IDisposable
         switch (snapshot)
         {
             case { Text: { } text }:
-                return new ClipboardPayload.Text(text);
+                return new ClipboardPayload.Text(text, snapshot.HasRichText);
             case { Png: { } png }:
                 return new ClipboardPayload.Image(png, TryEncodeRawSnapshot(snapshot.RawEntries, limits.MaximumImageBytes - png.Length));
             case { Dib: { } dib }:
@@ -86,10 +93,54 @@ public sealed class WindowsClipboard : IClipboard, IDisposable
         }
     }
 
+    public async Task<PlainTextClipboardSnapshot?> ReadCurrentPlainTextAsync()
+    {
+        if (!await TryOpenAsync(HWND.Null)) return null;
+        try
+        {
+            if (IsSensitive()) return null;
+            if (ReadBytes(15, 1024 * 1024) is { Length: >= 20 } drop && ParseDropFiles(drop) is { Length: > 0 })
+                return null;
+            if (!PInvoke.IsClipboardFormatAvailable((uint)CLIPBOARD_FORMAT.CF_UNICODETEXT))
+                return null;
+            if (ReadBytes((uint)CLIPBOARD_FORMAT.CF_UNICODETEXT, 16 * 1024 * 1024) is not { } textBytes)
+                return null;
+            var plainText = DecodeUnicode(textBytes);
+            if (string.IsNullOrWhiteSpace(plainText)) return null;
+
+            var formats = EnumerateFormats();
+            var hasRichText = HasRichTextFormat(formats);
+            var hasBitmapImage = PInvoke.IsClipboardFormatAvailable(_png)
+                || PInvoke.IsClipboardFormatAvailable((uint)CLIPBOARD_FORMAT.CF_DIBV5)
+                || PInvoke.IsClipboardFormatAvailable((uint)CLIPBOARD_FORMAT.CF_DIB);
+            var isRichText = PInvoke.IsClipboardFormatAvailable(_richText) || PInvoke.IsClipboardFormatAvailable(_csv);
+            var needsRawSnapshot = ClipboardRawFormatPolicy.NeedsRawSnapshot(formats, hasNonEmptyPlainText: true);
+            if (hasBitmapImage && !(isRichText && !needsRawSnapshot))
+                return null;
+
+            return new PlainTextClipboardSnapshot(plainText, hasRichText);
+        }
+        finally
+        {
+            PInvoke.CloseClipboard();
+        }
+    }
+
+    private static bool HasRichTextFormat(IReadOnlyList<ClipboardFormatDescriptor> formats)
+    {
+        foreach (var format in formats)
+        {
+            if (!string.IsNullOrEmpty(format.Name) && RichTextFormatNames.Contains(format.Name))
+                return true;
+        }
+        return false;
+    }
+
     private sealed record EmfPreviewPixels(byte[] BgraPixels, int Width, int Height);
 
     private sealed record Snapshot(
         string? Text = null,
+        bool HasRichText = false,
         byte[]? Png = null,
         byte[]? Dib = null,
         EmfPreviewPixels? EmfPreview = null,
@@ -152,13 +203,14 @@ public sealed class WindowsClipboard : IClipboard, IDisposable
             var hasArtworkPreview = hasBitmapImage || (hasEnhMetaFile && needsRawSnapshot);
             var effectiveIsRichText = isRichText && !needsRawSnapshot;
 
+            var hasRichText = HasRichTextFormat(formats);
             var choice = ClipboardContentPolicy.Choose(files, hasText, hasArtworkPreview, effectiveIsRichText, CacheFolders);
             if (choice == ClipboardContentChoice.Files) return new Snapshot(Files: files);
             if (choice == ClipboardContentChoice.ImageFile) return new Snapshot(ImageFile: files![0]);
             if (choice == ClipboardContentChoice.Text)
             {
                 if (textTooLarge) throw new ClipboardRejectedException("文本超过单条上限");
-                return plainText is null ? null : new Snapshot(Text: plainText);
+                return plainText is null ? null : new Snapshot(Text: plainText, HasRichText: hasRichText);
             }
             if (choice != ClipboardContentChoice.Image) return null;
 

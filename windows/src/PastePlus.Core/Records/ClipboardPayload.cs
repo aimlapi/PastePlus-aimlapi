@@ -5,7 +5,7 @@ public abstract record ClipboardPayload
 {
     private ClipboardPayload() { }
 
-    public sealed record Text(string Value) : ClipboardPayload;
+    public sealed record Text(string Value, bool HasRichText = false) : ClipboardPayload;
 
     public sealed record Image(byte[] Png, byte[]? RawSnapshot = null) : ClipboardPayload;
     public sealed record Files(string[] Paths) : ClipboardPayload;

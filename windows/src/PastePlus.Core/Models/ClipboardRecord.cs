@@ -53,6 +53,8 @@ public sealed record ClipboardRecord
     public string? OcrText { get; init; }
     /// <summary>最近一次尝试图片 OCR 索引的时间。</summary>
     public DateTimeOffset? OcrIndexedAt { get; init; }
+    /// <summary>复制时系统剪贴板是否同时包含富文本格式（HTML / RTF）。</summary>
+    public bool HasRichText { get; init; }
 
     public bool IsFavorite => FavoritedAt is not null;
     public string[] FilePaths => Kind == ClipboardKind.File ? (Text ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries) : [];

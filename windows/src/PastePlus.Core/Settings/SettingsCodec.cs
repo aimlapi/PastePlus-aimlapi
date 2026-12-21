@@ -151,6 +151,7 @@ public static class SettingsCodec
             LastHistoryTab = DecodeHistoryTab(ReadString(root, "lastHistoryTab")),
             IndexClipboardImagesWithOcr = ReadBool(root, "indexClipboardImagesWithOCR") ?? defaults.IndexClipboardImagesWithOcr,
             PasteQueueNextHotKey = DecodeHotKey(root["pasteQueueNextHotKey"] as JsonObject) ?? defaults.PasteQueueNextHotKey,
+            PastePlainTextHotKey = DecodeHotKey(root["pastePlainTextHotKey"] as JsonObject) ?? defaults.PastePlainTextHotKey,
             CustomAgentDescriptors = DecodeCustomAgentDescriptors(root["customAgentDescriptors"] as JsonArray),
             PreferredOutboundAgentID = ReadNonEmptyString(root, "preferredOutboundAgentID") ?? defaults.PreferredOutboundAgentID,
             AgentImageMaxPixelEdge = Math.Clamp(ReadInt(root, "agentImageMaxPixelEdge") ?? defaults.AgentImageMaxPixelEdge, 640, 4096),
@@ -273,6 +274,7 @@ public static class SettingsCodec
             root.Remove("lastHistoryTab");
         root["indexClipboardImagesWithOCR"] = settings.IndexClipboardImagesWithOcr;
         root["pasteQueueNextHotKey"] = EncodeHotKey(settings.PasteQueueNextHotKey);
+        root["pastePlainTextHotKey"] = EncodeHotKey(settings.PastePlainTextHotKey);
         root["customAgentDescriptors"] = EncodeCustomAgentDescriptors(settings.CustomAgentDescriptors);
         root["preferredOutboundAgentID"] = string.IsNullOrWhiteSpace(settings.PreferredOutboundAgentID) ? "claude-desktop" : settings.PreferredOutboundAgentID.Trim();
         root["agentImageMaxPixelEdge"] = Math.Clamp(settings.AgentImageMaxPixelEdge, 640, 4096);

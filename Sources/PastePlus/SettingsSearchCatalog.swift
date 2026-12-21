@@ -228,6 +228,14 @@ enum SettingsSearchCatalog {
                 keywords: "paste queue fifo lifo next 顺序粘贴 队列 下一条"
             ),
             SettingsSearchEntry(
+                id: "key.paste_plain_text",
+                section: .shortcuts,
+                groupTitle: L("全局快捷键", "Global Shortcuts"),
+                title: L("粘贴为纯文本快捷键", "Paste as Plain Text Shortcut"),
+                summary: L("将当前系统剪贴板文本去除样式后直接粘贴到前台应用", "Strip styling from the current clipboard text and paste directly"),
+                keywords: "plain text unformatted strip paste 纯文本 无格式 去除格式 样式 粘贴"
+            ),
+            SettingsSearchEntry(
                 id: "key.in_panel",
                 section: .shortcuts,
                 groupTitle: L("高级设置", "Advanced"),

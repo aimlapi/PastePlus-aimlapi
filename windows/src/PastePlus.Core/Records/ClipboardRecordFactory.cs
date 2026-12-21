@@ -21,7 +21,7 @@ public static class ClipboardRecordFactory
         // switch 表达式 + 类型模式：按 payload 的具体类型分支。
         var record = payload switch
         {
-            ClipboardPayload.Text text => FromText(text.Value, limits, now),
+            ClipboardPayload.Text text => FromText(text.Value, text.HasRichText, limits, now),
             ClipboardPayload.Image image => FromImage(image.Png, image.RawSnapshot, limits, now),
             ClipboardPayload.Files files => FromFiles(files.Paths, now),
             _ => throw new ArgumentOutOfRangeException(nameof(payload)),
@@ -38,7 +38,7 @@ public static class ClipboardRecordFactory
             ContentHash = ContentHasher.Hash(ClipboardKind.File, Encoding.UTF8.GetBytes(text)), CreatedAt = now };
     }
 
-    private static ClipboardRecord FromText(string raw, ClipboardHistoryLimits limits, DateTimeOffset now)
+    private static ClipboardRecord FromText(string raw, bool hasRichText, ClipboardHistoryLimits limits, DateTimeOffset now)
     {
         var text = raw.Trim();
         if (text.Length == 0) throw new ClipboardRejectedException(L("文本为空", "Text is empty"));
@@ -56,6 +56,7 @@ public static class ClipboardRecordFactory
             UrlString = url,
             ContentHash = ContentHasher.Hash(kind, bytes),
             CreatedAt = now,
+            HasRichText = hasRichText,
         };
     }
 

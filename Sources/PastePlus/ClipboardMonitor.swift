@@ -48,6 +48,28 @@ final class ClipboardCoordinator {
         (.tiff, "tiff")
     ]
     private static let imagePasteboardTypes: [NSPasteboard.PasteboardType] = imageTypes.map(\.0)
+    private static let richTextTypes: [NSPasteboard.PasteboardType] = [
+        .rtf,
+        .html,
+        .rtfd,
+        NSPasteboard.PasteboardType("com.apple.flat-rtfd"),
+        NSPasteboard.PasteboardType("com.apple.webarchive")
+    ]
+    private static let officeRichTextTypes: [NSPasteboard.PasteboardType] = [
+        .rtf,
+        .rtfd,
+        NSPasteboard.PasteboardType("com.apple.flat-rtfd")
+    ]
+
+    enum CurrentPlainTextReadResult: Sendable {
+        case text(String, hadRichFormatting: Bool)
+        case sensitive
+        case nonTextOrEmpty
+    }
+
+    static func hasRichTextTypes(on pasteboard: NSPasteboard) -> Bool {
+        pasteboard.availableType(from: richTextTypes) != nil
+    }
 
     private init() {}
 
@@ -88,6 +110,57 @@ final class ClipboardCoordinator {
         let item = NSPasteboardItem()
         guard item.setString(string, forType: .string) else { return false }
         return writeItems([item], policy: policy)
+    }
+
+    func readCurrentPlainTextForPlainPaste() -> CurrentPlainTextReadResult {
+        let pasteboard = NSPasteboard.general
+        if pasteboard.availableType(from: Self.sensitiveTypes) != nil {
+            return .sensitive
+        }
+        if let urls = pasteboard.readObjects(
+            forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL], !urls.isEmpty {
+            return .nonTextOrEmpty
+        }
+        guard let text = pasteboard.string(forType: .string),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return .nonTextOrEmpty
+        }
+        let hasRichText = Self.hasRichTextTypes(on: pasteboard)
+        let hasImageBitmap = pasteboard.availableType(from: Self.imagePasteboardTypes) != nil
+        if hasImageBitmap || ClipboardPasteboardSnapshot.shouldCapturePDFArtwork(pasteboard) {
+            // Only allow Office/Pages rich text carrying a preview image; do not destroy copied images (e.g. PNG + HTML).
+            let hasOfficeRichText = pasteboard.availableType(from: Self.officeRichTextTypes) != nil
+            guard hasRichText && hasOfficeRichText else {
+                return .nonTextOrEmpty
+            }
+        }
+        return .text(text, hadRichFormatting: hasRichText)
+    }
+
+    @discardableResult
+    func writePlainTextFromDirectAction(
+        _ string: String,
+        hadRichText: Bool,
+        sourceApplication: NSRunningApplication?
+    ) -> Bool {
+        let pasteboard = NSPasteboard.general
+        let hadUnobservedCopy = (pasteboard.changeCount != lastChangeCount)
+        guard writeString(string, policy: .ignore) else { return false }
+        if hadUnobservedCopy,
+           let appState,
+           !appState.settings.isMonitoringPaused,
+           string.utf8.count <= appState.settings.historyLimits.maximumTextItemBytes {
+            let sourceIsPastePlus = sourceApplication?.bundleIdentifier == Bundle.main.bundleIdentifier
+            enqueueClipboardPayload(
+                .text(string, hasRichText: hadRichText),
+                sourceApplicationName: sourceIsPastePlus ? nil : sourceApplication?.localizedName,
+                sourceApplicationBundleIdentifier: sourceIsPastePlus ? nil : sourceApplication?.bundleIdentifier,
+                playsSound: false
+            )
+        }
+        return true
     }
 
     @discardableResult
@@ -369,8 +442,9 @@ final class ClipboardCoordinator {
               pasteboard.changeCount == changeCount else {
             return
         }
+        let hasRichText = Self.hasRichTextTypes(on: pasteboard)
         enqueueClipboardPayload(
-            .text(string),
+            .text(string, hasRichText: hasRichText),
             sourceApplicationName: sourceName,
             sourceApplicationBundleIdentifier: sourceBundleIdentifier,
             playsSound: true

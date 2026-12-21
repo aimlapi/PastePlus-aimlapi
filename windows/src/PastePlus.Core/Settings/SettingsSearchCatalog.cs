@@ -235,9 +235,9 @@ public static class SettingsSearchCatalog
             SectionId: "hotkeys",
             SectionTitle: SectionTitle("hotkeys"),
             GroupTitle: L("全局快捷键", "Global Shortcuts"),
-            Title: L("历史、截图、OCR、翻译、录屏、待办、拼图与贴图穿透快捷键", "Global Shortcuts (History, Screenshot, OCR, Translate, Record, Todos, Collage, Click-Through)"),
+            Title: L("历史、截图、OCR、翻译、录屏、待办、拼图、贴图穿透与纯文本粘贴快捷键", "Global Shortcuts (History, Screenshot, OCR, Translate, Record, Todos, Collage, Click-Through, Plain Text)"),
             Summary: L("录制系统级全局唤醒快捷键，支持 F1–F24 单键，按下立即生效", "Configure system-wide hotkeys including F1–F24; takes effect immediately"),
-            Keywords: "shortcuts hotkeys 快捷键 热键 全局 历史 截图 待办 拼图 ocr 翻译 translate 录屏 record 直接 穿透 click through pin",
+            Keywords: "shortcuts hotkeys 快捷键 热键 全局 历史 截图 待办 拼图 ocr 翻译 translate 录屏 record 直接 穿透 click through pin plain text unformatted strip paste 纯文本 无格式 去除格式 样式 粘贴",
             TargetId: "global_shortcuts"),
         new(
             Id: "key.in_panel",

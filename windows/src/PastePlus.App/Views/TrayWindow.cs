@@ -819,7 +819,18 @@ internal sealed class TrayWindow : Window
                 content.Children.Add(preview);
                 var detail = Label($"{RecordLabels.Source(record)} · {TimeLabel.Format(record.CreatedAt, now)}", 10, _palette.TextMuted);
                 _timeLabels.Add((detail, record));
-                content.Children.Add(detail);
+                var formatting = ClipboardTextFormattingInfo.For(record);
+                if (formatting.BadgeTitle is { } badgeTitle)
+                {
+                    var meta = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+                    meta.Children.Add(HistoryCard.BuildFormattingBadge(formatting, badgeTitle, _palette));
+                    meta.Children.Add(detail);
+                    content.Children.Add(meta);
+                }
+                else
+                {
+                    content.Children.Add(detail);
+                }
                 var colors = ColorIndexesFor(record.Id);
                 if (colors.Length > 0)
                 {
@@ -1021,7 +1032,14 @@ internal sealed class TrayWindow : Window
     /// <summary>剪贴板记录的右键菜单，与完整历史面板保持同一组常用操作（mac 0.18.12）。</summary>
     private void PopulateRecordMenuItems(IList<MenuFlyoutItemBase> items, ClipboardRecord record, FrameworkElement anchor)
     {
+        var transforms = record.Kind is ClipboardKind.Text or ClipboardKind.Link
+            ? ClipboardTextTransforms.AvailableTransforms(record)
+            : [];
         items.Add(MenuItem(L("粘贴", "Paste"), Icons.Paste, () => PasteAsync(record)));
+        if (transforms.Contains(ClipboardTextTransformKind.StripFormatting))
+        {
+            items.Add(MenuItem(L("去除格式并粘贴", "Strip Formatting & Paste"), Icons.Edit, () => ApplyTextTransformAsync(record, ClipboardTextTransformKind.StripFormatting, pasteAfter: true)));
+        }
         items.Add(MenuItem(L("复制", "Copy"), Icons.Copy, async () =>
         {
             try { await _history.CopyAsync(record); Hide(); }
@@ -1056,14 +1074,16 @@ internal sealed class TrayWindow : Window
         items.Add(MenuItem(L("钉到屏幕", "Pin to Screen"), Icons.Pin, () => HandOff(PinRequested, record)));
         if (record.Kind is ClipboardKind.Text or ClipboardKind.Link)
         {
-            var transforms = ClipboardTextTransforms.AvailableTransforms(record);
             if (transforms.Count > 0)
             {
                 var transformSub = new MenuFlyoutSubItem { Text = L("文本处理", "Text Actions"), Icon = new FontIcon { Glyph = Icons.Edit } };
                 foreach (var kind in transforms)
                 {
                     var capturedKind = kind;
-                    transformSub.Items.Add(MenuItem(ClipboardTextTransforms.Title(capturedKind), Icons.Copy, () => ApplyTextTransformAsync(record, capturedKind)));
+                    var actionSub = new MenuFlyoutSubItem { Text = ClipboardTextTransforms.Title(capturedKind), Icon = new FontIcon { Glyph = Icons.Text } };
+                    actionSub.Items.Add(MenuItem(L("复制结果", "Copy Result"), Icons.Copy, () => ApplyTextTransformAsync(record, capturedKind, pasteAfter: false)));
+                    actionSub.Items.Add(MenuItem(L("直接粘贴", "Paste Result"), Icons.Paste, () => ApplyTextTransformAsync(record, capturedKind, pasteAfter: true)));
+                    transformSub.Items.Add(actionSub);
                 }
                 items.Add(transformSub);
             }
@@ -1167,7 +1187,7 @@ internal sealed class TrayWindow : Window
         }
     }
 
-    private async Task ApplyTextTransformAsync(ClipboardRecord record, ClipboardTextTransformKind kind)
+    private async Task ApplyTextTransformAsync(ClipboardRecord record, ClipboardTextTransformKind kind, bool pasteAfter = false)
     {
         if (_destroying) return;
         try
@@ -1176,8 +1196,22 @@ internal sealed class TrayWindow : Window
             if (source is null || ClipboardTextTransforms.Apply(kind, source) is not { } result)
                 return;
 
-            await _history.CopyTextAsync(result.Output);
-            if (!_destroying) ShowBanner(result.Summary, Icons.Copy, _palette.Success);
+            if (pasteAfter)
+            {
+                Hide();
+                if (_clipboard is not null) _clipboard.WriteText(result.Output);
+                else await _history.CopyTextAsync(result.Output);
+                var outcome = _target.IsEmpty
+                    ? PasteOutcome.CopiedOnly
+                    : await _pasteTarget.PasteIntoAsync(_target);
+                if (outcome == PasteOutcome.CopiedOnly && !_destroying)
+                    Notice?.Invoke(this, L("已复制到剪贴板，请在目标窗口手动粘贴。", "Copied to clipboard. Paste manually in the target window."));
+            }
+            else
+            {
+                await _history.CopyTextAsync(result.Output);
+                if (!_destroying) ShowBanner(result.Summary, Icons.Copy, _palette.Success);
+            }
         }
         catch (Exception error)
         {

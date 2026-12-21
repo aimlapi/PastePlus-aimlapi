@@ -204,7 +204,7 @@ public sealed partial class HistoryWindow
         }
     }
 
-    private async Task ApplyTextTransformAsync(ClipboardRecord record, ClipboardTextTransformKind kind)
+    private async Task ApplyTextTransformAsync(ClipboardRecord record, ClipboardTextTransformKind kind, bool pasteAfter = false)
     {
         if (_destroying) return;
         try
@@ -213,8 +213,23 @@ public sealed partial class HistoryWindow
             if (source is null || ClipboardTextTransforms.Apply(kind, source) is not { } result)
                 return;
 
-            await _history.CopyTextAsync(result.Output);
-            if (!_destroying) ShowBanner(result.Summary, Icons.Copy, _palette.Success);
+            if (pasteAfter)
+            {
+                var target = QuickActionTarget;
+                HideForQuickAction();
+                if (_clipboard is not null) _clipboard.WriteText(result.Output);
+                else await _history.CopyTextAsync(result.Output);
+                var outcome = target.IsEmpty
+                    ? PastePlus.Core.Platform.PasteOutcome.CopiedOnly
+                    : await _pasteTarget.PasteIntoAsync(target);
+                if (outcome == PastePlus.Core.Platform.PasteOutcome.CopiedOnly && !_destroying)
+                    Notice?.Invoke(this, L("已复制到剪贴板，请在目标窗口手动粘贴。", "Copied to clipboard. Paste manually in the target window."));
+            }
+            else
+            {
+                await _history.CopyTextAsync(result.Output);
+                if (!_destroying) ShowBanner(result.Summary, Icons.Copy, _palette.Success);
+            }
         }
         catch (Exception error)
         {

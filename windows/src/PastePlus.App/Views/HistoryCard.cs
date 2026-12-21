@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using PastePlus.Core.Models;
 using PastePlus.Core.Presentation;
+using PastePlus.Core.Services;
 using Windows.UI;
 using static PastePlus.App.Views.PanelControls;
 
@@ -245,6 +246,17 @@ internal sealed class HistoryCard : IPanelCard
             line.Children.Add(age);
             middle = line;
         }
+        else if (_color is null)
+        {
+            var formatting = ClipboardTextFormattingInfo.For(record);
+            if (formatting.BadgeTitle is { } badgeTitle)
+            {
+                var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
+                line.Children.Add(BuildFormattingBadge(formatting, badgeTitle, _palette));
+                line.Children.Add(age);
+                middle = line;
+            }
+        }
         Grid.SetColumn(middle, 1);
         FrameworkElement badge = record.IsFavorite
             ? new Border { Width = 16, Height = 16, Child = Glyph(Icons.Favorite, 12, _color is null ? _palette.Warning : _ink) }
@@ -386,6 +398,23 @@ internal sealed class HistoryCard : IPanelCard
         footer.Children.Add(source);
         footer.Children.Add(size);
         return footer;
+    }
+
+    internal static Border BuildFormattingBadge(ClipboardTextFormattingInfo formatting, string title, Palette palette)
+    {
+        var tint = formatting.Kind == ClipboardTextFormattingKind.Markup
+            ? palette.Accent
+            : palette.KindTint(ClipboardKind.Text);
+        var pill = new Border
+        {
+            CornerRadius = new CornerRadius(999),
+            Padding = new Thickness(5, 1, 5, 1),
+            Background = Palette.Brush(Palette.Alpha(tint, 0.14)),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = Label(title, 9, tint, FontWeights.Medium),
+        };
+        ToolTipService.SetToolTip(pill, formatting.Tooltip);
+        return pill;
     }
 
     private static string KindGlyph(ClipboardKind kind) => kind switch

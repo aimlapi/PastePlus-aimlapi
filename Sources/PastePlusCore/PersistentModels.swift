@@ -20,6 +20,7 @@ public struct PersistentClipboardRecord: Codable, Equatable, Sendable {
     public var favoritedAt: Date?
     public var ocrText: String?
     public var ocrIndexedAt: Date?
+    public var hasRichText: Bool?
 
     public init(record: ClipboardRecord) {
         id = record.id
@@ -36,6 +37,7 @@ public struct PersistentClipboardRecord: Codable, Equatable, Sendable {
         favoritedAt = record.favoritedAt
         ocrText = record.ocrText
         ocrIndexedAt = record.ocrIndexedAt
+        hasRichText = record.hasRichText ? true : nil
     }
 
     public var domainRecord: ClipboardRecord {
@@ -53,7 +55,8 @@ public struct PersistentClipboardRecord: Codable, Equatable, Sendable {
             lastUsedAt: lastUsedAt,
             favoritedAt: favoritedAt,
             ocrText: ocrText,
-            ocrIndexedAt: ocrIndexedAt
+            ocrIndexedAt: ocrIndexedAt,
+            hasRichText: hasRichText ?? false
         )
     }
 }
@@ -219,6 +222,8 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
     public var indexClipboardImagesWithOCR: Bool
     /// 顺序粘贴队列粘贴下一条的全局快捷键；旧版本缺失时默认未分配。
     public var pasteQueueNextHotKey: HotKey
+    /// 将当前剪贴板去除格式后直接粘贴为纯文本的全局快捷键；旧版本缺失时默认未分配。
+    public var pastePlainTextHotKey: HotKey
     /// 自定义 AI Agent 列表；旧版本缺失时为空。
     public var customAgentDescriptors: [AgentDescriptor]
     /// 默认外发目标 Agent ID；旧版本缺失时默认为 `claude-desktop`。
@@ -305,6 +310,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         case settingsGuidance
         case indexClipboardImagesWithOCR
         case pasteQueueNextHotKey
+        case pastePlainTextHotKey
         case customAgentDescriptors
         case preferredOutboundAgentID
         case agentImageMaxPixelEdge
@@ -407,6 +413,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         hasPersistedSettingsGuidance = true
         indexClipboardImagesWithOCR = settings.indexClipboardImagesWithOCR
         pasteQueueNextHotKey = settings.pasteQueueNextHotKey
+        pastePlainTextHotKey = settings.pastePlainTextHotKey
         customAgentDescriptors = settings.customAgentDescriptors
         preferredOutboundAgentID = settings.preferredOutboundAgentID
         agentImageMaxPixelEdge = settings.agentImageMaxPixelEdge
@@ -599,6 +606,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         }
         indexClipboardImagesWithOCR = (try? container.decodeIfPresent(Bool.self, forKey: .indexClipboardImagesWithOCR)) ?? false
         pasteQueueNextHotKey = (try? container.decodeIfPresent(HotKey.self, forKey: .pasteQueueNextHotKey)) ?? .unset
+        pastePlainTextHotKey = (try? container.decodeIfPresent(HotKey.self, forKey: .pastePlainTextHotKey)) ?? .unset
         customAgentDescriptors = container.decodeLossyArrayIfPresent(
             AgentDescriptor.self,
             forKey: .customAgentDescriptors
@@ -710,6 +718,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
             settingsGuidance: settingsGuidance,
             indexClipboardImagesWithOCR: indexClipboardImagesWithOCR,
             pasteQueueNextHotKey: pasteQueueNextHotKey,
+            pastePlainTextHotKey: pastePlainTextHotKey,
             customAgentDescriptors: customAgentDescriptors,
             preferredOutboundAgentID: preferredOutboundAgentID,
             agentImageMaxPixelEdge: agentImageMaxPixelEdge,

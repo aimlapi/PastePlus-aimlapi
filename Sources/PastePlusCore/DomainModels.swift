@@ -35,7 +35,7 @@ public enum TodoDueState: Equatable, Sendable {
 }
 
 public enum ClipboardPayload: Equatable, Sendable {
-    case text(String)
+    case text(String, hasRichText: Bool = false)
     case image(data: Data, fileExtension: String, pasteboardData: Data? = nil)
     case files([String])
 }
@@ -58,6 +58,8 @@ public struct ClipboardRecord: Identifiable, Equatable, Sendable {
     public var ocrText: String?
     /// 最近一次尝试图片 OCR 索引的时间（空值表示尚未建立索引；非空且 `ocrText` 为空表示已扫描无文字）。
     public var ocrIndexedAt: Date?
+    /// 复制时系统剪贴板是否同时包含富文本格式（HTML / RTF / RTFD / WebArchive）。
+    public var hasRichText: Bool
 
     public var isFavorite: Bool { favoritedAt != nil }
 
@@ -75,7 +77,8 @@ public struct ClipboardRecord: Identifiable, Equatable, Sendable {
         lastUsedAt: Date? = nil,
         favoritedAt: Date? = nil,
         ocrText: String? = nil,
-        ocrIndexedAt: Date? = nil
+        ocrIndexedAt: Date? = nil,
+        hasRichText: Bool = false
     ) {
         self.id = id
         self.kind = kind
@@ -91,6 +94,7 @@ public struct ClipboardRecord: Identifiable, Equatable, Sendable {
         self.favoritedAt = favoritedAt
         self.ocrText = ocrText
         self.ocrIndexedAt = ocrIndexedAt
+        self.hasRichText = hasRichText
     }
 
     public static func fixture(
@@ -107,7 +111,8 @@ public struct ClipboardRecord: Identifiable, Equatable, Sendable {
         lastUsedAt: Date? = nil,
         favoritedAt: Date? = nil,
         ocrText: String? = nil,
-        ocrIndexedAt: Date? = nil
+        ocrIndexedAt: Date? = nil,
+        hasRichText: Bool = false
     ) -> ClipboardRecord {
         ClipboardRecord(
             id: id,
@@ -123,7 +128,8 @@ public struct ClipboardRecord: Identifiable, Equatable, Sendable {
             lastUsedAt: lastUsedAt,
             favoritedAt: favoritedAt,
             ocrText: ocrText,
-            ocrIndexedAt: ocrIndexedAt
+            ocrIndexedAt: ocrIndexedAt,
+            hasRichText: hasRichText
         )
     }
 }
@@ -596,6 +602,8 @@ public struct AppSettings: Equatable, Sendable {
     public var indexClipboardImagesWithOCR: Bool = false
     /// 顺序粘贴队列粘贴下一条的全局快捷键（默认未分配）。
     public var pasteQueueNextHotKey: HotKey = .unset
+    /// 将当前剪贴板去除格式后直接粘贴为纯文本的全局快捷键（默认未分配）。
+    public var pastePlainTextHotKey: HotKey = .unset
     /// 自定义 AI Agent 注册条目（可扩展桌面端 AI 或 CLI 工具）。
     public var customAgentDescriptors: [AgentDescriptor] = []
     /// 默认外发目标 AI Agent ID（对应 AgentRegistry 条目 ID）。
@@ -813,6 +821,7 @@ public struct AppSettings: Equatable, Sendable {
         settingsGuidance: SettingsGuidance = SettingsGuidance(),
         indexClipboardImagesWithOCR: Bool = false,
         pasteQueueNextHotKey: HotKey = .unset,
+        pastePlainTextHotKey: HotKey = .unset,
         customAgentDescriptors: [AgentDescriptor] = [],
         preferredOutboundAgentID: String = "claude-desktop",
         agentImageMaxPixelEdge: Int = 1600,
@@ -921,6 +930,7 @@ public struct AppSettings: Equatable, Sendable {
         self.settingsGuidance = settingsGuidance
         self.indexClipboardImagesWithOCR = indexClipboardImagesWithOCR
         self.pasteQueueNextHotKey = pasteQueueNextHotKey
+        self.pastePlainTextHotKey = pastePlainTextHotKey
         self.customAgentDescriptors = customAgentDescriptors
         let trimmedAgentID = preferredOutboundAgentID.trimmingCharacters(in: .whitespacesAndNewlines)
         self.preferredOutboundAgentID = trimmedAgentID.isEmpty ? "claude-desktop" : trimmedAgentID
@@ -1002,6 +1012,7 @@ public struct AppSettingsChange: Equatable, Sendable {
             || previous.screenshotQuickPresets != next.screenshotQuickPresets
             || previous.pinClickThroughToggleHotKey != next.pinClickThroughToggleHotKey
             || previous.pasteQueueNextHotKey != next.pasteQueueNextHotKey
+            || previous.pastePlainTextHotKey != next.pastePlainTextHotKey
             || previous.pinHotKey != next.pinHotKey
             || previous.copyHotKey != next.copyHotKey
             || previous.screenshotSaveHotKey != next.screenshotSaveHotKey
@@ -2106,6 +2117,7 @@ public enum HotKeySlot: Equatable, Sendable {
     case screenshotColorPicker
     case pinClickThroughToggle
     case pasteQueueNext
+    case pastePlainText
 
     /// Screenshot is never stolen by another slot.
     public var isProtected: Bool { self == .screenshot }
@@ -2114,7 +2126,7 @@ public enum HotKeySlot: Equatable, Sendable {
         switch self {
         case .history, .todo, .collage, .screenshot, .ocrScreenshot,
              .translateScreenshot, .recordScreenshot,
-             .quickAction, .screenshotQuickPreset, .pinClickThroughToggle, .pasteQueueNext:
+             .quickAction, .screenshotQuickPreset, .pinClickThroughToggle, .pasteQueueNext, .pastePlainText:
             .global
         case .pin, .favorite:
             .inPanel
@@ -2149,6 +2161,7 @@ public enum HotKeySlot: Equatable, Sendable {
         case .screenshotColorPicker: L("取色器", "Color Picker")
         case .pinClickThroughToggle: L("切换贴图穿透", "Toggle Pin Click-Through")
         case .pasteQueueNext: L("顺序粘贴下一条", "Paste Next in Queue")
+        case .pastePlainText: L("粘贴为纯文本", "Paste as Plain Text")
         }
     }
 }
@@ -2178,6 +2191,7 @@ public struct HotKeyAssignmentSet: Equatable, Sendable {
     public var screenshotColorPicker: HotKey
     public var pinClickThroughToggle: HotKey
     public var pasteQueueNext: HotKey
+    public var pastePlainText: HotKey
 
     public init(
         history: HotKey,
@@ -2201,7 +2215,8 @@ public struct HotKeyAssignmentSet: Equatable, Sendable {
         screenshotRecord: HotKey = .screenshotRecordDefault,
         screenshotColorPicker: HotKey = .screenshotColorPickerDefault,
         pinClickThroughToggle: HotKey = .pinClickThroughToggleDefault,
-        pasteQueueNext: HotKey = .unset
+        pasteQueueNext: HotKey = .unset,
+        pastePlainText: HotKey = .unset
     ) {
         self.history = history
         self.todo = todo
@@ -2225,6 +2240,7 @@ public struct HotKeyAssignmentSet: Equatable, Sendable {
         self.screenshotColorPicker = screenshotColorPicker
         self.pinClickThroughToggle = pinClickThroughToggle
         self.pasteQueueNext = pasteQueueNext
+        self.pastePlainText = pastePlainText
     }
 
     public static func from(settings: AppSettings) -> HotKeyAssignmentSet {
@@ -2250,7 +2266,8 @@ public struct HotKeyAssignmentSet: Equatable, Sendable {
             screenshotRecord: settings.screenshotRecordHotKey,
             screenshotColorPicker: settings.screenshotColorPickerHotKey,
             pinClickThroughToggle: settings.pinClickThroughToggleHotKey,
-            pasteQueueNext: settings.pasteQueueNextHotKey
+            pasteQueueNext: settings.pasteQueueNextHotKey,
+            pastePlainText: settings.pastePlainTextHotKey
         )
     }
 
@@ -2266,6 +2283,7 @@ public struct HotKeyAssignmentSet: Equatable, Sendable {
             .screenshotRecord, .screenshotColorPicker,
             .pinClickThroughToggle,
             .pasteQueueNext,
+            .pastePlainText,
             .screenshotTranslate
         ]
     }
@@ -2296,6 +2314,7 @@ public struct HotKeyAssignmentSet: Equatable, Sendable {
         case .screenshotColorPicker: return screenshotColorPicker
         case .pinClickThroughToggle: return pinClickThroughToggle
         case .pasteQueueNext: return pasteQueueNext
+        case .pastePlainText: return pastePlainText
         }
     }
 
@@ -2329,6 +2348,7 @@ public struct HotKeyAssignmentSet: Equatable, Sendable {
         case .screenshotColorPicker: screenshotColorPicker = hotKey
         case .pinClickThroughToggle: pinClickThroughToggle = hotKey
         case .pasteQueueNext: pasteQueueNext = hotKey
+        case .pastePlainText: pastePlainText = hotKey
         }
     }
 

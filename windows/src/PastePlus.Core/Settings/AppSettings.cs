@@ -664,6 +664,8 @@ public sealed record AppSettings
     public bool IndexClipboardImagesWithOcr { get; init; } = false;
     /// <summary>顺序粘贴队列粘贴下一条的全局快捷键（与 mac pasteQueueNextHotKey 键对齐）。</summary>
     public HotKey PasteQueueNextHotKey { get; init; } = HotKey.Unset;
+    /// <summary>将当前系统剪贴板去除格式后直接粘贴为纯文本的全局快捷键（与 mac pastePlainTextHotKey 键对齐）。</summary>
+    public HotKey PastePlainTextHotKey { get; init; } = HotKey.Unset;
     /// <summary>自定义 AI Agent 描述列表（与 mac customAgentDescriptors 键对齐）。</summary>
     public IReadOnlyList<AgentDescriptor> CustomAgentDescriptors { get; init; } = Array.Empty<AgentDescriptor>();
     /// <summary>默认外发目标 AI Agent ID（与 mac preferredOutboundAgentID 键对齐）。</summary>

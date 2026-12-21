@@ -149,7 +149,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 onQuickAction: { [weak self] binding in self?.performQuickAction(binding) },
                 onScreenshotPreset: { [weak self] preset in self?.startScreenshot(preset: preset) },
                 onPinClickThroughToggle: { ScreenshotPinBoard.shared.toggleAllClickThrough() },
-                onPasteQueueNext: { PasteQueueController.shared.pasteNext() }
+                onPasteQueueNext: { PasteQueueController.shared.pasteNext() },
+                onPastePlainText: { [weak self] in self?.performPastePlainTextHotKey() }
             )
             hotKeyManager?.onRegistrationFailure = { [weak self] message in
                 self?.appState.hotKeyMessage = message
@@ -277,6 +278,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if ScreenshotPinBoard.shared.hasClickThroughPins || ScreenshotPinBoard.shared.hasRecentlyClosedPins {
             menu.addItem(.separator())
         }
+        let clearFormatTitle = L("清除当前剪贴板格式", "Clear Clipboard Formatting")
+        menu.addItem(NSMenuItem(
+            title: clearFormatTitle,
+            action: #selector(clearCurrentClipboardFormattingAction),
+            keyEquivalent: ""
+        ))
+        menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: L("设置", "Settings"), action: #selector(showSettingsPanelAction), keyEquivalent: ","))
         let updateItem = NSMenuItem(title: L("检查更新…", "Check for Updates…"), action: #selector(checkForUpdatesAction), keyEquivalent: "")
         updateItem.isEnabled = updateManager.isConfigured
@@ -292,6 +300,97 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func reopenClosedPinAction() {
         ScreenshotPinBoard.shared.reopenMostRecentClosedPin()
+    }
+
+    @objc private func clearCurrentClipboardFormattingAction() {
+        let targetApplication = externalApplicationTracker.currentExternalApplication() ?? NSWorkspace.shared.frontmostApplication
+        switch ClipboardCoordinator.shared.readCurrentPlainTextForPlainPaste() {
+        case .sensitive:
+            showTransientNotification(
+                id: "clipboard-plain-text",
+                body: L("当前剪贴板包含敏感内容，已跳过清除格式。", "Clipboard contains sensitive content; skipped stripping formatting.")
+            )
+        case .nonTextOrEmpty:
+            showTransientNotification(
+                id: "clipboard-plain-text",
+                body: L("当前剪贴板没有可转为纯文本的文字。", "No text in clipboard to convert to plain text.")
+            )
+        case let .text(text, hadRichFormatting):
+            guard hadRichFormatting else {
+                showTransientNotification(
+                    id: "clipboard-plain-text",
+                    body: L("当前剪贴板已经是纯文本。", "Clipboard is already plain text.")
+                )
+                return
+            }
+            if ClipboardCoordinator.shared.writePlainTextFromDirectAction(
+                text,
+                hadRichText: true,
+                sourceApplication: targetApplication
+            ) {
+                showTransientNotification(
+                    id: "clipboard-plain-text",
+                    body: L("已清除当前剪贴板格式，可直接粘贴纯文本。", "Cleared clipboard formatting. Ready to paste plain text.")
+                )
+            }
+        }
+    }
+
+    private func performPastePlainTextHotKey() {
+        guard !screenshotController.blocksGlobalPanelActions else {
+            appState.permissionMessage = L("录制或导出中，请先结束当前任务。", "Recording or exporting in progress. Finish the current task first.")
+            return
+        }
+        PasteController.pastePlainTextInFrontmostApp(source: "plain-text-hotkey") { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .pasted:
+                SoundFeedbackManager.shared.play(.clipboardPaste)
+            case .copiedNoTarget:
+                self.showTransientNotification(
+                    id: "clipboard-plain-text",
+                    body: L("已转为纯文本，请按 ⌘V 粘贴。", "Converted clipboard to plain text. Press ⌘V to paste.")
+                )
+            case .nonTextOrEmpty:
+                self.showTransientNotification(
+                    id: "clipboard-plain-text",
+                    body: L("当前剪贴板没有可转为纯文本的文字。", "No text in clipboard to paste as plain text.")
+                )
+            case .sensitive:
+                self.showTransientNotification(
+                    id: "clipboard-plain-text",
+                    body: L("当前剪贴板包含敏感内容，已跳过。", "Clipboard contains sensitive content; skipped.")
+                )
+            case .writeFailed:
+                self.showTransientNotification(
+                    id: "clipboard-plain-text",
+                    body: L("无法写入剪贴板，请稍后重试。", "Unable to write to the clipboard. Please try again.")
+                )
+            case .copiedNeedsPermission(let prompted):
+                let message = prompted
+                    ? L(
+                        "已转为纯文本并留在剪贴板。自动粘贴需要开启辅助功能权限。",
+                        "Converted to plain text on clipboard. Auto-paste requires Accessibility permission."
+                    )
+                    : L(
+                        "已转为纯文本。请按 ⌘V 粘贴，或在设置中开启辅助功能权限。",
+                        "Converted to plain text. Press ⌘V to paste, or grant Accessibility permission in Settings."
+                    )
+                self.appState.permissionMessage = message
+                self.showTransientNotification(id: "clipboard-plain-text", body: message)
+            }
+        }
+    }
+
+    private func showTransientNotification(id: String, body: String) {
+        AppNotificationCenter.shared.post(
+            id: id,
+            title: "PastePlus",
+            body: body,
+            category: .paste
+        ) { [weak self] in
+            self?.appState.showClipboardFeedback(body)
+        }
     }
 
     private func applyLanguageSetting() {
@@ -415,6 +514,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showStatusItemContextMenu() {
+        statusItemRightClickMenu = buildStatusItemRightClickMenu()
         guard let button = statusItem?.button,
               let menu = statusItemRightClickMenu,
               let event = NSApp.currentEvent else {

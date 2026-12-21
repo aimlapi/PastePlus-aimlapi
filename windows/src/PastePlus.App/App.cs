@@ -41,6 +41,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
     private const int RecordHotKeyId = 7;
     private const int TranslateHotKeyId = 8;
     private const int PasteQueueNextHotKeyId = 9;
+    private const int PastePlainTextHotKeyId = 10;
     private const int QuickActionHotKeyBaseId = 100;
     private const int QuickPresetHotKeyBaseId = 10000;
     private static readonly TimeSpan LastHistoryTabSaveDelay = TimeSpan.FromMilliseconds(750);
@@ -61,6 +62,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
         public const int Changelog = 10;
         public const int DisablePinClickThrough = 11;
         public const int ReopenClosedPin = 12;
+        public const int ClearClipboardFormatting = 13;
     }
 
     private readonly SingleInstance _instance;
@@ -221,6 +223,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
                 else if (id == TodoHotKeyId) HandleTodoHotKey();
                 else if (id == PinClickThroughHotKeyId) TogglePinClickThroughFromHotKey();
                 else if (id == PasteQueueNextHotKeyId) await PasteNextFromQueueAsync();
+                else if (id == PastePlainTextHotKeyId) await PastePlainTextAsync();
                 else if (id is >= QuickActionHotKeyBaseId and < QuickPresetHotKeyBaseId && id - QuickActionHotKeyBaseId < _settings.Current.QuickActions.Count)
                     await RunQuickActionAsync(_settings.Current.QuickActions[id - QuickActionHotKeyBaseId]);
                 else if (id >= QuickPresetHotKeyBaseId && id - QuickPresetHotKeyBaseId < _settings.Current.ScreenshotQuickPresets.Count)
@@ -515,6 +518,13 @@ public sealed partial class App : Application, IXamlMetadataProvider
         {
             if (!_hotKeys.Register(PasteQueueNextHotKeyId, currentQueueNext))
                 _notifier.Show(L("快捷键冲突", "Shortcut Conflict"), L($"{currentQueueNext} 已被占用，请在设置中更换顺序粘贴快捷键。", $"{currentQueueNext} is already in use. Change the paste queue shortcut in Settings."));
+        }
+        var currentPlainPaste = settings.PastePlainTextHotKey;
+        var previousPlainPaste = previous?.PastePlainTextHotKey ?? HotKey.Unset;
+        if (previous is null || currentPlainPaste != previousPlainPaste)
+        {
+            if (!_hotKeys.Register(PastePlainTextHotKeyId, currentPlainPaste))
+                _notifier.Show(L("快捷键冲突", "Shortcut Conflict"), L($"{currentPlainPaste} 已被占用，请在设置中更换纯文本粘贴快捷键。", $"{currentPlainPaste} is already in use. Change the paste-as-plain-text shortcut in Settings."));
         }
         if (previous is not null && !previous.IndexClipboardImagesWithOcr && settings.IndexClipboardImagesWithOcr)
         {
@@ -849,6 +859,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
             items.Add(new TrayMenuItem(TrayCommand.ReopenClosedPin, L("恢复最近关闭的贴图", "Reopen Closed Pin")));
         items.AddRange(
         [
+            new TrayMenuItem(TrayCommand.ClearClipboardFormatting, L("清除当前剪贴板格式", "Clear Clipboard Formatting")),
             new TrayMenuItem(TrayCommand.TogglePause, L("暂停记录剪贴板", "Pause Clipboard Monitoring"), paused),
             TrayMenuItem.Separator,
             new TrayMenuItem(TrayCommand.Settings, L("设置…", "Settings…")),
@@ -877,6 +888,9 @@ public sealed partial class App : Application, IXamlMetadataProvider
                 break;
             case TrayCommand.ReopenClosedPin:
                 _ = ReopenClosedPinAsync();
+                break;
+            case TrayCommand.ClearClipboardFormatting:
+                _ = ClearCurrentClipboardFormattingAsync();
                 break;
             case TrayCommand.TogglePause:
                 _settings.Update(s => s with { IsMonitoringPaused = !paused });
@@ -1122,6 +1136,63 @@ public sealed partial class App : Application, IXamlMetadataProvider
         {
             Log.Error("顺序粘贴失败", error);
             _notifier.Show("PastePlus", L("无法粘贴队列内容，请检查记录文件和目标应用。", "Unable to paste queued item. Check the item file and target app."));
+        }
+    }
+
+    private async Task PastePlainTextAsync()
+    {
+        try
+        {
+            var snapshot = await _clipboard.ReadCurrentPlainTextAsync();
+            if (snapshot is null)
+            {
+                _notifier.Show("PastePlus", L("当前剪贴板没有可转为纯文本的文字。", "No text in clipboard to paste as plain text."));
+                return;
+            }
+            _clipboard.WriteText(snapshot.Text);
+            var target = _pasteTarget.CaptureForeground();
+            if (target.IsEmpty) target = _lastExternalTarget;
+            var outcome = target.IsEmpty
+                ? PastePlus.Core.Platform.PasteOutcome.CopiedOnly
+                : await _pasteTarget.PasteIntoAsync(target);
+            if (outcome == PastePlus.Core.Platform.PasteOutcome.Pasted)
+            {
+                _soundFeedback.Play(SoundFeedbackEvent.PasteCompleted);
+            }
+            else
+            {
+                _notifier.Show("PastePlus", L("已转为纯文本，请按 Ctrl+V 粘贴。", "Converted clipboard to plain text. Press Ctrl+V to paste."));
+            }
+        }
+        catch (Exception error)
+        {
+            Log.Error("纯文本粘贴失败", error);
+            _notifier.Show("PastePlus", L("无法以纯文本粘贴，请稍后重试。", "Unable to paste as plain text. Please try again."));
+        }
+    }
+
+    private async Task ClearCurrentClipboardFormattingAsync()
+    {
+        try
+        {
+            var snapshot = await _clipboard.ReadCurrentPlainTextAsync();
+            if (snapshot is null)
+            {
+                _notifier.Show("PastePlus", L("当前剪贴板没有可转为纯文本的文字。", "No text in clipboard to convert to plain text."));
+                return;
+            }
+            if (!snapshot.HadRichFormatting)
+            {
+                _notifier.Show("PastePlus", L("当前剪贴板已经是纯文本。", "Clipboard is already plain text."));
+                return;
+            }
+            _clipboard.WriteText(snapshot.Text);
+            _notifier.Show("PastePlus", L("已清除当前剪贴板格式，可直接粘贴纯文本。", "Cleared clipboard formatting. Ready to paste plain text."));
+        }
+        catch (Exception error)
+        {
+            Log.Error("清除剪贴板格式失败", error);
+            _notifier.Show("PastePlus", L("清除剪贴板格式失败，请稍后重试。", "Failed to clear clipboard formatting. Please try again."));
         }
     }
 

@@ -19,6 +19,17 @@ enum PasteController {
     private static var promptPolicy = AccessibilityPromptPolicy()
     /// 正在等待目标到前台的请求。新的粘贴请求会取代旧的。
     private static var activationWaiter: ActivationWaiter?
+    /// 正在等待修饰键松开的纯文本直贴任务。
+    private static var plainPasteTask: Task<Void, Never>?
+
+    enum PlainTextPasteResult {
+        case pasted
+        case copiedNoTarget
+        case nonTextOrEmpty
+        case sensitive
+        case writeFailed
+        case copiedNeedsPermission(prompted: Bool)
+    }
 
     /// - Parameter source: 触发来源，只用于诊断日志，例如 `history-clothesline`。
     static func paste(
@@ -82,6 +93,86 @@ enum PasteController {
         }
         activationWaiter = waiter
         waiter.start(timeout: .milliseconds(500))
+    }
+
+    static func pastePlainTextInFrontmostApp(
+        source: String = "plain-text-hotkey",
+        completion: @escaping (PlainTextPasteResult) -> Void
+    ) {
+        plainPasteTask?.cancel()
+        plainPasteTask = nil
+        activationWaiter?.cancel()
+        activationWaiter = nil
+
+        let readResult = ClipboardCoordinator.shared.readCurrentPlainTextForPlainPaste()
+        let text: String
+        let hadRichFormatting: Bool
+        switch readResult {
+        case .sensitive:
+            completion(.sensitive)
+            return
+        case .nonTextOrEmpty:
+            completion(.nonTextOrEmpty)
+            return
+        case let .text(value, rich):
+            text = value
+            hadRichFormatting = rich
+        }
+
+        let targetApplication = NSWorkspace.shared.frontmostApplication
+        let trace = PasteTrace(source: source, kind: "plain-text", target: targetApplication)
+        guard ClipboardCoordinator.shared.writePlainTextFromDirectAction(
+            text,
+            hadRichText: hadRichFormatting,
+            sourceApplication: targetApplication
+        ) else {
+            trace.finish("writeFailed")
+            completion(.writeFailed)
+            return
+        }
+        trace.mark("write")
+
+        guard let targetApplication,
+              !targetApplication.isTerminated,
+              targetApplication.bundleIdentifier != Bundle.main.bundleIdentifier else {
+            trace.finish("noTarget")
+            completion(.copiedNoTarget)
+            return
+        }
+
+        guard AXIsProcessTrusted() else {
+            let shouldPrompt = promptPolicy.shouldPrompt()
+            if shouldPrompt {
+                promptForAccessibility()
+            }
+            trace.finish("needsPermission")
+            completion(.copiedNeedsPermission(prompted: shouldPrompt))
+            return
+        }
+
+        // Wait up to 250ms for held Shift/Option/Control keys from the global hotkey to release.
+        let heldMask: CGEventFlags = [.maskShift, .maskAlternate, .maskControl]
+        plainPasteTask = Task { @MainActor in
+            let deadline = ProcessInfo.processInfo.systemUptime + 0.25
+            while ProcessInfo.processInfo.systemUptime < deadline {
+                let flags = CGEventSource.flagsState(.hidSystemState)
+                if flags.intersection(heldMask).isEmpty {
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(15))
+                if Task.isCancelled { return }
+            }
+            plainPasteTask = nil
+            guard !targetApplication.isTerminated else {
+                trace.finish("targetTerminated")
+                completion(.copiedNoTarget)
+                return
+            }
+            sendCommandV()
+            trace.finish("pasted")
+            promptPolicy.reset()
+            completion(.pasted)
+        }
     }
 
     private static func promptForAccessibility() {

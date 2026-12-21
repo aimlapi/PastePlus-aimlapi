@@ -1640,16 +1640,26 @@ public sealed partial class HistoryWindow : Window
     private List<MenuFlyoutItemBase> ContextMenuItems(HistoryCard card)
     {
         var record = card.Record;
+        var transforms = record.Kind is ClipboardKind.Text or ClipboardKind.Link
+            ? ClipboardTextTransforms.AvailableTransforms(record)
+            : [];
         List<MenuFlyoutItemBase> items =
         [
             MenuItem(L("粘贴", "Paste"), Icons.Paste, () => PasteSelectedAsync()),
+        ];
+        if (transforms.Contains(ClipboardTextTransformKind.StripFormatting))
+        {
+            items.Add(MenuItem(L("去除格式并粘贴", "Strip Formatting & Paste"), Icons.Edit, () => ApplyTextTransformAsync(record, ClipboardTextTransformKind.StripFormatting, pasteAfter: true)));
+        }
+        items.AddRange(
+        [
             MenuItem(L("复制", "Copy"), Icons.Copy, () => CopySelectedAsync()),
             MenuItem((record.IsFavorite ? L("取消收藏", "Unstar") : L("收藏", "Star")) + Shortcut(_settings.Current.FavoriteHotKey), Icons.Favorite, () => ToggleSelectedFavoriteAsync()),
             BuildAddToFolderSubMenu(
                 _groups, _membership, [record.Id],
                 (groupId, isMember) => _ = SetMembershipForRecordsAsync([record.Id], groupId, isMember),
                 () => BeginNewGroup([record.Id])),
-        ];
+        ]);
         if (_membership.TryGetValue(record.Id, out var memberGroups) && memberGroups.Count > 0)
         {
             var folders = memberGroups.Select(gid => _groups.FirstOrDefault(g => g.Id == gid)).OfType<ClipboardGroupSummary>().ToList();
@@ -1674,14 +1684,16 @@ public sealed partial class HistoryWindow : Window
         items.Add(MenuItem(L("钉到屏幕", "Pin to Screen") + Shortcut(_settings.Current.PinHotKey), Icons.Pin, () => PinRecord(record)));
         if (record.Kind is ClipboardKind.Text or ClipboardKind.Link)
         {
-            var transforms = ClipboardTextTransforms.AvailableTransforms(record);
             if (transforms.Count > 0)
             {
                 var transformSub = new MenuFlyoutSubItem { Text = L("文本处理", "Text Actions"), Icon = new FontIcon { Glyph = Icons.Edit } };
                 foreach (var kind in transforms)
                 {
                     var capturedKind = kind;
-                    transformSub.Items.Add(MenuItem(ClipboardTextTransforms.Title(capturedKind), Icons.Copy, () => ApplyTextTransformAsync(record, capturedKind)));
+                    var actionSub = new MenuFlyoutSubItem { Text = ClipboardTextTransforms.Title(capturedKind), Icon = new FontIcon { Glyph = Icons.Text } };
+                    actionSub.Items.Add(MenuItem(L("复制结果", "Copy Result"), Icons.Copy, () => ApplyTextTransformAsync(record, capturedKind, pasteAfter: false)));
+                    actionSub.Items.Add(MenuItem(L("直接粘贴", "Paste Result"), Icons.Paste, () => ApplyTextTransformAsync(record, capturedKind, pasteAfter: true)));
+                    transformSub.Items.Add(actionSub);
                 }
                 items.Add(transformSub);
             }

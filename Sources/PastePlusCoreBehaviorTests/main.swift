@@ -232,6 +232,7 @@ struct PastePlusCoreBehaviorTests {
         try wave1SqliteOcrIndexAndSettingsRoundTrip()
         wave1TextTransformsAndPasteQueue()
         try ocrColumnsKeepSchemaVersionReadableByOlderBuilds()
+        try plainTextPasteAndStripFormatting()
         try await wave2AgentEcosystemAndWireProtocol()
         try wave3BackdropPrivacyStructuredOcrAndTranslation()
         wave4LongImagePagePlanner()
@@ -11292,6 +11293,158 @@ extension PastePlusCoreBehaviorTests {
         var rejected = false
         do { try openAndClose() } catch { rejected = true }
         expectTrue(rejected)
+    }
+
+    private static func plainTextPasteAndStripFormatting() throws {
+        // 1. Positive stripFormatting cases: Markdown, HTML, entities, invisible chars, NBSP.
+        let md = """
+        # Title ##
+        > **Bold** and *italic* and ***both*** and ~~strike~~
+        - [x] Done task
+        - Bullet item
+        1. Ordered kept
+
+        [PastePlus](https://akang.store) ![logo](https://akang.store/a.png)
+
+        | Col A | Col B |
+        | --- | :---: |
+        | **1** | `x_y` |
+
+        ```swift
+        let kept = "**not stripped**"
+        ```
+        """
+        let strippedMD = ClipboardTextTransforms.apply(.stripFormatting, to: md)?.output
+        expectEqual(
+            strippedMD,
+            """
+            Title
+            Bold and italic and both and strike
+            Done task
+            Bullet item
+            1. Ordered kept
+
+            PastePlus logo
+
+            Col A  Col B
+            1  x_y
+
+            let kept = "**not stripped**"
+            """
+        )
+
+        let html = "<style>.x{color:red}</style><script>alert(1)</script><div><h1>Hi</h1><p>A&nbsp;&amp;&nbsp;&lt;B&gt;</p><br/><span>Tail</span></div>"
+        let strippedHTML = ClipboardTextTransforms.apply(.stripFormatting, to: html)?.output
+        expectEqual(strippedHTML, "Hi\nA & <B>\n\nTail")
+
+        let invisibles = "\u{FEFF}Hello\u{200B}\u{00A0}World\u{00AD}!\u{200E}\u{200F}\u{2060}\u{202F}OK"
+        expectEqual(ClipboardTextTransforms.apply(.stripFormatting, to: invisibles)?.output, "Hello World! OK")
+
+        // 2. Negative / false-positive guards.
+        let untouched: [String] = [
+            "Plain single line",
+            "Line 1\r\nLine 2\r\nLine 3",
+            "a * b + c * d",
+            "def __init__(self):",
+            "my_var_name",
+            "List<String>",
+            "if a < b && c > d",
+            "#FF8644",
+            "#PastePlus",
+            "https://example.com/a?b=1&c=2",
+            "Family 👨‍👩‍👧‍👦 intact",
+            "1. Keep ordered item",
+            "全角　空格保留"
+        ]
+        for sample in untouched {
+            expectEqual(ClipboardTextTransforms.apply(.stripFormatting, to: sample), nil, "Should not strip: \(sample)")
+        }
+
+        // 3. Formatting badge state logic.
+        let now = Date()
+        let plainRec = try ClipboardRecordFactory.record(from: .text("plain text", hasRichText: false), now: now)
+        expectEqual(ClipboardTextFormattingState.state(for: plainRec), .none)
+
+        let richRec = try ClipboardRecordFactory.record(from: .text("plain text", hasRichText: true), now: now)
+        expectEqual(ClipboardTextFormattingState.state(for: richRec), .richSource)
+
+        let markupRec = try ClipboardRecordFactory.record(from: .text("**bold**", hasRichText: false), now: now)
+        expectEqual(ClipboardTextFormattingState.state(for: markupRec), .markup(alsoRichSource: false))
+
+        let bothRec = try ClipboardRecordFactory.record(from: .text("**bold**", hasRichText: true), now: now)
+        expectEqual(ClipboardTextFormattingState.state(for: bothRec), .markup(alsoRichSource: true))
+
+        let colorRec = try ClipboardRecordFactory.record(from: .text("#FF8644", hasRichText: true), now: now)
+        expectEqual(ClipboardTextFormattingState.state(for: colorRec), .none)
+
+        let fileRec = ClipboardRecord.fixture(kind: .file, preview: "a.txt", text: "/tmp/a.txt", createdAt: now, hasRichText: true)
+        expectEqual(ClipboardTextFormattingState.state(for: fileRec), .none)
+
+        // 4. SQLite persistence, legacy upgrade without has_rich_text column, and upsert dedup.
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PastePlusRichTextTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let dbURL = tempDir.appendingPathComponent("legacy.sqlite3")
+        let imagesDir = tempDir.appendingPathComponent("Images", isDirectory: true)
+        do {
+            var db: OpaquePointer?
+            expectEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+            let createLegacySQL = """
+            CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK(id = 1), payload BLOB NOT NULL, updated_at REAL NOT NULL);
+            CREATE TABLE clipboard_records (id TEXT PRIMARY KEY, kind TEXT NOT NULL, preview TEXT NOT NULL, text TEXT, url_string TEXT, image_path TEXT, source_name TEXT, source_bundle TEXT, content_hash TEXT NOT NULL, created_at REAL NOT NULL, last_used_at REAL, text_bytes INTEGER NOT NULL DEFAULT 0, image_bytes INTEGER NOT NULL DEFAULT 0, search_text TEXT NOT NULL DEFAULT '', favorited_at REAL, ocr_text TEXT, ocr_indexed_at REAL);
+            PRAGMA user_version = 2;
+            """
+            expectEqual(sqlite3_exec(db, createLegacySQL, nil, nil, nil), SQLITE_OK)
+            sqlite3_close(db)
+        }
+        let store = SQLiteDatabaseStore(databaseURL: dbURL, imageDirectory: imagesDir)
+        try store.open()
+        defer { store.close() }
+
+        let savedRich = try store.upsertRecordReturningResult(richRec, limits: .default).record
+        expectTrue(savedRich.hasRichText)
+        expectTrue(try store.fetchRecord(id: savedRich.id)?.hasRichText == true)
+
+        // Re-copying the same text as plain updates has_rich_text to false on the deduped row.
+        let plainDup = try ClipboardRecordFactory.record(from: .text("plain text", hasRichText: false), now: now.addingTimeInterval(60))
+        let dedupPlain = try store.upsertRecordReturningResult(plainDup, limits: .default).record
+        expectEqual(dedupPlain.id, savedRich.id)
+        expectFalse(dedupPlain.hasRichText)
+        expectFalse(try store.fetchRecord(id: savedRich.id)?.hasRichText == true)
+
+        // Verify schema user_version remained 2.
+        do {
+            var db: OpaquePointer?
+            expectEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+            defer { sqlite3_close(db) }
+            var stmt: OpaquePointer?
+            expectEqual(sqlite3_prepare_v2(db, "PRAGMA user_version", -1, &stmt, nil), SQLITE_OK)
+            defer { sqlite3_finalize(stmt) }
+            expectEqual(sqlite3_step(stmt), SQLITE_ROW)
+            expectEqual(sqlite3_column_int(stmt, 0), 2)
+        }
+
+        // 5. Settings & HotKeyAssignmentPolicy for pastePlainTextHotKey.
+        let legacySettings = try JSONDecoder().decode(PersistentSettings.self, from: Data(#"{"schemaVersion":1}"#.utf8)).domainSettings
+        expectEqual(legacySettings.pastePlainTextHotKey, .unset)
+        expectEqual(AppSettings().pastePlainTextHotKey, .unset)
+
+        let plainHotKey = HotKey(keyCode: 9, modifierFlags: 0x001C_0000)
+        var settings = AppSettings()
+        settings.pastePlainTextHotKey = plainHotKey
+        let encodedSettings = try JSONEncoder().encode(PersistentSettings(settings: settings))
+        let decodedSettings = try JSONDecoder().decode(PersistentSettings.self, from: encodedSettings).domainSettings
+        expectEqual(decodedSettings.pastePlainTextHotKey, plainHotKey)
+        expectTrue(AppSettingsChange(previous: AppSettings(), next: settings).hotKeysChanged)
+
+        let assigned = HotKeyAssignmentPolicy.assign(plainHotKey, to: .pastePlainText, in: HotKeyAssignmentSet.from(settings: AppSettings()))
+        expectEqual(assigned.set.pastePlainText, plainHotKey)
+        let stolen = HotKeyAssignmentPolicy.assign(plainHotKey, to: .pasteQueueNext, in: assigned.set)
+        expectEqual(stolen.set.pastePlainText, .unset)
+        expectEqual(stolen.set.pasteQueueNext, plainHotKey)
+        expectTrue(stolen.cleared.contains(.pastePlainText))
     }
 
     private static func wave1TextTransformsAndPasteQueue() {

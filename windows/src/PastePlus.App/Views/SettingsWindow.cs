@@ -1565,6 +1565,8 @@ public sealed partial class SettingsWindow : Window
 
         var globalShortcutsGroup = Group(L("全局快捷键", "Global Shortcuts"), L("F1–F24 支持单键绑定，按 Backspace 清空。", "F1–F24 work solo; press Backspace to clear."),
             Row(L("打开历史面板", "Open History"), null, Box(HotKeySlot.History)),
+            Row(L("粘贴为纯文本", "Paste as Plain Text"), null, Box(HotKeySlot.PastePlainText),
+                help: L("将当前系统剪贴板中的文本去除样式后直接粘贴到前台应用。", "Strip styling from the current clipboard text and paste directly into the frontmost app.")),
             Row(L("区域截图", "Screenshot"), null, Box(HotKeySlot.Screenshot)),
             Row(L("识别文字", "OCR"), null, Box(HotKeySlot.Ocr)),
             Row(L("截图翻译（直接翻译）", "Screenshot Translate (Direct)"), null, Box(HotKeySlot.Translate)),
@@ -1615,6 +1617,7 @@ public sealed partial class SettingsWindow : Window
             || current.CollageHotKey != defaults.CollageHotKey
             || current.PinClickThroughToggleHotKey != defaults.PinClickThroughToggleHotKey
             || current.PasteQueueNextHotKey != defaults.PasteQueueNextHotKey
+            || current.PastePlainTextHotKey != defaults.PastePlainTextHotKey
             || current.PinHotKey != defaults.PinHotKey
             || current.FavoriteHotKey != defaults.FavoriteHotKey
             || current.CopyHotKey != defaults.CopyHotKey
@@ -1735,6 +1738,7 @@ public sealed partial class SettingsWindow : Window
                             CollageHotKey = defaults.CollageHotKey,
                             PinClickThroughToggleHotKey = defaults.PinClickThroughToggleHotKey,
                             PasteQueueNextHotKey = defaults.PasteQueueNextHotKey,
+                            PastePlainTextHotKey = defaults.PastePlainTextHotKey,
                             PinHotKey = defaults.PinHotKey,
                             FavoriteHotKey = defaults.FavoriteHotKey,
                             CopyHotKey = defaults.CopyHotKey,

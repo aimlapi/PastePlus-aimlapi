@@ -91,8 +91,16 @@ extension HistoryPanelViewModel {
         item: HistoryPanelItem,
         memberOf groupID: UUID?
     ) -> [HistoryMenuEntry] {
+        let availableTransforms = ClipboardTextTransforms.availableTransforms(for: record)
         var entries: [HistoryMenuEntry] = [
-            .action(L("粘贴", "Paste"), symbol: "doc.on.clipboard") { [weak self] in self?.activate(item) },
+            .action(L("粘贴", "Paste"), symbol: "doc.on.clipboard") { [weak self] in self?.activate(item) }
+        ]
+        if availableTransforms.contains(.stripFormatting) {
+            entries.append(.action(L("去除格式并粘贴", "Strip Formatting & Paste"), symbol: "wand.and.stars") { [weak self] in
+                self?.applyTextTransform(.stripFormatting, to: record, pasteAfter: true)
+            })
+        }
+        entries += [
             .action(record.isFavorite ? L("取消收藏", "Unfavorite") : L("收藏", "Favorite"), symbol: record.isFavorite ? "star.slash" : "star") { [weak self] in
                 self?.toggleFavorite(record)
             },
@@ -137,7 +145,6 @@ extension HistoryPanelViewModel {
                 self?.openInspector(.imageOCR)
             })
         }
-        let availableTransforms = ClipboardTextTransforms.availableTransforms(for: record)
         if !availableTransforms.isEmpty {
             let transformEntries: [HistoryMenuEntry] = availableTransforms.map { kind in
                 .submenu(kind.title, symbol: kind.symbolName, [
