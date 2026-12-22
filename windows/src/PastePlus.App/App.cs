@@ -77,7 +77,9 @@ public sealed partial class App : Application, IXamlMetadataProvider
     private SettingsService _settings = null!;
     private HistoryService _history = null!;
     private HotKeyManager _hotKeys = null!;
+    private MessageWindow _messageWindow = null!;
     private WinVTakeover? _winV;
+    private SessionResumeMonitor? _winVResume;
     private TrayIcon _tray = null!;
     private Notifier _notifier = null!;
     private CollectionExportService _collectionExport = null!;
@@ -175,7 +177,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
             _settings.Update(_ => sanitized);
         }
 
-        var messageWindow = Track(new MessageWindow());
+        var messageWindow = _messageWindow = Track(new MessageWindow());
         var clipboard = Track(new WindowsClipboard(messageWindow));
         _clipboard = clipboard;
         _pasteTarget = new PasteTarget();
@@ -452,11 +454,32 @@ public sealed partial class App : Application, IXamlMetadataProvider
 
     private void ApplyWinVTakeover(bool enabled)
     {
+        _winVResume?.Dispose();
+        _winVResume = null;
         _winV?.Dispose();
         _winV = null;
         _hotKeys.Unregister(WinVHotKeyId);
         if (!enabled) return;
 
+        InstallWinVTakeover(notifyFailure: true);
+        // 系统极度卡顿时 Windows 会悄悄摘掉键盘钩子且不通知程序，唤醒和解锁后重新安装一次。
+        _winVResume = new SessionResumeMonitor(_messageWindow);
+        _winVResume.Resumed += (_, _) => _dispatcher.TryEnqueue(() =>
+        {
+            try
+            {
+                if (_shuttingDown || _winVResume is null) return;
+                // 之前就没装上时已经提醒过，不在每次解锁时重复打扰。
+                InstallWinVTakeover(notifyFailure: _winV is not null);
+            }
+            catch (Exception error) { Log.Error("重新接管 Win+V 失败", error); }
+        });
+    }
+
+    private void InstallWinVTakeover(bool notifyFailure)
+    {
+        _winV?.Dispose();
+        _winV = null;
         var markerRegistered = _hotKeys.Register(WinVHotKeyId, WinVTakeover.MarkerHotKey);
         var takeover = new WinVTakeover(markerRegistered, () => _dispatcher.TryEnqueue(() =>
         {
@@ -470,7 +493,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
         }
         takeover.Dispose();
         _hotKeys.Unregister(WinVHotKeyId);
-        _notifier.Show("PastePlus", L("无法接管 Win+V，可能被安全软件阻止。历史面板的其他快捷键不受影响。", "Couldn't take over Win+V; security software may be blocking it. Your other history shortcut still works."));
+        if (notifyFailure) _notifier.Show("PastePlus", L("无法接管 Win+V，可能被安全软件阻止。历史面板的其他快捷键不受影响。", "Couldn't take over Win+V; security software may be blocking it. Your other history shortcut still works."));
     }
 
     private void ApplySettings(AppSettings settings)
@@ -1514,6 +1537,8 @@ public sealed partial class App : Application, IXamlMetadataProvider
         if (_shuttingDown) return;
         _shuttingDown = true;
         Log.Info("PastePlus 退出");
+        _winVResume?.Dispose();
+        _winVResume = null;
         _winV?.Dispose();
         _winV = null;
         _collectionExport?.CancelAll();
