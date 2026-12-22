@@ -19,6 +19,8 @@ public static class FeatureBadgeCatalog
     public const string RecordingUnlimitedMp4Id = "recording_unlimited_mp4";
     public const string ScreenshotPanelShortcutsId = "screenshot_panel_shortcuts";
 
+    public const string AiAssistantId = "ai_assistant";
+
     public static readonly IReadOnlyList<FeatureBadgeInfo> All =
     [
         new(HistoryTabsId, "panels", IsAdvanced: false, "0.15.0"),
@@ -26,6 +28,7 @@ public static class FeatureBadgeCatalog
         new(ImageExportFormatId, "general", IsAdvanced: false, "0.15.1"),
         new(RecordingUnlimitedMp4Id, "recording", IsAdvanced: false, "0.15.1"),
         new(ScreenshotPanelShortcutsId, "shortcuts", IsAdvanced: true, "0.18.1"),
+        new(AiAssistantId, "agents", IsAdvanced: false, "0.22.0"),
     ];
 
     public static readonly IReadOnlyList<string> AllIds =

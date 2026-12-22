@@ -275,6 +275,23 @@ public sealed class CaptureDocument
         return removed;
     }
 
+    /// <summary>
+    /// 一次替换一批标注（AI 助手的一轮结果），只占一个撤销节点；没有实际变化时不产生节点。返回新增与删除的总数。
+    /// </summary>
+    public int ApplyBatch(IEnumerable<Guid> remove, IEnumerable<CaptureAnnotation> add)
+    {
+        ArgumentNullException.ThrowIfNull(remove);
+        ArgumentNullException.ThrowIfNull(add);
+        var targets = new HashSet<Guid>(remove);
+        var added = add.Where(annotation => annotation.IsValid).ToArray();
+        var removing = _annotations.Count(annotation => targets.Contains(annotation.Id));
+        if (added.Length + removing == 0) return 0;
+        Checkpoint();
+        _annotations.RemoveAll(annotation => targets.Contains(annotation.Id));
+        _annotations.AddRange(added);
+        return added.Length + removing;
+    }
+
     private void RenumberSequences()
     {
         var next = 1;
@@ -319,15 +336,18 @@ public sealed class CaptureDocument
         }
     }
 
+    /// <summary>选区变化后让标注留在原来的画面位置。</summary>
+    public static CaptureAnnotation Rebased(CaptureAnnotation annotation, CaptureRegion oldRegion, CaptureRegion newRegion)
+    {
+        CapturePoint Point(CapturePoint point) => new((oldRegion.X + point.X * oldRegion.Width - newRegion.X) / newRegion.Width, (oldRegion.Y + point.Y * oldRegion.Height - newRegion.Y) / newRegion.Height);
+        return annotation with { Start = Point(annotation.Start), End = Point(annotation.End), Points = annotation.Points.Select(Point).ToArray() };
+    }
+
     public void Rebase(CaptureRegion oldRegion, CaptureRegion newRegion)
     {
         if (!oldRegion.IsValid || !newRegion.IsValid) throw new ArgumentException("截图选区无效");
         if (oldRegion == newRegion) return;
-        CaptureAnnotation Transform(CaptureAnnotation annotation)
-        {
-            CapturePoint Point(CapturePoint point) => new((oldRegion.X + point.X * oldRegion.Width - newRegion.X) / newRegion.Width, (oldRegion.Y + point.Y * oldRegion.Height - newRegion.Y) / newRegion.Height);
-            return annotation with { Start = Point(annotation.Start), End = Point(annotation.End), Points = annotation.Points.Select(Point).ToArray() };
-        }
+        CaptureAnnotation Transform(CaptureAnnotation annotation) => Rebased(annotation, oldRegion, newRegion);
         for (var index = 0; index < _annotations.Count; index++) _annotations[index] = Transform(_annotations[index]);
         for (var index = 0; index < _undo.Count; index++) _undo[index] = _undo[index].Select(Transform).ToArray();
         var redo = _redo.Select(checkpoint => checkpoint.Select(Transform).ToArray()).ToArray();

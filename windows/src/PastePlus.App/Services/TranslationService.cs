@@ -313,7 +313,7 @@ internal static class TranslationService
     }
 
     /// <summary>显式读取环境变量与 Windows 系统代理（与 OcrPackInstaller 一致），解决 .NET HttpClient 默认不走系统代理的问题。</summary>
-    private static HttpClient GetClient(Uri target)
+    internal static HttpClient GetClient(Uri target)
     {
         var (proxy, signature) = ResolveProxy(target);
         lock (ClientGate)
@@ -325,13 +325,13 @@ internal static class TranslationService
             {
                 handler.Proxy = proxy;
                 handler.UseProxy = true;
-                Log.Info($"翻译请求使用代理：{signature}");
+                Log.Info($"模型请求使用代理：{signature}");
             }
             else if (_client is not null)
             {
-                Log.Info("翻译请求切换为直连");
+                Log.Info("模型请求切换为直连");
             }
-            _client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(90) };
+            _client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(100) };
             _clientProxySignature = signature;
             return _client;
         }
@@ -362,7 +362,7 @@ internal static class TranslationService
         return (null, "direct");
     }
 
-    private static async Task<string> ReadUtf8WithLimitAsync(Stream stream, int maxBytes, CancellationToken cancel)
+    internal static async Task<string> ReadUtf8WithLimitAsync(Stream stream, int maxBytes, CancellationToken cancel)
     {
         using var memory = new MemoryStream();
         var buffer = new byte[8192];
@@ -372,7 +372,7 @@ internal static class TranslationService
             var read = await stream.ReadAsync(buffer, cancel);
             if (read == 0) break;
             total += read;
-            if (total > maxBytes) throw new InvalidDataException(L("翻译响应超过 2 MB 限制", "Translation response exceeded the 2 MB limit"));
+            if (total > maxBytes) throw new InvalidDataException(L($"响应超过 {maxBytes >> 20} MB 限制", $"Response exceeded the {maxBytes >> 20} MB limit"));
             memory.Write(buffer, 0, read);
         }
         return Encoding.UTF8.GetString(memory.GetBuffer(), 0, (int)memory.Length);

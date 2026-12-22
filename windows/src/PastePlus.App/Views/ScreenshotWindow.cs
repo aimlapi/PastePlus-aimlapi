@@ -101,6 +101,8 @@ internal sealed partial class ScreenshotWindow
     private readonly Action _finish;
     private readonly Action<string> _notice;
     private readonly Action? _onScreenshotSaved;
+    /// <summary>打开「设置 › AI 与 Agent」；助手里先关掉截图再调用。</summary>
+    private readonly Action? _openAgentSettings;
     private readonly MultiMonitorCaptureSession? _session;
     private readonly int _monitorIndex;
     private readonly PinEditOptions? _pinEdit;
@@ -197,7 +199,7 @@ internal sealed partial class ScreenshotWindow
 
     public ScreenshotWindow(CaptureHost host, ScreenFrame frame, Palette palette, IReadOnlyList<CaptureWindowInfo> windows, SettingsService settings,
         Func<byte[], Task> copy, Func<string, Task> copyText, Func<PinCreationData, Task> pin, Action finish, Action<string> notice, bool imageMode = false,
-        CaptureSpatialIndex? spatialIndex = null, MultiMonitorCaptureSession? session = null, int monitorIndex = 0, PinEditOptions? pinEdit = null, string? customTitle = null, Action? onScreenshotSaved = null)
+        CaptureSpatialIndex? spatialIndex = null, MultiMonitorCaptureSession? session = null, int monitorIndex = 0, PinEditOptions? pinEdit = null, string? customTitle = null, Action? onScreenshotSaved = null, Action? openAgentSettings = null)
     {
         _host = host;
         _frame = frame;
@@ -238,6 +240,7 @@ internal sealed partial class ScreenshotWindow
         _finish = finish;
         _notice = notice;
         _onScreenshotSaved = onScreenshotSaved;
+        _openAgentSettings = openAgentSettings;
         _selection = new Rectangle { Stroke = Palette.Brush(palette.Accent), StrokeThickness = 2, IsHitTestVisible = false };
         _hint = Label("", 13, palette.TextPrimary);
         _text = new TextBox
@@ -498,6 +501,7 @@ internal sealed partial class ScreenshotWindow
         if (_closing) return;
         _closing = true;
         _savePrerender.Cancel();
+        DisposeAgent();
         _cancelReveal?.Invoke();
         _cancelReveal = null;
         _toolSizesDebouncer.Dispose();
@@ -701,6 +705,7 @@ internal sealed partial class ScreenshotWindow
             return;
         }
         var wasLocked = _locked;
+        ResetAgent();
         _document.Clear();
         _selectedId = null;
         _locked = false;
@@ -1752,6 +1757,7 @@ internal sealed partial class ScreenshotWindow
         _toolbarBounds = new CaptureToolbarRect(left, top, width, height);
         PlaceSizeLabel();
         if (_recordPanel is not null) PlaceRecordPanel();
+        PlaceAgentChrome();
     }
 
     private void SetToolbarDimmed(bool active)
@@ -2120,6 +2126,7 @@ internal sealed partial class ScreenshotWindow
                 args.Handled = true;
                 return;
             }
+            if (HandleAgentKey(args, ctrl, alt, shift, windows)) return;
             var focused = _root.XamlRoot is { } xamlRoot ? FocusManager.GetFocusedElement(xamlRoot) : null;
             if (focused is TextBox focusedText && focusedText != _text || focused is PasswordBox or ComboBox or NumberBox) return;
             if (_text.Visibility == Visibility.Visible)
@@ -2287,7 +2294,7 @@ internal sealed partial class ScreenshotWindow
     private async Task CompleteAsync(string action)
     {
         if (_closing || _saving || _modalDialogOpen || !_locked || !_region.IsValid || _frame.Pixels.Length == 0) return;
-        if (!CommitText()) return;
+        if (!CommitText() || AgentBlocksExport()) return;
         CloseRecordSettings();
         _saving = true;
         SyncToolbarHitTest();

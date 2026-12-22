@@ -48,8 +48,8 @@ public sealed partial class SettingsWindow : Window
         public string Title => L(TitleZh, TitleEn);
     }
 
-    // 3 组 8 分区：偏好（通用、外观、快捷键）、功能（面板、历史与存储、截图、录屏）、系统（关于与支持）。
-    // 快速操作已并入「快捷键 › 高级设置」；Windows 不需要 mac 的「权限」分区，也还没有「AI 与 Agent」分区。
+    // 3 组 9 分区：偏好（通用、外观、快捷键）、功能（面板、历史与存储、截图、录屏、AI 与 Agent）、系统（关于与支持）。
+    // 快速操作已并入「快捷键 › 高级设置」；Windows 不需要 mac 的「权限」分区。
     private static readonly Section[] Sections =
     [
         new("general", SidebarGroup.Preferences, "通用", "General", Icons.Settings),
@@ -59,6 +59,7 @@ public sealed partial class SettingsWindow : Window
         new("storage", SidebarGroup.Features, "历史与存储", "History & Storage", Icons.Storage),
         new("screenshot", SidebarGroup.Features, "截图", "Screenshot", Icons.Image),
         new("recording", SidebarGroup.Features, "录屏", "Recording", Icons.Record),
+        new("agents", SidebarGroup.Features, "AI 与 Agent", "AI & Agents", "\uE99A"),
         new("support", SidebarGroup.System, "关于与支持", "About & Support", Icons.Help),
     ];
 
@@ -244,6 +245,7 @@ public sealed partial class SettingsWindow : Window
             "theme" or "主题" or "主題" or "appearance" or "外观" or "外觀" => "theme",
             "quick-actions" or "快速操作" => "hotkeys",
             "shortcuts" => "hotkeys",
+            "ai" or "agent" => "agents",
             "history" => "storage",
             "about" or "updates" or "diagnostics" or "诊断" or "診斷" => "support",
             _ => null,
@@ -494,6 +496,12 @@ public sealed partial class SettingsWindow : Window
             Grid.SetColumn(dot, 2);
             content.Children.Add(dot);
         }
+        else if (section.Key == "agents")
+        {
+            var beta = NewBadgePill("BETA");
+            Grid.SetColumn(beta, 2);
+            content.Children.Add(beta);
+        }
 
         var showStyleBar = _palette.Style is ThemeStyle.Cyberpunk or ThemeStyle.Brutalism;
         var barRadius = Math.Min(_palette.AccentBarWidth / 2, _palette.ControlCorner);
@@ -572,7 +580,13 @@ public sealed partial class SettingsWindow : Window
         var page = new StackPanel { Spacing = 20, MaxWidth = 640, HorizontalAlignment = HorizontalAlignment.Stretch };
         var heading = Label(section.Title, 22, _palette.TextPrimary, FontWeights.SemiBold);
         heading.Margin = new Thickness(0, 0, 0, 2);
-        page.Children.Add(heading);
+        if (section.Key == "agents")
+        {
+            var beta = NewBadgePill("BETA");
+            beta.VerticalAlignment = VerticalAlignment.Center;
+            page.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { heading, beta } });
+        }
+        else page.Children.Add(heading);
         switch (section.Key)
         {
             case "general": BuildGeneral(page); break;
@@ -582,6 +596,7 @@ public sealed partial class SettingsWindow : Window
             case "storage": BuildStorage(page); break;
             case "recording": BuildRecording(page); break;
             case "hotkeys": BuildHotKeys(page); break;
+            case "agents": BuildAgents(page); break;
             case "support": BuildSupport(page); break;
         }
         _detail.Content = page;

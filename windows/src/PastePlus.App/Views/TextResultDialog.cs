@@ -288,8 +288,54 @@ internal static class TextResultDialog
                 status.Text = message;
             };
 
+            // 设置里选了 AI 引擎时用不到接口配置；点开对话框后不会再变，不必每次重新判断。
+            var engine = AgentTranslationService.Target(settings.Current);
+            if (engine is not null)
+            {
+                toggleConfig.Visibility = Visibility.Collapsed;
+                ToolTipService.SetToolTip(translate, L($"用 {engine.DisplayName} 翻译（可在「设置 › 截图」中更换）", $"Translate with {engine.DisplayName} (change in Settings › Screenshot)"));
+            }
+
+            async Task RunEngineTranslationAsync(LocalAgentTarget selected)
+            {
+                editor.IsReadOnly = true;
+                translate.IsEnabled = false;
+                progressRing.IsActive = true;
+                progressRing.Visibility = Visibility.Visible;
+                status.Text = L($"{selected.DisplayName} 正在翻译…", $"{selected.DisplayName} is translating…");
+                try
+                {
+                    var (translated, timing) = await AgentTranslationService.TranslateAsync(selected, editor.Text, target.Text, settings.Current, cancelToken);
+                    if (closed) return;
+                    editor.Text = translated;
+                    restoreOriginal.Visibility = Visibility.Visible;
+                    status.Text = L($"翻译完成 · {selected.DisplayName} · {timing.DetailedSummary}", $"Translated · {selected.DisplayName} · {timing.DetailedSummary}");
+                }
+                catch (OperationCanceledException) when (closed || cancelToken.IsCancellationRequested) { }
+                catch (Exception error)
+                {
+                    if (error is not LocalAgentException) Log.Error("AI 翻译失败", error);
+                    if (!closed) status.Text = L("无法翻译：", "Translation failed: ") + error.Message;
+                }
+                finally
+                {
+                    if (!closed)
+                    {
+                        progressRing.IsActive = false;
+                        progressRing.Visibility = Visibility.Collapsed;
+                        editor.IsReadOnly = false;
+                        translate.IsEnabled = true;
+                    }
+                }
+            }
+
             async Task RunTranslationAsync()
             {
+                if (engine is not null)
+                {
+                    await RunEngineTranslationAsync(engine);
+                    return;
+                }
                 if (!TranslationService.HasSavedKey(endpoint.Text)
                     && string.IsNullOrWhiteSpace(key.Password)
                     && !(TranslationEndpointPolicy.TryNormalize(endpoint.Text, out var probe, out _) && probe is { IsLoopback: true }))

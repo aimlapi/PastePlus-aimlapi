@@ -123,6 +123,7 @@ internal sealed partial class ScreenshotWindow
         tools.Children.Add(_ocrButton.Element);
         _translateButton = _chrome.ToolButton(CaptureIcons.Translate, TranslateTooltip(hotKeys.ScreenshotTranslateHotKey), SafeAsync("翻译文字失败", TranslateAsync));
         tools.Children.Add(_translateButton.Element);
+        tools.Children.Add(BuildAgentButton());
         var pinKey = hotKeys.PinHotKey;
         var copyKey = hotKeys.CopyHotKey;
         var pinButton = _chrome.ToolButton(Icons.Pin, _pinEdit is not null
@@ -216,6 +217,7 @@ internal sealed partial class ScreenshotWindow
                     {
                         _toolbarDragging = true;
                         CloseRecordSettings();
+                        HideAgentBubble();
                         toolbar.SetCursor(InputSystemCursorShape.SizeAll);
                         var width = toolbar.ActualWidth > 0 ? toolbar.ActualWidth : ToolbarMinimumWidth;
                         var height = toolbar.ActualHeight > 0 ? toolbar.ActualHeight : 88;
@@ -618,6 +620,7 @@ internal sealed partial class ScreenshotWindow
         _pickButton.Selected = _picking;
         _pickButton.SetTooltip(PickerTooltip(_picking));
         _recordButton.Selected = _recordPanel is not null;
+        _agentButton.Selected = _agentDock is not null;
     }
 
     // ───────────── 选区外观 ─────────────

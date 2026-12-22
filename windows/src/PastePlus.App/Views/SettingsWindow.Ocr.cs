@@ -568,18 +568,58 @@ public sealed partial class SettingsWindow
         statusRow.Children.Add(statusLabel);
         statusRow.Children.Add(actions);
 
-        var translationGroup = GroupWithHelp(
+        var endpointRow = Row(L("API 地址", "Endpoint"), null, endpoint,
+            help: L("支持完整地址或 /v1 Base URL。", "Full endpoint or /v1 base URL."));
+        var modelRow = Row(L("模型", "Model"), null, modelControls,
+            help: L("支持手动输入或点击「获取模型」选择。", "Enter manually or click Models to pick."));
+        var keyRow = Row(L("API Key", "API Key"), null, key,
+            help: L("仅存本机 Windows 凭据库，不写入配置文件。", "Stored only in Windows Credential Manager."));
+
+        // 翻译引擎：默认是下面的自定义接口；选了 AI 引擎就用不到接口配置，把那几行收起来。
+        var engineHost = new Border();
+        StackPanel translationGroup = null!;
+        void SyncTranslationRows()
+        {
+            var custom = AgentTranslationService.Target(_settings.Current) is null;
+            foreach (var row in new FrameworkElement[] { endpointRow, modelRow, keyRow, statusRow }) SetGroupRowVisibility(translationGroup, row, custom);
+        }
+        void BuildEnginePicker(IReadOnlyList<PastePlus.Core.Services.AgentDescriptor> installed)
+        {
+            var settings = _settings.Current;
+            var targets = LocalAgentRuntime.Targets(settings, installed).ToList();
+            var chosen = AgentTranslationService.Target(settings);
+            if (chosen is not null && targets.All(item => item.Id != chosen.Id)) targets.Insert(0, chosen);
+            var picker = WideChoice([L("自定义接口", "Custom API"), .. targets.Select(item => $"{item.DisplayName} · {item.Subtitle}")], chosen is null ? 0 : targets.FindIndex(item => item.Id == chosen.Id) + 1, index =>
+            {
+                _settings.Update(state => state with { ScreenshotTranslationProviderID = index == 0 ? "" : targets[index - 1].Id });
+                SyncTranslationRows();
+            });
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(picker, L("翻译引擎", "Translation Engine"));
+            engineHost.Child = picker;
+        }
+        BuildEnginePicker([]);
+        var engineRow = Row(L("翻译引擎", "Translation Engine"), null, engineHost,
+            help: L("可以改用「AI 与 Agent」里的本机命令行工具或模型服务（Beta）。", "Can use a local CLI or model service from AI & Agents instead (Beta)."));
+
+        translationGroup = GroupWithHelp(
             L("OCR 翻译服务", "OCR Translation Service"),
             L("可选：配置 OpenAI 兼容的 HTTPS 接口（支持直接填写 Base URL 自动补全 /chat/completions，本机 localhost 允许 HTTP），仅在点击翻译时发送文字，支持跟随系统代理。",
                 "Optional: configure an OpenAI-compatible HTTPS API (base URLs auto-complete to /chat/completions; HTTP is allowed for localhost). Text is only sent when you click Translate, following system proxy settings."),
             null,
-            Row(L("API 地址", "Endpoint"), null, endpoint,
-                help: L("支持完整地址或 /v1 Base URL。", "Full endpoint or /v1 base URL.")),
-            Row(L("模型", "Model"), null, modelControls,
-                help: L("支持手动输入或点击「获取模型」选择。", "Enter manually or click Models to pick.")),
-            Row(L("API Key", "API Key"), null, key,
-                help: L("仅存本机 Windows 凭据库，不写入配置文件。", "Stored only in Windows Credential Manager.")),
-            statusRow);
+            engineRow, endpointRow, modelRow, keyRow, statusRow);
+        SyncTranslationRows();
+        var detached = false;
+        _detachPage += () => detached = true;
+        async Task LoadEnginesAsync()
+        {
+            try
+            {
+                var installed = await LocalAgentRuntime.InstalledAsync(_settings.Current);
+                if (!_closed && !detached) BuildEnginePicker(installed);
+            }
+            catch (Exception error) { Log.Error("查找翻译引擎失败", error); }
+        }
+        _ = LoadEnginesAsync();
         RegisterSearchTarget("screenshot_translation", translationGroup);
         return translationGroup;
     }

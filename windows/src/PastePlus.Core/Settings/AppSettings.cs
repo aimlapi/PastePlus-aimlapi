@@ -1,3 +1,4 @@
+using PastePlus.Core.Agents;
 using PastePlus.Core.Services;
 
 namespace PastePlus.Core.Settings;
@@ -681,6 +682,8 @@ public sealed record AppSettings
     public IReadOnlyList<ModelEndpointConfiguration> AgentEndpoints { get; init; } = Array.Empty<ModelEndpointConfiguration>();
     /// <summary>当前激活的模型端点 ID（与 mac activeAgentProviderID 键对齐）。</summary>
     public string ActiveAgentProviderID { get; init; } = "";
+    /// <summary>各本机 CLI 的默认模型与思考强度（与 mac localAgentCLIPreferences 键对齐）。</summary>
+    public IReadOnlyList<LocalAgentCliPreference> LocalAgentCliPreferences { get; init; } = Array.Empty<LocalAgentCliPreference>();
     /// <summary>向 AI 发送截图辅助任务时是否附带图像（与 mac sendImageToAgent 键对齐）。</summary>
     public bool SendImageToAgent { get; init; } = true;
     /// <summary>是否已确认首次使用远程模型端点时的隐私提示（与 mac hasAcceptedRemoteAgentPrivacyNotice 键对齐）。</summary>

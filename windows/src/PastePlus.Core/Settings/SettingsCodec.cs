@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using PastePlus.Core.Agents;
 using PastePlus.Core.Services;
 
 namespace PastePlus.Core.Settings;
@@ -159,6 +160,7 @@ public static class SettingsCodec
             EnableAgentCli = ReadBool(root, "enableAgentCLI") ?? defaults.EnableAgentCli,
             AgentEndpoints = DecodeAgentEndpoints(root["agentEndpoints"] as JsonArray),
             ActiveAgentProviderID = ReadString(root, "activeAgentProviderID")?.Trim() ?? defaults.ActiveAgentProviderID,
+            LocalAgentCliPreferences = DecodeCliPreferences(root["localAgentCLIPreferences"] as JsonArray),
             SendImageToAgent = ReadBool(root, "sendImageToAgent") ?? defaults.SendImageToAgent,
             HasAcceptedRemoteAgentPrivacyNotice = ReadBool(root, "hasAcceptedRemoteAgentPrivacyNotice") ?? defaults.HasAcceptedRemoteAgentPrivacyNotice,
             TodoPanelOnLeft = ReadString(root, "todoPanelPlacement") == "left",
@@ -283,6 +285,7 @@ public static class SettingsCodec
         root["enableAgentCLI"] = settings.EnableAgentCli;
         root["agentEndpoints"] = EncodeAgentEndpoints(settings.AgentEndpoints);
         root["activeAgentProviderID"] = settings.ActiveAgentProviderID ?? "";
+        root["localAgentCLIPreferences"] = EncodeCliPreferences(settings.LocalAgentCliPreferences);
         root["sendImageToAgent"] = settings.SendImageToAgent;
         root["hasAcceptedRemoteAgentPrivacyNotice"] = settings.HasAcceptedRemoteAgentPrivacyNotice;
         root["todoPanelPlacement"] = settings.TodoPanelOnLeft ? "left" : "right";
@@ -1007,6 +1010,26 @@ public static class SettingsCodec
             ["isEnabled"] = item.IsEnabled,
         }).ToArray());
     }
+
+    private static IReadOnlyList<LocalAgentCliPreference> DecodeCliPreferences(JsonArray? array)
+    {
+        if (array is null || array.Count == 0) return Array.Empty<LocalAgentCliPreference>();
+        IReadOnlyList<LocalAgentCliPreference> items = Array.Empty<LocalAgentCliPreference>();
+        foreach (var node in array.OfType<JsonObject>())
+        {
+            if (ReadNonEmptyString(node, "agentID") is { } id)
+                items = LocalAgentCliPreference.Upsert(new(id, ReadString(node, "model"), ReadString(node, "effort")), items);
+        }
+        return items;
+    }
+
+    private static JsonArray EncodeCliPreferences(IReadOnlyList<LocalAgentCliPreference>? items) =>
+        new((items ?? []).Select(item => (JsonNode)new JsonObject
+        {
+            ["agentID"] = item.AgentId,
+            ["model"] = item.Model,
+            ["effort"] = item.Effort,
+        }).ToArray());
 
     private static IReadOnlyList<ModelEndpointConfiguration> DecodeAgentEndpoints(JsonArray? array)
     {

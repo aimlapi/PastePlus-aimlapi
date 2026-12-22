@@ -243,6 +243,7 @@ internal sealed partial class ScreenshotWindow
         _lockedOccludedWindow = 0;
         _backgroundRefreshEpoch++;
         _region = entry.Region;
+        ResetAgent();
         _document.Clear();
         foreach (var annotation in entry.Annotations) _document.Add(annotation);
         _locked = true;

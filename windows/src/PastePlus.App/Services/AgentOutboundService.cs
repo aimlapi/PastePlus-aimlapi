@@ -121,6 +121,7 @@ internal static class AgentOutboundService
                 return L($"已发送到 {agent.DisplayName}。", $"Sent to {agent.DisplayName}.");
         }
 
+        if (await LaunchForPasteAsync(agent).ConfigureAwait(true) is { } opened) return opened;
         return L($"已复制内容，请切到 {agent.DisplayName} 后粘贴（Ctrl+V）。", $"Copied to clipboard. Switch to {agent.DisplayName} and paste.");
     }
 
@@ -156,8 +157,17 @@ internal static class AgentOutboundService
                 return L($"已发送到 {agent.DisplayName}。", $"Sent to {agent.DisplayName}.");
         }
 
+        if (await LaunchForPasteAsync(agent).ConfigureAwait(true) is { } opened) return opened;
         return L($"已复制图片，请切到 {agent.DisplayName} 后粘贴（Ctrl+V）。", $"Copied image. Switch to {agent.DisplayName} and paste.");
     }
+
+    /// <summary>
+    /// 应用没在运行时替用户打开它，但不自动粘贴：刚启动的应用可能还停在加载或登录页，
+    /// 按键会落到错误的地方。内容已在剪贴板，让用户自己按 Ctrl+V。
+    /// </summary>
+    private static async Task<string?> LaunchForPasteAsync(AgentDescriptor agent) => await DesktopAgentLocator.LaunchAsync(agent).ConfigureAwait(true)
+        ? L($"已打开 {agent.DisplayName}，内容在剪贴板里，就绪后按 Ctrl+V 粘贴。", $"Opened {agent.DisplayName}. The content is on the clipboard; press Ctrl+V when it is ready.")
+        : null;
 
     private static WindowHandle? FindRunningWindow(AgentDescriptor agent)
     {
@@ -293,6 +303,9 @@ internal static class AgentOutboundService
 
         return await WriteExportBytesAsync(Encoding.UTF8.GetBytes(text), ".txt").ConfigureAwait(false);
     }
+
+    /// <summary>把 PNG 长边缩到上限以内；本来就不大时原样返回。</summary>
+    public static async Task<byte[]> DownscalePngAsync(byte[] png, int maxPixelEdge) => (await DownscaleImageIfNeededAsync(png, ".png", maxPixelEdge).ConfigureAwait(false)).Bytes;
 
     private static async Task<(byte[] Bytes, string Extension, bool Changed)> DownscaleImageIfNeededAsync(
         byte[] bytes,

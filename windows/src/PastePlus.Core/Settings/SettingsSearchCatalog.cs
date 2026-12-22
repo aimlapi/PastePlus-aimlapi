@@ -28,7 +28,7 @@ public sealed record SettingsSearchEntry(
 }
 
 /// <summary>
-/// 设置窗口跨语言搜索目录（对齐 macOS SettingsSearchCatalog.swift，覆盖 Windows 全部 8 个分区）。
+/// 设置窗口跨语言搜索目录（对齐 macOS SettingsSearchCatalog.swift，覆盖 Windows 全部 9 个分区）。
 /// 每次访问 <see cref="Entries"/> 按当前语言实时生成，支持中英文多词不区分大小写匹配。
 /// </summary>
 public static class SettingsSearchCatalog
@@ -42,6 +42,7 @@ public static class SettingsSearchCatalog
         "storage" => L("历史与存储", "History & Storage"),
         "screenshot" => L("截图", "Screenshot"),
         "recording" => L("录屏", "Recording"),
+        "agents" => L("AI 与 Agent", "AI & Agents"),
         "support" => L("关于与支持", "About & Support"),
         _ => sectionId,
     };
@@ -360,7 +361,7 @@ public static class SettingsSearchCatalog
             GroupTitle: L("OCR 翻译服务", "OCR Translation Service"),
             Title: L("OCR 翻译 API 地址、模型与凭据密钥", "OCR Translation Endpoint, Model & API Key"),
             Summary: L("配置 OpenAI 兼容翻译接口、获取模型列表、测试连接并安全保存 API Key", "Configure OpenAI-compatible translation endpoint, fetch models, test connection, and store key"),
-            Keywords: "screenshot 截图 ocr translation translate openai endpoint model api key 翻译 接口 模型 密钥",
+            Keywords: "screenshot 截图 ocr translation translate openai endpoint model api key engine ai 翻译 接口 模型 密钥 引擎",
             TargetId: "screenshot_translation"),
         new(
             Id: "cap.quick_presets",
@@ -438,6 +439,45 @@ public static class SettingsSearchCatalog
             Summary: L("配置录制倒计时、光标、点击波纹与快捷键提示", "Configure countdown, cursor visibility, click ripples, and keystroke overlay"),
             Keywords: "recording 录屏 countdown cursor click keystroke overlay 倒计时 光标 点击波纹 按键显示",
             TargetId: "recording_overlays"),
+
+        // ───────────── AI 与 Agent (agents) ─────────────
+        new(
+            Id: "ai.engine",
+            SectionId: "agents",
+            SectionTitle: SectionTitle("agents"),
+            GroupTitle: L("AI 引擎", "AI Engine"),
+            Title: L("默认引擎、模型与思考强度", "Default Engine, Model & Reasoning Effort"),
+            Summary: L("选择截图 AI 助手使用的命令行工具或模型服务，并测试是否可用", "Choose the CLI or model service used by the screenshot AI Assistant, and test it"),
+            Keywords: "ai agent assistant engine model effort claude codex antigravity gemini opencode ctrl+k beta 助手 引擎 模型 思考 强度 截图 附带 画面 测试",
+            TargetId: "agents_engine"),
+        new(
+            Id: "ai.outbound",
+            SectionId: "agents",
+            SectionTitle: SectionTitle("agents"),
+            GroupTitle: L("外发到 AI 应用", "Send to AI Apps"),
+            Title: L("发送到 AI 的默认目标与图片尺寸", "Send to AI Target & Image Size"),
+            Summary: L("设置「发送到 AI」的首选应用和图片长边上限", "Set the preferred app for Send to AI and the max image edge"),
+            Keywords: "ai agent send claude chatgpt cursor doubao 豆包 发送 外发 目标 图片 长边 缩放 token",
+            TargetId: "agents_outbound"),
+        new(
+            Id: "ai.services",
+            SectionId: "agents",
+            SectionTitle: SectionTitle("agents"),
+            GroupTitle: L("模型服务", "Model Services"),
+            Title: L("Ollama、LM Studio 与兼容接口", "Ollama, LM Studio & Compatible APIs"),
+            Summary: L("扫描本机模型服务，或添加 OpenAI 兼容、Anthropic 接口", "Scan local model services, or add OpenAI-compatible and Anthropic APIs"),
+            Keywords: "ai model service ollama lm studio openai anthropic deepseek openrouter api key endpoint local 模型 服务 接口 本地 大模型 密钥",
+            TargetId: "agents_services"),
+        new(
+            Id: "ai.custom",
+            SectionId: "agents",
+            SectionTitle: SectionTitle("agents"),
+            GroupTitle: L("自定义目标", "Custom Targets"),
+            Title: L("添加其他 AI 应用或命令行工具", "Add Other AI Apps or CLIs"),
+            Summary: L("把内置列表以外的程序加入「发送到 AI」", "Add programs outside the built-in list to Send to AI"),
+            Keywords: "ai agent custom target app cli exe 自定义 目标 应用 命令行 程序",
+            ExpandAdvanced: true,
+            TargetId: "agents_custom"),
 
         // ───────────── 关于与支持 (support) ─────────────
         new(

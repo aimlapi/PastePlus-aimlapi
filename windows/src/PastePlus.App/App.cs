@@ -1048,6 +1048,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
                 {
                     var window = new ScreenshotWindow(host, frame, Palette.For(_settings.Current), windows, _settings, CopyScreenshotImageAsync, _history.CopyTextAsync, PinScreenshotAsync, EndScreenshot,
                         message => _notifier.Show("PastePlus", message), spatialIndex: spatialIndex, session: session, monitorIndex: index,
+                        openAgentSettings: () => { OpenSettings(); _settingsWindow?.ShowSection("agents"); },
                         onScreenshotSaved: () => _soundFeedback.Play(SoundFeedbackEvent.ScreenshotCaptured)) { PostSelectionIntent = intent.PostSelectionAction, ActivePreset = intent.Preset };
                     window.MediaWindowOpened += (_, media) => TrackMediaWindow(media);
                     session.RegisterWindow(window);

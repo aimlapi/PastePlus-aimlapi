@@ -14,6 +14,7 @@ public class SettingsSearchCatalogTests
         "storage",
         "screenshot",
         "recording",
+        "agents",
         "support",
     ];
 
@@ -21,7 +22,7 @@ public class SettingsSearchCatalogTests
     [InlineData(ResolvedAppLanguage.ZhHans)]
     [InlineData(ResolvedAppLanguage.ZhHant)]
     [InlineData(ResolvedAppLanguage.En)]
-    public void CatalogCoversAllEightWindowsSectionsWithValidMetadata(ResolvedAppLanguage language)
+    public void CatalogCoversAllWindowsSectionsWithValidMetadata(ResolvedAppLanguage language)
     {
         using var _ = AppLocalization.WithResolvedLanguage(language);
         var entries = SettingsSearchCatalog.Entries;
@@ -56,6 +57,9 @@ public class SettingsSearchCatalogTests
 
     [Theory]
     [InlineData("PP-OCRv6", "screenshot")]
+    [InlineData("ollama", "agents")]
+    [InlineData("claude 引擎", "agents")]
+    [InlineData("发送 ai", "agents")]
     [InlineData("OCR translation", "screenshot")]
     [InlineData("翻译 密钥", "screenshot")]
     [InlineData("毛玻璃 透明度", "theme")]
