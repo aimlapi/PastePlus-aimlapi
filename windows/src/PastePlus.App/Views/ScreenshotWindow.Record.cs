@@ -29,6 +29,8 @@ internal sealed partial class ScreenshotWindow
         _recordDraft = saved with { Duration = Core.Recording.RecordingQuality.NormalizeDuration(saved.Duration, saved.Gif) };
         _recordPanel = _chrome.Panel(BuildRecordSettings(), new Microsoft.UI.Xaml.Thickness(12), fill: _chrome.SettingsFill);
         _recordPanel.Width = RecordPanelWidth;
+        // 高缩放的小屏幕放不下全部选项时，中间滚动，「开始录制」始终可见。
+        if (_overlay.ActualHeight > 0) _recordPanel.MaxHeight = Math.Max(200, _overlay.ActualHeight - 24);
         _recordPanel.PointerPressed += (_, args) => args.Handled = true;
         _recordPanel.PointerMoved += (_, args) => args.Handled = true;
         _recordPanel.DoubleTapped += (_, args) => args.Handled = true;
@@ -68,7 +70,7 @@ internal sealed partial class ScreenshotWindow
         Canvas.SetTop(_recordPanel, Math.Max(margin, y));
     }
 
-    private StackPanel BuildRecordSettings()
+    private Grid BuildRecordSettings()
     {
         var c = _chrome;
         var panel = new StackPanel { Spacing = 8 };
@@ -240,15 +242,24 @@ internal sealed partial class ScreenshotWindow
         RefreshAvailability();
         RefreshEstimate();
 
-        var actions = new Grid { Margin = new Microsoft.UI.Xaml.Thickness(0, 4, 0, 0) };
+        var actions = new Grid { Margin = new Microsoft.UI.Xaml.Thickness(0, 12, 0, 0) };
         var cancel = c.TextButton(L("取消", "Cancel"), L("取消录屏（Esc）", "Cancel Recording (Esc)"), CloseRecordSettings);
         var start = c.TextButton(L("开始录制", "Record"), L("开始录制（回车）", "Start Recording (Enter)"), SafeAsync("开始录屏失败", StartRecordingAsync), CaptureIcons.Record);
         start.Selected = true;
         start.Element.HorizontalAlignment = HorizontalAlignment.Right;
         actions.Children.Add(cancel.Element);
         actions.Children.Add(start.Element);
-        panel.Children.Add(actions);
-        panel.KeyDown += async (_, args) =>
+        var content = new Grid();
+        content.RowDefinitions.Add(new RowDefinition());
+        content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        content.Children.Add(new ScrollViewer
+        {
+            Content = panel, IsTabStop = false, HorizontalScrollMode = ScrollMode.Disabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        });
+        Grid.SetRow(actions, 1);
+        content.Children.Add(actions);
+        content.KeyDown += async (_, args) =>
         {
             try
             {
@@ -257,7 +268,7 @@ internal sealed partial class ScreenshotWindow
             }
             catch (Exception error) { Log.Error("录屏设置按键处理失败", error); }
         };
-        return panel;
+        return content;
     }
 
     private string DirectoryOrDownloads() =>

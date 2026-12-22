@@ -84,6 +84,7 @@ internal sealed class TrayWindow : Window
     private Palette _palette = Palette.Paper;
     private StackPanel _tabs = null!;
     private Border _deleteButton = null!;
+    private FrameworkElement? _selectedTabPill;
     private TextBox _search = null!;
     private StackPanel _collectingHost = null!;
     private Grid _listHost = null!;
@@ -319,6 +320,8 @@ internal sealed class TrayWindow : Window
         Activate();
         WindowHelper.BringToForeground(Hwnd);
         Reload();
+        // 内容没变时标签栏不会重建，这里保证当前标签露出来，不沿用上次的滚动位置。
+        _selectedTabPill?.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
         _search.Focus(FocusState.Programmatic);
     }
 
@@ -389,24 +392,23 @@ internal sealed class TrayWindow : Window
         _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
         _tabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
-        var tabsScroller = new ScrollViewer { Content = _tabs, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollMode = ScrollMode.Enabled, VerticalScrollMode = ScrollMode.Disabled };
-        // 待办和二维码不提供批量删除；按钮占位保留，右侧按钮不会跟着移动。
+        var tabsScroller = new ScrollViewer { Content = _tabs, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollMode = ScrollMode.Enabled, VerticalScrollMode = ScrollMode.Disabled, Padding = new Thickness(8) };
+        _root.Children.Add(tabsScroller);
+
+        // 搜索框与按钮同一行，标签栏独占整行。待办和二维码不提供批量删除，此时搜索框占用删除按钮的位置。
         _deleteButton = IconButton(_palette, Icons.Delete, L("删除当前分类的记录", "Delete Items in Current Tab"), ShowDeleteConfirmation);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Margin = new Thickness(4, 0, 0, 0) };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         buttons.Children.Add(_deleteButton);
         buttons.Children.Add(IconButton(_palette, Icons.History, L("打开完整历史", "Open Full History"), () => { Hide(); HistoryRequested?.Invoke(this, EventArgs.Empty); }));
         buttons.Children.Add(IconButton(_palette, Icons.Settings, L("打开设置", "Open Settings"), () => { Hide(); SettingsRequested?.Invoke(this, EventArgs.Empty); }));
-        var header = new Grid { Padding = new Thickness(8) };
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var searchRow = new Grid { Margin = new Thickness(8, 0, 8, 8), ColumnSpacing = 6 };
+        searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(buttons, 1);
-        header.Children.Add(tabsScroller);
-        header.Children.Add(buttons);
-        _root.Children.Add(header);
-
-        var search = BuildSearch();
-        Grid.SetRow(search, 1);
-        _root.Children.Add(search);
+        searchRow.Children.Add(BuildSearch());
+        searchRow.Children.Add(buttons);
+        Grid.SetRow(searchRow, 1);
+        _root.Children.Add(searchRow);
 
         _collectingHost = new StackPanel { Spacing = 6, Margin = new Thickness(8, 0, 8, 8), Visibility = Visibility.Collapsed };
         Grid.SetRow(_collectingHost, 2);
@@ -530,7 +532,6 @@ internal sealed class TrayWindow : Window
         var pill = new Border
         {
             Height = 32,
-            Margin = new Thickness(8, 0, 8, 8),
             Padding = new Thickness(12, 0, 4, 0),
             CornerRadius = new CornerRadius(_palette.PillCorner),
             Background = Palette.Brush(_palette.BgHighlight),
@@ -554,13 +555,15 @@ internal sealed class TrayWindow : Window
             var pill = new FilterPill(_palette, tab.Title(), _palette.Accent, () => SelectTab(tab), compact: true);
             ToolTipService.SetToolTip(pill.Element, L($"{tab.Title()}（Ctrl+{i + 1}）", $"{tab.Title()} (Ctrl+{i + 1})"));
             pill.SetSelected(_tab == tab);
-            // 系统字体放大时标签可能放不下，切换后把选中的标签滚进视野。
-            if (_tab == tab) pill.Element.Loaded += (_, _) => pill.Element.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+            // 标签多或系统字体放大时可能放不下，切换后把选中的标签滚进视野。
+            if (_tab == tab)
+            {
+                _selectedTabPill = pill.Element;
+                pill.Element.Loaded += (_, _) => pill.Element.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+            }
             _tabs.Children.Add(pill.Element);
         }
-        var deletable = DeleteScope is not null;
-        _deleteButton.Opacity = deletable ? 1 : 0;
-        _deleteButton.IsHitTestVisible = deletable;
+        _deleteButton.Visibility = DeleteScope is not null ? Visibility.Visible : Visibility.Collapsed;
         _search.PlaceholderText = L($"搜索{_tab.Title()}", $"Search {_tab.Title()}");
     }
 

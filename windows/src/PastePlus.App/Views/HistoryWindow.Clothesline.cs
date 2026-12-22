@@ -480,25 +480,16 @@ public sealed partial class HistoryWindow
         _collectingHost = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
         var (countChip, count) = StatusChip(_palette, Icons.History);
         _count = count;
-        _folderToolbarButton = IconButton(_palette, Icons.Folder, L("收藏到收藏夹（Ctrl+G 新建收藏夹）", "Add to Folder (Ctrl+G for New Folder)"), () => ShowToolbarFolderMenu(_folderToolbarButton));
-        AutomationProperties.SetName(_folderToolbarButton, L("收藏到收藏夹", "Add to Folder"));
-        _multiSelectToolbarButton = IconButton(_palette, Icons.MultiSelect, L("多选（Ctrl 或 Shift 点击卡片也可以）", "Multi-Select (or Ctrl/Shift-click cards)"), EnterMultiSelect);
-        AutomationProperties.SetName(_multiSelectToolbarButton, L("多选", "Multi-Select"));
-        _deleteToolbarButton = IconButton(_palette, Icons.Delete, L("删除当前分类的记录", "Delete Items in Current Filter"), ShowDeleteConfirmation);
         _standardHeader = new Grid { ColumnSpacing = 12 };
         var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         foreach (var element in new FrameworkElement[]
         {
-            IconButton(_palette, Icons.Refresh, L("回到最新记录", "Back to Latest"), ResetToLatest),
+            IconButton(_palette, Icons.BackToStart, L("回到最新记录", "Back to Latest"), ResetToLatest),
             _searchPill,
             BuildFilters(4),
             _collectingHost,
             countChip,
-            _folderToolbarButton,
-            _multiSelectToolbarButton,
-            _deleteToolbarButton,
-            IconButton(_palette, Icons.Settings, L("打开设置", "Open Settings"), OpenSettings),
-            IconButton(_palette, Icons.Close, L("关闭复制面板（Esc）", "Close History Panel (Esc)"), Hide),
+            BuildToolbarActions(),
         })
         {
             element.VerticalAlignment = VerticalAlignment.Center;

@@ -234,17 +234,11 @@ internal sealed partial class CollageWindow : Window
     {
         var header = new Grid { Padding = new Thickness(14, 0, 14, 0), ColumnSpacing = 14, Background = Palette.Brush(_palette.BgElevated) };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition());
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var title = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        title.Children.Add(Glyph("", 14, _palette.Accent));
-        title.Children.Add(Label(L("拼图", "Collage"), 15, _palette.TextPrimary, FontWeights.SemiBold));
-        header.Children.Add(title);
         _aspectChoices = CreateSegmented(_palette, AspectTitles, _aspect, index => { _aspect = index; Changed(); }, minItemWidth: 40);
         _aspectChoices.Root.VerticalAlignment = VerticalAlignment.Center;
         ToolTipService.SetToolTip(_aspectChoices.Root, L("画布比例（切换时保留当前版式）", "Canvas aspect ratio (keeps current layout)"));
-        Grid.SetColumn(_aspectChoices.Root, 1);
         header.Children.Add(_aspectChoices.Root);
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         var export = Label(L("导出", "Export"), 11, _palette.TextMuted);
@@ -257,7 +251,7 @@ internal sealed partial class CollageWindow : Window
         right.Children.Add(CommandButton(L("长图切页…", "Long Pager…"), Icons.Grid, L("将长截图按空白行智能切分为多张图片导出", "Split a long image into multiple pages at whitespace gaps"), prominent: false, OpenLongPagerDialogAsync));
         right.Children.Add(CommandButton(L("复制", "Copy"), Icons.Copy, L("复制拼图到剪贴板（Ctrl+C）", "Copy collage to clipboard (Ctrl+C)"), prominent: false, () => ExportAsync(save: false)));
         right.Children.Add(CommandButton(L("导出图片", "Export Image"), Icons.Download, L("保存拼图图片（Ctrl+S）", "Save collage image (Ctrl+S)"), prominent: true, () => ExportAsync(save: true)));
-        Grid.SetColumn(right, 3);
+        Grid.SetColumn(right, 2);
         header.Children.Add(right);
         return header;
     }

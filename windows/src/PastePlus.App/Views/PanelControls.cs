@@ -26,6 +26,7 @@ internal static class PanelControls
     /// <summary>Segoe Fluent Icons 字形，对应 mac 版用到的 Lucide 图标。</summary>
     public static class Icons
     {
+        public const string BackToStart = "\uE892"; // mac arrow.left.to.line（回到最新记录）
         public const string Refresh = "";
         public const string Search = "";
         public const string History = "";
@@ -313,6 +314,16 @@ internal static class PanelControls
         ToolTipService.SetToolTip(button, tooltip);
         return button;
     }
+
+    /// <summary>工具栏里分隔两组按钮的竖线。</summary>
+    public static Border ToolbarDivider(Palette palette) => new()
+    {
+        Width = 1,
+        Height = 18,
+        Margin = new Thickness(4, 0, 4, 0),
+        VerticalAlignment = VerticalAlignment.Center,
+        Background = Palette.Brush(palette.Border),
+    };
 
     /// <summary>“N 条”状态胶囊：高 28，bgHighlight 底 + border 描边，12pt semibold。</summary>
     public static (Border Chip, TextBlock Text) StatusChip(Palette palette, string glyph)

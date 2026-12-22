@@ -688,25 +688,19 @@ public sealed partial class HistoryWindow : Window
         foreach (var width in new[]
         {
             GridLength.Auto, GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star),
-            GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto
+            GridLength.Auto, GridLength.Auto, GridLength.Auto
         })
         {
             _standardHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
         }
 
-        var refresh = IconButton(_palette, Icons.Refresh, L("回到最新记录", "Back to Latest"), ResetToLatest);
+        var refresh = IconButton(_palette, Icons.BackToStart, L("回到最新记录", "Back to Latest"), ResetToLatest);
         _searchPill = BuildSearch(180);
         var filters = BuildFilters(4);
         _collectingHost = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
         var (countChip, count) = StatusChip(_palette, Icons.History);
         _count = count;
-        _folderToolbarButton = IconButton(_palette, Icons.Folder, L("收藏到收藏夹（Ctrl+G 新建收藏夹）", "Add to Folder (Ctrl+G for New Folder)"), () => ShowToolbarFolderMenu(_folderToolbarButton));
-        AutomationProperties.SetName(_folderToolbarButton, L("收藏到收藏夹", "Add to Folder"));
-        _multiSelectToolbarButton = IconButton(_palette, Icons.MultiSelect, L("多选（Ctrl 或 Shift 点击卡片也可以）", "Multi-Select (or Ctrl/Shift-click cards)"), EnterMultiSelect);
-        AutomationProperties.SetName(_multiSelectToolbarButton, L("多选", "Multi-Select"));
-        _deleteToolbarButton = IconButton(_palette, Icons.Delete, L("删除当前分类的记录", "Delete Items in Current Filter"), ShowDeleteConfirmation);
-        var settings = IconButton(_palette, Icons.Settings, L("打开设置", "Open Settings"), OpenSettings);
-        var close = IconButton(_palette, Icons.Close, L("关闭复制面板（Esc）", "Close History Panel (Esc)"), Hide);
+        var actions = BuildToolbarActions();
 
         var column = 0;
         foreach (var element in new FrameworkElement[] { refresh, _searchPill, filters })
@@ -716,7 +710,7 @@ public sealed partial class HistoryWindow : Window
             _standardHeader.Children.Add(element);
         }
         column = 4;
-        foreach (var element in new FrameworkElement[] { _collectingHost, countChip, _folderToolbarButton, _multiSelectToolbarButton, _deleteToolbarButton, settings, close })
+        foreach (var element in new FrameworkElement[] { _collectingHost, countChip, actions })
         {
             element.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(element, column++);
@@ -728,6 +722,30 @@ public sealed partial class HistoryWindow : Window
         host.Children.Add(_standardHeader);
         host.Children.Add(_multiSelectHeader);
         return host;
+    }
+
+    /// <summary>工具栏右侧按钮（卡片栏与晾衣架共用）：竖线左边作用于当前卡片，右边作用于整个面板。</summary>
+    private StackPanel BuildToolbarActions()
+    {
+        _folderToolbarButton = IconButton(_palette, Icons.Folder, L("收藏到收藏夹（Ctrl+G 新建收藏夹）", "Add to Folder (Ctrl+G for New Folder)"), () => ShowToolbarFolderMenu(_folderToolbarButton));
+        AutomationProperties.SetName(_folderToolbarButton, L("收藏到收藏夹", "Add to Folder"));
+        _multiSelectToolbarButton = IconButton(_palette, Icons.MultiSelect, L("多选（Ctrl 或 Shift 点击卡片也可以）", "Multi-Select (or Ctrl/Shift-click cards)"), EnterMultiSelect);
+        AutomationProperties.SetName(_multiSelectToolbarButton, L("多选", "Multi-Select"));
+        _deleteToolbarButton = IconButton(_palette, Icons.Delete, L("删除当前分类的记录", "Delete Items in Current Filter"), ShowDeleteConfirmation);
+        return new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+            Children =
+            {
+                _folderToolbarButton,
+                ToolbarDivider(_palette),
+                _multiSelectToolbarButton,
+                _deleteToolbarButton,
+                IconButton(_palette, Icons.Settings, L("打开设置", "Open Settings"), OpenSettings),
+                IconButton(_palette, Icons.Close, L("关闭复制面板（Esc）", "Close History Panel (Esc)"), Hide),
+            },
+        };
     }
 
     private Color TabTint(HistoryTab tab) => tab switch

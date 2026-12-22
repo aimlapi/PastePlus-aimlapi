@@ -309,15 +309,22 @@ internal sealed class UtilitiesWindow : Window
         meta.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         meta.ColumnDefinitions.Add(new ColumnDefinition());
         meta.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var priority = new Border
+        // 「普通」是默认值，不给每张卡片都挂一枚标签；此时分类从第一列开始，不留空隙。
+        var hasPriority = todo.Priority is "low" or "high";
+        if (hasPriority)
         {
-            Padding = new Thickness(7, 2, 7, 2), CornerRadius = new CornerRadius(_palette.ControlCorner), Background = Palette.Brush(accent, 0.14),
-            Child = Label(PriorityTitle(todo.Priority), 10, accent, FontWeights.Bold),
-        };
-        meta.Children.Add(priority);
+            var tint = todo.Priority == "high" && !todo.Completed ? _palette.Danger : _palette.TextMuted;
+            meta.Children.Add(new Border
+            {
+                Padding = new Thickness(7, 2, 7, 2), CornerRadius = new CornerRadius(_palette.ControlCorner), Background = Palette.Brush(tint, 0.14),
+                Child = Label(PriorityTitle(todo.Priority), 10, tint, FontWeights.Bold),
+            });
+        }
         var category = Label(TodoRecord.DisplayCategory(todo.Category), 10, _palette.TextMuted, FontWeights.SemiBold);
         category.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(category, 1); meta.Children.Add(category);
+        Grid.SetColumn(category, hasPriority ? 1 : 0);
+        Grid.SetColumnSpan(category, hasPriority ? 1 : 2);
+        meta.Children.Add(category);
         if (DueLabel(todo, due) is { } dueText)
         {
             var status = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
@@ -329,7 +336,6 @@ internal sealed class UtilitiesWindow : Window
         var main = new Grid { Padding = new Thickness(10, 0, 10, 12), ColumnSpacing = 10 };
         main.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         main.ColumnDefinitions.Add(new ColumnDefinition());
-        main.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var check = new Border
         {
             Width = 28, Height = 28, Background = Palette.Brush(Color.FromArgb(0, 0, 0, 0)), VerticalAlignment = VerticalAlignment.Top,
@@ -359,12 +365,17 @@ internal sealed class UtilitiesWindow : Window
             texts.Children.Add(detail);
         }
         Grid.SetColumn(texts, 1); main.Children.Add(texts);
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Top, Opacity = selected ? 1 : 0.55 };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
         actions.Children.Add(SmallIcon("", L("编辑待办", "Edit Todo"), _palette.TextSecondary, () => _ = EditTodoAsync(todo)));
         if (Uri.TryCreate(todo.Link, UriKind.Absolute, out var link) && link.Scheme is "http" or "https")
             actions.Children.Add(SmallIcon("", L("打开链接", "Open Link"), _palette.TextSecondary, () => _ = Launcher.LaunchUriAsync(link)));
         actions.Children.Add(SmallIcon(Icons.Delete, L("删除待办", "Delete Todo"), _palette.Danger, () => DeleteTodo(todo)));
-        Grid.SetColumn(actions, 2); main.Children.Add(actions);
+        // 悬停或选中时浮在卡片右下角，平时不占标题宽度；底色不透明，半透明主题下不会和文字叠在一起。
+        var actionsHost = new Border
+        {
+            Padding = new Thickness(3), Margin = new Thickness(6), CornerRadius = new CornerRadius(_palette.ControlCorner), Background = Palette.Brush(Palette.OpaqueComposite(_palette.BgElevated, _palette.BgBase)),
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Child = actions,
+        };
 
         var stack = new StackPanel();
         stack.Children.Add(meta);
@@ -375,22 +386,29 @@ internal sealed class UtilitiesWindow : Window
         body.ColumnDefinitions.Add(new ColumnDefinition());
         body.Children.Add(bar);
         Grid.SetColumn(stack, 1); body.Children.Add(stack);
+        Grid.SetColumn(actionsHost, 1); body.Children.Add(actionsHost);
         var overdue = due == Due.Overdue && !todo.Completed;
         var card = new Border
         {
             Child = body, CornerRadius = new CornerRadius(_palette.CardCorner),
         };
+        var hovering = false;
+        void ShowActions(bool visible)
+        {
+            actionsHost.Opacity = visible ? 1 : 0;
+            actionsHost.IsHitTestVisible = visible;
+        }
         void ApplySelection(bool isSelected)
         {
             bar.Background = Palette.Brush(isSelected ? accent : Palette.Alpha(accent, 0.55));
-            actions.Opacity = isSelected ? 1 : 0.55;
+            ShowActions(isSelected || hovering);
             card.BorderThickness = new Thickness(isSelected ? _palette.SelectionBorderWidth : 1);
             card.Background = Palette.Brush(isSelected ? Palette.Alpha(_palette.Accent, 0.08) : _palette.BgElevated);
             card.BorderBrush = Palette.Brush(isSelected ? Palette.Alpha(_palette.Accent, 0.7) : overdue ? Palette.Alpha(_palette.Danger, 0.5) : _palette.Border);
         }
         ApplySelection(selected);
-        card.PointerEntered += (_, _) => actions.Opacity = 1;
-        card.PointerExited += (_, _) => actions.Opacity = _selected == todo.Id ? 1 : 0.55;
+        card.PointerEntered += (_, _) => { hovering = true; ShowActions(true); };
+        card.PointerExited += (_, _) => { hovering = false; ShowActions(_selected == todo.Id); };
         card.Tapped += (_, _) => SelectTodo(todo.Id);
         card.DoubleTapped += (_, _) => _ = EditTodoAsync(todo);
         return (card, ApplySelection);
