@@ -45,9 +45,14 @@ public static class Input {
     }
     public static void Wheel(int delta) { mouse_event(0x0800, 0, 0, unchecked((uint)delta), UIntPtr.Zero); }
     public static void Move(int x, int y) { SetCursorPos(x, y); }
-    // 悬停：只改光标位置不会触发界面的进入事件，要跟着发真实的移动消息。
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+    // 悬停：SetCursorPos 和位移为 0 的移动都不算真实输入，界面收不到进入事件；按绝对坐标逐步移过去。
     public static void Hover(int x, int y) {
-        for (var step = 10; step >= 0; step--) { SetCursorPos(x - step, y + step); mouse_event(1, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(20); }
+        int width = GetSystemMetrics(0), height = GetSystemMetrics(1);
+        for (var step = 12; step >= 0; step--) {
+            mouse_event(0x8001, ((x - step * 2) * 65536 + 32768) / width, ((y + step * 2) * 65536 + 32768) / height, 0, UIntPtr.Zero);
+            System.Threading.Thread.Sleep(25);
+        }
     }
     public static void Click(int x, int y) {
         SetCursorPos(x, y); System.Threading.Thread.Sleep(80);
@@ -335,7 +340,7 @@ Step 'clothesline' {
     # 已在运行时再启动一次会让它打开历史面板（刚启动时全局快捷键拿不到前台，面板会立刻收起）。
     Start-Process $Exe; Start-Sleep -Seconds 3
     Snap '09-clothesline'
-    [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point 512, 455
+    [Input]::Hover(512, 455)
     Start-Sleep -Seconds 2
     Snap '10-clothesline-toolbar'
     [Input]::Chord($esc); Start-Sleep -Seconds 1
