@@ -2,6 +2,18 @@
 
 基线：macOS `main` 的 `23fa47a`（0.18.9），Windows 分支 `codex/windows-tray-capture`（2026-11-16 已合并入 main）。目标为完成既定 0.5–0.9 主线及后置待办、二维码后，再做一次对齐补充；Windows x64 打包成功为当前验收标准，不代表所有 UI 和系统集成已运行验收。
 
+## AI 功能对齐（2026-12-22，分支 `cindy/optimistic-kernighan`，尚未发布）
+
+| mac 功能 | Windows |
+| --- | --- |
+| 截图 AI 助手 `⌘K`、悬停快捷操作、处理中光晕与徽章 | 已做：`Ctrl+K`，长截图与钉图编辑窗口除外 |
+| 本机 CLI 引擎（Claude Code / Codex / Antigravity / Gemini / OpenCode），模型与思考强度 | 已做 |
+| 模型服务（OpenAI 兼容、Anthropic、Ollama、LM Studio），本机扫描 | 已做，API Key 存 Windows 凭据库 |
+| 截图翻译使用 AI 引擎 | 已做；译文覆盖原图未做 |
+| 设置 › AI 与 Agent、自定义目标 | 已做 |
+| 发送到 AI：已安装优先、打开应用 | 已做；应用没在运行时打开后由用户自己粘贴 |
+| `pasteplus` 命令与 MCP | 已做：主程序自带，经命名管道通信，9 个工具同名 |
+
 ## 0.10.0 对齐与性能（2026-11-19，分支 `feat/windows-parity-performance`）
 
 对照 macOS 0.18.13 逐项补齐用户能感知的差距，并处理常驻和录屏的性能问题。实现说明见 HANDOFF“当前进度”。

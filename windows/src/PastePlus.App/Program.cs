@@ -12,6 +12,9 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        // 命令行和 MCP 调用最先处理：它们是短进程，不该触发更新、单实例和界面初始化。
+        if (AgentConsole.Handles(args)) return AgentConsole.Run(args);
+
         AppDomain.CurrentDomain.UnhandledException += (_, eventArgs) =>
         {
             EnsureFallbackLog();
@@ -27,6 +30,8 @@ public static class Program
                 {
                     WinRT.ComWrappersSupport.InitializeComWrappers();
                     Notifier.RemoveRegistration();
+                    try { AgentShimInstaller.Remove(); }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
                 })
                 .SetArgs(args)
                 .Run();

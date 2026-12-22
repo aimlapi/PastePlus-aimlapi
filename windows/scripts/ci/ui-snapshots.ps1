@@ -211,6 +211,70 @@ Step 'pin' {
     [Input]::Chord($esc); Start-Sleep -Seconds 1
 }
 
+# 4b2. AI 助手：用假的 claude（npm 生成的那种 .cmd 外壳 + node 脚本）代替真实模型，不联网、不需要账号。
+#      放进用户 PATH 后不重启 PastePlus，顺带验证能找到刚装好的命令行工具、外壳能还原成 node、提示词和截图能送到。
+Step 'ai-assistant' {
+    $fake = Join-Path ([IO.Path]::GetTempPath()) 'fake cli 中文'
+    New-Item -ItemType Directory -Force (Join-Path $fake 'node_modules\fake') | Out-Null
+    Set-Content (Join-Path $fake 'claude.cmd') -Encoding ASCII @'
+@ECHO off
+GOTO start
+:find_dp0
+SET dp0=%~dp0
+EXIT /b
+:start
+SETLOCAL
+CALL :find_dp0
+SET "_prog=node"
+endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\node_modules\fake\cli.js" %*
+'@
+    Set-Content (Join-Path $fake 'node_modules\fake\cli.js') -Encoding UTF8 @'
+const fs = require('fs'), path = require('path');
+const prompt = fs.readFileSync(0, 'utf8'), args = process.argv.slice(2);
+const dir = args[args.indexOf('--add-dir') + 1] || '';
+const image = args.includes('--add-dir') && fs.existsSync(path.join(dir, 'capture.png')) ? fs.statSync(path.join(dir, 'capture.png')).size : 0;
+fs.writeFileSync(path.join(__dirname, 'call.json'), JSON.stringify({ args, promptLength: prompt.length, hasRequest: prompt.includes('Current User Request'), image }));
+const send = value => console.log(JSON.stringify(value));
+send({ type: 'system', subtype: 'init' });
+setTimeout(() => {
+  const reply = { message: '已圈出重点，并给一处内容打码。', actions: [
+    { tool: 'add_ellipse', arguments: { rect: [0.1, 0.15, 0.35, 0.3] } },
+    { tool: 'add_mosaic', arguments: { rect: [0.55, 0.2, 0.3, 0.15] } },
+    { tool: 'add_text_callout', arguments: { text: '看这里', x: 0.12, y: 0.55 } },
+    { tool: 'add_step_stamp', arguments: { number: 1, x: 0.8, y: 0.7 } } ] };
+  send({ type: 'result', is_error: false, result: JSON.stringify(reply) });
+}, 6000);
+'@
+    $path = [Environment]::GetEnvironmentVariable('Path', 'User')
+    [Environment]::SetEnvironmentVariable('Path', "$fake;$path", 'User')
+    [Input]::Chord($ctrl, $alt, 0x53); Start-Sleep -Seconds 3
+    [Input]::Drag(200, 120, 800, 420); Start-Sleep -Seconds 2
+    [Input]::Chord($ctrl, 0x4B); Start-Sleep -Seconds 4       # Ctrl+K 打开助手
+    Snap '15-ai-dock'
+    [System.Windows.Forms.SendKeys]::SendWait('circle the key points{ENTER}'); Start-Sleep -Seconds 3
+    Snap '15b-ai-running'
+    [Input]::Chord($esc); Start-Sleep -Seconds 1               # 收起面板，处理继续，左上角显示进度
+    Snap '15c-ai-badge'
+    Start-Sleep -Seconds 12
+    Snap '15d-ai-result'
+    [Input]::Chord($ctrl, 0x4B); Start-Sleep -Seconds 2
+    Snap '15e-ai-conversation'
+    [Input]::Chord($esc); Start-Sleep -Milliseconds 500
+    [Input]::Chord($ctrl, 0x5A); Start-Sleep -Seconds 1        # 一次撤销应去掉全部 AI 标注
+    Snap '15f-ai-undone'
+    [Input]::Chord($esc); Start-Sleep -Seconds 1
+    $call = Join-Path $fake 'node_modules\fake\call.json'
+    if (Test-Path -LiteralPath $call) {
+        $received = Get-Content -LiteralPath $call -Raw; Write-Host "check ai-cli $received"
+        $parsed = $received | ConvertFrom-Json
+        if (-not $parsed.hasRequest -or $parsed.image -le 0) { Write-Host '::warning::假 CLI 没有收到完整的提示词或截图' }
+    } else { Write-Host '::warning::AI 助手没有调用到假 CLI' }
+    Start-Process $Exe -ArgumentList '--settings', 'AI'; Start-Sleep -Seconds 4
+    Snap '15g-settings-agents'
+    [Input]::Chord($alt, 0x73); Start-Sleep -Seconds 1
+    [Environment]::SetEnvironmentVariable('Path', $path, 'User')
+}
+
 # 4c. 内存：连续截图 12 次（框选 → 回车复制），每次记录 PastePlus 的私有内存和工作集。
 #     用户反馈多次截图后内存涨到 400MB 不回落；截图窗口关闭后内存应回到接近初始值。
 Step 'memory' {

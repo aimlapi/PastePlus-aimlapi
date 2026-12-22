@@ -124,11 +124,16 @@ jobs:
           $root = Join-Path $env:RUNNER_TEMP 'pp-smoke'
           pwsh -NoProfile -STA -File scripts/ci/theme-switch-regression.ps1 -Exe (Join-Path $root 'App/current/PastePlus.exe') -Data (Join-Path $root 'Data')
           if ($LASTEXITCODE -ne 0) { throw '主题切换回归失败' }
+      - name: Regression test CLI and MCP interface
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'pp-smoke'
+          pwsh -NoProfile -STA -File scripts/ci/agent-regression.ps1 -Exe (Join-Path $root 'App/current/PastePlus.exe') -Data (Join-Path $root 'Data')
+          if ($LASTEXITCODE -ne 0) { throw '外部 Agent 接口回归失败' }
       # 实际操作一遍界面并截屏（历史面板、截图工具条、录屏、晾衣架），结果作为产物下载查看；不阻塞打包。
       - name: UI snapshots
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         continue-on-error: true
-        timeout-minutes: 8
+        timeout-minutes: 10
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'pp-smoke'
           pwsh -NoProfile -STA -File scripts/ci/ui-snapshots.ps1 -Exe (Join-Path $root 'App/current/PastePlus.exe') -Data (Join-Path $root 'Data') -Out (Join-Path $env:RUNNER_TEMP 'ui-snapshots')

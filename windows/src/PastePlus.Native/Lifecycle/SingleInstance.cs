@@ -12,21 +12,22 @@ namespace PastePlus.Native.Lifecycle;
 /// </summary>
 public sealed class SingleInstance : IDisposable
 {
-    private static readonly string Name = BuildName();
+    private static readonly string Name = ScopedName("PastePlus_SingleInstance");
     private readonly Mutex _mutex;
     private readonly CancellationTokenSource _shutdown = new();
     private bool _disposed;
 
     private SingleInstance(Mutex mutex) => _mutex = mutex;
 
-    private static string BuildName()
+    /// <summary>按登录会话和用户区分的名称：同一台电脑的不同用户、远程桌面会话互不影响。</summary>
+    public static string ScopedName(string prefix)
     {
         var sessionId = Process.GetCurrentProcess().SessionId;
         string identity;
         try { identity = WindowsIdentity.GetCurrent().User?.Value ?? Environment.UserName; }
         catch { identity = Environment.UserName; }
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)))[..16];
-        return $"PastePlus_SingleInstance_{sessionId}_{hash}";
+        return $"{prefix}_{sessionId}_{hash}";
     }
 
     /// <summary>
@@ -34,6 +35,18 @@ public sealed class SingleInstance : IDisposable
     /// 否则是第二个实例带来的命令，例如 <c>settings:录屏</c>（打开设置的某一页）。
     /// </summary>
     public event EventHandler<string?>? Activated;
+
+    /// <summary>当前用户的 PastePlus 是否已在运行（只查看，不占用）。</summary>
+    public static bool IsRunning()
+    {
+        try
+        {
+            if (!Mutex.TryOpenExisting($@"Local\{Name}", out var existing)) return false;
+            existing.Dispose();
+            return true;
+        }
+        catch (UnauthorizedAccessException) { return true; }
+    }
 
     /// <summary>成功成为唯一实例时返回对象；已有实例在运行时把 <paramref name="command"/> 交给它并返回 null。</summary>
     public static SingleInstance? TryAcquire(string? command = null)

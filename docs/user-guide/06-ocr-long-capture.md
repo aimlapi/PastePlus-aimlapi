@@ -21,7 +21,7 @@
 - **全局直接翻译快捷键**：可在 设置 → 快捷键 → 全局快捷键 中为「截图翻译（直接翻译）」自定义组合键（默认未分配）。按下后进入框选，松手选定区域即自动完成 OCR 并开始翻译。
 - **译文与隐私**：
   - **macOS** 端默认使用苹果系统翻译框架（需要 macOS 15 及以上），也可在 设置 → AI 与 Agent 中添加 OpenAI / Anthropic / 本机 Ollama 等兼容接口并设为截图翻译引擎；在有区块坐标时还支持一键生成 **原图位置覆盖译文的图片**（自动采样原区域背景色与对比度字色并复制到剪贴板）。
-  - **Windows** 端支持可选配置的 OpenAI 兼容 HTTPS 接口（支持填写 Base URL 自动补全 `/chat/completions`，API Key 仅保存在 Windows 凭据库），并允许本机回环地址 `http://localhost` / `127.0.0.1` 对接 Ollama / LM Studio 等本地模型；仅在主动点击「翻译」或触发直接翻译时才发送当前识别文字。
+  - **Windows** 端支持可选配置的 OpenAI 兼容 HTTPS 接口（支持填写 Base URL 自动补全 `/chat/completions`，API Key 仅保存在 Windows 凭据库），并允许本机回环地址 `http://localhost` / `127.0.0.1` 对接 Ollama / LM Studio 等本地模型；也可以把「翻译引擎」改为 设置 → AI 与 Agent 里的本机命令行工具或模型服务（Beta）。仅在主动点击「翻译」或触发直接翻译时才发送当前识别文字。
 
 ## 长截图
 

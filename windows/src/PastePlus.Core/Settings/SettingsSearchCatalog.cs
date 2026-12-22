@@ -478,6 +478,16 @@ public static class SettingsSearchCatalog
             Keywords: "ai agent custom target app cli exe 自定义 目标 应用 命令行 程序",
             ExpandAdvanced: true,
             TargetId: "agents_custom"),
+        new(
+            Id: "ai.inbound",
+            SectionId: "agents",
+            SectionTitle: SectionTitle("agents"),
+            GroupTitle: L("命令行与 MCP", "CLI & MCP"),
+            Title: L("允许外部 Agent 调用 PastePlus", "Allow External Agents to Use PastePlus"),
+            Summary: L("开启本机接口、复制 MCP 配置、安装 pasteplus 命令", "Turn on the local service, copy the MCP configuration, and install the pasteplus command"),
+            Keywords: "ai agent mcp cli command terminal pasteplus skill path 命令行 终端 接口 外部 调用 配置",
+            ExpandAdvanced: true,
+            TargetId: "agents_inbound"),
 
         // ───────────── 关于与支持 (support) ─────────────
         new(

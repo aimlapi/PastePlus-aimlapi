@@ -162,6 +162,18 @@ public sealed class HistoryService : IAsyncDisposable
         await Task.Run(() => IngestAsync(new ClipboardPayload.Text(text), PastePlusSource));
     }
 
+    /// <summary>外部 Agent 写入文字或文件：写入剪贴板后显式入库，返回历史记录；超出上限没有入库时返回 null。</summary>
+    public async Task<ClipboardRecord?> CopyPayloadAsync(ClipboardPayload payload)
+    {
+        switch (payload)
+        {
+            case ClipboardPayload.Text text: _clipboard.WriteText(text.Value); break;
+            case ClipboardPayload.Files files: _clipboard.WriteFiles(files.Paths); break;
+            default: throw new ArgumentException("只支持文字和文件", nameof(payload));
+        }
+        return await Task.Run(() => IngestAsync(payload, PastePlusSource));
+    }
+
     /// <summary>写入剪贴板后粘贴到 <paramref name="target"/>，成功后把记录移到最前。</summary>
     public async Task<PasteOutcome> PasteAsync(ClipboardRecord record, WindowHandle target)
     {

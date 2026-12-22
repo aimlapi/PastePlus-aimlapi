@@ -40,9 +40,12 @@ public sealed class ProcessInfo : IForegroundApp
         return processId;
     }
 
-    private static unsafe string? ExecutablePath(HWND window)
+    private static string? ExecutablePath(HWND window) => PathOf(ProcessId(window));
+
+    /// <summary>进程的 exe 完整路径；已退出或权限不足时返回 null。</summary>
+    public static unsafe string? PathOf(uint processId)
     {
-        var process = PInvoke.OpenProcess(PROCESS_ACCESS_RIGHTS.PROCESS_QUERY_LIMITED_INFORMATION, false, ProcessId(window));
+        var process = PInvoke.OpenProcess(PROCESS_ACCESS_RIGHTS.PROCESS_QUERY_LIMITED_INFORMATION, false, processId);
         if (process.IsNull) return null;
         try
         {
@@ -86,7 +89,7 @@ public sealed class ProcessInfo : IForegroundApp
     }
 
     /// <summary>产品描述（如“记事本”）比 exe 文件名更友好；读版本信息较慢，按路径缓存。</summary>
-    private string Describe(string path)
+    public string Describe(string path)
     {
         if (_descriptions.TryGetValue(path, out var cached)) return cached;
         string description;

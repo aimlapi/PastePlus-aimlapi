@@ -103,6 +103,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
     private PanelBackdropImageStore _backdropStore = null!;
     private SoundFeedbackService _soundFeedback = null!;
     private BackgroundImageOcrIndexer _ocrIndexer = null!;
+    private AgentInboundHost _agentHost = null!;
     private readonly PasteQueueState _pasteQueue = new();
     private int _activeRecordingCount;
     private MultiMonitorCaptureSession? _captureSession;
@@ -266,6 +267,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
         _tray.Clicked += (_, _) => { _historyWindow.HideForQuickAction(); _trayWindow.Toggle(_lastExternalTarget); };
         _tray.MenuRequested += (_, _) => ShowTrayMenu();
 
+        _agentHost = Track(new AgentInboundHost(_history, _settings, _dispatcher));
         _updates = CreateUpdateService();
         _settings.Changed += (_, settings) => ApplySettings(settings);
         // 主题跟随系统时，系统切换深浅色要同步。事件在后台线程触发。
@@ -500,6 +502,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
     {
         if (_shuttingDown) return;
         var previous = _appliedSettings;
+        _agentHost.Apply(settings.EnableAgentCli);
         // 换了引擎或档位就丢掉已建的离线识别引擎；只改空闲时间则刷新计时器。
         if (previous is null || settings.OcrEnginePreference != previous.OcrEnginePreference || settings.OcrModelVariant != previous.OcrModelVariant)
         {

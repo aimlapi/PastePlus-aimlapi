@@ -72,8 +72,8 @@ public sealed partial class SettingsWindow
 
         page.Children.Add(BuildAdvancedDrawer(
             "agents",
-            L("自定义目标", "Custom targets"),
-            _settings.Current.CustomAgentDescriptors.Count,
+            L("自定义目标、命令行与 MCP", "Custom targets, CLI & MCP"),
+            _settings.Current.CustomAgentDescriptors.Count + (_settings.Current.EnableAgentCli ? 1 : 0),
             () =>
             {
                 var advanced = new StackPanel { Spacing = 20 };
@@ -82,6 +82,12 @@ public sealed partial class SettingsWindow
                 RenderCustom();
                 RegisterSearchTarget("agents_custom", customHost);
                 advanced.Children.Add(customHost);
+
+                var inboundHost = new StackPanel();
+                void RenderInbound((string Text, Color Color)? note) => Replace(inboundHost, BuildInboundGroup(RenderInbound, note));
+                RenderInbound(null);
+                RegisterSearchTarget("agents_inbound", inboundHost);
+                advanced.Children.Add(inboundHost);
                 return advanced;
             },
             out var expandAdvanced));
@@ -493,6 +499,68 @@ public sealed partial class SettingsWindow
             menu.Items.Add(item);
         }
         menu.ShowAt(model);
+    }
+
+    // ───────────── 命令行与 MCP ─────────────
+
+    private StackPanel BuildInboundGroup(Action<(string Text, Color Color)?> render, (string Text, Color Color)? note)
+    {
+        var enabled = _settings.Current.EnableAgentCli;
+        var executable = Environment.ProcessPath!;
+        void Try(Action action, string success)
+        {
+            try
+            {
+                action();
+                render((success, _palette.Success));
+            }
+            catch (Exception error)
+            {
+                Log.Error("设置命令行工具失败", error);
+                render((error.Message, _palette.Warning));
+            }
+        }
+        var state = AgentShimInstaller.Current();
+        var install = ActionButton(state switch
+        {
+            AgentShimInstaller.State.Installed => L("移除", "Remove"),
+            AgentShimInstaller.State.Outdated => L("更新", "Update"),
+            _ => L("安装", "Install"),
+        }, accent: state == AgentShimInstaller.State.Outdated, () =>
+        {
+            if (state == AgentShimInstaller.State.Installed) Try(AgentShimInstaller.Remove, L("已移除 pasteplus 命令。", "Removed the pasteplus command."));
+            else Try(AgentShimInstaller.Install, L("已安装。重新打开终端后即可使用 pasteplus 命令。", "Installed. Reopen your terminal to use the pasteplus command."));
+        });
+        void Copy(string text, string message) => Try(() =>
+        {
+            var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            package.SetText(text);
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
+        }, message);
+
+        var rows = new List<FrameworkElement>
+        {
+            Row(L("允许外部 Agent 调用", "Allow External Agents"),
+                enabled ? L("已开启，仅限当前 Windows 用户", "On, current Windows user only") : L("已关闭", "Off"),
+                Toggle(enabled, on =>
+                {
+                    _settings.Update(current => current with { EnableAgentCli = on });
+                    render(null);
+                }),
+                help: L("开启后，Claude Code、Codex、Cursor 等可以搜索和读取剪贴板历史、写入剪贴板、截取窗口和标注图片。只给你信任的 Agent 配置。", "Lets Claude Code, Codex, Cursor and others search and read clipboard history, write the clipboard, capture windows and annotate images. Only configure agents you trust.")),
+            Row(L("MCP 配置", "MCP Configuration"), L("复制后粘贴到 Claude、Cursor 等客户端的 MCP 设置", "Copy into the MCP settings of Claude, Cursor and others"),
+                ActionButton(L("复制", "Copy"), accent: false, () => Copy(AgentShim.McpConfiguration(executable), L("已复制 MCP 配置。", "MCP configuration copied.")))),
+            Row(L("pasteplus 命令", "pasteplus Command"), state switch
+            {
+                AgentShimInstaller.State.Installed => L("已安装，可在终端运行 pasteplus --help", "Installed. Run pasteplus --help in a terminal"),
+                AgentShimInstaller.State.Outdated => L("PastePlus 的位置变了，需要更新", "PastePlus has moved; an update is needed"),
+                _ => L("在终端里使用 PastePlus，安装时会加入当前用户的 PATH", "Use PastePlus in a terminal; installing adds it to your user PATH"),
+            }, install),
+            Row(L("Agent 使用说明", "Agent Skill Guide"), L("复制一段说明给 Agent，让它知道有哪些命令", "Copy a guide that tells an agent which commands exist"),
+                ActionButton(L("复制", "Copy"), accent: false, () => Copy(AgentShim.SkillGuide(executable), L("已复制使用说明。", "Skill guide copied.")))),
+        };
+        if (note is { } message) rows.Add(NoteRow(message.Text, message.Color));
+        return GroupWithHelp(L("命令行与 MCP", "CLI & MCP"), L("默认关闭。通过仅限当前用户的本机管道通信，不开放网络端口。", "Off by default. Uses a local pipe restricted to the current user; no network port is opened."), null, [.. rows]);
     }
 
     // ───────────── 自定义目标 ─────────────

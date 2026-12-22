@@ -371,7 +371,7 @@ internal static class AgentOutboundService
     private static DateTime _lastPruneUtc = DateTime.MinValue;
     private static bool _pruningExports;
 
-    private static Task<string> WriteExportBytesAsync(byte[] bytes, string extension)
+    internal static Task<string> WriteExportBytesAsync(byte[] bytes, string extension, string prefix = "pasteplus")
     {
         return Task.Run(async () =>
         {
@@ -380,7 +380,7 @@ internal static class AgentOutboundService
             SchedulePruneExpiredExports(dir);
 
             var shortId = Guid.NewGuid().ToString("N")[..8];
-            var fileName = $"pasteplus-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}-{shortId}{extension}";
+            var fileName = $"{prefix}-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}-{shortId}{extension}";
             var fullPath = Path.Combine(dir, fileName);
             await File.WriteAllBytesAsync(fullPath, bytes).ConfigureAwait(false);
             return fullPath;

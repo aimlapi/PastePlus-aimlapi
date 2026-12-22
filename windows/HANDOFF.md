@@ -205,6 +205,14 @@
     - **录屏选项弹层**：限制在屏幕高度内，中间滚动，「取消 / 开始录制」固定在底部（内容约 525 高，150%–200% 缩放的小屏幕此前会超出屏幕）。
     - **没有改**：识别文字窗口。它是独立对话框，文本框可滚动，也没有重复的复制按钮。
     - **验证状态**：单元测试与编译通过；历史工具栏、托盘、待办、拼图和设置新页面已在 CI 截图中核对（Windows Server 2025，run 50957549174 与 50960404887，浅色主题），录屏弹层、倒计时、录制与保存框也已走通。未验证：其他主题下待办悬停按钮的底色，以及高缩放小屏幕上录屏弹层的滚动。
+38. **AI 与 Agent（Beta，尚未发布）**：补齐 macOS 的 AI 功能，按 Windows 的习惯实现，没有增加依赖和可执行文件。
+    - **截图 AI 助手**（`ScreenshotWindow.Agent.cs`，逻辑在 `Core/Agents` 与 `CaptureAgentPlacement`）：`Ctrl+K` 或工具栏 ✦ 打开对话面板，悬停图标出快捷操作（解释、打码、按序号标注、圈重点、翻译）；处理时选区发光、左上角显示引擎和用时，`Esc` 依次收起面板、停止处理、退出截图。一轮结果只占一个撤销节点。
+    - **引擎**（`LocalAgentRuntime`）：直接调用已登录的 Claude Code / Codex / Antigravity / Gemini / OpenCode，或 `ModelChatClient` 连接 OpenAI 兼容、Anthropic、本机 Ollama / LM Studio。CLI 从进程 PATH + 注册表里最新的用户 / 系统 PATH + 常见安装目录查找；npm / pnpm 的 `.cmd` 外壳还原成 `node.exe + 脚本`，认不出才走 `cmd.exe`；**提示词一律走标准输入**，不受命令行长度和转义限制；结束、超时、取消时连同子进程树清理，临时截图立即删除。日志只记命令、参数和用时。
+    - **设置 › AI 与 Agent**（`SettingsWindow.Agents.cs`）：默认引擎与测试、模型、思考强度、附带画面、发送到 AI 的默认目标与图片尺寸、模型服务增删改与扫描、自定义目标。API Key 存 Windows 凭据库。截图翻译可在「截图 › OCR 翻译服务」改用这些引擎。
+    - **发送到 AI**：目标没在运行时，会从开始菜单或商店应用里找到并打开它，提示用户自己粘贴（刚启动的应用可能停在登录页，不自动按键）。
+    - **命令行与 MCP**（默认关闭）：`PastePlus.exe cli …` / `PastePlus.exe mcp` 在启动界面之前处理（`AgentConsole`），经仅限当前用户的命名管道交给常驻进程（`AgentInboundHost`）。工具名和参数与 mac 相同，共 9 个；坐标是物理像素。终端里的 `pasteplus` 是放在 `%LOCALAPPDATA%\PastePlusCli` 的批处理：`pasteplus.exe` 与 `PastePlus.exe` 在 Windows 上重名，且 cmd 只在批处理里才会等图形程序结束。
+    - **与 mac 的差异**：① 用户已打的马赛克会先画上再识别和发送，mac 发的是原图；② 打码动作同时带文字和矩形时两者都执行，并在有动作没找到位置时提醒用户检查；③ 管道只接受 PastePlus 自己的进程，因此没有 mac 的「允许 / 拒绝调用方」弹窗和授权列表；④ AI 正在打码时不能导出；⑤ 长截图与钉图编辑窗口里不提供 AI 助手。仍未做（非 AI 引擎类）：截屏背景框与窗口顶栏、离线聊天打码、译文覆盖原图。
+    - **验证状态**：`PastePlus.Tests` 925/925（新增 57 项）；整个方案编译通过。命令行参数、标准输入和流解析已在 macOS 上用真实的 Claude Code 2.1.355 与 agy 1.6.2 跑通（读图、打码、圈按钮）；Codex 0.178.0 接受了参数，但本机配置的模型地址不通，没有拿到回复；Gemini CLI 未安装、OpenCode 需升级，均未得到回复。**界面与命名管道还没有在 Windows 上运行过**：已写好 `scripts/ci/agent-regression.ps1`（接口，阻塞打包）和 `ui-snapshots.ps1` 的 `15-*` 截图（用假的 claude 走完整流程），推送后由 CI 执行。
 
 界面规格（字号、间距、圆角、配色、动效、交互、文案和取舍原则）整理在 [DESIGN.md](DESIGN.md)，数值来自 mac Swift 源码；
 两者不一致时以 mac 源码为准并修正 DESIGN.md。文末有 Swift ↔ C# 文件对照。
