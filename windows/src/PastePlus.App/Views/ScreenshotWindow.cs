@@ -621,6 +621,7 @@ internal sealed partial class ScreenshotWindow
         if (!currentPoint.Properties.IsLeftButtonPressed) return;
         if (!CommitText()) return;
         var point = currentPoint.Position;
+        _agentFocusPending = false; // 主动点了画布，后面的按键就归截图
         Activate();
         _overlay.Focus(FocusState.Pointer);
         if (!_imageMode && _locked && Contains(point) && Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Space).HasFlag(CoreVirtualKeyStates.Down))

@@ -249,6 +249,9 @@ setTimeout(() => {
     [Environment]::SetEnvironmentVariable('Path', "$fake;$path", 'User')
     [Input]::Chord($ctrl, $alt, 0x53); Start-Sleep -Seconds 3
     [Input]::Drag(200, 120, 800, 420); Start-Sleep -Seconds 2
+    [Input]::Move(764, 477); Start-Sleep -Seconds 1            # 悬停 ✦ 按钮（1024×768、这个选区下的位置）
+    Snap '15-ai-bubble'
+    [Input]::Move(100, 700); Start-Sleep -Milliseconds 800
     [Input]::Chord($ctrl, 0x4B); Start-Sleep -Seconds 4       # Ctrl+K 打开助手
     Snap '15-ai-dock'
     [System.Windows.Forms.SendKeys]::SendWait('circle the key points{ENTER}'); Start-Sleep -Seconds 3
@@ -271,6 +274,15 @@ setTimeout(() => {
     } else { Write-Host '::warning::AI 助手没有调用到假 CLI' }
     Start-Process $Exe -ArgumentList '--settings', 'AI'; Start-Sleep -Seconds 4
     Snap '15g-settings-agents'
+    [Input]::Move(610, 450)
+    for ($step = 0; $step -lt 12; $step++) { [Input]::Wheel(-120); Start-Sleep -Milliseconds 60 }
+    Start-Sleep -Seconds 1
+    Snap '15h-settings-agents-bottom'
+    [Input]::Click(610, 559); Start-Sleep -Seconds 1          # 页面底部的「高级设置」
+    [Input]::Move(610, 450)
+    for ($step = 0; $step -lt 12; $step++) { [Input]::Wheel(-120); Start-Sleep -Milliseconds 60 }
+    Start-Sleep -Seconds 1
+    Snap '15i-settings-agents-advanced'
     [Input]::Chord($alt, 0x73); Start-Sleep -Seconds 1
     [Environment]::SetEnvironmentVariable('Path', $path, 'User')
 }

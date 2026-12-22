@@ -114,6 +114,7 @@ internal sealed partial class ScreenshotWindow
     private TextBlock? _agentLiveTime;
     private TextBlock? _agentLivePreview;
     private bool _agentComposing;
+    private bool _agentFocusPending;
     private Point? _agentDockManual;
     private Grid? _agentBubble;
     private bool _agentBubbleHovered;
@@ -286,6 +287,7 @@ internal sealed partial class ScreenshotWindow
         _agentDock = null;
         _agentLiveRow = null;
         _agentComposing = false;
+        _agentFocusPending = false;
         UpdateAgentWorkingChrome();
         RefreshToolButtons();
         _overlay.Focus(FocusState.Programmatic);
@@ -293,8 +295,18 @@ internal sealed partial class ScreenshotWindow
 
     private void FocusAgentInput()
     {
-        // 面板刚加进画布时还没完成布局，立即取焦点会失败；排到下一次派发。
-        DispatcherQueue.TryEnqueue(() => { if (!_closing && _agentDock is not null) _agentInput?.Focus(FocusState.Programmatic); });
+        _agentFocusPending = true;
+        DispatcherQueue.TryEnqueue(TryFocusAgentInput);
+    }
+
+    /// <summary>
+    /// 输入框还没加载，或查找引擎期间整块收起时取焦点会失败；保持待聚焦，等它出现后再试（见 <see cref="RefreshAgentDock"/>）。
+    /// </summary>
+    private void TryFocusAgentInput()
+    {
+        if (!_agentFocusPending || _closing || _agentDock is not { } dock || _agentInput is not { IsLoaded: true } input || _agentControls.Visibility != Visibility.Visible) return;
+        dock.UpdateLayout();
+        if (input.Focus(FocusState.Programmatic)) _agentFocusPending = false;
     }
 
     private void PlaceAgentDock()
@@ -328,6 +340,7 @@ internal sealed partial class ScreenshotWindow
             CornerRadius = new CornerRadius(_palette.ControlCorner),
         };
         AutomationProperties.SetName(_agentInput, L("给 AI 助手的消息", "Message to AI Assistant"));
+        _agentInput.Loaded += (_, _) => TryFocusAgentInput();
         _agentInput.TextCompositionStarted += (_, _) => _agentComposing = true;
         _agentInput.TextCompositionEnded += (_, _) => _agentComposing = false;
         // AcceptsReturn 会先吃掉回车，要在预览阶段拦截；组词时的回车留给输入法。
@@ -448,6 +461,7 @@ internal sealed partial class ScreenshotWindow
         BuildAgentOptions(target);
         UpdateAgentLiveRow();
         ScrollAgentToEnd();
+        if (_agentFocusPending) DispatcherQueue.TryEnqueue(TryFocusAgentInput);
     }
 
     private CaptureButton PrimaryAgentButton(string text, Action action)
@@ -929,8 +943,8 @@ internal sealed partial class ScreenshotWindow
             else CancelAgentRun(announce: true);
             return true;
         }
-        if (_agentDock is not { } dock || _root.XamlRoot is not { } root || FocusManager.GetFocusedElement(root) is not DependencyObject focused) return false;
-        for (var element = focused; element is not null; element = VisualTreeHelper.GetParent(element))
+        if (_agentDock is not { } dock || _root.XamlRoot is not { } root) return false;
+        for (var element = FocusManager.GetFocusedElement(root) as DependencyObject; element is not null; element = VisualTreeHelper.GetParent(element))
         {
             if (!ReferenceEquals(element, dock)) continue;
             // 输入框空着时，Ctrl+Z / Ctrl+Y 直接撤销、重做画面上的标注。
@@ -940,6 +954,13 @@ internal sealed partial class ScreenshotWindow
                 if (args.Key == VirtualKey.Y || shift) _document.Redo(); else _document.Undo();
                 Redraw();
             }
+            return true;
+        }
+        // 面板已经打开、输入框还没拿到焦点：用户这时打的字不能落到截图快捷键上（例如 S 会切换成长截图）。
+        if (_agentFocusPending && !ctrl && !alt && !windows)
+        {
+            args.Handled = true;
+            TryFocusAgentInput();
             return true;
         }
         return false;
