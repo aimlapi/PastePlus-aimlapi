@@ -179,8 +179,8 @@ Step 'capture' {
     Start-Sleep -Seconds 3
     Snap '06-recording'
     Start-Sleep -Seconds 5
-    # 慢的 runner 上录制结束和保存框都会晚一些：等保存框出现再输入路径，否则按键落空、录屏没存下来（2026-11-19 main 构建出现过）。
-    if (-not [Input]::WaitForAnyWindow(@('保存录屏', 'Save Recording'), 20000)) { Write-Host '::warning::20 秒内没有出现「保存录屏 / Save Recording」对话框' }
+    # 默认录 30 秒才自动结束。慢的 runner 上录制结束和保存框都会晚一些：等保存框出现再输入路径，否则按键落空、录屏没存下来（2026-11-19 main 构建出现过）。
+    if (-not [Input]::WaitForAnyWindow(@('保存录屏', 'Save Recording'), 50000)) { Write-Host '::warning::50 秒内没有出现「保存录屏 / Save Recording」对话框' }
     Snap '07-record-save'
     $target = Join-Path $Out 'recording.mp4'
     [System.Windows.Forms.SendKeys]::SendWait($target)
