@@ -53,7 +53,7 @@
 | Platform | Latest | Direct Download | Package Manager |
 | --- | --- | --- | --- |
 | **macOS** (14+ Apple Silicon) | `v0.27.1` | [GitHub Releases (.dmg / .tar.xz)](https://github.com/k7airos/PastePlus/releases/latest) · [Website](https://pasteplus.akang.store/en) | `brew tap k7airos/tap && brew trust k7airos/tap && brew install --cask pasteplus` |
-| **Windows** (10/11 x64) | `v0.21.0` | [GitHub Releases (Setup.exe / Portable.zip)](https://github.com/k7airos/PastePlus/releases) · [Website](https://pasteplus.akang.store/en) | `winget install k7airos.PastePlus` *(PR [#498429](https://github.com/microsoft/winget-pkgs/pull/498429) awaiting review)* |
+| **Windows** (10/11 x64) | `v0.22.0` | [GitHub Releases (Setup.exe / Portable.zip)](https://github.com/k7airos/PastePlus/releases) · [Website](https://pasteplus.akang.store/en) | `winget install k7airos.PastePlus` *(PR [#498429](https://github.com/microsoft/winget-pkgs/pull/498429) awaiting review)* |
 
 - **macOS:** Signed with Developer ID and notarized by Apple. On first launch, grant **Accessibility** (direct paste & key overlay) and **Screen Recording** (screenshot, scrolling capture & recording).
 - **Windows:** Self-contained WinUI 3 Native AOT build (no .NET runtime or Electron required). Supports custom program/data directories and portable mode.
@@ -72,7 +72,7 @@ Most desktop workflows piece together 3–4 separate paid apps—a clipboard man
 
 ## Features
 
-| Area | Highlights | macOS (`v0.27.1`) | Windows (`v0.21.0`) |
+| Area | Highlights | macOS (`v0.27.1`) | Windows (`v0.22.0`) |
 | --- | --- | :---: | :---: |
 | **Clipboard History** | Text, links, colors, images, files (path-only, never loads files into RAM), fuzzy content & source-app search, offline search inside images, paste as plain text | ✅ | ✅ |
 | **3 Panel Modes** | Transparent **Clothesline** (drag-and-drop), bottom/top **Cards**, and **Follow Cursor** (multi-tab quick switcher) | ✅ | ✅ |
