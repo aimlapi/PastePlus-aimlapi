@@ -192,6 +192,12 @@
     - **与 mac 的差异**：没有「权限」「AI 与 Agent」分区；「数据位置」仍在历史与存储页，关于与支持不再重复列出数据目录。
     - **验证状态**：只在 macOS 上跑过单元测试与编译检查；尚未在 Windows 真机或 CI 截图中核对（`ui-snapshots.ps1` 已加「面板」「关于与支持」两页）。
 
+36. **GitHub #19 缩略图空白、#20 Print Screen 单键（未合并 `main`）**：
+    - **#19**：反馈截图里预览框已画出、但没有图，未能复现，按两种可能一起处理。（1）所有本地图片改走 `ImageRendering.FromFile`（文件流 + `SetSourceAsync`），不再把路径拼成 `file://` 网址交给 `BitmapImage.UriSource`；加载失败写日志，历史卡片显示「图片无法显示」。（2）`DibConverter` 遇到声明了透明通道、但全部像素透明度为 0 的 32 位位图时按不透明处理。旧版本已存成全透明的图片不会自动修复，需要重新复制。
+    - **#20**：全局快捷键可单独绑定 `Print Screen`（系统只发送“松开”消息，`HotKeyBox` 在 `PreviewKeyUp` 录入；截图面板内快捷键不支持）。被 Windows 截图工具占用时，快捷键页和冲突通知会引导用户去系统键盘设置里关闭；程序只读取 `PrintScreenKeyForSnippingEnabled`，不改系统设置。
+    - **`Win+V` 未做**：沿用 #6 的结论，不用低级键盘钩子强抢，也不改系统注册表；建议用 PowerToys 映射到历史快捷键。
+    - **验证状态**：`PastePlus.Tests` 863/863，解决方案与 `PastePlus.MediaChecks` 编译 0 错误；尚未在 Windows 真机验证，重点看中文用户名目录、自定义数据目录、从 Edge 复制图片，以及 Windows 11 关闭系统占用前后的 `Print Screen`。
+
 界面规格（字号、间距、圆角、配色、动效、交互、文案和取舍原则）整理在 [DESIGN.md](DESIGN.md)，数值来自 mac Swift 源码；
 两者不一致时以 mac 源码为准并修正 DESIGN.md。文末有 Swift ↔ C# 文件对照。
 

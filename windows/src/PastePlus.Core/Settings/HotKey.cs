@@ -36,6 +36,9 @@ public readonly record struct HotKey(uint KeyCode, uint Modifiers)
     public static readonly HotKey PreviousRegionDefault = new(0xBC, 0); // ,
     public static readonly HotKey NextRegionDefault = new(0xBE, 0);     // .
 
+    /// <summary>Print Screen（VK_SNAPSHOT）。</summary>
+    public const uint PrintScreenKey = 0x2C;
+
     public bool IsAssigned => KeyCode != uint.MaxValue;
 
     public static bool IsFunctionKey(uint keyCode) => keyCode is >= 0x70 and <= 0x87; // F1–F24
@@ -51,18 +54,30 @@ public readonly record struct HotKey(uint KeyCode, uint Modifiers)
         IsLetterOrDigitKey(keyCode) || IsPunctuationKey(keyCode) || IsFunctionKey(keyCode);
 
     /// <summary>
-    /// 校验录制的按键是否合法：全局热键必须带修饰键（F1–F24 除外）；
+    /// 校验录制的按键是否合法：全局热键必须带修饰键（F1–F24 与 Print Screen 除外）；
     /// 仅截图面板内槽位在 <paramref name="allowsSingleKey"/> 为 true 时允许无修饰单键。
     /// </summary>
     public static bool IsValidForRecording(uint keyCode, uint modifiers, bool allowsSingleKey = false)
     {
         if (keyCode == uint.MaxValue) return false;
         if (modifiers != 0 || IsFunctionKey(keyCode)) return true;
+        // Print Screen 只会发出“松开”消息，截图面板靠“按下”响应，所以只用于全局快捷键。
+        if (keyCode == PrintScreenKey) return !allowsSingleKey;
         return allowsSingleKey && IsSingleKeyAllowed(keyCode);
     }
 
     public bool IsValid(bool allowsSingleKey = false) =>
         !IsAssigned || IsValidForRecording(KeyCode, Modifiers, allowsSingleKey);
+
+    /// <summary>单独的 Print Screen 键（没有搭配修饰键）。</summary>
+    public bool IsBarePrintScreen => KeyCode == PrintScreenKey && Modifiers == 0;
+
+    /// <summary>
+    /// Windows 是否把单独的 Print Screen 键留给了自带截图工具。
+    /// <paramref name="snippingSetting"/> 是「使用 Print Screen 键打开屏幕捕获」的开关值；没有记录时按系统默认：Windows 11 22H2 起为开启。
+    /// </summary>
+    public static bool IsPrintScreenTakenBySystem(int? snippingSetting, int osBuild) =>
+        snippingSetting is { } value ? value != 0 : osBuild >= 22621;
 
     /// <summary>按下的键和修饰键是否就是这个快捷键（面板内快捷键用）。</summary>
     public bool Matches(uint keyCode, uint modifiers) => IsAssigned && KeyCode == keyCode && Modifiers == modifiers;
@@ -89,6 +104,7 @@ public readonly record struct HotKey(uint KeyCode, uint Modifiers)
         0x09 => "Tab",
         0x08 => "Backspace",
         0x2E => "Delete",
+        PrintScreenKey => "PrtSc",
         0x2D => "Insert",
         0x24 => "Home",
         0x23 => "End",

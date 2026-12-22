@@ -98,4 +98,29 @@ public class RecordFactoryTests
 
         Assert.Null(DibConverter.ToBmpFile(dib));
     }
+
+    [Theory]
+    [InlineData(0, 0, 0xFF, 0xFF)] // 声明了透明通道却全是 0：按不透明处理，否则存下来的图完全看不见
+    [InlineData(0, 0x80, 0, 0x80)] // 真的有半透明像素：保持原样
+    public void DibWithUnusedAlphaChannelBecomesOpaque(byte first, byte second, byte expectedFirst, byte expectedSecond)
+    {
+        // BITMAPV5HEADER（124 字节）、2×1、32 位、透明掩码 0xFF000000，像素后面跟着不应被改动的附加数据。
+        var dib = new byte[124 + 8 + 4];
+        BitConverter.GetBytes(124).CopyTo(dib, 0);
+        BitConverter.GetBytes(2).CopyTo(dib, 4);
+        BitConverter.GetBytes(-1).CopyTo(dib, 8);
+        BitConverter.GetBytes((short)1).CopyTo(dib, 12);
+        BitConverter.GetBytes((short)32).CopyTo(dib, 14);
+        BitConverter.GetBytes(3).CopyTo(dib, 16);
+        BitConverter.GetBytes(0xFF000000).CopyTo(dib, 52);
+        dib[124 + 3] = first;
+        dib[124 + 7] = second;
+
+        var bmp = DibConverter.ToBmpFile(dib)!;
+
+        Assert.Equal(expectedFirst, bmp[14 + 124 + 3]);
+        Assert.Equal(expectedSecond, bmp[14 + 124 + 7]);
+        Assert.Equal(0, bmp[14 + 124 + 8 + 3]);
+        Assert.Equal(0, bmp[14 + 124]);
+    }
 }

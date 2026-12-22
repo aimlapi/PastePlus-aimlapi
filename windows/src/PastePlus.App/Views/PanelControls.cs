@@ -600,10 +600,6 @@ internal static class PanelControls
         Child = isChecked ? Glyph(Icons.Check, 10, palette.AccentForeground) : null,
     };
 
-    /// <summary>生成安全的本地文件 URI，避免路径中的 #、% 等字符被解析成片段或转义。</summary>
-    public static Uri FileUri(string path) =>
-        new UriBuilder { Scheme = Uri.UriSchemeFile, Host = "", Path = System.IO.Path.GetFullPath(path) }.Uri;
-
     /// <summary>「收藏到」菜单项列表：最近 5 个收藏夹（已在其中的打勾，再点移出）、更多收藏夹、新建收藏夹。</summary>
     public static List<MenuFlyoutItemBase> BuildAddToFolderItems(
         IReadOnlyList<ClipboardGroupSummary> groups,

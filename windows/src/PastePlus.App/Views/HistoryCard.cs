@@ -346,13 +346,23 @@ internal sealed class HistoryCard : IPanelCard
                 }
                 // 按预览区的实际像素宽度解码（176 宽的卡片去掉竖条和内边距约 152），
                 // 大图不会按原尺寸占内存；面板常驻复用卡片，解码一次之后重开不再解码。
-                var bitmap = new BitmapImage { DecodePixelWidth = (int)Math.Ceiling(PreviewWidth * _scale), UriSource = FileUri(imagePath) };
-                return new Border
+                var imageFrame = new Border
                 {
                     CornerRadius = new CornerRadius(Math.Min(6, _palette.ControlCorner)),
                     Background = Palette.Brush(_palette.BgHighlight),
-                    Child = new Image { Source = bitmap, Stretch = Stretch.Uniform },
                 };
+                imageFrame.Child = new Image
+                {
+                    Source = ImageRendering.FromFile(imagePath, (int)Math.Ceiling(PreviewWidth * _scale), onFailed: () =>
+                    {
+                        var unavailable = Label(L("图片无法显示", "Preview unavailable"), 12, _palette.TextMuted, FontWeights.Medium);
+                        unavailable.HorizontalAlignment = HorizontalAlignment.Center;
+                        unavailable.VerticalAlignment = VerticalAlignment.Center;
+                        imageFrame.Child = unavailable;
+                    }),
+                    Stretch = Stretch.Uniform,
+                };
+                return imageFrame;
 
             case ClipboardKind.Link:
                 var link = new StackPanel { Spacing = 6 };

@@ -35,6 +35,27 @@ public static class DibConverter
         BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(2), file.Length);
         BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(10), (int)pixelOffset);
         dib.CopyTo(file.AsSpan(FileHeaderSize));
+        if (bitCount == 32 && headerSize >= 56 && BinaryPrimitives.ReadUInt32LittleEndian(dib[52..]) == 0xFF000000)
+        {
+            long width = BinaryPrimitives.ReadInt32LittleEndian(dib[4..]);
+            long height = Math.Abs((long)BinaryPrimitives.ReadInt32LittleEndian(dib[8..]));
+            var available = file.Length - pixelOffset;
+            if (width > 0 && height > 0 && width <= available / 4 / height)
+                MakeOpaqueIfFullyTransparent(file.AsSpan((int)pixelOffset, (int)(width * height * 4)));
+        }
         return file;
+    }
+
+    /// <summary>
+    /// 有些程序（以及系统从旧格式自动转换时）声明了透明通道，却把每个像素的透明度都留成 0，
+    /// 照字面解码会得到一张完全看不见的图。整张都是 0 时按不透明处理；只要有一个像素不为 0 就保持原样。
+    /// </summary>
+    private static void MakeOpaqueIfFullyTransparent(Span<byte> bgra)
+    {
+        for (var index = 3; index < bgra.Length; index += 4)
+        {
+            if (bgra[index] != 0) return;
+        }
+        for (var index = 3; index < bgra.Length; index += 4) bgra[index] = 0xFF;
     }
 }

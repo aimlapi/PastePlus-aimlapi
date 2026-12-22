@@ -17,6 +17,7 @@ using PastePlus.Core.Services;
 using PastePlus.Core.Settings;
 using PastePlus.Core.Storage;
 using PastePlus.Native.Lifecycle;
+using PastePlus.Native.Input;
 using PastePlus.Native.Windowing;
 using PastePlus.Updates;
 using Windows.ApplicationModel.DataTransfer;
@@ -1143,11 +1144,25 @@ public sealed partial class SettingsWindow : Window
         status.Margin = new Thickness(4, 0, 4, 0);
         status.Visibility = Visibility.Collapsed;
 
+        // 单独的 Print Screen 默认归 Windows 截图工具，提示用户去系统设置里关闭；这里不替用户改系统设置。
+        var printScreenHint = BuildInlineHintBanner(
+            L("Print Screen 目前由 Windows 截图工具使用。关闭系统设置里的「使用 Print Screen 键打开屏幕捕获」，再重启 PastePlus 即可生效 →", "Windows Snipping Tool currently uses Print Screen. Turn off \"Use the Print screen key to open screen capture\" in Windows Settings, then restart PastePlus →"),
+            warning: true,
+            onClick: SystemPrintScreenKey.OpenSystemSettings);
+        printScreenHint.Margin = new Thickness(0);
+        void RefreshPrintScreenHint()
+        {
+            var latest = _settings.Current;
+            var used = HotKeyAssignment.Slots(latest).Any(slot => slot.IsGlobal && HotKeyAssignment.Get(latest, slot).IsBarePrintScreen);
+            printScreenHint.Visibility = used && SystemPrintScreenKey.IsTakenBySystem ? Visibility.Visible : Visibility.Collapsed;
+        }
+        RefreshPrintScreenHint();
+
         Action? refreshAnnotationOverrideHint = null;
         // 与 mac 相同：后设置的生效，同一作用域内原来所在的位置自动清空；截图快捷键不能被占用。
         FrameworkElement Box(HotKeySlot slot, bool allowsSingleKey = false)
         {
-            var box = new HotKeyBox(HotKeyAssignment.Get(_settings.Current, slot), allowsSingleKey);
+            var box = new HotKeyBox(HotKeyAssignment.Get(_settings.Current, slot), allowsSingleKey, allowsPrintScreen: slot.IsGlobal);
             box.Changed += (_, key) =>
             {
                 var result = HotKeyAssignment.Assign(_settings.Current, slot, key);
@@ -1159,6 +1174,7 @@ public sealed partial class SettingsWindow : Window
                 }
                 _settings.Update(_ => result.Settings);
                 refreshAnnotationOverrideHint?.Invoke();
+                RefreshPrintScreenHint();
                 var toolConflict = slot.IsScreenshotPanelSlot
                     ? HotKeyAssignment.ConflictingAnnotationToolTitle(key)
                     : null;
@@ -1221,10 +1237,11 @@ public sealed partial class SettingsWindow : Window
                 help: L("切换所有已打开贴图的鼠标点击穿透状态（默认 Ctrl+Alt+Shift+P）。", "Toggle mouse click-through for all open pins (default Ctrl+Alt+Shift+P).")));
         RegisterSearchTarget("global_shortcuts_capture", captureShortcutsGroup);
         page.Children.Add(captureShortcutsGroup);
+        page.Children.Add(printScreenHint);
 
         page.Children.Add(Group(
             L("全局 · 待办与拼图", "Global · Todos & Collage"),
-            L("F1–F24 支持单键绑定，按 Backspace 清空。", "F1–F24 work solo; press Backspace to clear."),
+            L("F1–F24 与 Print Screen 支持单键绑定，按 Backspace 清空。", "F1–F24 and Print Screen work solo; press Backspace to clear."),
             Row(L("待办", "Todos"), null, Box(HotKeySlot.Todo)),
             Row(L("拼图", "Collage"), null, Box(HotKeySlot.Collage))));
         if (current.ScreenshotQuickPresets.Count > 0)

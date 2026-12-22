@@ -442,6 +442,12 @@ public sealed partial class App : Application, IXamlMetadataProvider
         catch (Exception error) { Log.Error("历史生成二维码失败", error); _notifier.Show("PastePlus", error.Message); }
     }
 
+    /// <summary>快捷键注册失败时提醒；单独的 Print Screen 多半是被 Windows 截图工具占用，直接告诉用户去哪里关。</summary>
+    private void NotifyHotKeyConflict(HotKey hotKey, string detail) =>
+        _notifier.Show(L("快捷键冲突", "Shortcut Conflict"), hotKey.IsBarePrintScreen
+            ? L("Print Screen 已被占用。请在 Windows 键盘设置里关闭「使用 Print Screen 键打开屏幕捕获」，再重启 PastePlus。", "Print Screen is already in use. Turn off \"Use the Print screen key to open screen capture\" in Windows keyboard settings, then restart PastePlus.")
+            : detail);
+
     private void ApplySettings(AppSettings settings)
     {
         if (_shuttingDown) return;
@@ -472,59 +478,59 @@ public sealed partial class App : Application, IXamlMetadataProvider
             if (!_hotKeys.Register(HistoryHotKeyId, settings.HistoryHotKey))
             {
                 Log.Info($"历史快捷键 {settings.HistoryHotKey} 注册失败（被其他程序占用）");
-                _notifier.Show(L("快捷键冲突", "Shortcut Conflict"), L($"{settings.HistoryHotKey} 已被其他程序占用，请在设置中更换。", $"{settings.HistoryHotKey} is already in use by another app. Change it in Settings."));
+                NotifyHotKeyConflict(settings.HistoryHotKey, L($"{settings.HistoryHotKey} 已被其他程序占用，请在设置中更换。", $"{settings.HistoryHotKey} is already in use by another app. Change it in Settings."));
             }
         }
         if (previous is null || settings.ScreenshotHotKey != previous.ScreenshotHotKey)
         {
             if (!_hotKeys.Register(ScreenshotHotKeyId, settings.ScreenshotHotKey))
-                _notifier.Show(L("快捷键冲突", "Shortcut Conflict"), L($"{settings.ScreenshotHotKey} 已被占用，请在设置中更换截图快捷键。", $"{settings.ScreenshotHotKey} is already in use. Change the screenshot shortcut in Settings."));
+                NotifyHotKeyConflict(settings.ScreenshotHotKey, L($"{settings.ScreenshotHotKey} 已被占用，请在设置中更换截图快捷键。", $"{settings.ScreenshotHotKey} is already in use. Change the screenshot shortcut in Settings."));
         }
         if (previous is null || settings.OcrHotKey != previous.OcrHotKey)
         {
             if (!_hotKeys.Register(OcrHotKeyId, settings.OcrHotKey))
-                _notifier.Show(L("快捷键冲突", "Shortcut Conflict"), L($"{settings.OcrHotKey} 已被占用，请在设置中更换 OCR 快捷键。", $"{settings.OcrHotKey} is already in use. Change the OCR shortcut in Settings."));
+                NotifyHotKeyConflict(settings.OcrHotKey, L($"{settings.OcrHotKey} 已被占用，请在设置中更换 OCR 快捷键。", $"{settings.OcrHotKey} is already in use. Change the OCR shortcut in Settings."));
         }
         if (previous is null || settings.TranslateHotKey != previous.TranslateHotKey)
         {
             if (!_hotKeys.Register(TranslateHotKeyId, settings.TranslateHotKey))
-                _notifier.Show(L("快捷键冲突", "Shortcut Conflict"), L($"{settings.TranslateHotKey} 已被占用，请在设置中更换截图翻译快捷键。", $"{settings.TranslateHotKey} is already in use. Change the screenshot translate shortcut in Settings."));
+                NotifyHotKeyConflict(settings.TranslateHotKey, L($"{settings.TranslateHotKey} 已被占用，请在设置中更换截图翻译快捷键。", $"{settings.TranslateHotKey} is already in use. Change the screenshot translate shortcut in Settings."));
         }
         if (previous is null || settings.RecordHotKey != previous.RecordHotKey)
         {
             if (!_hotKeys.Register(RecordHotKeyId, settings.RecordHotKey))
-                _notifier.Show(L("快捷键冲突", "Shortcut Conflict"), L($"{settings.RecordHotKey} 已被占用，请在设置中更换区域录屏快捷键。", $"{settings.RecordHotKey} is already in use. Change the direct record shortcut in Settings."));
+                NotifyHotKeyConflict(settings.RecordHotKey, L($"{settings.RecordHotKey} 已被占用，请在设置中更换区域录屏快捷键。", $"{settings.RecordHotKey} is already in use. Change the direct record shortcut in Settings."));
         }
         if (previous is null || settings.CollageHotKey != previous.CollageHotKey)
         {
             if (!_hotKeys.Register(CollageHotKeyId, settings.CollageHotKey))
-                _notifier.Show(L("快捷键冲突", "Shortcut Conflict"), L("拼图快捷键已被占用", "Collage shortcut is already in use."));
+                NotifyHotKeyConflict(settings.CollageHotKey, L("拼图快捷键已被占用", "Collage shortcut is already in use."));
         }
         if (previous is null || settings.TodoHotKey != previous.TodoHotKey)
         {
             if (!_hotKeys.Register(TodoHotKeyId, settings.TodoHotKey))
-                _notifier.Show(L("快捷键冲突", "Shortcut Conflict"), L("待办快捷键已被占用", "Todos shortcut is already in use."));
+                NotifyHotKeyConflict(settings.TodoHotKey, L("待办快捷键已被占用", "Todos shortcut is already in use."));
         }
         var currentPinCt = settings.PinClickThroughToggleHotKey;
         var previousPinCt = previous?.PinClickThroughToggleHotKey ?? HotKey.Unset;
         if (previous is null || currentPinCt != previousPinCt)
         {
             if (!_hotKeys.Register(PinClickThroughHotKeyId, currentPinCt))
-                _notifier.Show(L("快捷键冲突", "Shortcut Conflict"), L($"{currentPinCt} 已被占用，请在设置中更换贴图穿透快捷键。", $"{currentPinCt} is already in use. Change the pin click-through shortcut in Settings."));
+                NotifyHotKeyConflict(currentPinCt, L($"{currentPinCt} 已被占用，请在设置中更换贴图穿透快捷键。", $"{currentPinCt} is already in use. Change the pin click-through shortcut in Settings."));
         }
         var currentQueueNext = settings.PasteQueueNextHotKey;
         var previousQueueNext = previous?.PasteQueueNextHotKey ?? HotKey.Unset;
         if (previous is null || currentQueueNext != previousQueueNext)
         {
             if (!_hotKeys.Register(PasteQueueNextHotKeyId, currentQueueNext))
-                _notifier.Show(L("快捷键冲突", "Shortcut Conflict"), L($"{currentQueueNext} 已被占用，请在设置中更换顺序粘贴快捷键。", $"{currentQueueNext} is already in use. Change the paste queue shortcut in Settings."));
+                NotifyHotKeyConflict(currentQueueNext, L($"{currentQueueNext} 已被占用，请在设置中更换顺序粘贴快捷键。", $"{currentQueueNext} is already in use. Change the paste queue shortcut in Settings."));
         }
         var currentPlainPaste = settings.PastePlainTextHotKey;
         var previousPlainPaste = previous?.PastePlainTextHotKey ?? HotKey.Unset;
         if (previous is null || currentPlainPaste != previousPlainPaste)
         {
             if (!_hotKeys.Register(PastePlainTextHotKeyId, currentPlainPaste))
-                _notifier.Show(L("快捷键冲突", "Shortcut Conflict"), L($"{currentPlainPaste} 已被占用，请在设置中更换纯文本粘贴快捷键。", $"{currentPlainPaste} is already in use. Change the paste-as-plain-text shortcut in Settings."));
+                NotifyHotKeyConflict(currentPlainPaste, L($"{currentPlainPaste} 已被占用，请在设置中更换纯文本粘贴快捷键。", $"{currentPlainPaste} is already in use. Change the paste-as-plain-text shortcut in Settings."));
         }
         if (previous is not null && !previous.IndexClipboardImagesWithOcr && settings.IndexClipboardImagesWithOcr)
         {
@@ -539,7 +545,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
                 var binding = settings.QuickActions[index];
                 var id = QuickActionHotKeyBaseId + index;
                 if (!_hotKeys.Register(id, binding.HotKey))
-                    _notifier.Show(L("快捷键冲突", "Shortcut Conflict"), L($"{binding.Title} 的 {binding.HotKey} 已被占用，请在设置中更换。", $"{binding.HotKey} for {binding.Title} is already in use. Change it in Settings."));
+                    NotifyHotKeyConflict(binding.HotKey, L($"{binding.Title} 的 {binding.HotKey} 已被占用，请在设置中更换。", $"{binding.HotKey} for {binding.Title} is already in use. Change it in Settings."));
                 else _quickActionIds.Add(id);
             }
         }
@@ -553,7 +559,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
                 var hotKey = preset.EffectiveHotKey;
                 var id = QuickPresetHotKeyBaseId + index;
                 if (!_hotKeys.Register(id, hotKey))
-                    _notifier.Show(L("快捷键冲突", "Shortcut Conflict"), L($"截图预设「{preset.DisplayTitle}」的 {hotKey} 已被占用，请在设置中更换。", $"{hotKey} for preset \"{preset.DisplayTitle}\" is already in use. Change it in Settings."));
+                    NotifyHotKeyConflict(hotKey, L($"截图预设「{preset.DisplayTitle}」的 {hotKey} 已被占用，请在设置中更换。", $"{hotKey} for preset \"{preset.DisplayTitle}\" is already in use. Change it in Settings."));
                 else if (hotKey.IsAssigned) _quickPresetIds.Add(id);
             }
         }

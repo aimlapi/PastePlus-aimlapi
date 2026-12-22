@@ -71,6 +71,9 @@ public readonly record struct HotKeySlot(HotKeySlotKind Kind, Guid QuickAction =
         HotKeySlotKind.PreviousRegion or
         HotKeySlotKind.NextRegion;
 
+    /// <summary>是否注册为系统全局热键（其余只在历史面板或截图面板内响应）。</summary>
+    public bool IsGlobal => !IsScreenshotPanelSlot && Kind != HotKeySlotKind.Favorite;
+
     /// <summary>是否允许录制无修饰单键（全局热键始终为 false）。</summary>
     public bool AllowsSingleKey => IsScreenshotPanelAction || Kind is
         HotKeySlotKind.PreviousRegion or

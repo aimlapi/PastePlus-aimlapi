@@ -105,6 +105,36 @@ internal static class ImageRendering
         return source;
     }
 
+    /// <summary>
+    /// 从本地文件显示缩略图：立即返回图片源，内容随后在后台解码填入。
+    /// 直接读文件流，不经过 file:// 网址，避免数据目录含中文、空格、# 等字符或位于网络路径时加载不出来（GitHub #19）。
+    /// </summary>
+    /// <param name="decodePixelWidth">解码宽度（物理像素），0 表示按原尺寸。</param>
+    /// <param name="onFailed">读取或解码失败时在界面线程调用，用来换成占位内容。</param>
+    public static BitmapImage FromFile(string path, int decodePixelWidth = 0, Action? onFailed = null)
+    {
+        var bitmap = new BitmapImage();
+        if (decodePixelWidth > 0) bitmap.DecodePixelWidth = decodePixelWidth;
+        _ = FillFromFileAsync(bitmap, path, onFailed);
+        return bitmap;
+    }
+
+    private static async Task FillFromFileAsync(BitmapImage bitmap, string path, Action? onFailed)
+    {
+        try
+        {
+            // 允许读取期间删除文件，避免挡住历史清理。
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 81920, FileOptions.Asynchronous);
+            using var stream = file.AsRandomAccessStream();
+            await bitmap.SetSourceAsync(stream);
+        }
+        catch (Exception error)
+        {
+            Core.Diagnostics.Log.Error($"加载缩略图失败：{Path.GetFileName(path)}", error);
+            onFailed?.Invoke();
+        }
+    }
+
     public static async Task<BitmapImage> LoadAsync(byte[] png)
     {
         using var stream = new InMemoryRandomAccessStream();

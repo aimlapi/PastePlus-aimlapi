@@ -689,7 +689,7 @@ internal sealed class FolderGridWindow : Window
                 var path = _history.ImageFilePath(record);
                 if (path is not null && File.Exists(path))
                 {
-                    var bitmap = new BitmapImage { DecodePixelWidth = (int)Math.Ceiling(M.TileWidth * _scale), UriSource = FileUri(path) };
+                    var bitmap = ImageRendering.FromFile(path, (int)Math.Ceiling(M.TileWidth * _scale));
                     return new Image { Source = bitmap, Stretch = Stretch.UniformToFill };
                 }
                 return new Border { Background = Palette.Brush(_palette.BgHighlight), Child = Glyph(Icons.Image, 16, _palette.TextDim) };

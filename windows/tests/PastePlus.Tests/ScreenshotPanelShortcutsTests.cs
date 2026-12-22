@@ -109,6 +109,8 @@ public sealed class ScreenshotPanelShortcutsTests
         Assert.True(HotKey.IsValidForRecording(0x53, HotKey.ModControl, allowsSingleKey: false));
         Assert.True(HotKey.IsValidForRecording(0x70, 0, allowsSingleKey: false)); // F1
         Assert.True(HotKey.IsValidForRecording(0x87, 0, allowsSingleKey: false)); // F24
+        Assert.True(HotKey.IsValidForRecording(HotKey.PrintScreenKey, 0, allowsSingleKey: false));
+        Assert.False(HotKey.IsValidForRecording(HotKey.PrintScreenKey, 0, allowsSingleKey: true));
 
         // 截图面板槽位允许单键字母、数字、常用标点与 F1–F24，但拒绝无修饰回车/空格/Tab/方向键/Esc。
         Assert.True(HotKey.IsValidForRecording(0x53, 0, allowsSingleKey: true)); // S

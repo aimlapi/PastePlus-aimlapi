@@ -775,7 +775,7 @@ internal sealed class TrayWindow : Window
                 UIElement thumbVisual = imagePath is not null && File.Exists(imagePath)
                     ? new Image
                     {
-                        Source = new BitmapImage { DecodePixelWidth = (int)Math.Ceiling(36 * scale), UriSource = FileUri(imagePath) },
+                        Source = ImageRendering.FromFile(imagePath, (int)Math.Ceiling(36 * scale)),
                         Stretch = Stretch.UniformToFill,
                     }
                     : Glyph(Icons.Image, 14, _palette.TextDim);
@@ -927,7 +927,7 @@ internal sealed class TrayWindow : Window
     {
         var path = System.IO.Path.Combine(AppPaths.Default.Root, "QRCodes", System.IO.Path.GetFileName(qr.ImagePath));
         var content = new StackPanel { Spacing = 4 };
-        if (File.Exists(path)) content.Children.Add(new Image { Width = 100, Height = 100, Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(FileUri(path)) });
+        if (File.Exists(path)) content.Children.Add(new Image { Width = 100, Height = 100, Source = ImageRendering.FromFile(path) });
         content.Children.Add(Label(qr.Content, 12, _palette.TextPrimary));
         async Task Copy()
         {

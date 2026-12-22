@@ -238,11 +238,7 @@ internal sealed class QrCard : IPanelCard
         UIElement qrVisual;
         if (hasImage)
         {
-            var bitmap = new BitmapImage
-            {
-                DecodePixelWidth = (int)Math.Ceiling(ThumbnailSize * effectiveScale),
-                UriSource = FileUri(ImageFilePath),
-            };
+            var bitmap = ImageRendering.FromFile(ImageFilePath, (int)Math.Ceiling(ThumbnailSize * effectiveScale));
             qrVisual = new Image { Source = bitmap, Width = ThumbnailSize, Height = ThumbnailSize, Stretch = Stretch.Uniform };
         }
         else

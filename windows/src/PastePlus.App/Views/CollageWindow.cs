@@ -391,7 +391,7 @@ internal sealed partial class CollageWindow : Window
     private Grid Thumbnail(ClipboardRecord record, int? slotNumber)
     {
         var path = _history.ImageFilePath(record)!;
-        var image = new Image { Source = new BitmapImage { DecodePixelWidth = 180, UriSource = FileUri(path) }, Stretch = Stretch.UniformToFill };
+        var image = new Image { Source = ImageRendering.FromFile(path, 180), Stretch = Stretch.UniformToFill };
         var frame = new Border
         {
             Height = 86, CornerRadius = new CornerRadius(Math.Min(8, _palette.ControlCorner)), Child = image, Background = Palette.Brush(_palette.BgHighlight),
@@ -416,30 +416,6 @@ internal sealed partial class CollageWindow : Window
         host.DragStarting += (_, args) => args.Data.SetText(RecordDragPrefix + record.Id.ToString("D"));
         ToolTipService.SetToolTip(host, L("点击填入，或拖到指定格子", "Click to fill, or drag to a slot"));
         return host;
-    }
-
-    private static Uri FileUri(string path)
-    {
-        var full = Path.GetFullPath(path).Replace('\\', '/');
-        if (full.StartsWith("//", StringComparison.Ordinal))
-        {
-            var parts = full[2..].Split('/');
-            var host = parts[0];
-            var escaped = string.Join('/', parts.Skip(1).Select(Uri.EscapeDataString));
-            return new UriBuilder { Scheme = Uri.UriSchemeFile, Host = host, Path = "/" + escaped }.Uri;
-        }
-        var segments = full.Split('/');
-        for (var index = 0; index < segments.Length; index++)
-        {
-            if (index == 0 && segments[index].Length == 2 && segments[index][1] == ':') continue;
-            if (segments[index].Length > 0) segments[index] = Uri.EscapeDataString(segments[index]);
-        }
-        return new UriBuilder
-        {
-            Scheme = Uri.UriSchemeFile,
-            Host = string.Empty,
-            Path = string.Join('/', segments),
-        }.Uri;
     }
 
     private async Task FillFromRecordAsync(ClipboardRecord record, int? slot = null)

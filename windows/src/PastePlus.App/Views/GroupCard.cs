@@ -178,7 +178,7 @@ internal sealed class GroupCard : IPanelCard
                 var path = resolveImagePath(record);
                 if (path is not null && File.Exists(path))
                 {
-                    var bitmap = new BitmapImage { DecodePixelWidth = (int)Math.Ceiling(80 * _scale), UriSource = FileUri(path) };
+                    var bitmap = ImageRendering.FromFile(path, (int)Math.Ceiling(80 * _scale));
                     child = new Image { Source = bitmap, Stretch = Stretch.UniformToFill };
                 }
                 else
