@@ -22,6 +22,12 @@ public static class Input {
         Array.Reverse(keys);
         foreach (var key in keys) keybd_event(key, 0, 2, UIntPtr.Zero);
     }
+    // 每个键按住一小段时间，接近真人按键（Win+V 由键盘钩子接管，瞬间松开会测不准）。
+    public static void SlowChord(params byte[] keys) {
+        foreach (var key in keys) { keybd_event(key, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(80); }
+        Array.Reverse(keys);
+        foreach (var key in keys) { keybd_event(key, 0, 2, UIntPtr.Zero); System.Threading.Thread.Sleep(80); }
+    }
     public static void Drag(int x1, int y1, int x2, int y2) {
         SetCursorPos(x1, y1); System.Threading.Thread.Sleep(100);
         mouse_event(2, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(100);
@@ -261,6 +267,72 @@ Step 'cursor' {
     [Input]::Chord($esc); Start-Sleep -Seconds 1
     Start-Process $Exe; Start-Sleep -Seconds 3
     Snap '11-cursor-panel'
+    [Input]::Chord($esc); Start-Sleep -Seconds 1
+}
+
+# 6. Win+V 开关与 Print Screen 单键：开着时由 PastePlus 响应，重启程序后仍有效，关掉后不再响应。
+function Set-Settings([hashtable] $values) {
+    Get-Process PastePlus -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Sleep -Seconds 2
+    $json = Join-Path ([IO.Path]::GetTempPath()) 'pasteplus-settings.json'
+    [IO.File]::WriteAllText($json, ($values | ConvertTo-Json -Depth 5))
+    python -I -c @"
+import json, sqlite3, sys, time
+db = sqlite3.connect(sys.argv[1])
+row = db.execute('SELECT payload FROM settings WHERE id = 1').fetchone()
+data = json.loads(row[0]) if row else {}
+data.update(json.load(open(sys.argv[2], encoding='utf-8-sig')))
+db.execute('INSERT OR REPLACE INTO settings(id, payload, updated_at) VALUES(1, ?, ?)', (json.dumps(data).encode(), time.time()))
+db.commit()
+"@ (Join-Path $Data 'database.sqlite3') $json
+    Start-Process $Exe; Start-Sleep -Seconds 8
+    [Input]::Chord($esc); Start-Sleep -Seconds 1
+}
+function Count-HistoryHotKey {
+    $text = Get-ChildItem (Join-Path $Data 'Logs') -Filter 'pasteplus-*.log' | ForEach-Object {
+        $stream = [IO.File]::Open($_.FullName, 'Open', 'Read', 'ReadWrite'); $reader = New-Object IO.StreamReader $stream
+        $reader.ReadToEnd(); $reader.Dispose()
+    }
+    return ([regex]::Matches(($text -join "`n"), '历史快捷键：')).Count
+}
+function Test-WinV([int] $expected, [string] $name) {
+    $before = Count-HistoryHotKey
+    [Input]::SlowChord(0x5B, 0x56); Start-Sleep -Seconds 3
+    Snap $name
+    $opened = (Count-HistoryHotKey) - $before
+    if ($opened -eq $expected) { Write-Host "check $name ok（触发 $opened 次）" }
+    else { Write-Host "::warning::$name 不符合预期：应触发 $expected 次，实际 $opened 次" }
+    [Input]::Chord($esc); Start-Sleep -Seconds 1
+}
+Step 'win-v' {
+    # Windows 11 默认把 Print Screen 交给系统截图工具：先关掉再重启资源管理器，等同用户在系统设置里关闭。
+    Set-ItemProperty 'HKCU:\Control Panel\Keyboard' PrintScreenKeyForSnippingEnabled 0 -Type DWord
+    Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Sleep -Seconds 5
+    Set-Settings @{ historyPanelStyle = 'cards'; windowsTakeOverWinV = $true; screenshotHotKey = @{ keyCode = 0x2C; modifierFlags = 0 } }
+    Test-WinV 1 '13-winv-on'
+    [Input]::SlowChord(0x2C); Start-Sleep -Seconds 3
+    Snap '13b-print-screen'
+    [Input]::Chord($esc); Start-Sleep -Seconds 2
+    Set-Settings @{ windowsTakeOverWinV = $true }
+    Test-WinV 1 '13c-winv-restarted'
+    Set-Settings @{ windowsTakeOverWinV = $false }
+    Test-WinV 0 '13d-winv-off'
+}
+
+# 7. 数据目录带中文、空格和百分号时图片缩略图仍要显示（GitHub #19），走设置里「更换数据位置」的迁移流程。
+#    放在最后：之后日志也在新目录。
+Step 'non-ascii-data' {
+    $moved = Join-Path $env:RUNNER_TEMP '数据 目录 100%'
+    Get-Process PastePlus -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Sleep -Seconds 2
+    Set-ItemProperty 'HKCU:\Software\PastePlus' PendingDataDirectory $moved
+    Start-Process $Exe; Start-Sleep -Seconds 10
+    if (-not (Test-Path -LiteralPath (Join-Path $moved 'database.sqlite3'))) { throw '数据没有迁移到中文目录' }
+    $script:Data = $moved
+    [Input]::Chord($esc); Start-Sleep -Seconds 1
+    Start-Process $Exe; Start-Sleep -Seconds 3
+    Snap '14-non-ascii-thumbnails'
     [Input]::Chord($esc); Start-Sleep -Seconds 1
 }
 
