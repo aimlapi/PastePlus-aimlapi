@@ -42,6 +42,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
     private const int TranslateHotKeyId = 8;
     private const int PasteQueueNextHotKeyId = 9;
     private const int PastePlainTextHotKeyId = 10;
+    private const int WinVHotKeyId = 11;
     private const int QuickActionHotKeyBaseId = 100;
     private const int QuickPresetHotKeyBaseId = 10000;
     private static readonly TimeSpan LastHistoryTabSaveDelay = TimeSpan.FromMilliseconds(750);
@@ -76,6 +77,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
     private SettingsService _settings = null!;
     private HistoryService _history = null!;
     private HotKeyManager _hotKeys = null!;
+    private WinVTakeover? _winV;
     private TrayIcon _tray = null!;
     private Notifier _notifier = null!;
     private CollectionExportService _collectionExport = null!;
@@ -214,7 +216,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
         {
             try
             {
-                if (id == HistoryHotKeyId) ToggleHistory();
+                if (id is HistoryHotKeyId or WinVHotKeyId) ToggleHistory();
                 else if (id == ScreenshotHotKeyId) await BeginScreenshotAsync();
                 else if (id == OcrHotKeyId) await BeginScreenshotAsync(ScreenshotCapturePostSelectionAction.Ocr);
                 else if (id == TranslateHotKeyId) await BeginScreenshotAsync(ScreenshotCapturePostSelectionAction.Translate);
@@ -448,6 +450,29 @@ public sealed partial class App : Application, IXamlMetadataProvider
             ? L("Print Screen 已被占用。请在 Windows 键盘设置里关闭「使用 Print Screen 键打开屏幕捕获」，再重启 PastePlus。", "Print Screen is already in use. Turn off \"Use the Print screen key to open screen capture\" in Windows keyboard settings, then restart PastePlus.")
             : detail);
 
+    private void ApplyWinVTakeover(bool enabled)
+    {
+        _winV?.Dispose();
+        _winV = null;
+        _hotKeys.Unregister(WinVHotKeyId);
+        if (!enabled) return;
+
+        var markerRegistered = _hotKeys.Register(WinVHotKeyId, WinVTakeover.MarkerHotKey);
+        var takeover = new WinVTakeover(markerRegistered, () => _dispatcher.TryEnqueue(() =>
+        {
+            try { if (!_shuttingDown) ToggleHistory(); }
+            catch (Exception error) { Log.Error("Win+V 打开历史面板失败", error); }
+        }));
+        if (takeover.IsInstalled)
+        {
+            _winV = takeover;
+            return;
+        }
+        takeover.Dispose();
+        _hotKeys.Unregister(WinVHotKeyId);
+        _notifier.Show("PastePlus", L("无法接管 Win+V，可能被安全软件阻止。历史面板的其他快捷键不受影响。", "Couldn't take over Win+V; security software may be blocking it. Your other history shortcut still works."));
+    }
+
     private void ApplySettings(AppSettings settings)
     {
         if (_shuttingDown) return;
@@ -481,6 +506,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
                 NotifyHotKeyConflict(settings.HistoryHotKey, L($"{settings.HistoryHotKey} 已被其他程序占用，请在设置中更换。", $"{settings.HistoryHotKey} is already in use by another app. Change it in Settings."));
             }
         }
+        if (settings.TakeOverWinV != (previous?.TakeOverWinV ?? false)) ApplyWinVTakeover(settings.TakeOverWinV);
         if (previous is null || settings.ScreenshotHotKey != previous.ScreenshotHotKey)
         {
             if (!_hotKeys.Register(ScreenshotHotKeyId, settings.ScreenshotHotKey))
@@ -1488,6 +1514,8 @@ public sealed partial class App : Application, IXamlMetadataProvider
         if (_shuttingDown) return;
         _shuttingDown = true;
         Log.Info("PastePlus 退出");
+        _winV?.Dispose();
+        _winV = null;
         _collectionExport?.CancelAll();
         _lastHistoryTabSave?.Dispose();
         _lastHistoryTabSave = null;

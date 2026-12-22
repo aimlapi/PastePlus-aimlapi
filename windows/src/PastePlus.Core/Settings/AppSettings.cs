@@ -450,6 +450,9 @@ public sealed record AppSettings
     public ClipboardHistoryLimits HistoryLimits { get; init; } = ClipboardHistoryLimits.Default;
     public bool IsMonitoringPaused { get; init; }
     public bool AutoHidePanels { get; init; } = true;
+
+    /// <summary>用 Win+V 打开历史面板，代替系统剪贴板历史。默认关闭，由用户自行打开。</summary>
+    public bool TakeOverWinV { get; init; }
     public bool RestorePinsOnLaunch { get; init; } = true;
     public HotKey PinClickThroughToggleHotKey { get; init; } = HotKey.PinClickThroughToggleDefault;
     public HotKey HistoryHotKey { get; init; } = HotKey.HistoryDefault;

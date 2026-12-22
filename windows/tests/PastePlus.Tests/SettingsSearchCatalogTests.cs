@@ -77,6 +77,7 @@ public class SettingsSearchCatalogTests
     [InlineData("晾衣杆 软硬度", "panels")]
     [InlineData("待办 右侧", "panels")]
     [InlineData("jpeg format", "general")]
+    [InlineData("win+v", "hotkeys")]
     [InlineData("历史标签 排序", "panels")]
     [InlineData("歷史標籤 排序", "panels")]
     [InlineData("繁體", "general")]

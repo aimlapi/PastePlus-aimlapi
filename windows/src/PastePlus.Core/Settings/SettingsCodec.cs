@@ -84,6 +84,7 @@ public static class SettingsCodec
             ReceiveBetaUpdates = ReadBool(root, "windowsReceiveBetaUpdates") ?? defaults.ReceiveBetaUpdates,
             IsMonitoringPaused = ReadBool(root, "isMonitoringPaused") ?? defaults.IsMonitoringPaused,
             AutoHidePanels = ReadBool(root, "autoHidePanels") ?? defaults.AutoHidePanels,
+            TakeOverWinV = ReadBool(root, "windowsTakeOverWinV") ?? defaults.TakeOverWinV,
             RestorePinsOnLaunch = ReadBool(root, "restorePinsOnLaunch") ?? defaults.RestorePinsOnLaunch,
             PinClickThroughToggleHotKey = DecodeHotKey(root["pinClickThroughToggleHotKey"] as JsonObject) ?? defaults.PinClickThroughToggleHotKey,
             HistoryHotKey = DecodeHotKey(root["historyHotKey"] as JsonObject) ?? defaults.HistoryHotKey,
@@ -202,6 +203,7 @@ public static class SettingsCodec
         root["windowsReceiveBetaUpdates"] = settings.ReceiveBetaUpdates;
         root["isMonitoringPaused"] = settings.IsMonitoringPaused;
         root["autoHidePanels"] = settings.AutoHidePanels;
+        root["windowsTakeOverWinV"] = settings.TakeOverWinV;
         root["restorePinsOnLaunch"] = settings.RestorePinsOnLaunch;
         root["pinClickThroughToggleHotKey"] = EncodeHotKey(settings.PinClickThroughToggleHotKey);
         root["historyHotKey"] = EncodeHotKey(settings.HistoryHotKey);

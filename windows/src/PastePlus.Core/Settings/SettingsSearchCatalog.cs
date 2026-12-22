@@ -163,6 +163,15 @@ public static class SettingsSearchCatalog
             Keywords: "shortcuts hotkeys 快捷键 热键 全局 历史 截图 待办 拼图 ocr 翻译 translate 录屏 record 直接 穿透 click through pin plain text unformatted strip paste 纯文本 无格式 去除格式 样式 粘贴",
             TargetId: "global_shortcuts"),
         new(
+            Id: "key.win_v",
+            SectionId: "hotkeys",
+            SectionTitle: SectionTitle("hotkeys"),
+            GroupTitle: L("全局 · 剪贴板", "Global · Clipboard"),
+            Title: L("用 Win+V 打开历史面板", "Open History with Win+V"),
+            Summary: L("代替系统剪贴板历史，关闭后立即恢复", "Replaces Windows clipboard history; turning it off restores it right away"),
+            Keywords: "shortcuts 快捷键 win+v win v windows clipboard history replace 接管 替换 系统剪贴板",
+            TargetId: "win_v_takeover"),
+        new(
             Id: "key.in_panel",
             SectionId: "hotkeys",
             SectionTitle: SectionTitle("hotkeys"),

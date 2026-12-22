@@ -1219,8 +1219,15 @@ public sealed partial class SettingsWindow : Window
             _hotKeyStatus = null;
         }
 
+        var winVRow = Row(
+            L("用 Win+V 打开历史面板", "Open History with Win+V"),
+            L("代替系统剪贴板历史，关闭后立即恢复；上面的快捷键照常可用", "Replaces Windows clipboard history; turn off to restore it. The shortcut above keeps working"),
+            Toggle(current.TakeOverWinV, on => _settings.Update(s => s with { TakeOverWinV = on })),
+            help: L("Win+V 由系统保留，打开后 PastePlus 会在后台监听键盘来接管它，只处理 Win+V，不记录任何按键。以管理员身份运行的窗口在前台时，仍会打开系统剪贴板。个别安全软件可能会提示。", "Windows reserves Win+V, so PastePlus listens to the keyboard in the background to take it over. It only handles Win+V and never records keystrokes. When an app running as administrator is in front, Windows clipboard history still opens. Some security software may show a notice."));
+        RegisterSearchTarget("win_v_takeover", winVRow);
         var clipboardShortcutsGroup = Group(L("全局 · 剪贴板", "Global · Clipboard"), null,
             Row(L("打开历史面板", "Open History"), null, Box(HotKeySlot.History)),
+            winVRow,
             Row(L("粘贴为纯文本", "Paste as Plain Text"), null, Box(HotKeySlot.PastePlainText),
                 help: L("将当前系统剪贴板中的文本去除样式后直接粘贴到前台应用。", "Strip styling from the current clipboard text and paste directly into the frontmost app.")),
             Row(L("顺序粘贴下一项", "Paste Next in Queue"), null, Box(HotKeySlot.PasteQueueNext),
