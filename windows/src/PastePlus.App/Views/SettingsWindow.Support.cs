@@ -66,7 +66,7 @@ public sealed partial class SettingsWindow
         {
             var status = Label("", 11, _palette.TextMuted, FontWeights.Medium);
             status.TextWrapping = TextWrapping.Wrap;
-            status.VerticalAlignment = VerticalAlignment.Center;
+            status.Margin = new Thickness(16, 0, 16, 9);
             var button = ActionButton(L("检查更新", "Check Now"), accent: false, () => { });
 
             var notesHeading = Label("", 12, _palette.TextPrimary, FontWeights.SemiBold);
@@ -120,6 +120,7 @@ public sealed partial class SettingsWindow
                     UpdateStatus.Failed => L($"更新失败：{state.Message}", $"Update failed: {state.Message}"),
                     _ => "",
                 };
+                status.Visibility = status.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
                 SetButtonText(button, state.Status switch
                 {
                     UpdateStatus.ReadyToRestart => L("立即安装", "Install Now"),
@@ -188,10 +189,13 @@ public sealed partial class SettingsWindow
                 help: L("在后台下载新版本，空闲时自动安装并重新打开 PastePlus，完成后发送系统通知。", "Downloads updates in the background and installs when PastePlus is idle, then notifies you after relaunch."));
             installRow.Opacity = current.AutoCheckUpdates ? 1 : 0.56;
             installRow.IsHitTestVisible = current.AutoCheckUpdates;
+            // 状态文字和更新说明属于「软件更新」这一行，中间不加分隔线；没有内容时整块收起。
+            var updateRow = new StackPanel();
+            updateRow.Children.Add(Row(L("软件更新", "Software Updates"), null, button));
+            updateRow.Children.Add(status);
+            updateRow.Children.Add(notesBox);
             var updatesGroup = Group(L("版本与更新", "Version & Updates"), null,
-                Row(L("软件更新", "Software Updates"), null, button),
-                new Border { Padding = new Thickness(16, 0, 16, 9), Child = status },
-                notesBox,
+                updateRow,
                 Row(L("自动检查更新", "Auto-Check Updates"), null, autoCheck,
                     help: L("每小时检查一次，发现新版本时发送系统通知。", "Checks hourly and sends a notification when a new version is available.")),
                 installRow,

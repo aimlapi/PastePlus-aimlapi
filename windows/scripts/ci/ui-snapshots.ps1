@@ -171,8 +171,8 @@ Step 'capture' {
     Snap '03-capture-annotate'
     [Input]::Drag(250, 200, 450, 300); Start-Sleep -Seconds 1   # 画一个箭头（默认工具）
     Snap '03b-capture-arrow'
-    # 录屏按钮的位置按 mac 版布局算：工具条宽 720，以选区中点（400）居中，第一行按钮 28、间距 5。
-    [Input]::Click(489, 457); Start-Sleep -Seconds 2
+    # 用截图面板快捷键打开录屏选项：按钮坐标随工具条布局变化，点击曾长期落空。
+    [Input]::Chord($ctrl, 0x52); Start-Sleep -Seconds 2   # Ctrl+R
     Snap '04-record-settings'
     [Input]::Chord($enter); Start-Sleep -Milliseconds 1500
     Snap '05-record-countdown'
