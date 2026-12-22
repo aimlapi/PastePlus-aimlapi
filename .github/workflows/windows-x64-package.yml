@@ -131,7 +131,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw '外部 Agent 接口回归失败' }
       # 实际操作一遍界面并截屏（历史面板、截图工具条、录屏、晾衣架），结果作为产物下载查看；不阻塞打包。
       - name: UI snapshots
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        if: ${{ !cancelled() && !startsWith(github.ref, 'refs/tags/') }}
         continue-on-error: true
         timeout-minutes: 10
         run: |

@@ -77,6 +77,10 @@ internal sealed class AgentInboundHost(HistoryService history, SettingsService s
         string reply;
         try
         {
+            using var reading = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            reading.CancelAfter(ReadTimeout);
+            // 先读完请求再检查来源：管道没有缓冲，对方还在写时就回复拒绝，双方会互相等到超时。
+            var line = await AgentPipeProtocol.ReadLineAsync(pipe, reading.Token).ConfigureAwait(false);
             var caller = AgentPipePeer.ExecutablePath(pipe.SafePipeHandle);
             // 两边都用系统查到的真实路径比较；经目录联接安装时，启动路径和真实路径会不一样。
             if (caller is null || !caller.Equals(ProcessInfo.PathOf((uint)Environment.ProcessId), StringComparison.OrdinalIgnoreCase))
@@ -84,9 +88,7 @@ internal sealed class AgentInboundHost(HistoryService history, SettingsService s
                 Log.Warn($"拒绝了直接连接本机 Agent 接口的程序：{(caller is null ? "未知" : Path.GetFileName(caller))}");
                 throw new AgentCallException("Connect through the pasteplus command or its MCP server.");
             }
-            using var reading = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-            reading.CancelAfter(ReadTimeout);
-            var (tool, arguments) = AgentPipeProtocol.ParseRequest(await AgentPipeProtocol.ReadLineAsync(pipe, reading.Token).ConfigureAwait(false));
+            var (tool, arguments) = AgentPipeProtocol.ParseRequest(line);
             // 只记工具名，不记搜索词和内容。
             Log.Info($"本机 Agent 接口：{tool}");
             reply = AgentPipeProtocol.Success(await CallAsync(tool, arguments, cancel).ConfigureAwait(false));
