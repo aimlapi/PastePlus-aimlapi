@@ -45,6 +45,10 @@ public static class Input {
     }
     public static void Wheel(int delta) { mouse_event(0x0800, 0, 0, unchecked((uint)delta), UIntPtr.Zero); }
     public static void Move(int x, int y) { SetCursorPos(x, y); }
+    // 悬停：只改光标位置不会触发界面的进入事件，要跟着发真实的移动消息。
+    public static void Hover(int x, int y) {
+        for (var step = 10; step >= 0; step--) { SetCursorPos(x - step, y + step); mouse_event(1, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(20); }
+    }
     public static void Click(int x, int y) {
         SetCursorPos(x, y); System.Threading.Thread.Sleep(80);
         mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero);
@@ -249,9 +253,9 @@ setTimeout(() => {
     [Environment]::SetEnvironmentVariable('Path', "$fake;$path", 'User')
     [Input]::Chord($ctrl, $alt, 0x53); Start-Sleep -Seconds 3
     [Input]::Drag(200, 120, 800, 420); Start-Sleep -Seconds 2
-    [Input]::Move(764, 477); Start-Sleep -Seconds 1            # 悬停 ✦ 按钮（1024×768、这个选区下的位置）
+    [Input]::Hover(764, 477); Start-Sleep -Seconds 1           # 悬停 ✦ 按钮（1024×768、这个选区下的位置）
     Snap '15-ai-bubble'
-    [Input]::Move(100, 700); Start-Sleep -Milliseconds 800
+    [Input]::Hover(100, 700); Start-Sleep -Milliseconds 800
     [Input]::Chord($ctrl, 0x4B); Start-Sleep -Seconds 4       # Ctrl+K 打开助手
     Snap '15-ai-dock'
     [System.Windows.Forms.SendKeys]::SendWait('circle the key points{ENTER}'); Start-Sleep -Seconds 3

@@ -33,8 +33,6 @@ internal sealed partial class ScreenshotWindow
     /// <summary>四角星在 Segoe UI Symbol 里，Windows 10 / 11 都有；Fluent 图标里的同类字形只有 Windows 11 才有。</summary>
     internal const string SparkleGlyph = "✦";
     private const double AgentDockReferenceHeight = 380;
-    /// <summary>面板除对话区以外的高度：标题、快捷操作、输入框、选项和内边距。</summary>
-    private const double AgentDockChromeHeight = 196;
     private static readonly TimeSpan AgentTimeout = TimeSpan.FromSeconds(90);
     private static readonly TimeSpan BubbleLeaveIconDelay = TimeSpan.FromMilliseconds(190);
     private static readonly TimeSpan BubbleLeaveDelay = TimeSpan.FromMilliseconds(130);
@@ -312,11 +310,13 @@ internal sealed partial class ScreenshotWindow
     private void PlaceAgentDock()
     {
         if (_agentDock is not { } dock || _overlay.ActualWidth == 0) return;
-        var result = CaptureAgentPlacement.Dock(AgentSelectionRect, _toolbarBounds, dock.ActualHeight > 0 ? dock.ActualHeight : AgentDockChromeHeight, AgentDockReferenceHeight,
+        var result = CaptureAgentPlacement.Dock(AgentSelectionRect, _toolbarBounds, dock.ActualHeight > 0 ? dock.ActualHeight : CaptureAgentPlacement.MinimumDockHeight, AgentDockReferenceHeight,
             _overlay.ActualWidth, _overlay.ActualHeight, _agentDockManual is { } manual ? (manual.X, manual.Y) : null);
         dock.Width = result.Frame.Width;
         dock.MaxHeight = result.MaxHeight;
-        _agentScroller.MaxHeight = Math.Clamp(result.MaxHeight - AgentDockChromeHeight, 72, 460);
+        var (conversationHeight, hideQuickActions) = CaptureAgentPlacement.DockContent(result.MaxHeight, _agentConversation.Children.Count > 0);
+        _agentScroller.MaxHeight = conversationHeight;
+        _agentQuickRow.Visibility = hideQuickActions ? Visibility.Collapsed : Visibility.Visible;
         Canvas.SetLeft(dock, result.Frame.Left);
         Canvas.SetTop(dock, result.Frame.Top);
     }
@@ -460,6 +460,7 @@ internal sealed partial class ScreenshotWindow
 
         BuildAgentOptions(target);
         UpdateAgentLiveRow();
+        PlaceAgentDock();
         ScrollAgentToEnd();
         if (_agentFocusPending) DispatcherQueue.TryEnqueue(TryFocusAgentInput);
     }
@@ -567,6 +568,7 @@ internal sealed partial class ScreenshotWindow
         _agentLiveTime = Label("", 11, _palette.TextMuted);
         _agentLivePreview = Label("", 12, _palette.TextPrimary);
         _agentLivePreview.TextWrapping = TextWrapping.Wrap;
+        _agentLivePreview.Visibility = Visibility.Collapsed; // 有实时文字时才占位
         _agentLivePreview.TextTrimming = TextTrimming.None;
         _agentLivePreview.LineHeight = 18;
         var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };

@@ -11,7 +11,12 @@ public static class CaptureAgentPlacement
     private const double BadgeGap = 8;
     private const double BadgeInset = 10;
     /// <summary>选区外侧剩余高度低于它时不再贴边，改为浮在屏幕顶部，用户可以拖开。</summary>
-    internal const double MinimumDockHeight = 170;
+    public const double MinimumDockHeight = 184;
+    /// <summary>面板除对话区以外的高度：标题、快捷操作、输入框、选项、间距和内边距。</summary>
+    private const double DockChromeHeight = 178;
+    /// <summary>快捷操作一行连同间距的高度。</summary>
+    private const double QuickRowHeight = 36;
+    private const double ComfortableConversation = 72;
 
     public readonly record struct DockResult(CaptureToolbarRect Frame, double MaxHeight);
 
@@ -47,6 +52,16 @@ public static class CaptureAgentPlacement
         if (above >= reference) return Above();
         if (Math.Max(above, below) >= MinimumDockHeight) return below >= above ? Below() : Above();
         return Place(x, ScreenMargin, Math.Min(screenMaximum, Math.Max(reference, canvasHeight * 0.6)));
+    }
+
+    /// <summary>
+    /// 给定面板高度上限时对话区能占多高。空间紧张时让已经有对话的面板收起快捷操作那一行，
+    /// 保证输入框和引擎选项始终完整可见。
+    /// </summary>
+    public static (double ConversationHeight, bool HideQuickActions) DockContent(double maxHeight, bool hasConversation)
+    {
+        var hide = hasConversation && maxHeight < DockChromeHeight + ComfortableConversation;
+        return (Math.Clamp(maxHeight - DockChromeHeight + (hide ? QuickRowHeight : 0), 40, 460), hide);
     }
 
     /// <summary>工具栏图标的快捷气泡：先下后上，尽量不遮选区。</summary>

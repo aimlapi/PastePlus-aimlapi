@@ -373,6 +373,21 @@ public class LocalAgentTests
     }
 
     [Fact]
+    public void DockContentAlwaysFitsItsMaximumHeight()
+    {
+        // 实测：标题 28 + 快捷操作 28 + 输入框 32 + 选项 24，四个间距和上下内边距，共 174。
+        const double fixedParts = 174, quickRow = 36;
+        for (var height = 184d; height <= 900; height++)
+        {
+            var (conversation, hidesQuick) = CaptureAgentPlacement.DockContent(height, hasConversation: true);
+            Assert.True(fixedParts - (hidesQuick ? quickRow : 0) + conversation <= height, $"{height}");
+        }
+        Assert.Equal((74, true), CaptureAgentPlacement.DockContent(216, hasConversation: true));
+        Assert.False(CaptureAgentPlacement.DockContent(216, hasConversation: false).HideQuickActions);
+        Assert.False(CaptureAgentPlacement.DockContent(400, hasConversation: true).HideQuickActions);
+    }
+
+    [Fact]
     public void BubbleAndBadgeAvoidOtherChrome()
     {
         var selection = new CaptureToolbarRect(400, 100, 600, 400);
