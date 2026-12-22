@@ -66,6 +66,25 @@ public struct ClipboardPasteboardSnapshot: Codable, Equatable, Sendable {
         commodityTypes.contains(type.rawValue.lowercased())
     }
 
+    /// 按项目顺序单次读取首个非空表示，读不到时回退到剪贴板聚合读取。
+    /// 避免 `Array.lazy.compactMap { $0.data(forType:) }.first` 触发双次跨进程读取及中途失效时的强制解包崩溃。
+    @MainActor
+    public static func firstNonEmptyData(
+        forType type: NSPasteboard.PasteboardType,
+        in items: [NSPasteboardItem],
+        fallback pasteboard: NSPasteboard
+    ) -> Data? {
+        for item in items {
+            if let data = item.data(forType: type), !data.isEmpty {
+                return data
+            }
+        }
+        if let data = pasteboard.data(forType: type), !data.isEmpty {
+            return data
+        }
+        return nil
+    }
+
     /// 多个项目或带有原生格式（如 AICB、PDF、RTF）时才需要保存源数据。
     @MainActor
     public static func needsSnapshot(_ pasteboard: NSPasteboard) -> Bool {

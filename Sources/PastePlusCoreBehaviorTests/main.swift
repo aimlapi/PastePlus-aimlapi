@@ -19,6 +19,7 @@ struct PastePlusCoreBehaviorTests {
             try clipboardLegacyAdobeFormatsRoundTripForSmallArtwork()
             try clipboardEphemeralAndPromiseTypesAreExcludedFromSnapshots()
             try clipboardPDFArtworkPreviewAndDetection()
+            try clipboardFirstNonEmptyDataReadsOnceWithoutForceUnwrap()
             clotheslineDropQuartzYConversion()
             print("Clipboard source data checks passed")
             return
@@ -38,6 +39,7 @@ struct PastePlusCoreBehaviorTests {
         try clipboardLegacyAdobeFormatsRoundTripForSmallArtwork()
         try clipboardEphemeralAndPromiseTypesAreExcludedFromSnapshots()
         try clipboardPDFArtworkPreviewAndDetection()
+        try clipboardFirstNonEmptyDataReadsOnceWithoutForceUnwrap()
         clotheslineDropQuartzYConversion()
         try persistenceStoreRecoversFromBackup()
         try sqliteStoreMigratesAndPagesWithoutDataLoss()
@@ -574,6 +576,68 @@ struct PastePlusCoreBehaviorTests {
         pasteboard.clearContents()
         expectTrue(pasteboard.writeObjects([richText]))
         expectFalse(ClipboardPasteboardSnapshot.shouldCapturePDFArtwork(pasteboard))
+    }
+
+    /// 回归测试：剪贴板项目数据必须单次读取且无强制解包，即使延迟供给在首次读取时失效或剪贴板被并发清空也不会触发 SIGTRAP。
+    @MainActor
+    private static func clipboardFirstNonEmptyDataReadsOnceWithoutForceUnwrap() throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let png = try QRCodeImageGenerator.pngData(for: "single-read pasteboard item")
+
+        // 1. 延迟供给只会被请求 1 次（旧 `lazy.compactMap(...).first` 会请求 2 次，若首次供给后剪贴板代数变化则第 2 次返回 nil 触发强制解包崩溃）。
+        let provider = ClipboardOneShotInvalidatingProvider(data: png)
+        let promisedItem = NSPasteboardItem()
+        promisedItem.setDataProvider(provider, forTypes: [.png])
+        expectTrue(pasteboard.writeObjects([promisedItem]))
+        let liveItems = pasteboard.pasteboardItems ?? []
+        let firstRead = ClipboardPasteboardSnapshot.firstNonEmptyData(
+            forType: .png,
+            in: liveItems,
+            fallback: pasteboard
+        )
+        expectEqual(provider.provideCount, 1, "每个 NSPasteboardItem 在单轮读取中最多只应触发一次跨进程数据请求")
+        if firstRead != nil {
+            expectEqual(firstRead, png)
+        }
+
+        // 2. 已持有的旧 NSPasteboardItem 在剪贴板被外部应用清空/覆写后变成失效句柄时，安全返回 nil 或新内容而不崩溃。
+        pasteboard.clearContents()
+        expectNil(
+            ClipboardPasteboardSnapshot.firstNonEmptyData(
+                forType: .png,
+                in: liveItems,
+                fallback: pasteboard
+            )
+        )
+
+        // 3. 跳过空数据/不可读的前序项目，返回后续项目或剪贴板回退中的真实非空字节。
+        let emptyItem = NSPasteboardItem()
+        emptyItem.setData(Data(), forType: .png)
+        let unreadableItem = NSPasteboardItem()
+        unreadableItem.setDataProvider(ClipboardEmptyDataProvider(), forTypes: [.png])
+        let validItem = NSPasteboardItem()
+        validItem.setData(png, forType: .png)
+        pasteboard.clearContents()
+        expectTrue(pasteboard.writeObjects([emptyItem, unreadableItem, validItem]))
+        expectEqual(
+            ClipboardPasteboardSnapshot.firstNonEmptyData(
+                forType: .png,
+                in: pasteboard.pasteboardItems ?? [],
+                fallback: pasteboard
+            ),
+            png
+        )
+        pasteboard.clearContents()
+        expectTrue(pasteboard.setData(png, forType: .png))
+        expectEqual(
+            ClipboardPasteboardSnapshot.firstNonEmptyData(
+                forType: .png,
+                in: [],
+                fallback: pasteboard
+            ),
+            png
+        )
     }
 
     private static func clotheslineDropQuartzYConversion() {
@@ -7378,6 +7442,23 @@ private final class ClipboardSourceDataProvider: NSObject, NSPasteboardItemDataP
 
 private final class ClipboardEmptyDataProvider: NSObject, NSPasteboardItemDataProvider {
     func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {}
+}
+
+/// 模拟首次读取即提供数据并立即使当前剪贴板代数失效的极端竞争场景（复现 `lazy.compactMap(...).first` 第二次下标读取返回 nil 的崩溃条件）。
+private final class ClipboardOneShotInvalidatingProvider: NSObject, NSPasteboardItemDataProvider {
+    let data: Data
+    private(set) var provideCount = 0
+
+    init(data: Data) {
+        self.data = data
+    }
+
+    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+        provideCount += 1
+        guard provideCount == 1 else { return }
+        item.setData(data, forType: type)
+        pasteboard?.clearContents()
+    }
 }
 
 private extension Date {

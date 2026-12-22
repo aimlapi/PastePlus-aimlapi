@@ -340,9 +340,11 @@ final class ClipboardCoordinator {
         }
         var sawOversizedImage = false
         for (type, fileExtension) in imageCandidates {
-            let data = pasteboardItems.lazy.compactMap { $0.data(forType: type) }.first
-                ?? pasteboard.data(forType: type)
-            guard let data, !data.isEmpty else {
+            guard let data = ClipboardPasteboardSnapshot.firstNonEmptyData(
+                forType: type,
+                in: pasteboardItems,
+                fallback: pasteboard
+            ) else {
                 continue
             }
             guard Int64(data.count) <= imageLimit else {
@@ -386,7 +388,11 @@ final class ClipboardCoordinator {
         }
 
         if ClipboardPasteboardSnapshot.shouldCapturePDFArtwork(pasteboard) {
-            let pdfData = pasteboardItems.first(where: { $0.types.contains(.pdf) })?.data(forType: .pdf)
+            let pdfData = ClipboardPasteboardSnapshot.firstNonEmptyData(
+                forType: .pdf,
+                in: pasteboardItems,
+                fallback: pasteboard
+            )
             guard let pdfData,
                   let preview = ClipboardPasteboardSnapshot.renderPDFPreview(from: pdfData) else {
                 guard pasteboard.changeCount == changeCount else { return }
@@ -512,9 +518,11 @@ final class ClipboardCoordinator {
         let candidates = Self.imageTypes.filter { nativeImageTypes.contains($0.0) }
             + Self.imageTypes.filter { !nativeImageTypes.contains($0.0) && availableBoardTypes.contains($0.0) }
         for (type, fileExtension) in candidates {
-            let data = items.lazy.compactMap { $0.data(forType: type) }.first
-                ?? pasteboard.data(forType: type)
-            guard let data, !data.isEmpty, Int64(data.count) <= maximumBytes else {
+            guard let data = ClipboardPasteboardSnapshot.firstNonEmptyData(
+                forType: type,
+                in: items,
+                fallback: pasteboard
+            ), Int64(data.count) <= maximumBytes else {
                 continue
             }
             return (data, fileExtension)
