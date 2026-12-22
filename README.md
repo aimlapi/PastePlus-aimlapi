@@ -52,8 +52,8 @@
 
 | Platform | Latest | Direct Download | Package Manager |
 | --- | --- | --- | --- |
-| **macOS** (14+ Apple Silicon) | `v0.26.5` | [GitHub Releases (.dmg / .tar.xz)](https://github.com/k7airos/PastePlus/releases/latest) · [Website](https://pasteplus.akang.store/en) | `brew tap k7airos/tap && brew trust k7airos/tap && brew install --cask pasteplus` |
-| **Windows** (10/11 x64) | `v0.20.1` | [GitHub Releases (Setup.exe / Portable.zip)](https://github.com/k7airos/PastePlus/releases) · [Website](https://pasteplus.akang.store/en) | `winget install k7airos.PastePlus` *(PR [#498429](https://github.com/microsoft/winget-pkgs/pull/498429) awaiting review)* |
+| **macOS** (14+ Apple Silicon) | `v0.27.0` | [GitHub Releases (.dmg / .tar.xz)](https://github.com/k7airos/PastePlus/releases/latest) · [Website](https://pasteplus.akang.store/en) | `brew tap k7airos/tap && brew trust k7airos/tap && brew install --cask pasteplus` |
+| **Windows** (10/11 x64) | `v0.21.0` | [GitHub Releases (Setup.exe / Portable.zip)](https://github.com/k7airos/PastePlus/releases) · [Website](https://pasteplus.akang.store/en) | `winget install k7airos.PastePlus` *(PR [#498429](https://github.com/microsoft/winget-pkgs/pull/498429) awaiting review)* |
 
 - **macOS:** Signed with Developer ID and notarized by Apple. On first launch, grant **Accessibility** (direct paste & key overlay) and **Screen Recording** (screenshot, scrolling capture & recording).
 - **Windows:** Self-contained WinUI 3 Native AOT build (no .NET runtime or Electron required). Supports custom program/data directories and portable mode.
@@ -72,16 +72,17 @@ Most desktop workflows piece together 3–4 separate paid apps—a clipboard man
 
 ## Features
 
-| Area | Highlights | macOS (`v0.26.5`) | Windows (`v0.20.1`) |
+| Area | Highlights | macOS (`v0.27.0`) | Windows (`v0.21.0`) |
 | --- | --- | :---: | :---: |
-| **Clipboard History** | Text, links, colors, images, files (path-only, never loads files into RAM), fuzzy content & source-app search | ✅ | ✅ |
+| **Clipboard History** | Text, links, colors, images, files (path-only, never loads files into RAM), fuzzy content & source-app search, offline search inside images, paste as plain text | ✅ | ✅ |
 | **3 Panel Modes** | Transparent **Clothesline** (drag-and-drop), bottom/top **Cards**, and **Follow Cursor** (multi-tab quick switcher) | ✅ | ✅ |
 | **Favorite Folders** | Color-coded folders, **Collecting Mode** (auto-file new copies), multi-select batch actions | ✅ | ✅ |
 | **Screenshot & Annotate** | Multi-monitor cross-screen snap, **occluded lower-window snap with live x-ray preview**, HDR tone mapping, direct post-selection presets, step stamps, ellipse, highlighter, eraser, curved arrows, mosaic, corner/padding/shadow, **Long Scrolling Capture** | ✅ | ✅ |
 | **OCR & Translation** | Native on-device OCR (plus optional offline PP-OCRv6 on Windows x64) + system/OpenAI-compatible HTTPS translation (dedicated toolbar button `T` / `Ctrl+T`) | ✅ | ✅ |
 | **Region Recording** | MP4 & GIF, system audio + microphone mixed track, cursor/click/key overlays, **Auto-Zoom** with adjustable zoom & trigger sensitivity | ✅ | ✅ |
-| **Pin-to-Screen & Collage** | Float pins with scroll-zoom, opacity, click-through (`⇧⌥⌘P` / `Ctrl+Alt+Shift+P`), editable annotations & launch restore; 10-layout collage builder (1x–3x export) | ✅ | ✅ |
+| **Pin-to-Screen & Collage** | Float pins with scroll-zoom, opacity, click-through (`⇧⌥⌘P` / `Ctrl+Alt+Shift+P`), editable annotations & launch restore; 10-layout collage builder (1x–3x export) with **smart long-image paging** | ✅ | ✅ |
 | **Local Todo & QR** | Local task categories, priorities, due dates, QR generator & decoder | ✅ | ✅ |
+| **AI Assistant & Agents (Beta)** | `⌘K` AI assistant on screenshots (explain, redact, annotate, translate) powered by your local Claude Code / Codex / Antigravity or Ollama / LM Studio / custom models; **Send to AI** and CLI path references from history and pins | ✅ Beta | Send to AI & path references only |
 | **Quick Actions** | Fully customizable `Action (Paste / Pin / Save) × Source × Slot 1–5 × Global Shortcut` workflows from any category | ✅ | ✅ |
 | **Themes & Appearance** | Trilingual UI (Follow System / 简体中文 / 繁體中文 / English), multi-theme styles, palettes & surface opacity | 5 styles × palettes (Follow System), **native macOS 26+ Liquid Glass** (`0%–100%` clear-to-solid opacity) + universal 50%–100% frosted opacity, 5 clothesline rails/hangers + softness & Custom Panel Backdrop | 5 styles × palettes (Follow System), universal 50%–100% acrylic opacity, 5 clothesline rails/hangers + softness & Custom Panel Backdrop |
 
@@ -89,14 +90,15 @@ Most desktop workflows piece together 3–4 separate paid apps—a clipboard man
 
 | Scope | Action | macOS | Windows |
 | --- | --- | --- | --- |
-| Global | History Panel | `⌥⌘V` | `Ctrl+Alt+V` |
-| Global | Region Screenshot | `⌥⌘S` | `Ctrl+Alt+S` |
+| Global | History Panel | `⌥⌘V` | `Ctrl+Alt+V` *(opt-in `Win+V` in Settings)* |
+| Global | Region Screenshot | `⌥⌘S` | `Ctrl+Alt+S` *(can be set to `Print Screen`)* |
 | Global | Direct OCR (select region → OCR) | `⌥⌘O` | `Ctrl+Alt+O` |
 | Global | Direct Translate (select region → OCR & translate) | Customizable in Settings *(unset by default)* | Customizable in Settings *(unset by default)* |
 | Global | Direct Screen Recording (select region → recorder) | Customizable in Settings *(unset by default)* | Customizable in Settings *(unset by default)* |
 | Global | Todo & QR | `⌥⌘T` | `Ctrl+Alt+T` |
 | Global | Collage | `⌥⌘P` | `Ctrl+Alt+P` |
 | Global | Toggle Pin Click-Through | `⇧⌥⌘P` | `Ctrl+Alt+Shift+P` |
+| In-Panel | Paste as Plain Text | `⇧↩` | `Shift+Enter` |
 | In-Panel | Pin / Favorite | `⌘P` / `⌘D` | `Ctrl+P` / `Ctrl+D` |
 | Screenshot Panel | Direct Translate Selection | `T` | `Ctrl+T` |
 | Screenshot Panel | Cancel & Exit | `Esc` / Right-click\* | `Esc` / Right-click\* |

@@ -185,19 +185,19 @@
     - **与 mac 的差异 / 待扩展项**：macOS 端额外提供基于 `AF_UNIX` `0600` 本地 Socket 的 `pasteplus` CLI / `pasteplus mcp` Server 与 `⌘K` 截图标注 AI 助手（`ScreenshotCanvasAgentSurface`）、截屏背景框与窗口顶栏（`ScreenshotRenderer`）、离线一键聊天隐私打码（`ScreenshotChatPrivacyRedactor`）与原地译文覆盖图；Windows 端目前完成了出站发送到 AI、`@path`、后台 OCR 索引、文本处理、顺序粘贴、结构化 OCR 与长图分页，其余本地 Socket 守护进程与图形合成渲染留待后续 Windows 专项按需跟进。
     - **验证状态**：通过 `bash windows/scripts/check-on-mac.sh` 检查全套 `PastePlus.Tests` 单元测试与 `PastePlus.Windows.sln` + `PastePlus.MediaChecks` 编译；Windows x64 实际安装包打包与真机 UI 交互验收待打包后确认。
 
-35. **设置窗口按用途重新归类（与 macOS 同步，未合并 `main`）**：
+35. **设置窗口按用途重新归类（与 macOS 同步，随 0.21.0 发布）**：
     - **分区**：侧栏改为 3 组 8 分区，功能组新增「面板」（`panels`，`SettingsWindow.Panels.cs`），「诊断」改为「关于与支持」（`support`，`SettingsWindow.Support.cs`）。`--settings` 仍接受 `diagnostics` / `诊断`，并新增 `updates` / `about`，都会打开「关于与支持」。设置键与已保存的值没有变化。
     - **搬动**：历史面板形态与位置、晾衣杆软硬度、标签栏、待办打开方式与位置、点击外部自动隐藏 → 面板；暂停监听、图片离线文字索引 → 历史与存储 › 记录；录屏保存位置、每次询问、帧率、画面叠加 → 录屏（取消抽屉）；软件更新 4 项、指南、更新日志、反馈 → 关于与支持（侧栏底部只留版本号）；图片导出格式直接显示在通用 › 文件保存；HDR 并入截图 › 高级设置 › 选区与画面；全局快捷键按剪贴板 / 截图与录屏 / 待办与拼图分三组。通用、录屏页不再有「高级设置」抽屉。
     - **红点**：`history_tabs` 归「面板」，`image_export_format` 归「通用」主区域；`SettingsSearchCatalog` 条目随之搬动，旧关键词仍能搜到。
     - **与 mac 的差异**：没有「权限」「AI 与 Agent」分区；「数据位置」仍在历史与存储页，关于与支持不再重复列出数据目录。
     - **验证状态**：只在 macOS 上跑过单元测试与编译检查；尚未在 Windows 真机或 CI 截图中核对（`ui-snapshots.ps1` 已加「面板」「关于与支持」两页）。
 
-36. **GitHub #19 缩略图空白、#20 Print Screen 单键与 `Win+V` 开关（未合并 `main`）**：
+36. **GitHub #19 缩略图空白、#20 Print Screen 单键与 `Win+V` 开关（随 0.21.0 发布）**：
     - **#19**：反馈截图里预览框已画出、但没有图，未能复现，按两种可能一起处理。（1）所有本地图片改走 `ImageRendering.FromFile`（文件流 + `SetSourceAsync`），不再把路径拼成 `file://` 网址交给 `BitmapImage.UriSource`；加载失败写日志，历史卡片显示「图片无法显示」。（2）`DibConverter` 遇到声明了透明通道、但全部像素透明度为 0 的 32 位位图时按不透明处理。旧版本已存成全透明的图片不会自动修复，需要重新复制。
     - **#20**：全局快捷键可单独绑定 `Print Screen`（系统只发送“松开”消息，`HotKeyBox` 在 `PreviewKeyUp` 录入；截图面板内快捷键不支持）。被 Windows 截图工具占用时，快捷键页和冲突通知会引导用户去系统键盘设置里关闭；程序只读取 `PrintScreenKeyForSnippingEnabled`，不改系统设置。
     - **接管 `Win+V`（可选开关，默认关闭）**：多名用户提出，改变了 #6 的结论。设置键 `windowsTakeOverWinV`，入口在快捷键页「全局 · 剪贴板」。`Native.Input.WinVTakeover` 只在开关打开时于专用线程安装 `WH_KEYBOARD_LL`，判断逻辑在 `Core.Presentation.WinVKeyFilter`；不改注册表，关闭或退出即恢复。拦下 V 后补发未分配键码 `0xE8`：避免弹出开始菜单，并触发预先注册的 `Win+0xE8` 热键，让面板正常取得前台焦点；注册失败时直接打开面板。前台是管理员窗口时钩子收不到按键，仍会打开系统剪贴板。系统极度卡顿时 Windows 会悄悄摘掉钩子，所以开关打开期间由 `Native.Lifecycle.SessionResumeMonitor` 监听睡眠唤醒和解锁，各重装一次钩子；重装失败只在“原本有效”时提醒。
-    - **验证状态**：`PastePlus.Tests` 868/868。CI（Windows Server 2025，run 50957549174，`ui-snapshots.ps1` 第 6、7 步）实际按键确认：`Win+V` 开启后打开面板、焦点进搜索框、不弹开始菜单，重启程序后仍有效，关闭后不再响应；关闭系统占用后单按 `Print Screen` 进入截图；数据目录为 `数据 目录 100%` 时缩略图正常。未验证：Windows 10、睡眠唤醒与锁屏解锁后的重装、安全软件提示、从 Edge 复制图片（#19 原始场景）。
-37. **面板细节与 macOS 对齐（未合并 `main`）**：
+    - **验证状态**：`PastePlus.Tests` 868/868。CI（Windows Server 2025，run 50957549174，`ui-snapshots.ps1` 第 6、7 步）实际按键确认：`Win+V` 开启后打开面板、焦点进搜索框、不弹开始菜单，重启程序后仍有效，关闭后不再响应；关闭系统占用后单按 `Print Screen` 进入截图；数据目录为 `数据 目录 100%` 时缩略图正常。未验证：Windows 10、睡眠唤醒与锁屏解锁后的重装、安全软件提示。两位反馈者已用 0.21.0-beta.4 确认 #19 与 #20 正常。
+37. **面板细节与 macOS 对齐（随 0.21.0 发布）**：
     - **历史工具栏**：「回到最新记录」改用 `Icons.BackToStart`（`E892`），不再像刷新；右侧按钮由 `BuildToolbarActions` 统一构建，卡片栏与晾衣架共用，竖线左边作用于当前卡片，右边作用于整个面板。
     - **托盘面板**：删除、完整历史、设置移到搜索框一行，标签栏独占整行；待办和二维码标签下删除按钮收起，搜索框变宽；每次打开都让当前标签露出来。
     - **待办卡片**：「普通」优先级不再显示标签，标签颜色只表示优先级；编辑、打开链接、删除浮在卡片右下角，悬停或选中时出现，不占标题宽度。

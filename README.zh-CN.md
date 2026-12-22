@@ -52,24 +52,25 @@
 
 | 平台 | 最新版本 | 直接下载 | 包管理器 |
 | --- | --- | --- | --- |
-| **macOS**（14+ Apple Silicon） | `v0.26.5` | [GitHub Releases（.dmg / .tar.xz）](https://github.com/k7airos/PastePlus/releases/latest) · [官网](https://pasteplus.akang.store) | `brew tap k7airos/tap && brew trust k7airos/tap && brew install --cask pasteplus` |
-| **Windows**（10/11 x64） | `v0.20.1` | [GitHub Releases（Setup.exe / Portable.zip）](https://github.com/k7airos/PastePlus/releases) · [官网](https://pasteplus.akang.store) | `winget install k7airos.PastePlus` *（公开同步上线）* |
+| **macOS**（14+ Apple Silicon） | `v0.27.0` | [GitHub Releases（.dmg / .tar.xz）](https://github.com/k7airos/PastePlus/releases/latest) · [官网](https://pasteplus.akang.store) | `brew tap k7airos/tap && brew trust k7airos/tap && brew install --cask pasteplus` |
+| **Windows**（10/11 x64） | `v0.21.0` | [GitHub Releases（Setup.exe / Portable.zip）](https://github.com/k7airos/PastePlus/releases) · [官网](https://pasteplus.akang.store) | `winget install k7airos.PastePlus` *（公开同步上线）* |
 
 - **macOS**：官方包使用 Developer ID 签名并通过 Apple 公证。首次启动请按提示授予**辅助功能**（自动粘贴、按键显示）和**屏幕录制**（截图、长截图、录屏）权限。
 - **Windows**：独立自包含 WinUI 3 Native AOT 构建，无需额外安装 .NET 运行库或 Electron，支持自定义程序/数据目录与便携包。
 
 ## 核心特性与双端对齐
 
-| 模块 | 核心能力 | macOS（`v0.26.5`） | Windows（`v0.20.1`） |
+| 模块 | 核心能力 | macOS（`v0.27.0`） | Windows（`v0.21.0`） |
 | --- | --- | :---: | :---: |
-| **剪贴板历史** | 文本、链接、颜色、图片、文件（仅存路径不读文件正文）、内容与来源应用模糊搜索 | ✅ | ✅ |
+| **剪贴板历史** | 文本、链接、颜色、图片、文件（仅存路径不读文件正文）、内容与来源应用模糊搜索、图片文字离线搜索、一键粘贴为纯文本 | ✅ | ✅ |
 | **三种面板形态** | 透明底可拖拽**晾衣架**、**标准卡片栏**、指针旁**跟随光标**多标签快选 | ✅ | ✅ |
 | **收藏夹与收集** | 8 色收藏夹、开启**收集模式**自动归档新复制记录、多选批量收藏/删除 | ✅ | ✅ |
 | **截图与长截图** | 多屏跨边界框选与 HDR 色彩校正、**穿透截取被遮挡窗口**（悬停透视预览）、选区直出预设、独立序号章/椭圆/荧光笔/橡皮擦、弧形箭头、马赛克、圆角/阴影、**滚动长截图** | ✅ | ✅ |
 | **OCR 与翻译** | 系统本地 OCR（Windows 可选离线 PP-OCRv6）+ 原生/自定义 OpenAI 兼容 HTTPS 翻译（工具栏独立翻译按钮 `T` / `Ctrl+T`） | ✅ | ✅ |
 | **区域录屏** | MP4 / GIF、系统声音 + 麦克风混轨、光标/点击/按键显示、**自动运镜**（镜头幅度与灵敏度可调） | ✅ | ✅ |
-| **钉图与拼图** | 置顶钉图支持缩放、不透明度、鼠标穿透（`⇧⌥⌘P` / `Ctrl+Alt+Shift+P`）、再编辑与重启恢复；10 种布局拼图（1x–3x 导出） | ✅ | ✅ |
+| **钉图与拼图** | 置顶钉图支持缩放、不透明度、鼠标穿透（`⇧⌥⌘P` / `Ctrl+Alt+Shift+P`）、再编辑与重启恢复；10 种布局拼图（1x–3x 导出）与**长图智能分页** | ✅ | ✅ |
 | **待办与二维码** | 本地待办分类/优先级/到期日、二维码生成与识别 | ✅ | ✅ |
+| **AI 助手与 Agent（Beta）** | 截图 `⌘K` AI 助手（解释、打码、标注、翻译），复用本机 Claude Code / Codex / Antigravity 或连接 Ollama / LM Studio / 自定义模型；历史与贴图「发送到 AI」、复制 CLI 路径引用 | ✅ Beta | 仅「发送到 AI」与路径引用 |
 | **快速操作** | 完全自定义「动作（粘贴/钉图/下载）× 来源 × 第 1–5 项 × 全局快捷键」规则，不打开面板即可调用历史或收藏 | ✅ | ✅ |
 | **多主题与三语** | 默认跟随系统（简体中文 / 繁體中文 / English 即时切换）、主题形态 × 配色方案与表面不透明度 | 5 套形态 × 独立配色（跟随系统）、**macOS 26+ 原生液态玻璃**（`0%–100%` 清透无级调节）与全主题 50%–100% 系统毛玻璃、5 套专属晾衣杆挂件/软硬度与自定义背景图 | 5 套形态 × 独立配色（跟随系统）、全主题 50%–100% 系统毛玻璃、5 套专属晾衣杆挂件/软硬度与自定义背景图 |
 
@@ -77,14 +78,15 @@
 
 | 作用域 | 功能 | macOS | Windows |
 | --- | --- | --- | --- |
-| 全局 | 历史面板 | `⌥⌘V` | `Ctrl+Alt+V` |
-| 全局 | 区域截图 | `⌥⌘S` | `Ctrl+Alt+S` |
+| 全局 | 历史面板 | `⌥⌘V` | `Ctrl+Alt+V`（可在设置中开启 `Win+V`） |
+| 全局 | 区域截图 | `⌥⌘S` | `Ctrl+Alt+S`（可改为单按 `Print Screen`） |
 | 全局 | 直接 OCR（框选后直接识别文字） | `⌥⌘O` | `Ctrl+Alt+O` |
 | 全局 | 直接翻译（框选后直接识别并翻译） | 设置中自定义（默认未设） | 设置中自定义（默认未设） |
 | 全局 | 直接录屏（框选后直接弹出录屏面板） | 设置中自定义（默认未设） | 设置中自定义（默认未设） |
 | 全局 | 待办与二维码 | `⌥⌘T` | `Ctrl+Alt+T` |
 | 全局 | 拼图窗口 | `⌥⌘P` | `Ctrl+Alt+P` |
 | 全局 | 切换全部贴图鼠标穿透 | `⇧⌥⌘P` | `Ctrl+Alt+Shift+P` |
+| 面板内 | 粘贴为纯文本 | `⇧↩` | `Shift+Enter` |
 | 面板内 | 钉图 / 收藏 | `⌘P` / `⌘D` | `Ctrl+P` / `Ctrl+D` |
 | 截图面板 | 直接翻译选区文字 | `T` | `Ctrl+T` |
 | 截图面板 | 取消退出 | `Esc` / 鼠标右键\* | `Esc` / 鼠标右键\* |
