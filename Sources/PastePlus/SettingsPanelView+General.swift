@@ -56,37 +56,6 @@ extension SettingsPanelView {
                     SettingsToggle(isOn: launchAtLoginBinding)
                         .disabled(!appState.launchAtLoginStatus.canToggle)
                 }
-
-                SettingsDivider()
-
-                SettingsRow(title: L("暂停监听剪贴板", "Pause Clipboard Monitoring")) {
-                    SettingsToggle(isOn: pausedBinding)
-                }
-            }
-
-            SettingsGroup(title: L("面板布局", "Panel Layout")) {
-                SettingsRow(title: L("历史面板形态", "History Panel Style"), help: historyPanelStyleHelp) {
-                    SettingsSegmentedPicker(
-                        selection: historyPanelStyleBinding,
-                        options: HistoryPanelStyle.allCases.map {
-                            .init(value: $0, title: historyPanelStyleTitle($0))
-                        }
-                    )
-                }
-
-                if appState.settings.historyPanelStyle != .cursor {
-                    SettingsDivider()
-
-                    SettingsRow(title: L("历史面板位置", "History Panel Position")) {
-                        SettingsSegmentedPicker(
-                            selection: historyPanelPlacementBinding,
-                            options: [
-                                .init(value: .bottom, title: L("底部", "Bottom"), systemImage: "rectangle.bottomthird.inset.filled"),
-                                .init(value: .top, title: L("顶部", "Top"), systemImage: "rectangle.topthird.inset.filled")
-                            ]
-                        )
-                    }
-                }
             }
 
             basicSoundFeedbackGroup
@@ -135,45 +104,32 @@ extension SettingsPanelView {
                     )
                 }
                 .id("image_export_format")
-            }
-
-            SettingsGroup(title: L("更新", "Updates")) {
-                SettingsRow(title: L("软件更新", "Software Update"), detail: updateStatusDetail) {
-                    Button {
-                        updates.checkForUpdates()
-                    } label: {
-                        if updates.pendingInstallVersion != nil {
-                            Label(L("立即安装", "Install Now"), appSymbol: "square.and.arrow.down")
-                        } else {
-                            Label(L("检查更新", "Check Now"), appSymbol: "arrow.clockwise")
-                        }
-                    }
-                    .buttonStyle(CapsuleActionButtonStyle(
-                        isProminent: updates.availableVersion != nil || updates.pendingInstallVersion != nil
-                    ))
-                    .disabled(!updates.isConfigured)
-                }
 
                 SettingsDivider()
 
                 SettingsRow(
-                    title: L("自动检查更新", "Check Automatically"),
-                    isEnabled: updates.isConfigured
+                    title: L("Markdown 导出位置", "Markdown Export Location"),
+                    detail: markdownExportDirectoryDetail,
+                    isHighlighted: highlightedTargetID == "markdown_export_directory"
                 ) {
-                    SettingsToggle(isOn: Binding(
-                        get: { updates.automaticallyChecks },
-                        set: { updates.setAutomaticallyChecks($0) }
-                    ))
-                    .disabled(!updates.isConfigured)
+                    HStack(spacing: 8) {
+                        if !appState.settings.markdownExportDirectoryPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Button(L("恢复默认", "Reset")) {
+                                appState.updateSettings {
+                                    $0.markdownExportDirectoryPath = ""
+                                }
+                            }
+                            .buttonStyle(CapsuleActionButtonStyle())
+                        }
+                        Button {
+                            chooseMarkdownExportDirectory()
+                        } label: {
+                            Label(L("选择…", "Choose…"), appSymbol: "folder")
+                        }
+                        .buttonStyle(CapsuleActionButtonStyle())
+                    }
                 }
-            }
-
-            SettingsAdvancedSection(
-                isExpanded: advancedBinding(for: .general),
-                hasUnseenBadge: isFeatureNew(FeatureBadgeCatalog.historyTabs),
-                customizedCount: generalAdvancedCustomizedCount
-            ) {
-                generalAdvancedContent
+                .id("markdown_export_directory")
             }
         }
     }
@@ -249,117 +205,6 @@ extension SettingsPanelView {
                 if isSoundEventsExpanded {
                     inlineSoundEventRows
                 }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var generalAdvancedContent: some View {
-        SettingsGroup(title: L("面板与交互细节", "Panel & Interaction Details")) {
-            SettingsRow(title: L("点击外部自动隐藏", "Auto-Hide on Click Outside")) {
-                SettingsToggle(isOn: autoHideBinding)
-            }
-
-            SettingsDivider()
-
-            SettingsRow(
-                title: L("待办面板位置", "Todo Panel Position"),
-                detail: appState.settings.openTodoInHistoryPanel
-                    ? L("仅作用于独立待办窗口", "Applies to standalone Todo window only")
-                    : nil
-            ) {
-                SettingsSegmentedPicker(
-                    selection: todoPanelPlacementBinding,
-                    options: [
-                        .init(value: .left, title: L("左侧", "Left"), systemImage: "rectangle.leftthird.inset.filled"),
-                        .init(value: .right, title: L("右侧", "Right"), systemImage: "rectangle.rightthird.inset.filled")
-                    ]
-                )
-            }
-        }
-
-        HistoryTabsSettingsView(
-            appState: appState,
-            isExpanded: $isHistoryTabsExpanded,
-            hasNewBadge: isFeatureNew(FeatureBadgeCatalog.historyTabs),
-            isOpenTodoHighlighted: highlightedTargetID == "open_todo_in_history"
-        )
-
-        SettingsGroup(title: L("更多导出目录", "Additional Export Folders")) {
-            SettingsRow(
-                title: L("Markdown 导出位置", "Markdown Export Location"),
-                detail: markdownExportDirectoryDetail
-            ) {
-                HStack(spacing: 8) {
-                    if !appState.settings.markdownExportDirectoryPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Button(L("恢复默认", "Reset")) {
-                            appState.updateSettings {
-                                $0.markdownExportDirectoryPath = ""
-                            }
-                        }
-                        .buttonStyle(CapsuleActionButtonStyle())
-                    }
-                    Button {
-                        chooseMarkdownExportDirectory()
-                    } label: {
-                        Label(L("选择…", "Choose…"), appSymbol: "folder")
-                    }
-                    .buttonStyle(CapsuleActionButtonStyle())
-                }
-            }
-
-            SettingsDivider()
-
-            SettingsRow(title: L("录屏保存位置", "Recording Save Location"), detail: recordPathDetail) {
-                HStack(spacing: 8) {
-                    if !appState.settings.screenRecordSettings.outputDirectoryPath.isEmpty {
-                        Button(L("恢复默认", "Reset")) {
-                            appState.updateSettings {
-                                $0.screenRecordSettings.outputDirectoryPath = ""
-                            }
-                        }
-                        .buttonStyle(CapsuleActionButtonStyle())
-                    }
-                    Button {
-                        chooseRecordOutputDirectory()
-                    } label: {
-                        Label(L("选择…", "Choose…"), appSymbol: "folder")
-                    }
-                    .buttonStyle(CapsuleActionButtonStyle())
-                }
-            }
-
-            SettingsDivider()
-
-            SettingsRow(title: L("录屏每次询问保存位置", "Always Ask for Recordings")) {
-                SettingsToggle(isOn: recordAskPathBinding)
-            }
-        }
-
-        SettingsGroup(title: L("更新方式", "Update Behavior")) {
-            SettingsRow(
-                title: L("自动下载并安装", "Auto-Install Updates"),
-                isEnabled: updates.isConfigured && updates.automaticallyChecks
-            ) {
-                SettingsToggle(isOn: Binding(
-                    get: { updates.automaticallyInstalls },
-                    set: { updates.setAutomaticallyInstalls($0) }
-                ))
-                .disabled(!updates.isConfigured || !updates.automaticallyChecks)
-            }
-
-            SettingsDivider()
-
-            SettingsRow(
-                title: L("接收测试版更新", "Receive Beta Updates"),
-                detail: L("提前体验新功能，关闭后下个正式版切回稳定版", "Early access; returns to stable on next release"),
-                isEnabled: updates.isConfigured
-            ) {
-                SettingsToggle(isOn: Binding(
-                    get: { updates.receivesBetaUpdates },
-                    set: { updates.setReceivesBetaUpdates($0) }
-                ))
-                .disabled(!updates.isConfigured)
             }
         }
     }
@@ -451,36 +296,7 @@ extension SettingsPanelView {
         .padding(.vertical, 10)
     }
 
-    private var generalAdvancedCustomizedCount: Int {
-        let s = appState.settings
-        var count = 0
-        if !s.autoHidePanels { count += 1 }
-        if s.todoPanelPlacement != .right { count += 1 }
-        if s.historyTabs != .default || s.openTodoInHistoryPanel { count += 1 }
-        if !s.markdownExportDirectoryPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { count += 1 }
-        if !s.screenRecordSettings.outputDirectoryPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { count += 1 }
-        if !s.screenRecordSettings.askOutputPathEveryTime { count += 1 }
-        if updates.isConfigured && updates.receivesBetaUpdates { count += 1 }
-        return count
-    }
-
     // MARK: - Helpers & Bindings
-
-    private var updateStatusDetail: String {
-        guard updates.isConfigured else { return L("当前构建未启用更新", "Updates unavailable in this build") }
-        if let version = updates.pendingInstallVersion {
-            return L("v\(version) 已就绪，空闲时自动安装", "v\(version) ready; installs when idle")
-        }
-        if let version = updates.downloadingVersion {
-            return L("正在后台下载 v\(version)…", "Downloading v\(version)…")
-        }
-        if let version = updates.availableVersion {
-            return L("发现新版本 v\(version)", "v\(version) available")
-        }
-        guard let date = updates.lastCheckDate else { return L("尚未检查更新", "Not checked yet") }
-        let formatted = date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: AppLocalization.locale))
-        return L("上次检查：\(formatted)", "Last checked: \(formatted)")
-    }
 
     /// 仅在需要用户处理或更新失败时解释开机自启动状态。
     private var launchAtLoginDetail: String? {
@@ -543,66 +359,11 @@ extension SettingsPanelView {
         }
     }
 
-    private var historyPanelStyleBinding: Binding<HistoryPanelStyle> {
-        Binding {
-            appState.settings.historyPanelStyle
-        } set: { value in
-            appState.updateSettings { $0.historyPanelStyle = value }
-        }
-    }
-
-    private var historyPanelPlacementBinding: Binding<HistoryPanelPlacement> {
-        Binding {
-            appState.settings.historyPanelPlacement
-        } set: { value in
-            appState.updateSettings { $0.historyPanelPlacement = value }
-        }
-    }
-
-    private var todoPanelPlacementBinding: Binding<TodoPanelPlacement> {
-        Binding {
-            appState.settings.todoPanelPlacement
-        } set: { value in
-            appState.updateSettings { $0.todoPanelPlacement = value }
-        }
-    }
-
-    private func historyPanelStyleTitle(_ style: HistoryPanelStyle) -> String {
-        switch style {
-        case .cards: L("标准卡片栏", "Cards")
-        case .clothesline: L("晾衣架", "Clothesline")
-        case .cursor: L("跟随光标", "Cursor")
-        }
-    }
-
-    private var historyPanelStyleHelp: String {
-        L(
-            "标准卡片栏：贴边横向卡片列表。\n晾衣架：透明底，卡片挂在横杆上，支持拖拽粘贴。\n跟随光标：指针旁弹出，输入搜索，Tab 切分类，回车粘贴。",
-            "Cards: Edge-docked horizontal card strip.\nClothesline: Transparent bar with hanging draggable cards.\nCursor: Compact menu by pointer; type to search, Tab for tabs, Return to paste."
-        )
-    }
-
-    private var pausedBinding: Binding<Bool> {
-        Binding {
-            appState.settings.isMonitoringPaused
-        } set: { value in
-            appState.updateSettings { $0.isMonitoringPaused = value }
-        }
-    }
-
     private var launchAtLoginBinding: Binding<Bool> {
         Binding {
             appState.launchAtLoginStatus.isSwitchOn
         } set: { value in
             appState.setLaunchAtLoginEnabled(value)
-        }
-    }
-
-    private var autoHideBinding: Binding<Bool> {
-        Binding {
-            appState.settings.autoHidePanels
-        } set: { value in
-            appState.updateSettings { $0.autoHidePanels = value }
         }
     }
 
@@ -653,35 +414,6 @@ extension SettingsPanelView {
             )
         ) { path in
             appState.updateSettings { $0.markdownExportDirectoryPath = path }
-        }
-    }
-
-    private var recordPathDetail: String {
-        let path = appState.settings.screenRecordSettings.outputDirectoryPath
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        if path.isEmpty {
-            return L("默认：影片/PastePlus", "Default: Movies/PastePlus")
-        }
-        return path
-    }
-
-    private func chooseRecordOutputDirectory() {
-        let current = appState.settings.screenRecordSettings.outputDirectoryPath
-        chooseDirectory(
-            message: L("选择录屏文件默认保存目录", "Choose the default folder for screen recordings"),
-            initialDirectory: current.isEmpty ? nil : URL(fileURLWithPath: current, isDirectory: true)
-        ) { path in
-            appState.updateSettings { $0.screenRecordSettings.outputDirectoryPath = path }
-        }
-    }
-
-    private var recordAskPathBinding: Binding<Bool> {
-        Binding {
-            appState.settings.screenRecordSettings.askOutputPathEveryTime
-        } set: { value in
-            appState.updateSettings {
-                $0.screenRecordSettings.askOutputPathEveryTime = value
-            }
         }
     }
 }

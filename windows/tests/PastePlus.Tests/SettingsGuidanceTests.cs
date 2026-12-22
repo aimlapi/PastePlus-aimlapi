@@ -44,7 +44,8 @@ public class SettingsGuidanceTests
         Assert.True(reconciled.IsFeatureUnseen(FeatureBadgeCatalog.ImageExportFormatId));
         Assert.True(reconciled.IsFeatureUnseen(FeatureBadgeCatalog.RecordingUnlimitedMp4Id));
         Assert.True(reconciled.IsFeatureUnseen(FeatureBadgeCatalog.ScreenshotPanelShortcutsId));
-        Assert.True(reconciled.HasUnseenFeature("general", isAdvanced: true));
+        Assert.False(reconciled.HasUnseenFeature("general", isAdvanced: true));
+        Assert.False(reconciled.HasUnseenFeature("panels"));
         Assert.True(reconciled.HasUnseenFeature("general", isAdvanced: false));
         Assert.True(reconciled.HasUnseenFeature("recording", isAdvanced: false));
         Assert.True(reconciled.HasUnseenFeature("shortcuts", isAdvanced: true));
@@ -78,26 +79,18 @@ public class SettingsGuidanceTests
     {
         var guidance = new SettingsGuidance().ReconcileOnLaunch("0.15.1", hasExistingSettings: true);
 
-        // Viewing basic recording dismisses recording_unlimited_mp4 while keeping general advanced image_export_format.
+        // Viewing basic recording dismisses recording_unlimited_mp4 while keeping the general badges.
         var basicIds = guidance.UnseenFeatureIds("recording", isAdvanced: false);
         Assert.Equal([FeatureBadgeCatalog.RecordingUnlimitedMp4Id], basicIds);
 
         var afterRecording = guidance.MarkFeaturesSeen(basicIds);
         Assert.False(afterRecording.HasUnseenFeature("recording"));
-        Assert.True(afterRecording.HasUnseenFeature("general", isAdvanced: true));
+        Assert.True(afterRecording.HasUnseenFeature("general", isAdvanced: false));
 
-        // Viewing basic general dismisses sound_feedback while keeping general advanced image_export_format.
+        // General has no advanced drawer: viewing the page dismisses sound_feedback and image_export_format together.
         var generalBasicIds = afterRecording.UnseenFeatureIds("general", isAdvanced: false);
-        Assert.Equal([FeatureBadgeCatalog.SoundFeedbackId], generalBasicIds);
-        var afterGeneralBasic = afterRecording.MarkFeaturesSeen(generalBasicIds);
-        Assert.False(afterGeneralBasic.HasUnseenFeature("general", isAdvanced: false));
-        Assert.True(afterGeneralBasic.HasUnseenFeature("general", isAdvanced: true));
-
-        // Expanding general advanced and dismissing clears image_export_format.
-        var advancedIds = afterGeneralBasic.UnseenFeatureIds("general", isAdvanced: true);
-        Assert.Equal([FeatureBadgeCatalog.ImageExportFormatId], advancedIds);
-
-        var afterGeneral = afterGeneralBasic.MarkFeaturesSeen(advancedIds);
+        Assert.Equal([FeatureBadgeCatalog.SoundFeedbackId, FeatureBadgeCatalog.ImageExportFormatId], generalBasicIds);
+        var afterGeneral = afterRecording.MarkFeaturesSeen(generalBasicIds);
         Assert.False(afterGeneral.HasUnseenFeature("general"));
         Assert.False(afterGeneral.HasUnseenFeature("recording"));
 

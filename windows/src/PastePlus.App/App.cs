@@ -786,7 +786,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
             _announcedVersion = state.Version;
             _notifier.ShowWithLink(
                 L($"PastePlus v{state.Version} 可以更新了", $"PastePlus v{state.Version} is available"),
-                L("打开设置 › 通用，或右键托盘图标选择“下载并安装”。", "Open Settings › General, or right-click the tray icon and choose Download & Install."),
+                L("打开设置 › 关于与支持，或右键托盘图标选择“下载并安装”。", "Open Settings › About & Support, or right-click the tray icon and choose Download & Install."),
                 L("查看更新内容", "View Release Notes"),
                 UpdateConfig.ChangelogUri(state.Version));
         }

@@ -40,16 +40,18 @@ extension SettingsPanelView {
                         }
                         .buttonStyle(CapsuleActionButtonStyle(isProminent: !accessibilityGranted))
 
-                        Button {
-                            refreshAccessibilityStatus()
-                            DiagnosticLogger.info(
-                                .permission,
-                                "refresh ax=\(accessibilityGranted) screen=\(screenCaptureGranted)"
-                            )
-                        } label: {
-                            Label(L("刷新状态", "Refresh"), appSymbol: "arrow.clockwise")
+                        if !accessibilityGranted {
+                            Button {
+                                refreshAccessibilityStatus()
+                                DiagnosticLogger.info(
+                                    .permission,
+                                    "refresh ax=\(accessibilityGranted) screen=\(screenCaptureGranted)"
+                                )
+                            } label: {
+                                Label(L("刷新状态", "Refresh"), appSymbol: "arrow.clockwise")
+                            }
+                            .buttonStyle(CapsuleActionButtonStyle())
                         }
-                        .buttonStyle(CapsuleActionButtonStyle())
                     }
                 }
                 .padding(16)
@@ -88,29 +90,31 @@ extension SettingsPanelView {
                         }
                         .buttonStyle(CapsuleActionButtonStyle(isProminent: !screenCaptureGranted))
 
-                        Button {
-                            let before = screenCaptureGranted
-                            _ = CGRequestScreenCaptureAccess()
-                            refreshScreenCaptureStatus()
-                            DiagnosticLogger.info(
-                                .permission,
-                                "requestScreenCapture before=\(before) after=\(screenCaptureGranted)"
-                            )
-                        } label: {
-                            Label(L("请求权限", "Grant"), appSymbol: "hand.raised")
-                        }
-                        .buttonStyle(CapsuleActionButtonStyle())
+                        if !screenCaptureGranted {
+                            Button {
+                                let before = screenCaptureGranted
+                                _ = CGRequestScreenCaptureAccess()
+                                refreshScreenCaptureStatus()
+                                DiagnosticLogger.info(
+                                    .permission,
+                                    "requestScreenCapture before=\(before) after=\(screenCaptureGranted)"
+                                )
+                            } label: {
+                                Label(L("请求权限", "Grant"), appSymbol: "hand.raised")
+                            }
+                            .buttonStyle(CapsuleActionButtonStyle())
 
-                        Button {
-                            refreshScreenCaptureStatus()
-                            DiagnosticLogger.info(
-                                .permission,
-                                "refresh ax=\(accessibilityGranted) screen=\(screenCaptureGranted)"
-                            )
-                        } label: {
-                            Label(L("刷新状态", "Refresh"), appSymbol: "arrow.clockwise")
+                            Button {
+                                refreshScreenCaptureStatus()
+                                DiagnosticLogger.info(
+                                    .permission,
+                                    "refresh ax=\(accessibilityGranted) screen=\(screenCaptureGranted)"
+                                )
+                            } label: {
+                                Label(L("刷新状态", "Refresh"), appSymbol: "arrow.clockwise")
+                            }
+                            .buttonStyle(CapsuleActionButtonStyle())
                         }
-                        .buttonStyle(CapsuleActionButtonStyle())
                     }
                 }
                 .padding(16)
@@ -127,88 +131,185 @@ extension SettingsPanelView {
         }
     }
 
-    var diagnosticsSettings: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            SettingsGroup {
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(L("反馈问题或建议", "Send Feedback"))
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(PanelDesign.textPrimary)
-                        Text(L("附带诊断日志至 \(FeedbackMailPolicy.recipient)", "Includes logs, sent to \(FeedbackMailPolicy.recipient)"))
-                            .font(.system(size: 11))
-                            .foregroundStyle(PanelDesign.textMuted)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 8)
+    /// 「关于与支持」页：版本与更新、帮助与反馈、诊断日志。
+    var supportSettings: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            SettingsGroup(title: L("版本与更新", "Version & Updates")) {
+                SettingsRow(
+                    title: "PastePlus \(Self.packagedVersionLabel)",
+                    detail: updateStatusDetail,
+                    isHighlighted: highlightedTargetID == "software_update"
+                ) {
                     Button {
-                        sendFeedback()
+                        updates.checkForUpdates()
                     } label: {
-                        Label(L("发送反馈", "Send Feedback"), appSymbol: "envelope")
+                        if updates.pendingInstallVersion != nil {
+                            Label(L("立即安装", "Install Now"), appSymbol: "square.and.arrow.down")
+                        } else {
+                            Label(L("检查更新", "Check Now"), appSymbol: "arrow.clockwise")
+                        }
                     }
-                    .buttonStyle(CapsuleActionButtonStyle(isProminent: true))
+                    .buttonStyle(CapsuleActionButtonStyle(
+                        isProminent: updates.availableVersion != nil || updates.pendingInstallVersion != nil
+                    ))
+                    .disabled(!updates.isConfigured)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(16)
+                .id("software_update")
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title: L("自动检查更新", "Check Automatically"),
+                    isEnabled: updates.isConfigured
+                ) {
+                    SettingsToggle(isOn: Binding(
+                        get: { updates.automaticallyChecks },
+                        set: { updates.setAutomaticallyChecks($0) }
+                    ))
+                    .disabled(!updates.isConfigured)
+                }
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title: L("自动下载并安装", "Auto-Install Updates"),
+                    isEnabled: updates.isConfigured && updates.automaticallyChecks
+                ) {
+                    SettingsToggle(isOn: Binding(
+                        get: { updates.automaticallyInstalls },
+                        set: { updates.setAutomaticallyInstalls($0) }
+                    ))
+                    .disabled(!updates.isConfigured || !updates.automaticallyChecks)
+                }
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title: L("接收测试版更新", "Receive Beta Updates"),
+                    detail: L("提前体验新功能，关闭后下个正式版切回稳定版", "Early access; returns to stable on next release"),
+                    isEnabled: updates.isConfigured
+                ) {
+                    SettingsToggle(isOn: Binding(
+                        get: { updates.receivesBetaUpdates },
+                        set: { updates.setReceivesBetaUpdates($0) }
+                    ))
+                    .disabled(!updates.isConfigured)
+                }
             }
 
-            SettingsGroup {
-                VStack(alignment: .leading, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(L("诊断日志", "Diagnostic Logs"))
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(PanelDesign.textPrimary)
-                        Text(L("仅含运行与权限状态，不含剪贴板或截图内容。", "Runtime & permission status only — never clipboard or screenshots."))
-                            .font(.system(size: 11))
-                            .foregroundStyle(PanelDesign.textMuted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+            SettingsGroup(title: L("帮助与反馈", "Help & Feedback")) {
+                SettingsRow(title: L("使用指南", "User Guide")) {
+                    supportLinkButton(L("打开", "Open"), url: AppLinks.userGuideURL)
+                }
 
+                SettingsDivider()
+
+                SettingsRow(title: L("更新日志", "Changelog")) {
+                    supportLinkButton(L("打开", "Open"), url: AppLinks.changelogURL)
+                }
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title: L("反馈问题或建议", "Send Feedback"),
+                    detail: L("附带诊断日志至 \(FeedbackMailPolicy.recipient)", "Includes logs, sent to \(FeedbackMailPolicy.recipient)")
+                ) {
                     HStack(spacing: 8) {
-                        Spacer(minLength: 0)
-
                         Button {
-                            exportDiagnostics()
-                        } label: {
-                            Label(L("导出日志", "Export"), appSymbol: "square.and.arrow.up")
-                        }
-                        .buttonStyle(CapsuleActionButtonStyle())
-
-                        Button {
-                            DiagnosticLogger.revealInFinder()
-                        } label: {
-                            Label(L("在访达中显示", "Reveal"), appSymbol: "folder")
-                        }
-                        .buttonStyle(CapsuleActionButtonStyle())
-
-                        Button {
-                            DiagnosticLogger.clear()
-                            DiagnosticLogger.info(.settings, "logs cleared")
-                            diagnosticsMessage = L("日志已清空。", "Logs cleared.")
+                            _ = ClipboardCoordinator.shared.writeString(FeedbackMailPolicy.recipient, policy: .ignore)
+                            diagnosticsMessage = L("已复制反馈邮箱。", "Feedback email copied.")
                             diagnosticsSucceeded = true
                         } label: {
-                            Label(L("清空日志", "Clear"), appSymbol: "trash")
+                            Image(appSymbol: "doc.on.doc")
+                        }
+                        .buttonStyle(CapsuleActionButtonStyle())
+                        .help(L("复制邮箱", "Copy Email"))
+                        .accessibilityLabel(L("复制邮箱", "Copy Email"))
+
+                        Button {
+                            sendFeedback()
+                        } label: {
+                            Label(L("发送反馈", "Send Feedback"), appSymbol: "envelope")
                         }
                         .buttonStyle(CapsuleActionButtonStyle())
                     }
-
-                    if let diagnosticsMessage {
-                        Label(
-                            diagnosticsMessage,
-                            appSymbol: diagnosticsSucceeded
-                                ? "checkmark.circle.fill"
-                                : "exclamationmark.triangle.fill"
-                        )
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(diagnosticsSucceeded ? PanelDesign.success : PanelDesign.danger)
-                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(16)
+            }
+
+            SettingsGroup(
+                title: L("诊断日志", "Diagnostic Logs"),
+                footer: L("仅含运行与权限状态，不含剪贴板或截图内容。", "Runtime & permission status only — never clipboard or screenshots.")
+            ) {
+                HStack(spacing: 8) {
+                    Button {
+                        exportDiagnostics()
+                    } label: {
+                        Label(L("导出日志", "Export"), appSymbol: "square.and.arrow.up")
+                    }
+                    .buttonStyle(CapsuleActionButtonStyle())
+
+                    Button {
+                        DiagnosticLogger.revealInFinder()
+                    } label: {
+                        Label(L("在访达中显示", "Reveal"), appSymbol: "folder")
+                    }
+                    .buttonStyle(CapsuleActionButtonStyle())
+
+                    Spacer(minLength: 0)
+
+                    Button {
+                        DiagnosticLogger.clear()
+                        DiagnosticLogger.info(.settings, "logs cleared")
+                        diagnosticsMessage = L("日志已清空。", "Logs cleared.")
+                        diagnosticsSucceeded = true
+                    } label: {
+                        Label(L("清空日志", "Clear"), appSymbol: "trash")
+                    }
+                    .buttonStyle(CapsuleActionButtonStyle())
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 11)
+            }
+
+            if let diagnosticsMessage {
+                Label(
+                    diagnosticsMessage,
+                    appSymbol: diagnosticsSucceeded
+                        ? "checkmark.circle.fill"
+                        : "exclamationmark.triangle.fill"
+                )
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(diagnosticsSucceeded ? PanelDesign.success : PanelDesign.danger)
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
+
+    private func supportLinkButton(_ title: String, url: URL) -> some View {
+        Button {
+            NSWorkspace.shared.open(url)
+        } label: {
+            Label(title, appSymbol: "arrow.up.right")
+        }
+        .buttonStyle(CapsuleActionButtonStyle())
+    }
+
+    private var updateStatusDetail: String {
+        guard updates.isConfigured else { return L("当前构建未启用更新", "Updates unavailable in this build") }
+        if let version = updates.pendingInstallVersion {
+            return L("v\(version) 已就绪，空闲时自动安装", "v\(version) ready; installs when idle")
+        }
+        if let version = updates.downloadingVersion {
+            return L("正在后台下载 v\(version)…", "Downloading v\(version)…")
+        }
+        if let version = updates.availableVersion {
+            return L("发现新版本 v\(version)", "v\(version) available")
+        }
+        guard let date = updates.lastCheckDate else { return L("尚未检查更新", "Not checked yet") }
+        let formatted = date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: AppLocalization.locale))
+        return L("上次检查：\(formatted)", "Last checked: \(formatted)")
+    }
+
 
     func refreshAccessibilityStatus() {
         accessibilityGranted = AXIsProcessTrusted()

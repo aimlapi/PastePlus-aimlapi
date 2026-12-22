@@ -21,9 +21,9 @@ public static class FeatureBadgeCatalog
 
     public static readonly IReadOnlyList<FeatureBadgeInfo> All =
     [
-        new(HistoryTabsId, "general", IsAdvanced: true, "0.15.0"),
+        new(HistoryTabsId, "panels", IsAdvanced: false, "0.15.0"),
         new(SoundFeedbackId, "general", IsAdvanced: false, "0.19.0"),
-        new(ImageExportFormatId, "general", IsAdvanced: true, "0.15.1"),
+        new(ImageExportFormatId, "general", IsAdvanced: false, "0.15.1"),
         new(RecordingUnlimitedMp4Id, "recording", IsAdvanced: false, "0.15.1"),
         new(ScreenshotPanelShortcutsId, "shortcuts", IsAdvanced: true, "0.18.1"),
     ];

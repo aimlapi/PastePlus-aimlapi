@@ -8,7 +8,7 @@ PastePlus 是一个常驻菜单栏的 macOS 效率工具，把剪贴板历史、
 
 ## 安装
 
-从 akang.store 的 PastePlus 页面或 GitHub Releases 下载安装包，把应用拖进「应用程序」，打开即可。之后的版本更新走 Sparkle 自动更新，也可以在 设置 → 通用 → 更新 里手动检查。
+从 akang.store 的 PastePlus 页面或 GitHub Releases 下载安装包，把应用拖进「应用程序」，打开即可。之后的版本更新走 Sparkle 自动更新，也可以在 设置 → 关于与支持 → 版本与更新 里手动检查。
 
 ## 授权
 

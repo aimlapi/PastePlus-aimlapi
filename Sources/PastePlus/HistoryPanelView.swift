@@ -428,7 +428,7 @@ struct HistoryPanelView: View {
 
     @ViewBuilder
     private var standardHeaderContent: some View {
-        PanelToolbarIconButton(systemName: "arrow.clockwise", helpText: L("回到最新记录", "Back to Latest")) {
+        PanelToolbarIconButton(systemName: "arrow.left.to.line", helpText: L("回到最新记录", "Back to Latest")) {
             model.returnToLatest()
         }
 
@@ -479,70 +479,82 @@ struct HistoryPanelView: View {
             .help(L("打开拼图窗口", "Open Collage Window"))
         }
 
-        PanelToolbarIconButton(systemName: "checklist", helpText: L("将当前记录转为待办", "Convert to Todo")) {
-            model.openInspector(.todo)
-        }
-        .disabled(model.selectedRecord == nil)
-
-        PanelToolbarIconButton(
-            systemName: model.selectedRecord?.isFavorite == true ? "star.fill" : "star",
-            helpText: model.selectedRecord?.isFavorite == true
-                ? L("取消收藏（\(appState.settings.favoriteHotKey.displayString)）", "Unfavorite (\(appState.settings.favoriteHotKey.displayString))")
-                : L("收藏（\(appState.settings.favoriteHotKey.displayString)）", "Favorite (\(appState.settings.favoriteHotKey.displayString))"),
-            foreground: model.selectedRecord?.isFavorite == true ? PanelDesign.warning : nil
-        ) {
-            if let selectedRecord = model.selectedRecord { model.toggleFavorite(selectedRecord) }
-        }
-        .disabled(model.selectedRecord == nil)
-
-        PanelToolbarIconButton(
-            systemName: "pin.fill",
-            helpText: L("贴图到屏幕（\(appState.settings.pinHotKey.displayString)）", "Pin to Screen (\(appState.settings.pinHotKey.displayString))")
-        ) {
-            model.pinSelectedRecord()
-        }
-        .disabled(model.selectedRecord == nil)
-
-        PanelToolbarIconButton(systemName: "qrcode", helpText: L("将当前记录转为二维码", "Convert to QR Code")) {
-            model.openInspector(.qrCode)
-        }
-        .disabled(model.selectedQRCodeDefaultContent == nil)
-
-        PanelToolbarIconButton(systemName: "folder", helpText: L("收藏到收藏夹（⌘G 新建收藏夹）", "Add to Collection (⌘G New Collection)")) {
-            if let record = model.selectedRecord {
-                HistoryMenuPopup.show(model.addToGroupEntries(for: [record.id]))
+        // 左组作用于当前卡片，右组作用于整个面板。
+        HStack(spacing: 4) {
+            PanelToolbarIconButton(systemName: "checklist", helpText: L("将当前记录转为待办", "Convert to Todo")) {
+                model.openInspector(.todo)
             }
-        }
-        .disabled(model.selectedRecord == nil)
+            .disabled(model.selectedRecord == nil)
 
-        PanelToolbarIconButton(systemName: "checkmark.circle", helpText: L("多选（⌘ 或 ⇧ 点击卡片也可以）", "Multi-select (or ⌘/⇧-click cards)")) {
-            model.enterMultiSelect()
-        }
-        .disabled(!model.canMultiSelect || model.displayedItems.allSatisfy { $0.record == nil })
-
-        Menu {
-            if let selectedItem = model.selectedItem {
-                HistoryMenuContent(entries: model.menuEntries(for: selectedItem))
+            PanelToolbarIconButton(
+                systemName: model.selectedRecord?.isFavorite == true ? "star.fill" : "star",
+                helpText: model.selectedRecord?.isFavorite == true
+                    ? L("取消收藏（\(appState.settings.favoriteHotKey.displayString)）", "Unfavorite (\(appState.settings.favoriteHotKey.displayString))")
+                    : L("收藏（\(appState.settings.favoriteHotKey.displayString)）", "Favorite (\(appState.settings.favoriteHotKey.displayString))"),
+                foreground: model.selectedRecord?.isFavorite == true ? PanelDesign.warning : nil
+            ) {
+                if let selectedRecord = model.selectedRecord { model.toggleFavorite(selectedRecord) }
             }
-        } label: {
-            AppIcon(
-                systemName: "ellipsis",
-                size: .custom(pointSize: 13, containerSize: PanelDesign.toolbarIconSize - 4, corner: PanelDesign.radius),
-                style: .plain,
-                foregroundColor: PanelDesign.textMuted
-            )
+            .disabled(model.selectedRecord == nil)
+
+            PanelToolbarIconButton(
+                systemName: "pin.fill",
+                helpText: L("贴图到屏幕（\(appState.settings.pinHotKey.displayString)）", "Pin to Screen (\(appState.settings.pinHotKey.displayString))")
+            ) {
+                model.pinSelectedRecord()
+            }
+            .disabled(model.selectedRecord == nil)
+
+            PanelToolbarIconButton(systemName: "qrcode", helpText: L("将当前记录转为二维码", "Convert to QR Code")) {
+                model.openInspector(.qrCode)
+            }
+            .disabled(model.selectedQRCodeDefaultContent == nil)
+
+            PanelToolbarIconButton(systemName: "folder", helpText: L("收藏到收藏夹（⌘G 新建收藏夹）", "Add to Collection (⌘G New Collection)")) {
+                if let record = model.selectedRecord {
+                    HistoryMenuPopup.show(model.addToGroupEntries(for: [record.id]))
+                }
+            }
+            .disabled(model.selectedRecord == nil)
+
+            Menu {
+                if let selectedItem = model.selectedItem {
+                    HistoryMenuContent(entries: model.menuEntries(for: selectedItem))
+                }
+            } label: {
+                AppIcon(
+                    systemName: "ellipsis",
+                    size: .custom(pointSize: 13, containerSize: PanelDesign.toolbarIconSize - 4, corner: PanelDesign.radius),
+                    style: .plain,
+                    foregroundColor: PanelDesign.textMuted
+                )
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(L("更多操作", "More Actions"))
+            .accessibilityLabel(L("更多操作", "More Actions"))
         }
-        .menuStyle(.borderlessButton)
-        .help(L("更多操作", "More Actions"))
-        .accessibilityLabel(L("更多操作", "More Actions"))
 
-        if model.selectedFilter.showsHistoryRecords {
-            PanelToolbarIconButton(systemName: "trash", helpText: L("删除当前分类的记录", "Delete Items in Current Filter"), action: model.requestDeleteConfirmation)
+        Rectangle()
+            .fill(PanelDesign.divider)
+            .frame(width: 1, height: 18)
+            .accessibilityHidden(true)
+
+        HStack(spacing: 4) {
+            PanelToolbarIconButton(systemName: "checkmark.circle", helpText: L("多选（⌘ 或 ⇧ 点击卡片也可以）", "Multi-select (or ⌘/⇧-click cards)")) {
+                model.enterMultiSelect()
+            }
+            .disabled(!model.canMultiSelect || model.displayedItems.allSatisfy { $0.record == nil })
+
+            if model.selectedFilter.showsHistoryRecords {
+                PanelToolbarIconButton(systemName: "trash", helpText: L("删除当前分类的记录", "Delete Items in Current Filter"), action: model.requestDeleteConfirmation)
+            }
+
+            PanelToolbarIconButton(systemName: "gearshape", helpText: L("打开设置", "Open Settings"), action: onOpenSettings)
+
+            PanelToolbarIconButton(systemName: "xmark", helpText: L("关闭复制面板", "Close History Panel"), action: onClose)
         }
-
-        PanelToolbarIconButton(systemName: "gearshape", helpText: L("打开设置", "Open Settings"), action: onOpenSettings)
-
-        PanelToolbarIconButton(systemName: "xmark", helpText: L("关闭复制面板", "Close History Panel"), action: onClose)
     }
 
     private func historyRail(height: CGFloat) -> some View {

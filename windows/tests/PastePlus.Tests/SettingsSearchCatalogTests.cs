@@ -10,17 +10,18 @@ public class SettingsSearchCatalogTests
         "general",
         "theme",
         "hotkeys",
+        "panels",
         "storage",
         "screenshot",
         "recording",
-        "diagnostics",
+        "support",
     ];
 
     [Theory]
     [InlineData(ResolvedAppLanguage.ZhHans)]
     [InlineData(ResolvedAppLanguage.ZhHant)]
     [InlineData(ResolvedAppLanguage.En)]
-    public void CatalogCoversAllSevenWindowsSectionsWithValidMetadata(ResolvedAppLanguage language)
+    public void CatalogCoversAllEightWindowsSectionsWithValidMetadata(ResolvedAppLanguage language)
     {
         using var _ = AppLocalization.WithResolvedLanguage(language);
         var entries = SettingsSearchCatalog.Entries;
@@ -66,9 +67,18 @@ public class SettingsSearchCatalogTests
     [InlineData("translate shortcut", "hotkeys")]
     [InlineData("录屏 快捷键", "hotkeys")]
     [InlineData("record shortcut", "hotkeys")]
-    [InlineData("diagnostics log", "diagnostics")]
-    [InlineData("历史标签 排序", "general")]
-    [InlineData("歷史標籤 排序", "general")]
+    [InlineData("diagnostics log", "support")]
+    [InlineData("beta update", "support")]
+    [InlineData("检查 更新", "support")]
+    [InlineData("暂停 监听", "storage")]
+    [InlineData("图片文字 索引", "storage")]
+    [InlineData("录屏 保存位置", "recording")]
+    [InlineData("recording fps", "recording")]
+    [InlineData("晾衣杆 软硬度", "panels")]
+    [InlineData("待办 右侧", "panels")]
+    [InlineData("jpeg format", "general")]
+    [InlineData("历史标签 排序", "panels")]
+    [InlineData("歷史標籤 排序", "panels")]
     [InlineData("繁體", "general")]
     [InlineData("自動運鏡", "recording")]
     [InlineData("翻譯 金鑰", "screenshot")]
@@ -113,8 +123,8 @@ public class SettingsSearchCatalogTests
         Assert.False(soundEvents.ExpandAdvanced);
         Assert.Equal("sound_events", soundEvents.TargetId);
 
-        var historyTabs = Assert.Single(entries, e => e.Id == "gen.history_tabs");
-        Assert.True(historyTabs.ExpandAdvanced);
+        var historyTabs = Assert.Single(entries, e => e.Id == "pan.history_tabs");
+        Assert.False(historyTabs.ExpandAdvanced);
         Assert.True(historyTabs.ExpandHistoryTabs);
         Assert.Equal("history_tabs", historyTabs.TargetId);
 

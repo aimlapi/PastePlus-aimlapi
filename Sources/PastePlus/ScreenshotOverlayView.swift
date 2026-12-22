@@ -3152,6 +3152,7 @@ struct ScreenshotOverlayView: View {
                 .padding(8)
                 // Tall fields must not use capsule (radius = half height → huge gray pill).
                 .screenshotChipSurface(role: .control, corner: 8)
+                .layoutPriority(1)
 
                 translationResultSection
 
@@ -3237,6 +3238,14 @@ struct ScreenshotOverlayView: View {
                                 }
                             }
                         }
+                        // 紧挨译文标题，不再和「复制全文」并排放两个相同图标。
+                        Button(L("复制译文", "Copy")) {
+                            controller.copyTranslation()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(PanelDesign.accent)
+                        .help(L("复制译文", "Copy translation"))
                     }
                     if let timing = result.timing {
                         let prefix = result.providerName.isEmpty ? "" : "\(result.providerName) · "
@@ -3286,6 +3295,7 @@ struct ScreenshotOverlayView: View {
                     .frame(maxHeight: 90)
                     .padding(8)
                     .screenshotChipSurface(role: .control, corner: 8)
+                    .layoutPriority(1)
                 }
             }
 
@@ -3353,16 +3363,6 @@ struct ScreenshotOverlayView: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .help(L("按 Markdown/TSV 表格或去行号代码格式复制", "Copy structured Markdown/TSV table or clean code"))
-
-            if controller.translationResult != nil {
-                Button {
-                    controller.copyTranslation()
-                } label: {
-                    Label(L("复制译文", "Copy"), appSymbol: "doc.on.doc.fill")
-                }
-                .buttonStyle(ScreenshotToolButtonStyle(isSelected: false))
-                .help(L("复制译文", "Copy translation"))
-            }
 
             if controller.canRenderTranslatedOverlay {
                 Button {
@@ -3593,7 +3593,7 @@ struct ScreenshotOverlayView: View {
     ) -> some View {
         let local = ScreenshotOverlayGeometry.localRect(selection, origin: origin, screenHeight: screenHeight)
         let width = min(390, max(280, size.width - 24))
-        let height = min(350, max(260, size.height - 24))
+        let height = min(380, max(260, size.height - 24))
         let position = ocrPopoverPosition(
             selection: local,
             panelSize: CGSize(width: width, height: height),
@@ -4038,6 +4038,8 @@ struct RecordSettingsPanelView: View {
             if controller.showsAutoZoomTip {
                 RecordAutoZoomTipView(controller: controller)
             }
+
+            Spacer(minLength: 0)
 
             HStack {
                 Button(L("取消", "Cancel")) {

@@ -79,7 +79,7 @@ internal sealed class UtilitiesWindow : Window
         var scale = WindowHelper.ScaleFor(Microsoft.UI.Win32Interop.GetWindowFromWindowId(AppWindow.Id));
         var width = Math.Min(area.Width, (int)(640 * scale));
         var height = Math.Min(area.Height, (int)(620 * scale));
-        // 贴在屏幕右侧或左侧（设置 › 通用 › 待办面板位置，mac todoPanelPlacement）。
+        // 贴在屏幕右侧或左侧（设置 › 面板 › 待办面板，mac todoPanelPlacement）。
         var margin = (int)(12 * scale);
         AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(left ? area.X + margin : area.X + area.Width - width - margin, area.Y + margin, width, height));
         Render();

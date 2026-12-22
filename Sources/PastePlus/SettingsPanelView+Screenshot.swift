@@ -146,7 +146,7 @@ extension SettingsPanelView {
                 hasUnseenBadge: appState.settings.settingsGuidance.hasUnseenFeatures(in: .screenshot, isAdvanced: true),
                 customizedCount: screenshotAdvancedCustomizedCount(elementSnapDelayMs: elementSnapDelayMs)
             ) {
-                SettingsGroup(title: L("选区与吸附", "Selection & Snapping")) {
+                SettingsGroup(title: L("选区与画面", "Selection & Image")) {
                     SettingsRow(
                         title: L("元素吸附延迟", "Element Snap Delay"),
                         help: L("0 ms 为即时吸附界面元素，调大需悬停更久。", "0 ms snaps immediately to UI elements; higher waits longer.")
@@ -176,6 +176,15 @@ extension SettingsPanelView {
                         )
                     ) {
                         SettingsToggle(isOn: captureOccludedWindowsBinding)
+                    }
+
+                    SettingsDivider()
+
+                    SettingsRow(
+                        title: L("HDR 显示器色彩校准", "HDR Color Calibration"),
+                        help: L("画面里有 HDR 视频或照片时平滑压缩高光，避免过曝，整张图会略暗；其他画面按原始像素截取。", "Compresses highlights when HDR video or photos are on screen, slightly darkening the shot; other screens are captured pixel-exact.")
+                    ) {
+                        SettingsToggle(isOn: hdrToneMappingEnabledBinding)
                     }
                 }
 
@@ -226,15 +235,6 @@ extension SettingsPanelView {
                             }
                         }
                         .settingsMenuPicker()
-                    }
-
-                    SettingsDivider()
-
-                    SettingsRow(
-                        title: L("HDR 显示器色彩校准", "HDR Color Calibration"),
-                        help: L("画面里有 HDR 视频或照片时平滑压缩高光，避免过曝，整张图会略暗；其他画面按原始像素截取。", "Compresses highlights when HDR video or photos are on screen, slightly darkening the shot; other screens are captured pixel-exact.")
-                    ) {
-                        SettingsToggle(isOn: hdrToneMappingEnabledBinding)
                     }
                 }
             }

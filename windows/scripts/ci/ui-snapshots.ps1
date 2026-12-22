@@ -132,9 +132,9 @@ Step 'history' {
     [Input]::Chord($esc); Start-Sleep -Seconds 1
 }
 
-# 3a. 设置：录屏、快捷键、通用（更新开关）三页，用 --settings 直接打开。
+# 3a. 设置：录屏、快捷键、通用、面板、关于与支持（更新开关）五页，用 --settings 直接打开。
 Step 'settings' {
-    foreach ($page in @(@('录屏', '01d-settings-recording'), @('快捷键', '01e-settings-hotkeys'), @('通用', '01f-settings-general'))) {
+    foreach ($page in @(@('录屏', '01d-settings-recording'), @('快捷键', '01e-settings-hotkeys'), @('通用', '01f-settings-general'), @('面板', '01g-settings-panels'), @('关于与支持', '01h-settings-support'))) {
         Start-Process $Exe -ArgumentList '--settings', $page[0]; Start-Sleep -Seconds 3
         Snap $page[1]
     }

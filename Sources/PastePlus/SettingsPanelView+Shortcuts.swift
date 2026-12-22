@@ -10,10 +10,7 @@ extension SettingsPanelView {
                 shortcutFeedbackBanner(hotKeyMessage)
             }
 
-            SettingsGroup(
-                title: L("全局快捷键", "Global Shortcuts"),
-                footer: L("F1–F20 支持单键绑定，按 Delete 清空。", "F1–F20 work solo; press Delete to clear.")
-            ) {
+            SettingsGroup(title: L("全局 · 剪贴板", "Global · Clipboard")) {
                 SettingsRow(title: L("剪贴板历史", "Clipboard History")) {
                     ShortcutRecorderView(hotKey: assignmentBinding(for: .history))
                         .frame(width: 170, height: 28)
@@ -23,7 +20,7 @@ extension SettingsPanelView {
 
                 SettingsRow(
                     title: L("粘贴为纯文本", "Paste as Plain Text"),
-                    detail: L("将当前剪贴板文本去除样式后直接粘贴到前台应用", "Strip styling from current clipboard text and paste directly")
+                    detail: L("去除当前剪贴板文本的样式后直接粘贴", "Strips styling from the current clipboard text, then pastes")
                 ) {
                     ShortcutRecorderView(hotKey: assignmentBinding(for: .pastePlainText))
                         .frame(width: 170, height: 28)
@@ -31,6 +28,16 @@ extension SettingsPanelView {
 
                 SettingsDivider()
 
+                SettingsRow(
+                    title: L("顺序粘贴下一条", "Paste Next in Queue"),
+                    detail: L("顺序粘贴队列激活时，粘贴下一条并前进", "Pastes the next item and advances while Paste Queue is active")
+                ) {
+                    ShortcutRecorderView(hotKey: assignmentBinding(for: .pasteQueueNext))
+                        .frame(width: 170, height: 28)
+                }
+            }
+
+            SettingsGroup(title: L("全局 · 截图与录屏", "Global · Capture & Recording")) {
                 SettingsRow(title: L("区域截图", "Region Screenshot")) {
                     ShortcutRecorderView(hotKey: assignmentBinding(for: .screenshot))
                         .frame(width: 170, height: 28)
@@ -46,8 +53,8 @@ extension SettingsPanelView {
                 SettingsDivider()
 
                 SettingsRow(
-                    title: L("截图翻译（直接翻译）", "Screenshot Translate"),
-                    detail: L("打开截图选区框，框选后自动识别并翻译文字", "Opens selection and automatically recognizes & translates text")
+                    title: L("截图翻译", "Screenshot Translate"),
+                    detail: L("框选后直接识别并翻译文字", "Recognizes and translates text right after selection")
                 ) {
                     ShortcutRecorderView(hotKey: assignmentBinding(for: .translateScreenshot))
                         .frame(width: 170, height: 28)
@@ -56,49 +63,10 @@ extension SettingsPanelView {
                 SettingsDivider()
 
                 SettingsRow(
-                    title: L("区域录屏（直接录屏）", "Screenshot Record"),
-                    detail: L("打开截图选区框，框选后自动开启区域录屏", "Opens selection and automatically starts region recording")
+                    title: L("区域录屏", "Region Recording"),
+                    detail: L("框选后直接进入录屏", "Starts region recording right after selection")
                 ) {
                     ShortcutRecorderView(hotKey: assignmentBinding(for: .recordScreenshot))
-                        .frame(width: 170, height: 28)
-                }
-
-                SettingsDivider()
-
-                SettingsRow(title: L("待办面板", "Todos")) {
-                    ShortcutRecorderView(hotKey: assignmentBinding(for: .todo))
-                        .frame(width: 170, height: 28)
-                }
-
-                SettingsDivider()
-
-                SettingsRow(
-                    title: L("待办打开方式", "Open Todos In"),
-                    detail: appState.settings.historyTabs.containsTodos
-                        ? nil
-                        : L("「待办」标签当前已隐藏，将固定打开独立窗口", "Todos tab is hidden; opens standalone window"),
-                    isEnabled: appState.settings.historyTabs.containsTodos,
-                    isHighlighted: highlightedTargetID == "open_todo_in_history"
-                ) {
-                    SettingsSegmentedPicker(
-                        selection: Binding(
-                            get: { appState.settings.openTodoInHistoryPanel && appState.settings.historyTabs.containsTodos },
-                            set: { openInHistory in
-                                appState.updateSettings { $0.openTodoInHistoryPanel = openInHistory }
-                            }
-                        ),
-                        options: [
-                            .init(value: false, title: L("独立窗口", "Window")),
-                            .init(value: true, title: L("历史标签", "History Tab"))
-                        ]
-                    )
-                    .disabled(!appState.settings.historyTabs.containsTodos)
-                }
-
-                SettingsDivider()
-
-                SettingsRow(title: L("拼图工作台", "Collage")) {
-                    ShortcutRecorderView(hotKey: assignmentBinding(for: .collage))
                         .frame(width: 170, height: 28)
                 }
 
@@ -108,14 +76,21 @@ extension SettingsPanelView {
                     ShortcutRecorderView(hotKey: assignmentBinding(for: .pinClickThroughToggle))
                         .frame(width: 170, height: 28)
                 }
+            }
+
+            SettingsGroup(
+                title: L("全局 · 待办与拼图", "Global · Todos & Collage"),
+                footer: L("F1–F20 支持单键绑定，按 Delete 清空。", "F1–F20 work solo; press Delete to clear.")
+            ) {
+                SettingsRow(title: L("待办面板", "Todos")) {
+                    ShortcutRecorderView(hotKey: assignmentBinding(for: .todo))
+                        .frame(width: 170, height: 28)
+                }
 
                 SettingsDivider()
 
-                SettingsRow(
-                    title: L("顺序粘贴下一条", "Paste Next in Queue"),
-                    detail: L("顺序粘贴队列激活时，直接粘贴下一条并前进", "Pastes the next item and advances when Paste Queue is active")
-                ) {
-                    ShortcutRecorderView(hotKey: assignmentBinding(for: .pasteQueueNext))
+                SettingsRow(title: L("拼图工作台", "Collage")) {
+                    ShortcutRecorderView(hotKey: assignmentBinding(for: .collage))
                         .frame(width: 170, height: 28)
                 }
             }
@@ -458,9 +433,6 @@ extension SettingsPanelView {
         if s.nextScreenshotRegionHotKey != defaults.nextScreenshotRegionHotKey { count += 1 }
         if s.quickActions != defaults.quickActions { count += 1 }
         if s.screenshotQuickPresets != defaults.screenshotQuickPresets { count += 1 }
-        if s.pinClickThroughToggleHotKey != defaults.pinClickThroughToggleHotKey { count += 1 }
-        if s.pasteQueueNextHotKey != defaults.pasteQueueNextHotKey { count += 1 }
-        if s.pastePlainTextHotKey != defaults.pastePlainTextHotKey { count += 1 }
         return count
     }
 

@@ -13,14 +13,32 @@ struct SettingsSearchEntry: Identifiable {
     var expandHistoryTabs: Bool = false
     var targetID: String? = nil
 
-    func matches(tokens: [String]) -> Bool {
+    /// 预先拼好的小写检索文本，含繁体关键词。
+    fileprivate var haystack: String {
         let traditionalKeywords = TraditionalChineseConverter.convert(keywords)
-        let haystack = "\(section.title) \(groupTitle) \(title) \(summary) \(keywords) \(traditionalKeywords)".lowercased()
-        return tokens.allSatisfy { haystack.contains($0) }
+        return "\(section.title) \(groupTitle) \(title) \(summary) \(keywords) \(traditionalKeywords)".lowercased()
     }
 }
 
+@MainActor
 enum SettingsSearchCatalog {
+    private typealias IndexedEntry = (entry: SettingsSearchEntry, haystack: String)
+    /// 检索文本含繁简转换，按语言只构建一次，输入时不再重复计算。
+    private static var index: (language: ResolvedAppLanguage, entries: [IndexedEntry])?
+
+    /// 设置窗口关闭后释放检索缓存。
+    static func releaseIndex() {
+        index = nil
+    }
+
+    private static func indexedEntries() -> [IndexedEntry] {
+        let language = AppLocalization.current
+        if let index, index.language == language { return index.entries }
+        let built = entries.map { (entry: $0, haystack: $0.haystack) }
+        index = (language, built)
+        return built
+    }
+
     static var entries: [SettingsSearchEntry] {
         [
             // MARK: - General
@@ -43,22 +61,6 @@ enum SettingsSearchCatalog {
                 title: L("开机自启动", "Launch at Login"),
                 summary: L("登录 macOS 时在后台自动启动 PastePlus", "Start PastePlus automatically when signing in"),
                 keywords: "login startup autostart 自启 开机"
-            ),
-            SettingsSearchEntry(
-                id: "gen.pause",
-                section: .general,
-                groupTitle: L("基本", "General"),
-                title: L("暂停监听剪贴板", "Pause Clipboard Monitoring"),
-                summary: L("临时停止记录新复制的文本与图片", "Temporarily stop capturing new clipboard items"),
-                keywords: "pause monitor 暂停 监听 隐私"
-            ),
-            SettingsSearchEntry(
-                id: "gen.panel_style",
-                section: .general,
-                groupTitle: L("面板布局", "Panel Layout"),
-                title: L("历史面板形态与位置", "History Panel Style & Position"),
-                summary: L("切换标准卡片栏、透明晾衣架或跟随光标，设置顶部/底部停靠", "Switch between Cards, Clothesline, or Cursor and top/bottom edge"),
-                keywords: "clothesline cards cursor 晾衣架 卡片栏 跟随光标 顶部 底部"
             ),
             SettingsSearchEntry(
                 id: "gen.sound",
@@ -96,49 +98,13 @@ enum SettingsSearchCatalog {
                 targetID: "image_export_format"
             ),
             SettingsSearchEntry(
-                id: "gen.updates",
+                id: "gen.markdown_dir",
                 section: .general,
-                groupTitle: L("更新", "Updates"),
-                title: L("软件更新与自动检查", "Software Update & Auto-Check"),
-                summary: L("手动检查新版本或开启每小时后台检查", "Check for updates now or enable hourly checks"),
-                keywords: "update sparkle check 更新 升级 版本"
-            ),
-            SettingsSearchEntry(
-                id: "gen.autohide",
-                section: .general,
-                groupTitle: L("高级设置", "Advanced"),
-                title: L("点击外部自动隐藏与待办停靠位置", "Auto-Hide & Todo Panel Edge"),
-                summary: L("控制点击面板外部自动收起，以及独立待办面板左/右贴边", "Dismiss drawers on outside click and dock standalone Todos left/right"),
-                keywords: "autohide dock todo 自动隐藏 待办 左侧 右侧",
-                expandAdvanced: true
-            ),
-            SettingsSearchEntry(
-                id: "gen.history_tabs",
-                section: .general,
-                groupTitle: L("高级设置", "Advanced"),
-                title: L("历史面板标签栏排序与显隐", "History Tabs Order & Visibility"),
-                summary: L("自定义全部、收藏、文本、链接、图片、待办、二维码 7 个标签顺序", "Reorder or hide the 7 shared tabs across History panels"),
-                keywords: "tabs order hide 标签 分类 排序 隐藏 ⌘1",
-                expandAdvanced: true,
-                expandHistoryTabs: true
-            ),
-            SettingsSearchEntry(
-                id: "gen.markdown_record_dir",
-                section: .general,
-                groupTitle: L("高级设置", "Advanced"),
-                title: L("Markdown 与录屏保存位置", "Markdown & Recording Save Folders"),
-                summary: L("自定义收藏夹导出 Markdown 目录与录屏输出目录", "Custom output directories for collection Markdown exports and recordings"),
-                keywords: "markdown recording movies folder 导出目录 录屏目录",
-                expandAdvanced: true
-            ),
-            SettingsSearchEntry(
-                id: "gen.beta",
-                section: .general,
-                groupTitle: L("高级设置", "Advanced"),
-                title: L("自动安装与接收测试版更新（Beta）", "Auto-Install & Beta Updates"),
-                summary: L("空闲时静默更新，或加入 Beta 通道抢先体验新特性", "Install updates while idle or opt into the Beta channel"),
-                keywords: "beta prerelease auto install 测试版 抢先体验 自动安装",
-                expandAdvanced: true
+                groupTitle: L("文件保存", "File Saving"),
+                title: L("Markdown 导出位置", "Markdown Export Folder"),
+                summary: L("收藏夹导出 Markdown 时的默认目录", "Default folder for collection Markdown exports"),
+                keywords: "markdown export folder 导出目录 收藏夹",
+                targetID: "markdown_export_directory"
             ),
 
             // MARK: - Appearance
@@ -161,7 +127,7 @@ enum SettingsSearchCatalog {
             SettingsSearchEntry(
                 id: "app.opacity",
                 section: .appearance,
-                groupTitle: L("质感与物理", "Surface & Physics"),
+                groupTitle: L("面板质感", "Panel Surface"),
                 title: L("表面不透明度与系统毛玻璃", "Surface Opacity & Frosted Glass"),
                 summary: L("在 50%–100% 间调节各形态面板通透度与原生磨砂玻璃效果", "Adjust 50%–100% translucency and native macOS frosted glass"),
                 keywords: "opacity transparency frosted blur glass 透明度 不透明度 毛玻璃 磨砂 半透明"
@@ -169,19 +135,11 @@ enum SettingsSearchCatalog {
             SettingsSearchEntry(
                 id: "app.native_liquid_glass",
                 section: .appearance,
-                groupTitle: L("质感与物理", "Surface & Physics"),
+                groupTitle: L("面板质感", "Panel Surface"),
                 title: L("系统原生液态玻璃（macOS 26+）", "Native Liquid Glass (macOS 26+)"),
                 summary: L("流光玻璃形态下启用 macOS 26+ 原生 Liquid Glass 折射材质，或切回经典自绘流光", "Use native macOS 26+ Liquid Glass refraction in Liquid Glass style, or fall back to classic glow"),
                 keywords: "liquid glass native macos26 tahoe 液态玻璃 原生 玻璃 流光 折射",
                 targetID: "native_liquid_glass"
-            ),
-            SettingsSearchEntry(
-                id: "app.softness",
-                section: .appearance,
-                groupTitle: L("质感与物理", "Surface & Physics"),
-                title: L("晾衣杆软硬度", "Clothesline Rail Softness"),
-                summary: L("调节晾衣架横杆自然下垂弧度与卡片倾斜物理感", "Adjust natural catenary sag and hanging card tilt"),
-                keywords: "clothesline rail softness sag 晾衣杆 软硬度 下垂 弧度"
             ),
             SettingsSearchEntry(
                 id: "app.backdrop",
@@ -197,24 +155,15 @@ enum SettingsSearchCatalog {
             SettingsSearchEntry(
                 id: "key.global",
                 section: .shortcuts,
-                groupTitle: L("全局快捷键", "Global Shortcuts"),
+                groupTitle: L("全局 · 剪贴板", "Global · Clipboard"),
                 title: L("历史、截图、OCR、翻译、录屏、待办与拼图全局快捷键", "Global Shortcuts (History, Screenshot, OCR, Translate, Record, Todos, Collage)"),
                 summary: L("录制系统级全局唤醒快捷键，按下立即生效", "Configure system-wide hotkeys; changes take effect immediately"),
                 keywords: "hotkey shortcut global 快捷键 热键 历史 截图 翻译 录屏 待办 拼图 ocr translate record"
             ),
             SettingsSearchEntry(
-                id: "key.todo_mode",
-                section: .shortcuts,
-                groupTitle: L("全局快捷键", "Global Shortcuts"),
-                title: L("待办打开方式（独立窗口 / 历史标签）", "Open Todos In (Window / History Tab)"),
-                summary: L("决定按下待办快捷键时打开独立面板还是历史面板内的待办标签", "Route the Todos shortcut to a standalone window or the History Todos tab"),
-                keywords: "todo tab window 待办 历史面板 打开方式",
-                targetID: "open_todo_in_history"
-            ),
-            SettingsSearchEntry(
                 id: "key.pin_through",
                 section: .shortcuts,
-                groupTitle: L("全局快捷键", "Global Shortcuts"),
+                groupTitle: L("全局 · 截图与录屏", "Global · Capture & Recording"),
                 title: L("切换贴图穿透快捷键", "Toggle Pin Click-Through Shortcut"),
                 summary: L("一键切换所有屏幕贴图的鼠标点击穿透状态（默认 ⇧⌥⌘P）", "Toggle mouse click-through across all floating screen pins"),
                 keywords: "pin click through 贴图 钉图 鼠标穿透 穿透"
@@ -222,7 +171,7 @@ enum SettingsSearchCatalog {
             SettingsSearchEntry(
                 id: "key.paste_queue_next",
                 section: .shortcuts,
-                groupTitle: L("全局快捷键", "Global Shortcuts"),
+                groupTitle: L("全局 · 剪贴板", "Global · Clipboard"),
                 title: L("顺序粘贴下一条快捷键", "Paste Next in Queue Shortcut"),
                 summary: L("顺序粘贴队列激活时，直接粘贴下一条并推进队列", "Paste the next queued item and advance when Paste Queue is active"),
                 keywords: "paste queue fifo lifo next 顺序粘贴 队列 下一条"
@@ -230,7 +179,7 @@ enum SettingsSearchCatalog {
             SettingsSearchEntry(
                 id: "key.paste_plain_text",
                 section: .shortcuts,
-                groupTitle: L("全局快捷键", "Global Shortcuts"),
+                groupTitle: L("全局 · 剪贴板", "Global · Clipboard"),
                 title: L("粘贴为纯文本快捷键", "Paste as Plain Text Shortcut"),
                 summary: L("将当前系统剪贴板文本去除样式后直接粘贴到前台应用", "Strip styling from the current clipboard text and paste directly"),
                 keywords: "plain text unformatted strip paste 纯文本 无格式 去除格式 样式 粘贴"
@@ -254,7 +203,73 @@ enum SettingsSearchCatalog {
                 expandAdvanced: true
             ),
 
+            // MARK: - Panels
+            SettingsSearchEntry(
+                id: "pan.style",
+                section: .panels,
+                groupTitle: L("历史面板", "History Panel"),
+                title: L("面板形态与停靠位置", "Panel Style & Screen Edge"),
+                summary: L("切换标准卡片栏、透明晾衣架或跟随光标，设置顶部/底部停靠", "Switch between Cards, Clothesline, or Cursor and top/bottom edge"),
+                keywords: "general layout clothesline cards cursor 通用 面板布局 历史面板位置 晾衣架 卡片栏 跟随光标 顶部 底部",
+                targetID: "history_panel_style"
+            ),
+            SettingsSearchEntry(
+                id: "pan.softness",
+                section: .panels,
+                groupTitle: L("历史面板", "History Panel"),
+                title: L("晾衣杆软硬度", "Clothesline Rail Softness"),
+                summary: L("面板形态为晾衣架时，调节横杆下垂弧度与卡片倾斜", "With the Clothesline style, adjust rail sag and hanging card tilt"),
+                keywords: "clothesline rail softness sag 外观 晾衣杆 软硬度 下垂 弧度",
+                targetID: "history_panel_style"
+            ),
+            SettingsSearchEntry(
+                id: "pan.history_tabs",
+                section: .panels,
+                groupTitle: L("历史面板标签栏", "History Panel Tabs"),
+                title: L("历史面板标签栏排序与显隐", "History Tabs Order & Visibility"),
+                summary: L("自定义全部、收藏、文本、链接、图片、待办、二维码 7 个标签顺序", "Reorder or hide the 7 shared tabs across History panels"),
+                keywords: "tabs order hide 标签 分类 排序 隐藏 ⌘1",
+                expandHistoryTabs: true,
+                targetID: "history_tabs"
+            ),
+            SettingsSearchEntry(
+                id: "pan.todo_mode",
+                section: .panels,
+                groupTitle: L("待办面板", "Todo Panel"),
+                title: L("待办打开方式与停靠位置", "Open Todos In & Todo Panel Edge"),
+                summary: L("在独立窗口或历史面板的待办标签中打开，独立窗口可停靠左侧或右侧", "Open Todos in a standalone window docked left/right, or as a History tab"),
+                keywords: "todo tab window dock 待办 历史面板 打开方式 左侧 右侧",
+                targetID: "open_todo_in_history"
+            ),
+            SettingsSearchEntry(
+                id: "pan.autohide",
+                section: .panels,
+                groupTitle: L("通用行为", "Behavior"),
+                title: L("点击外部自动隐藏", "Auto-Hide on Click Outside"),
+                summary: L("点击面板以外的区域时自动收起", "Dismiss panels when clicking elsewhere"),
+                keywords: "autohide dismiss 自动隐藏 点击外部 收起",
+                targetID: "auto_hide_panels"
+            ),
+
             // MARK: - History & Storage
+            SettingsSearchEntry(
+                id: "his.pause",
+                section: .history,
+                groupTitle: L("记录", "Capture"),
+                title: L("暂停监听剪贴板", "Pause Clipboard Monitoring"),
+                summary: L("临时停止记录新复制的文本与图片", "Temporarily stop capturing new clipboard items"),
+                keywords: "pause monitor 暂停 监听 隐私",
+                targetID: "pause_monitoring"
+            ),
+            SettingsSearchEntry(
+                id: "his.image_ocr_index",
+                section: .history,
+                groupTitle: L("记录", "Capture"),
+                title: L("图片离线文字索引（OCR 搜索）", "Offline Image OCR Indexing"),
+                summary: L("后台离线识别剪贴板图片中的文字，支持按图内文字搜索与复制", "Recognizes text in copied images offline for search and copying"),
+                keywords: "ocr image search index 识图 图片搜索 离线 索引",
+                targetID: "history_image_ocr_index"
+            ),
             SettingsSearchEntry(
                 id: "his.retention",
                 section: .history,
@@ -262,15 +277,6 @@ enum SettingsSearchCatalog {
                 title: L("历史保留时间与记录条数上限", "Retention Period & Max History Items"),
                 summary: L("设置 7 天 / 30 天 / 90 天 / 永久保留及最大记录条数", "Keep items for 7d, 30d, 90d, Forever, or custom limits"),
                 keywords: "retention days limit count 保留 天数 条数 容量 上限"
-            ),
-            SettingsSearchEntry(
-                id: "his.image_ocr_index",
-                section: .history,
-                groupTitle: L("保留与容量", "Retention & Capacity"),
-                title: L("图片离线文字索引（OCR 搜索）", "Offline Image OCR Indexing"),
-                summary: L("后台离线识别剪贴板图片中的文字，支持按图内文字搜索与复制", "Recognizes text in copied images offline for search and copying"),
-                keywords: "ocr image search index 识图 图片搜索 离线 索引",
-                targetID: "history_image_ocr_index"
             ),
             SettingsSearchEntry(
                 id: "his.clear",
@@ -317,21 +323,30 @@ enum SettingsSearchCatalog {
                 keywords: "restore pin launch recent 恢复贴图 重启 记住截图"
             ),
             SettingsSearchEntry(
-                id: "cap.occluded_snap",
+                id: "cap.selection",
                 section: .screenshot,
-                groupTitle: L("选区与吸附", "Selection & Snapping"),
-                title: L("穿透截取被遮挡窗口", "Capture Occluded Windows"),
-                summary: L("自动吸附下方叠放窗口或元素时，悬停假性透视并截取无遮挡画面", "Preview and capture unoccluded lower-window content when snapping"),
-                keywords: "occluded overlap xray behind window 穿透 遮挡 透视 下方窗口 叠放",
+                groupTitle: L("选区与画面", "Selection & Image"),
+                title: L("元素吸附延迟与穿透截取被遮挡窗口", "Element Snap Delay & Occluded Windows"),
+                summary: L("调整窗口元素吸附响应，或直接截取被挡住的窗口", "Tune UI element snapping, or capture windows hidden behind others"),
+                keywords: "snap occluded overlap xray behind window 吸附 穿透 遮挡 透视 下方窗口 叠放",
                 expandAdvanced: true
             ),
             SettingsSearchEntry(
-                id: "cap.hdr_snap",
+                id: "cap.hdr",
                 section: .screenshot,
-                groupTitle: L("高级设置", "Advanced"),
-                title: L("元素吸附延迟、默认标注工具与 HDR 色彩校准", "Element Snap Delay, Default Tool & HDR Calibration"),
-                summary: L("调整窗口元素吸附响应、荧光笔/橡皮擦模式及 HDR 屏幕防过曝校准", "Tune UI element snapping, highlighter/eraser modes, and HDR tone mapping"),
-                keywords: "hdr edr snap highlighter eraser 吸附 荧光笔 橡皮擦 编号 过曝",
+                groupTitle: L("选区与画面", "Selection & Image"),
+                title: L("HDR 显示器色彩校准", "HDR Color Calibration"),
+                summary: L("画面含 HDR 内容时压缩高光，避免截图过曝", "Compress highlights so HDR content is not blown out"),
+                keywords: "hdr edr tone mapping 过曝 高光 色彩",
+                expandAdvanced: true
+            ),
+            SettingsSearchEntry(
+                id: "cap.annotations",
+                section: .screenshot,
+                groupTitle: L("标注习惯", "Annotations"),
+                title: L("默认标注工具、编号重排与荧光笔/橡皮擦模式", "Default Tool, Renumbering & Highlighter/Eraser Modes"),
+                summary: L("记住上次工具，设置荧光笔与橡皮擦的默认模式", "Remember the last tool and set highlighter and eraser defaults"),
+                keywords: "annotation tool highlighter eraser number 标注 荧光笔 橡皮擦 编号",
                 expandAdvanced: true
             ),
 
@@ -340,9 +355,18 @@ enum SettingsSearchCatalog {
                 id: "rec.params",
                 section: .recording,
                 groupTitle: L("录制参数", "Recording Parameters"),
-                title: L("录屏格式（MP4 / GIF）、不限时长与画质", "Recording Format (MP4 / GIF), Unlimited Duration & Quality"),
+                title: L("录屏格式（MP4 / GIF）、时长、画质与帧率", "Recording Format (MP4 / GIF), Duration, Quality & FPS"),
                 summary: L("切换 MP4 或 GIF，支持 MP4 不限时长手动结束与文件体积估算", "Record MP4 or GIF with unlimited MP4 duration and quality presets"),
-                keywords: "mp4 gif duration unlimited quality 录屏 时长 不限 画质"
+                keywords: "mp4 gif duration unlimited quality fps 60fps 录屏 时长 不限 画质 帧率"
+            ),
+            SettingsSearchEntry(
+                id: "rec.output",
+                section: .recording,
+                groupTitle: L("保存", "Saving"),
+                title: L("录屏保存位置与每次询问", "Recording Save Location & Ask Every Time"),
+                summary: L("设置录屏文件目录，或在每次录完后选择位置", "Choose the recordings folder, or pick a location every time"),
+                keywords: "movies folder path save ask 录屏目录 保存 目录 路径 每次询问",
+                targetID: "recording_output"
             ),
             SettingsSearchEntry(
                 id: "rec.audio",
@@ -360,16 +384,15 @@ enum SettingsSearchCatalog {
                 summary: L("根据鼠标点击位置自动平滑推近与拉远镜头", "Automatically zoom and pan smoothly toward mouse clicks"),
                 keywords: "auto zoom camera 自动运镜 推近 镜头 灵敏度"
             ),
+
             SettingsSearchEntry(
                 id: "rec.overlays",
                 section: .recording,
-                groupTitle: L("高级设置", "Advanced"),
-                title: L("录屏帧率（FPS）、倒计时、点击波纹与按键显示", "Frame Rate (FPS), Countdown, Click Effects & Keystroke HUD"),
-                summary: L("配置 30/60 fps 以及光标、点击特效与安全按键提示", "Configure FPS, countdown, cursor visibility, click ripples, and key HUD"),
-                keywords: "fps 60fps cursor click keystroke hud 帧率 倒计时 光标 点击波纹 按键显示",
-                expandAdvanced: true
+                groupTitle: L("画面叠加", "Overlays"),
+                title: L("倒计时、光标、点击效果与按键显示", "Countdown, Cursor, Click Effects & Keystroke HUD"),
+                summary: L("设置录屏画面里的光标、点击特效与安全按键提示", "Configure countdown, cursor visibility, click effects, and key HUD"),
+                keywords: "cursor click keystroke hud 倒计时 光标 点击波纹 按键显示"
             ),
-
             SettingsSearchEntry(
                 id: "agents.outbound",
                 section: .agents,
@@ -398,12 +421,21 @@ enum SettingsSearchCatalog {
                 keywords: "permission accessibility screen recording 权限 辅助功能 屏幕录制 自动粘贴"
             ),
             SettingsSearchEntry(
-                id: "sys.diagnostics",
-                section: .diagnostics,
-                groupTitle: L("诊断", "Diagnostics"),
-                title: L("发送问题反馈与导出诊断日志", "Send Feedback & Export Diagnostic Logs"),
-                summary: L("导出不含隐私剪贴板内容的运行状态日志并联系开发者", "Export privacy-safe runtime logs or send feedback email"),
-                keywords: "log debug feedback email 日志 诊断 反馈 报错"
+                id: "sup.updates",
+                section: .support,
+                groupTitle: L("版本与更新", "Version & Updates"),
+                title: L("软件更新、自动安装与测试版（Beta）", "Software Update, Auto-Install & Beta"),
+                summary: L("检查新版本、开启自动检查与自动安装，或接收测试版", "Check now, enable automatic checks and installs, or receive beta builds"),
+                keywords: "update sparkle check beta prerelease auto install 通用 检查更新 更新 升级 版本 测试版 抢先体验 自动安装",
+                targetID: "software_update"
+            ),
+            SettingsSearchEntry(
+                id: "sup.feedback",
+                section: .support,
+                groupTitle: L("帮助与反馈", "Help & Feedback"),
+                title: L("发送反馈、使用指南与诊断日志", "Feedback, User Guide & Diagnostic Logs"),
+                summary: L("联系开发者、查看指南与更新日志，或导出不含剪贴板内容的日志", "Contact the developer, read the guide and changelog, or export privacy-safe logs"),
+                keywords: "log debug feedback email help guide changelog 日志 诊断 反馈 报错 帮助 指南 更新日志"
             )
         ]
     }
@@ -413,7 +445,9 @@ enum SettingsSearchCatalog {
         guard !trimmed.isEmpty else { return [] }
         let tokens = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !tokens.isEmpty else { return [] }
-        return entries.filter { $0.matches(tokens: tokens) }
+        return indexedEntries()
+            .filter { indexed in tokens.allSatisfy { indexed.haystack.contains($0) } }
+            .map(\.entry)
     }
 }
 

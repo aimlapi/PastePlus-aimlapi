@@ -404,14 +404,6 @@ struct CollagePanelView: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            HStack(spacing: 8) {
-                Image(appSymbol: "rectangle.grid.2x2", pointSize: 14)
-                    .foregroundStyle(PanelDesign.accent)
-                Text(L("拼图", "Collage"))
-                    .font(PanelDesign.sectionTitleFont)
-                    .foregroundStyle(PanelDesign.textPrimary)
-            }
-
             SettingsSegmentedPicker(
                 selection: $workspaceMode,
                 options: [
@@ -493,10 +485,6 @@ struct CollagePanelView: View {
                         exportAllPagerSlices()
                     }
                 }
-            }
-
-            PanelToolbarIconButton(systemName: "xmark", helpText: L("关闭（Esc）", "Close (Esc)")) {
-                onClose()
             }
         }
     }

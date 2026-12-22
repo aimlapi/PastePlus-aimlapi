@@ -64,6 +64,18 @@ public sealed partial class SettingsWindow
         page.Children.Add(usageGroup);
         UpdateUsage();
 
+        // 记录：暂停监听与图片文字索引
+        var capture = _settings.Current;
+        var captureGroup = Group(L("记录", "Capture"), null,
+            Row(L("暂停监听剪贴板", "Pause Clipboard Monitoring"), null,
+                Toggle(capture.IsMonitoringPaused, on => _settings.Update(s => s with { IsMonitoringPaused = on })),
+                help: L("开启后，新复制的内容不会保存到历史。", "When enabled, newly copied items will not be saved to history.")),
+            Row(L("图片离线文字索引", "Offline Image OCR Index"),
+                L("在后台离线识别复制图片中的文字，便于在历史里搜索", "Recognizes text in copied images offline so History search can find them"),
+                Toggle(capture.IndexClipboardImagesWithOcr, on => _settings.Update(s => s with { IndexClipboardImagesWithOcr = on }))));
+        RegisterSearchTarget("history_capture", captureGroup);
+        page.Children.Add(captureGroup);
+
         // 2. 保留与容量（自动防抖 400ms 应用，预设与重置立即评估；会清理记录时先弹出内联确认横幅）
         int[] retentionPresets = [7, 30, 90, 0];
         var initialPresetIndex = Array.IndexOf(retentionPresets, limits.RetentionDays);

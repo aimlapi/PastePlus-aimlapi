@@ -12,8 +12,8 @@ using static PastePlus.App.Views.PanelControls;
 namespace PastePlus.App.Views;
 
 /// <summary>
-/// 设置 › 通用 › 历史面板标签栏：实时预览胶囊、7 项拖拽/按钮排序与显隐开关、
-/// 「在历史面板中打开待办」联动以及恢复默认；同时提供快捷键页共用的待办路由行。
+/// 设置 › 面板 › 历史面板标签栏：实时预览胶囊、7 项拖拽/按钮排序与显隐开关以及恢复默认；
+/// 「待办」标签的显隐会联动同页「待办面板」的打开方式。
 /// </summary>
 public sealed partial class SettingsWindow
 {
@@ -24,7 +24,7 @@ public sealed partial class SettingsWindow
     private HistoryTab? _draggingTab;
     private bool _showAutoDisabledTodoNotice;
 
-    private StackPanel BuildHistoryTabsGroup(Action? onOpenTodoInHistoryChanged = null)
+    private StackPanel BuildHistoryTabsGroup(Action? onTabsChanged = null)
     {
         _draggingTab = null;
         _showAutoDisabledTodoNotice = false;
@@ -68,7 +68,7 @@ public sealed partial class SettingsWindow
                 {
                     if (_closed) return;
                     Render();
-                    onOpenTodoInHistoryChanged?.Invoke();
+                    onTabsChanged?.Invoke();
                 });
             }
 
@@ -133,7 +133,7 @@ public sealed partial class SettingsWindow
                 var noticeIcon = Glyph(Icons.Warning, 12, _palette.Warning);
                 noticeIcon.VerticalAlignment = VerticalAlignment.Center;
                 var noticeText = Label(
-                    L("已因隐藏「待办」标签自动关闭「在历史面板中打开待办」", "Automatically turned off \"Open Todos in History Panel\" because Todos was hidden."),
+                    L("「待办」标签已隐藏，待办改为在独立窗口中打开", "Todos tab is hidden, so Todos now opens in its own window"),
                     11,
                     _palette.TextPrimary,
                     FontWeights.Medium);
@@ -155,12 +155,9 @@ public sealed partial class SettingsWindow
                 AddSection(noticeBanner);
             }
 
-            // 5. Open Todos in History Panel row
-            AddSection(BuildOpenTodoInHistoryRow(current, inShortcutsPage: false, () => onOpenTodoInHistoryChanged?.Invoke()));
-
             if (_expandHistoryTabsEditor)
             {
-                // 6. Footer row
+                // 5. Footer row
                 var resetButton = ActionButton(L("恢复默认", "Reset"), accent: false, () =>
                 {
                     _showAutoDisabledTodoNotice = false;
@@ -494,49 +491,6 @@ public sealed partial class SettingsWindow
         AutomationProperties.SetName(button, tooltip);
         button.Click += (_, _) => action();
         return button;
-    }
-
-    /// <summary>「在历史面板中打开待办」开关行，供「通用 › 历史面板标签栏」与「快捷键」页共用。</summary>
-    private Grid BuildOpenTodoInHistoryRow(AppSettings current, bool inShortcutsPage, Action? onChanged = null)
-    {
-        var enabled = current.HistoryTabs.ContainsTodos;
-        var isOn = enabled && current.OpenTodoInHistoryPanel;
-
-        string detail;
-        if (enabled)
-        {
-            detail = current.TodoHotKey.IsAssigned
-                ? L(
-                    $"使用待办全局快捷键（{current.TodoHotKey}）时，改为打开历史面板并自动选中「待办」标签。",
-                    $"When pressing the Todos global shortcut ({current.TodoHotKey}), open History and switch to the Todos tab instead.")
-                : L(
-                    "使用待办全局快捷键时，改为打开历史面板并自动选中「待办」标签。",
-                    "When pressing the Todos global shortcut, open History and switch to the Todos tab instead.");
-        }
-        else
-        {
-            detail = inShortcutsPage
-                ? L(
-                    "需先在「通用 › 历史面板标签栏」开启「待办」标签；隐藏「待办」时此开关会自动关闭。",
-                    "Enable the Todos tab in General › History Panel Tabs first. Turning off Todos automatically disables this option.")
-                : L(
-                    "需先在上方开启「待办」标签；隐藏「待办」时此开关会自动关闭。",
-                    "Enable the Todos tab above first. Turning off Todos automatically disables this option.");
-        }
-
-        var toggle = Toggle(isOn, on =>
-        {
-            if (!enabled) return;
-            _showAutoDisabledTodoNotice = false;
-            _settings.Update(s => s with { OpenTodoInHistoryPanel = on });
-            onChanged?.Invoke();
-        });
-        toggle.IsEnabled = enabled;
-        AutomationProperties.SetName(toggle, L("在历史面板中打开待办", "Open Todos in History Panel"));
-
-        var row = Row(L("在历史面板中打开待办", "Open Todos in History Panel"), detail, toggle);
-        row.Opacity = enabled ? 1 : 0.56;
-        return row;
     }
 
     private Color TabTint(HistoryTab tab) => tab switch

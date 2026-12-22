@@ -4218,6 +4218,8 @@ final class ScreenshotCaptureController: ObservableObject {
         settingsPanel.appearance = PanelTheme.nsAppearance
 
         let hosting = NSHostingView(rootView: RecordSettingsPanelView(controller: self))
+        // 高度由 recordSettingsPanelSize 决定；默认的 sizingOptions 会把窗口继续撑高，顶部伸出屏幕。
+        hosting.sizingOptions = []
         hosting.appearance = PanelTheme.nsAppearance
         hosting.frame = NSRect(origin: .zero, size: size)
         settingsPanel.contentView = hosting

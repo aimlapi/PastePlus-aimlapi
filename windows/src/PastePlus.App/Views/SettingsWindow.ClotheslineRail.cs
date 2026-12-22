@@ -24,7 +24,7 @@ public sealed partial class SettingsWindow
     private int _railSoftnessSectionGeneration;
 
     /// <summary>
-    /// 构建「晾衣杆软硬度」设置行，合并进外观页的「质感与物理」分组卡片（对齐 macOS <c>SettingsPanelView+Appearance.swift</c>）。
+    /// 构建「晾衣杆软硬度」设置行，放在「面板 › 历史面板」里，仅晾衣架形态显示（对齐 macOS <c>SettingsPanelView+Panels.swift</c>）。
     /// </summary>
     private Grid BuildClotheslineRailSoftnessRow(
         ClotheslineRailSoftnessMap current,

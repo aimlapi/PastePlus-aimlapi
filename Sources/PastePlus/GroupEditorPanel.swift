@@ -131,10 +131,11 @@ struct GroupCollectingChip: View {
             Circle()
                 .fill(ClipboardGroupColors.color(group.colorIndex))
                 .frame(width: 8, height: 8)
-            Text(L("正在收集：\(group.name)", "Collecting: \(group.name)"))
+            Text(L("正在收集：\(group.name)", "To: \(group.name)"))
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(PanelDesign.textPrimary)
                 .lineLimit(1)
+                .help(L("正在收集到「\(group.name)」", "Collecting into \"\(group.name)\""))
             Button(action: onStop) {
                 Image(appSymbol: "stop.circle.fill", pointSize: 12)
                     .foregroundStyle(PanelDesign.textMuted)

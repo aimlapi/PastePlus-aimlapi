@@ -185,6 +185,13 @@
     - **与 mac 的差异 / 待扩展项**：macOS 端额外提供基于 `AF_UNIX` `0600` 本地 Socket 的 `pasteplus` CLI / `pasteplus mcp` Server 与 `⌘K` 截图标注 AI 助手（`ScreenshotCanvasAgentSurface`）、截屏背景框与窗口顶栏（`ScreenshotRenderer`）、离线一键聊天隐私打码（`ScreenshotChatPrivacyRedactor`）与原地译文覆盖图；Windows 端目前完成了出站发送到 AI、`@path`、后台 OCR 索引、文本处理、顺序粘贴、结构化 OCR 与长图分页，其余本地 Socket 守护进程与图形合成渲染留待后续 Windows 专项按需跟进。
     - **验证状态**：通过 `bash windows/scripts/check-on-mac.sh` 检查全套 `PastePlus.Tests` 单元测试与 `PastePlus.Windows.sln` + `PastePlus.MediaChecks` 编译；Windows x64 实际安装包打包与真机 UI 交互验收待打包后确认。
 
+35. **设置窗口按用途重新归类（与 macOS 同步，未合并 `main`）**：
+    - **分区**：侧栏改为 3 组 8 分区，功能组新增「面板」（`panels`，`SettingsWindow.Panels.cs`），「诊断」改为「关于与支持」（`support`，`SettingsWindow.Support.cs`）。`--settings` 仍接受 `diagnostics` / `诊断`，并新增 `updates` / `about`，都会打开「关于与支持」。设置键与已保存的值没有变化。
+    - **搬动**：历史面板形态与位置、晾衣杆软硬度、标签栏、待办打开方式与位置、点击外部自动隐藏 → 面板；暂停监听、图片离线文字索引 → 历史与存储 › 记录；录屏保存位置、每次询问、帧率、画面叠加 → 录屏（取消抽屉）；软件更新 4 项、指南、更新日志、反馈 → 关于与支持（侧栏底部只留版本号）；图片导出格式直接显示在通用 › 文件保存；HDR 并入截图 › 高级设置 › 选区与画面；全局快捷键按剪贴板 / 截图与录屏 / 待办与拼图分三组。通用、录屏页不再有「高级设置」抽屉。
+    - **红点**：`history_tabs` 归「面板」，`image_export_format` 归「通用」主区域；`SettingsSearchCatalog` 条目随之搬动，旧关键词仍能搜到。
+    - **与 mac 的差异**：没有「权限」「AI 与 Agent」分区；「数据位置」仍在历史与存储页，关于与支持不再重复列出数据目录。
+    - **验证状态**：只在 macOS 上跑过单元测试与编译检查；尚未在 Windows 真机或 CI 截图中核对（`ui-snapshots.ps1` 已加「面板」「关于与支持」两页）。
+
 界面规格（字号、间距、圆角、配色、动效、交互、文案和取舍原则）整理在 [DESIGN.md](DESIGN.md)，数值来自 mac Swift 源码；
 两者不一致时以 mac 源码为准并修正 DESIGN.md。文末有 Swift ↔ C# 文件对照。
 

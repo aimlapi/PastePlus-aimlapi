@@ -9646,8 +9646,9 @@ extension PastePlusCoreBehaviorTests {
         expectFalse(upgradeFromLegacy.isFeatureUnseen(FeatureBadgeCatalog.screenshotPanelShortcuts))
         expectTrue(upgradeFromLegacy.isFeatureUnseen(FeatureBadgeCatalog.imageExportFormat))
         expectTrue(upgradeFromLegacy.isFeatureUnseen(FeatureBadgeCatalog.recordingUnlimitedMP4))
-        expectFalse(upgradeFromLegacy.hasUnseenFeatures(in: .general, isAdvanced: false))
-        expectTrue(upgradeFromLegacy.hasUnseenFeatures(in: .general, isAdvanced: true))
+        expectTrue(upgradeFromLegacy.hasUnseenFeatures(in: .general, isAdvanced: false))
+        expectFalse(upgradeFromLegacy.hasUnseenFeatures(in: .general, isAdvanced: true))
+        expectFalse(upgradeFromLegacy.hasUnseenFeatures(in: .panels), "history_tabs was pre-marked seen")
         expectTrue(upgradeFromLegacy.hasUnseenFeatures(in: .recording, isAdvanced: false))
         expectFalse(upgradeFromLegacy.hasUnseenFeatures(in: .shortcuts))
 
@@ -9667,16 +9668,20 @@ extension PastePlusCoreBehaviorTests {
         expectTrue(versionUpgrade.isFeatureUnseen(FeatureBadgeCatalog.recordingUnlimitedMP4))
 
         // 4. Auto-dismiss ("看过即消") basic vs advanced and update banner dismissal.
-        let basicGeneralChanged = versionUpgrade.markSectionSeen(.general, includeBasic: true, includeAdvanced: false)
-        expectFalse(basicGeneralChanged, "sound_feedback was already seen")
-        expectTrue(versionUpgrade.isFeatureUnseen(FeatureBadgeCatalog.historyTabs))
-        expectTrue(versionUpgrade.isFeatureUnseen(FeatureBadgeCatalog.imageExportFormat))
-
-        let advancedGeneralChanged = versionUpgrade.markSectionSeen(.general, includeBasic: true, includeAdvanced: true)
-        expectTrue(advancedGeneralChanged)
-        expectFalse(versionUpgrade.isFeatureUnseen(FeatureBadgeCatalog.historyTabs))
+        // Badges follow the page that hosts the setting: image format in General, tab order in Panels.
+        expectTrue(versionUpgrade.markSectionSeen(.general, includeBasic: true, includeAdvanced: false))
         expectFalse(versionUpgrade.isFeatureUnseen(FeatureBadgeCatalog.imageExportFormat))
         expectFalse(versionUpgrade.hasUnseenFeatures(in: .general))
+        expectTrue(versionUpgrade.isFeatureUnseen(FeatureBadgeCatalog.historyTabs))
+        expectTrue(versionUpgrade.hasUnseenFeatures(in: .panels, isAdvanced: false))
+        expectTrue(versionUpgrade.markSectionSeen(.panels, includeBasic: true, includeAdvanced: false))
+        expectFalse(versionUpgrade.hasUnseenFeatures(in: .panels))
+
+        // Advanced badges stay until the drawer has been opened.
+        expectTrue(versionUpgrade.hasUnseenFeatures(in: .shortcuts, isAdvanced: true))
+        expectFalse(versionUpgrade.markSectionSeen(.shortcuts, includeBasic: true, includeAdvanced: false))
+        expectTrue(versionUpgrade.markSectionSeen(.shortcuts, includeBasic: true, includeAdvanced: true))
+        expectFalse(versionUpgrade.hasUnseenFeatures(in: .shortcuts))
 
         expectTrue(upgradeFromLegacy.markSectionSeen(.recording, includeBasic: true, includeAdvanced: false))
         expectFalse(upgradeFromLegacy.hasUnseenFeatures(in: .recording))

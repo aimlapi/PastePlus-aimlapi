@@ -736,60 +736,79 @@ private struct TodoRow: View {
                         }
                     }
 
-                    Spacer()
-
-                    HStack(spacing: 4) {
-                        Button(action: edit) {
-                            Image(appSymbol: "pencil", pointSize: 12)
-                                .foregroundStyle(PanelDesign.textSecondary)
-                        }
-                        .buttonStyle(IconOnlyButtonStyle())
-                        .help(L("编辑待办", "Edit Todo"))
-                        .accessibilityLabel(L("编辑待办", "Edit Todo"))
-
-                        if todo.externalLinkString != nil {
-                            Button(action: openLink) {
-                                Image(appSymbol: "arrow.up.right", pointSize: 12)
-                                    .foregroundStyle(PanelDesign.textSecondary)
-                            }
-                            .buttonStyle(IconOnlyButtonStyle())
-                            .help(L("打开链接", "Open Link"))
-                            .accessibilityLabel(L("打开链接", "Open Link"))
-                        }
-
-                        Button(action: delete) {
-                            Image(appSymbol: "trash", pointSize: 12)
-                                .foregroundStyle(PanelDesign.danger)
-                        }
-                        .buttonStyle(IconOnlyButtonStyle())
-                        .help(L("删除待办", "Delete Todo"))
-                        .accessibilityLabel(L("删除待办", "Delete Todo"))
-                    }
-                    .opacity(isHovering || isSelected ? 1 : 0.55)
+                    Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 10)
                 .padding(.bottom, 12)
             }
         }
-        .pasteCardSurface(isAttention: dueState == .overdue, isSelected: isSelected)
+        .overlay(alignment: .bottomTrailing) { rowActions }
+        .pasteCardSurface(isAttention: dueState == .overdue && !todo.isCompleted, isSelected: isSelected)
         .onHover { isHovering = $0 }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(todo.isCompleted ? L("已完成，\(todo.title)", "Completed, \(todo.title)") : L("未完成，\(todo.title)", "Open, \(todo.title)"))
         .accessibilityHint(isSelected ? L("已选择；空格切换完成状态，回车编辑", "Selected; press Space to toggle completion, Return to edit") : L("单击选择", "Click to select"))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityAction(named: L("编辑待办", "Edit Todo"), edit)
+        .accessibilityAction(named: L("删除待办", "Delete Todo"), delete)
+    }
+
+    /// 悬停或选中时浮在卡片右下角，平时不占标题宽度；键盘与辅助功能操作不受影响。
+    private var rowActions: some View {
+        let isVisible = isHovering || isSelected
+        return HStack(spacing: 4) {
+            Button(action: edit) {
+                Image(appSymbol: "pencil", pointSize: 12)
+                    .foregroundStyle(PanelDesign.textSecondary)
+            }
+            .buttonStyle(IconOnlyButtonStyle())
+            .help(L("编辑待办", "Edit Todo"))
+            .accessibilityLabel(L("编辑待办", "Edit Todo"))
+
+            if todo.externalLinkString != nil {
+                Button(action: openLink) {
+                    Image(appSymbol: "arrow.up.right", pointSize: 12)
+                        .foregroundStyle(PanelDesign.textSecondary)
+                }
+                .buttonStyle(IconOnlyButtonStyle())
+                .help(L("打开链接", "Open Link"))
+                .accessibilityLabel(L("打开链接", "Open Link"))
+            }
+
+            Button(action: delete) {
+                Image(appSymbol: "trash", pointSize: 12)
+                    .foregroundStyle(PanelDesign.danger)
+            }
+            .buttonStyle(IconOnlyButtonStyle())
+            .help(L("删除待办", "Delete Todo"))
+            .accessibilityLabel(L("删除待办", "Delete Todo"))
+        }
+        .padding(3)
+        .background(PanelDesign.bgElevated)
+        .clipShape(PanelChromeShape(role: .control, corner: 9))
+        .padding(6)
+        .opacity(isVisible ? 1 : 0)
+        .allowsHitTesting(isVisible)
+    }
+
+    private var priorityTint: Color {
+        todo.priority == .high && !todo.isCompleted ? PanelDesign.danger : PanelDesign.textMuted
     }
 
     private func metadata(dueState: TodoDueState, accent: Color) -> some View {
         HStack(spacing: 8) {
-            Text(todo.priority.panelTitle)
-                .font(.system(size: 10, weight: .bold))
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .foregroundStyle(accent)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(accent.opacity(0.14))
-                .clipShape(Capsule())
+            // 「普通」是默认值，不再给每张卡片都挂一枚标签。
+            if todo.priority != .normal {
+                Text(todo.priority.panelTitle)
+                    .font(.system(size: 10, weight: .bold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .foregroundStyle(priorityTint)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(priorityTint.opacity(0.14))
+                    .clipShape(Capsule())
+            }
             Text(TodoFactory.displayCategoryPath(todo.categoryPath))
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(PanelDesign.textMuted)

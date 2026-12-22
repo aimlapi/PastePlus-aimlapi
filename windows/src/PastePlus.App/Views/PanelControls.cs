@@ -504,9 +504,10 @@ internal static class PanelControls
     {
         var tint = Palette.GroupColor(group.ColorIndex);
         var dot = new Ellipse { Width = 8, Height = 8, Fill = Palette.Brush(tint), VerticalAlignment = VerticalAlignment.Center };
-        var text = Label(L($"正在收集：{group.Name}", $"Collecting: {group.Name}"), 11, palette.TextPrimary, FontWeights.SemiBold);
+        var text = Label(L($"正在收集：{group.Name}", $"To: {group.Name}"), 11, palette.TextPrimary, FontWeights.SemiBold);
         text.MaxWidth = 140;
         text.VerticalAlignment = VerticalAlignment.Center;
+        ToolTipService.SetToolTip(text, L($"正在收集到「{group.Name}」", $"Collecting into \"{group.Name}\""));
         var stopIcon = Glyph(Icons.Stop, 10, palette.TextMuted);
         var stop = new Border
         {

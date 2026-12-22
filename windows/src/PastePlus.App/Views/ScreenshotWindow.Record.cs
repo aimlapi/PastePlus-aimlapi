@@ -208,7 +208,7 @@ internal sealed partial class ScreenshotWindow
         panel.Children.Add(Row(c, L("镜头", "Zoom"), intensity.Element));
         panel.Children.Add(Row(c, L("灵敏度", "Sens."), sensitivity.Element));
 
-        // 保存位置：与「设置 › 通用 › 文件保存」共享同一份 RecordingPreferences.Directory。
+        // 保存位置：与「设置 › 录屏 › 保存」共享同一份 RecordingPreferences.Directory。
         var directory = c.Text(DisplayDirectory(), 10, c.LabelMuted, semibold: false);
         directory.TextTrimming = TextTrimming.CharacterEllipsis;
         directory.MaxWidth = 150;

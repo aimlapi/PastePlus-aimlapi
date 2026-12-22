@@ -1,6 +1,6 @@
 import Foundation
 
-/// 设置 › 诊断里的「发送反馈」：收件人、邮件模板和 mailto 链接。
+/// 设置 › 关于与支持里的「发送反馈」：收件人、邮件模板和 mailto 链接。
 public enum FeedbackMailPolicy {
     public static let recipient = "ancient1@agent.qq.com"
 

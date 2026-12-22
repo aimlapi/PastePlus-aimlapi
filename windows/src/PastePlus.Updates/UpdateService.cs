@@ -54,10 +54,10 @@ public sealed class UpdateService : IDisposable
     private int _backgroundChecksStarted;
     private int _downloadRequested;
 
-    /// <summary>为 false 时定时检查跳过（设置 › 通用 › 自动检查更新）。手动检查不受影响。</summary>
+    /// <summary>为 false 时定时检查跳过（设置 › 关于与支持 › 自动检查更新）。手动检查不受影响。</summary>
     public bool AutomaticChecks { get => _automaticChecks; set => _automaticChecks = value; }
 
-    /// <summary>为 false 时定时检查只报告有新版本，不下载（设置 › 通用 › 自动下载并安装）。</summary>
+    /// <summary>为 false 时定时检查只报告有新版本，不下载（设置 › 关于与支持 › 自动下载并安装）。</summary>
     public bool AutomaticInstall { get => _automaticInstall; set => _automaticInstall = value; }
 
     /// <summary>为 true 时同时检查 <c>win-beta</c> 更新通道。</summary>

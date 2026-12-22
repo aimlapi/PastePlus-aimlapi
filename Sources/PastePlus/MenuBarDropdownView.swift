@@ -127,7 +127,7 @@ struct MenuBarDropdownView: View {
         let _ = theme.revision
         VStack(spacing: 0) {
             header
-            searchField
+            searchRow
             if let collecting = appState.collectingGroupID.flatMap(appState.group(id:)) {
                 GroupCollectingChip(group: collecting) { appState.stopCollecting() }
                     .padding(.horizontal, 8)
@@ -296,6 +296,41 @@ struct MenuBarDropdownView: View {
         #endif
     }
 
+    /// 搜索框与删除、设置同一行，标签栏独占整行宽度。
+    private var searchRow: some View {
+        HStack(spacing: 4) {
+            searchField
+            // 待办和二维码有各自的删除方式，这里只批量删除剪贴板记录。
+            if deleteScope != nil {
+                Button(action: requestDeleteConfirmation) {
+                    AppIcon(
+                        systemName: "trash",
+                        size: .sm,
+                        style: .plain,
+                        foregroundColor: PanelDesign.textMuted
+                    )
+                }
+                .buttonStyle(IconOnlyButtonStyle())
+                .help(L("删除全部\(selectedTab.title)", "Delete all \(selectedTab.title)"))
+                .accessibilityLabel(L("删除全部\(selectedTab.title)", "Delete all \(selectedTab.title)"))
+            }
+
+            Button(action: onOpenSettings) {
+                AppIcon(
+                    systemName: "gearshape",
+                    size: .sm,
+                    style: .plain,
+                    foregroundColor: PanelDesign.textMuted
+                )
+            }
+            .buttonStyle(IconOnlyButtonStyle())
+            .help(L("设置", "Settings"))
+            .accessibilityLabel(L("设置", "Settings"))
+        }
+        .padding(.horizontal, 8)
+        .padding(.bottom, 8)
+    }
+
     private var searchField: some View {
         HStack(spacing: 6) {
             Image(appSymbol: "magnifyingglass", pointSize: 11)
@@ -335,8 +370,6 @@ struct MenuBarDropdownView: View {
                 calibrationColor: PanelDesign.accentSecondary
             )
         )
-        .padding(.horizontal, 8)
-        .padding(.bottom, 8)
         .animation(reduceMotion ? nil : PanelDesign.quickAnimation, value: focusedField)
     }
 
@@ -612,35 +645,15 @@ struct MenuBarDropdownView: View {
                         proxy.scrollTo(selectedTab, anchor: .center)
                     }
                 }
+                // 每次打开都让当前标签露出来，不沿用上次的滚动位置。
+                .onReceive(session.$openRequest) { request in
+                    guard request != nil else { return }
+                    Task { @MainActor in
+                        await Task.yield()
+                        proxy.scrollTo(selectedTab, anchor: .center)
+                    }
+                }
             }
-
-            // 待办和二维码有各自的删除方式，这里只批量删除剪贴板记录；占位保持设置按钮不移动。
-            Button(action: requestDeleteConfirmation) {
-                AppIcon(
-                    systemName: "trash",
-                    size: .sm,
-                    style: .plain,
-                    foregroundColor: PanelDesign.textMuted
-                )
-            }
-            .buttonStyle(IconOnlyButtonStyle())
-            .opacity(deleteScope == nil ? 0 : 1)
-            .disabled(deleteScope == nil)
-            .help(L("删除全部\(selectedTab.title)", "Delete all \(selectedTab.title)"))
-            .accessibilityLabel(L("删除全部\(selectedTab.title)", "Delete all \(selectedTab.title)"))
-            .accessibilityHidden(deleteScope == nil)
-
-            Button(action: onOpenSettings) {
-                AppIcon(
-                    systemName: "gearshape",
-                    size: .sm,
-                    style: .plain,
-                    foregroundColor: PanelDesign.textMuted
-                )
-            }
-            .buttonStyle(IconOnlyButtonStyle())
-            .help(L("设置", "Settings"))
-            .accessibilityLabel(L("设置", "Settings"))
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 7)

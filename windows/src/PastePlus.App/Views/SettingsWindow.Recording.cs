@@ -8,8 +8,8 @@ using static PastePlus.App.Views.PanelControls;
 namespace PastePlus.App.Views;
 
 /// <summary>
-/// 设置 › 录屏（mac SettingsPanelView 的 recording 分区）：录制参数、画面叠加、声音、自动运镜。
-/// 保存位置已统一迁至「通用 › 文件保存」；录屏面板（截图工具条上的录屏按钮）读写同一份设置，两边改了都会记住。
+/// 设置 › 录屏（mac SettingsPanelView 的 recording 分区）：录制参数、保存、声音、自动运镜、画面叠加。
+/// 录屏面板（截图工具条上的录屏按钮）读写同一份设置，两边改了都会记住。
 /// </summary>
 public sealed partial class SettingsWindow
 {
@@ -136,11 +136,25 @@ public sealed partial class SettingsWindow
             unlimitedRow,
             durationRow,
             Row(L("画质", "Quality"), null, quality,
-                help: L("高：最长边 3840，码率更高；低：最长边 1920，文件更小。", "High: up to 3840px, higher bitrate; Low: up to 1920px, smaller file.")));
+                help: L("高：最长边 3840，码率更高；低：最长边 1920，文件更小。", "High: up to 3840px, higher bitrate; Low: up to 1920px, smaller file.")),
+            Row(L("默认帧率", "Default Frame Rate"), null, fps,
+                help: L("GIF 最多 15 帧。", "GIF is capped at 15 fps.")));
         parameters.Children.Add(estimate);
         estimate.Margin = new Thickness(4, 0, 4, 0);
         RegisterSearchTarget("recording_params", parameters);
         page.Children.Add(parameters);
+
+        var outputGroup = Group(L("保存", "Saving"), null,
+            Row(L("录屏保存位置", "Save Location"), null,
+                FolderPickerControl(
+                    current.Directory,
+                    L("选择录屏保存位置", "Choose Recording Save Folder"),
+                    () => _settings.Current.Recording.Directory,
+                    path => Save(r => r with { Directory = path })),
+                help: L("不询问时录完直接保存到这里；询问时也会默认打开此目录。", "Recordings save here when prompt is off, and Save As opens here.")),
+            Row(L("每次询问保存位置", "Ask Every Time"), null, Toggle(current.AskOutputPath, on => Save(r => r with { AskOutputPath = on }))));
+        RegisterSearchTarget("recording_output", outputGroup);
+        page.Children.Add(outputGroup);
 
         var audioGroup = GroupWithHelp(
             L("声音", "Audio"),
@@ -175,38 +189,16 @@ public sealed partial class SettingsWindow
         RegisterSearchTarget("recording_zoom", autoZoomGroup);
         page.Children.Add(autoZoomGroup);
 
-        var defaults = new RecordingPreferences();
-        var customizedCount =
-            (current.Fps != defaults.Fps ? 1 : 0)
-            + (current.Countdown != defaults.Countdown ? 1 : 0)
-            + (current.Cursor != defaults.Cursor ? 1 : 0)
-            + (current.Clicks != defaults.Clicks ? 1 : 0)
-            + (current.Keys != defaults.Keys ? 1 : 0);
-
-        page.Children.Add(BuildAdvancedDrawer(
-            "recording",
-            null,
-            customizedCount,
-            () =>
-            {
-                var latest = _settings.Current.Recording;
-                var advanced = new StackPanel { Spacing = 20 };
-                advanced.Children.Add(Group(L("编码细节", "Encoding"), null,
-                    Row(L("默认帧率", "Default Frame Rate"), null, fps,
-                        help: L("GIF 最多 15 帧。", "GIF is capped at 15 fps."))));
-                var overlaysGroup = Group(L("画面叠加", "Overlays"), null,
-                    Row(L("开始前倒计时", "Countdown Before Recording"), null, Toggle(latest.Countdown, on => Save(r => r with { Countdown = on })),
-                        help: L("3、2、1 之后开始录制，倒计时不会录进视频。", "Counts 3-2-1 before capture starts; not included in the video.")),
-                    Row(L("显示光标", "Show Cursor"), null, Toggle(latest.Cursor, on => Save(r => r with { Cursor = on }))),
-                    Row(L("点击效果", "Click Effects"), null, Toggle(latest.Clicks, on => Save(r => r with { Clicks = on })),
-                        help: L("点击处显示一圈波纹：左键实线、右键虚线。", "Shows a ripple on click: solid for left-click, dashed for right-click.")),
-                    Row(L("按键显示", "Keystroke Overlay"), null, Toggle(latest.Keys, on => Save(r => r with { Keys = on })),
-                        help: L("左下角显示快捷键和回车、方向键等编辑键，不显示输入的文字。", "Shows shortcuts and editing keys at bottom-left; hides typed text.")));
-                RegisterSearchTarget("recording_overlays", overlaysGroup);
-                advanced.Children.Add(overlaysGroup);
-                return advanced;
-            },
-            out _));
+        var overlaysGroup = Group(L("画面叠加", "Overlays"), null,
+            Row(L("开始前倒计时", "Countdown Before Recording"), null, Toggle(current.Countdown, on => Save(r => r with { Countdown = on })),
+                help: L("3、2、1 之后开始录制，倒计时不会录进视频。", "Counts 3-2-1 before capture starts; not included in the video.")),
+            Row(L("显示光标", "Show Cursor"), null, Toggle(current.Cursor, on => Save(r => r with { Cursor = on }))),
+            Row(L("点击效果", "Click Effects"), null, Toggle(current.Clicks, on => Save(r => r with { Clicks = on })),
+                help: L("点击处显示一圈波纹：左键实线、右键虚线。", "Shows a ripple on click: solid for left-click, dashed for right-click.")),
+            Row(L("按键显示", "Keystroke Overlay"), null, Toggle(current.Keys, on => Save(r => r with { Keys = on })),
+                help: L("左下角显示快捷键和回车、方向键等编辑键，不显示输入的文字。", "Shows shortcuts and editing keys at bottom-left; hides typed text.")));
+        RegisterSearchTarget("recording_overlays", overlaysGroup);
+        page.Children.Add(overlaysGroup);
     }
 
     /// <summary>下拉选择（mac 设置里的 Picker）：超过 4 个选项时代替分段选择；按钮上显示当前值。</summary>

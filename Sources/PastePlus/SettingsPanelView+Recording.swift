@@ -60,6 +60,49 @@ extension SettingsPanelView {
                         }
                     )
                 }
+
+                SettingsDivider()
+
+                SettingsRow(title: L("默认帧率", "Default Frame Rate")) {
+                    Picker(L("默认帧率", "Default Frame Rate"), selection: recordFPSBinding) {
+                        ForEach(ScreenRecordSettings.allowedFrameRates, id: \.self) { fps in
+                            Text("\(fps) fps").tag(fps)
+                        }
+                    }
+                    .settingsMenuPicker()
+                }
+            }
+
+            SettingsGroup(title: L("保存", "Saving")) {
+                SettingsRow(
+                    title: L("录屏保存位置", "Save Location"),
+                    detail: recordPathDetail,
+                    isHighlighted: highlightedTargetID == "recording_output"
+                ) {
+                    HStack(spacing: 8) {
+                        if !appState.settings.screenRecordSettings.outputDirectoryPath.isEmpty {
+                            Button(L("恢复默认", "Reset")) {
+                                appState.updateSettings {
+                                    $0.screenRecordSettings.outputDirectoryPath = ""
+                                }
+                            }
+                            .buttonStyle(CapsuleActionButtonStyle())
+                        }
+                        Button {
+                            chooseRecordOutputDirectory()
+                        } label: {
+                            Label(L("选择…", "Choose…"), appSymbol: "folder")
+                        }
+                        .buttonStyle(CapsuleActionButtonStyle())
+                    }
+                }
+                .id("recording_output")
+
+                SettingsDivider()
+
+                SettingsRow(title: L("每次询问保存位置", "Ask Every Time")) {
+                    SettingsToggle(isOn: recordAskPathBinding)
+                }
             }
 
             SettingsGroup(
@@ -114,73 +157,44 @@ extension SettingsPanelView {
                 }
             }
 
-            SettingsAdvancedSection(
-                isExpanded: advancedBinding(for: .recording),
-                hasUnseenBadge: appState.settings.settingsGuidance.hasUnseenFeatures(in: .recording, isAdvanced: true),
-                customizedCount: recordingAdvancedCustomizedCount
-            ) {
-                SettingsGroup(title: L("编码细节", "Encoding")) {
-                    SettingsRow(title: L("默认帧率", "Default Frame Rate")) {
-                        Picker(L("默认帧率", "Default Frame Rate"), selection: recordFPSBinding) {
-                            ForEach(ScreenRecordSettings.allowedFrameRates, id: \.self) { fps in
-                                Text("\(fps) fps").tag(fps)
-                            }
-                        }
-                        .settingsMenuPicker()
-                    }
+            SettingsGroup(title: L("画面叠加", "Overlays")) {
+                SettingsRow(title: L("开始前倒计时", "Countdown Before Start")) {
+                    SettingsToggle(isOn: recordCountdownBinding)
                 }
 
-                SettingsGroup(title: L("画面叠加", "Overlays")) {
-                    SettingsRow(title: L("开始前倒计时", "Countdown Before Start")) {
-                        SettingsToggle(isOn: recordCountdownBinding)
-                    }
+                SettingsDivider()
 
+                SettingsRow(title: L("显示光标", "Show Cursor")) {
+                    SettingsToggle(isOn: recordShowsCursorBinding)
+                }
+
+                SettingsDivider()
+
+                SettingsRow(title: L("点击效果", "Click Effects")) {
+                    SettingsToggle(isOn: recordClickEffectsBinding)
+                }
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title: L("按键显示", "Keystroke HUD"),
+                    help: L("需授予辅助功能权限，密码框输入自动屏蔽。", "Requires Accessibility permission; masked automatically in password fields.")
+                ) {
+                    SettingsToggle(isOn: recordKeyHUDBinding)
+                }
+
+                if recordSettings.showKeyHUD && !accessibilityGranted {
                     SettingsDivider()
 
-                    SettingsRow(title: L("显示光标", "Show Cursor")) {
-                        SettingsToggle(isOn: recordShowsCursorBinding)
-                    }
-
-                    SettingsDivider()
-
-                    SettingsRow(title: L("点击效果", "Click Effects")) {
-                        SettingsToggle(isOn: recordClickEffectsBinding)
-                    }
-
-                    SettingsDivider()
-
-                    SettingsRow(
-                        title: L("按键显示", "Keystroke HUD"),
-                        help: L("需授予辅助功能权限，密码框输入自动屏蔽。", "Requires Accessibility permission; masked automatically in password fields.")
+                    SettingsInlineHintRow(
+                        message: L("按键显示需要辅助功能权限才能捕获组合键。", "Keystroke HUD requires Accessibility permission."),
+                        actionTitle: L("去开启权限 →", "Grant Permission →")
                     ) {
-                        SettingsToggle(isOn: recordKeyHUDBinding)
-                    }
-
-                    if !accessibilityGranted {
-                        SettingsDivider()
-
-                        SettingsInlineHintRow(
-                            message: L("按键显示需要辅助功能权限才能捕获组合键。", "Keystroke HUD requires Accessibility permission."),
-                            actionTitle: L("去开启权限 →", "Grant Permission →")
-                        ) {
-                            navigateTo(section: .permissions)
-                        }
+                        navigateTo(section: .permissions)
                     }
                 }
             }
         }
-    }
-
-    private var recordingAdvancedCustomizedCount: Int {
-        let s = appState.settings.screenRecordSettings
-        let defaults = ScreenRecordSettings.default
-        var count = 0
-        if s.framesPerSecond != defaults.framesPerSecond { count += 1 }
-        if s.countdownEnabled != defaults.countdownEnabled { count += 1 }
-        if s.showsCursor != defaults.showsCursor { count += 1 }
-        if s.showClickEffects != defaults.showClickEffects { count += 1 }
-        if s.showKeyHUD != defaults.showKeyHUD { count += 1 }
-        return count
     }
 
     private var recordQualityEstimateDetail: String {
@@ -354,6 +368,35 @@ extension SettingsPanelView {
         } set: { value in
             appState.updateSettings {
                 $0.screenRecordSettings.countdownEnabled = value
+            }
+        }
+    }
+
+    private var recordPathDetail: String {
+        let path = appState.settings.screenRecordSettings.outputDirectoryPath
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if path.isEmpty {
+            return L("默认：影片/PastePlus", "Default: Movies/PastePlus")
+        }
+        return path
+    }
+
+    private func chooseRecordOutputDirectory() {
+        let current = appState.settings.screenRecordSettings.outputDirectoryPath
+        chooseDirectory(
+            message: L("选择录屏文件默认保存目录", "Choose the default folder for screen recordings"),
+            initialDirectory: current.isEmpty ? nil : URL(fileURLWithPath: current, isDirectory: true)
+        ) { path in
+            appState.updateSettings { $0.screenRecordSettings.outputDirectoryPath = path }
+        }
+    }
+
+    private var recordAskPathBinding: Binding<Bool> {
+        Binding {
+            appState.settings.screenRecordSettings.askOutputPathEveryTime
+        } set: { value in
+            appState.updateSettings {
+                $0.screenRecordSettings.askOutputPathEveryTime = value
             }
         }
     }

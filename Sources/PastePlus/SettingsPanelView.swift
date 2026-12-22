@@ -165,11 +165,11 @@ struct SettingsPanelView: View {
                     soundVolumeDraft = appState.settings.soundFeedback.volume
                 }
             }
-            if newSection == .permissions || newSection == .diagnostics || newSection == .recording {
+            if newSection == .permissions || newSection == .support || newSection == .recording {
                 refreshAccessibilityStatus()
                 refreshScreenCaptureStatus()
             }
-            if newSection == .diagnostics {
+            if newSection == .support {
                 DiagnosticLogger.info(
                     .permission,
                     "status ax=\(accessibilityGranted) screen=\(screenCaptureGranted)"
@@ -207,7 +207,8 @@ struct SettingsPanelView: View {
             case "agents", "agent", "ai", "ai 与 agent", "ai & agents": selectedSection = .agents
             case "shortcuts", "hotkeys", "快捷键", "快速鍵": selectedSection = .shortcuts
             case "permissions", "权限", "權限": selectedSection = .permissions
-            case "diagnostics", "诊断", "診斷": selectedSection = .diagnostics
+            case "panels", "panel", "面板": selectedSection = .panels
+            case "support", "about", "updates", "diagnostics", "关于与支持", "關於與支援", "诊断", "診斷": selectedSection = .support
             default: break
             }
         }
@@ -392,6 +393,11 @@ struct SettingsPanelView: View {
                 .fill(Color.orange)
                 .frame(width: 6, height: 6)
                 .accessibilityLabel(L("存在未开启的权限", "Missing required permissions"))
+        } else if section == .support && (updates.availableVersion != nil || updates.pendingInstallVersion != nil) {
+            Circle()
+                .fill(PanelDesign.accent)
+                .frame(width: 6, height: 6)
+                .accessibilityLabel(L("有可用更新", "Update available"))
         } else if appState.settings.settingsGuidance.hasUnseenFeatures(in: section.guidanceSection) {
             Circle()
                 .fill(PanelDesign.accent)
@@ -401,40 +407,11 @@ struct SettingsPanelView: View {
     }
 
     private var sidebarFooter: some View {
-        HStack(spacing: 2) {
-            SettingsCopyableVersionPill(
-                versionText: Self.packagedVersionLabel,
-                isBeta: Self.isCurrentVersionBeta
-            )
-
-            Spacer(minLength: 2)
-
-            Menu {
-                Button(L("使用指南 ↗", "User Guide ↗")) {
-                    NSWorkspace.shared.open(AppLinks.userGuideURL)
-                }
-                Button(L("更新日志 ↗", "Changelog ↗")) {
-                    NSWorkspace.shared.open(AppLinks.changelogURL)
-                }
-                Divider()
-                Button(L("发送邮件反馈…", "Send Feedback Email…")) {
-                    sendFeedback()
-                }
-                Button(L("复制邮箱（\(FeedbackMailPolicy.recipient)）", "Copy Email (\(FeedbackMailPolicy.recipient))")) {
-                    _ = ClipboardCoordinator.shared.writeString(FeedbackMailPolicy.recipient, policy: .ignore)
-                }
-            } label: {
-                Image(appSymbol: "questionmark.circle", pointSize: 12)
-                    .foregroundStyle(PanelDesign.textMuted)
-                    .frame(width: 20, height: 20)
-                    .contentShape(Rectangle())
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help(L("指南、更新日志与反馈", "Guide, Changelog & Feedback"))
-            .accessibilityLabel(L("帮助与反馈菜单", "Help and Feedback"))
-        }
+        SettingsCopyableVersionPill(
+            versionText: Self.packagedVersionLabel,
+            isBeta: Self.isCurrentVersionBeta
+        )
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// 当前运行的 Marketing Version 是否属于 Beta 预发布版。
@@ -464,7 +441,8 @@ struct SettingsPanelView: View {
     // MARK: - Detail
 
     private var detail: some View {
-        ScrollViewReader { scrollProxy in
+        let matches = isSearching ? searchMatches : []
+        return ScrollViewReader { scrollProxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     if isSearching {
@@ -472,7 +450,7 @@ struct SettingsPanelView: View {
                             Text(L("搜索结果", "Search Results"))
                                 .font(PanelDesign.pageTitleFont)
                                 .foregroundStyle(PanelDesign.textPrimary)
-                            Text(L("\(searchMatches.count) 项", "\(searchMatches.count) matches"))
+                            Text(L("\(matches.count) 项", "\(matches.count) matches"))
                                 .font(PanelDesign.captionFont.weight(.medium))
                                 .foregroundStyle(PanelDesign.textMuted)
                         }
@@ -481,7 +459,7 @@ struct SettingsPanelView: View {
 
                         SettingsSearchResultsView(
                             query: trimmedSearchQuery,
-                            results: searchMatches,
+                            results: matches,
                             onSelect: { jumpToSearchResult($0) },
                             onClear: { searchQuery = "" }
                         )
@@ -517,6 +495,8 @@ struct SettingsPanelView: View {
                                 appearanceSettings
                             case .screenshot:
                                 screenshotSettings
+                            case .panels:
+                                panelsSettings
                             case .history:
                                 historyStorageSettings
                             case .recording:
@@ -527,8 +507,8 @@ struct SettingsPanelView: View {
                                 shortcutSettings
                             case .permissions:
                                 permissionSettings
-                            case .diagnostics:
-                                diagnosticsSettings
+                            case .support:
+                                supportSettings
                             }
                         }
                         .id(selectedSection)
@@ -568,9 +548,7 @@ struct SettingsPanelView: View {
         searchQuery = ""
         isSearchFocused = false
         if entry.expandSoundEvents {
-            if !appState.settings.soundFeedback.isEnabled {
-                // 不自动替用户打开开关，但若已开启则直接展开各事件音色
-            }
+            // 不自动替用户打开音效开关；已开启时直接展开各事件音色。
             isSoundEventsExpanded = true
         }
         if entry.expandHistoryTabs {
@@ -624,13 +602,12 @@ struct SettingsPanelView: View {
         highlightResetTask?.cancel()
         highlightResetTask = nil
         didReloadSoundCatalogForSession = false
+        SettingsSearchCatalog.releaseIndex()
     }
 
     func markBadgesSeen(for section: SettingsSection, includeAdvanced: Bool) {
         let guidanceSection = section.guidanceSection
-        let needsImageExportSeen = section == .general
-            && appState.settings.settingsGuidance.isFeatureUnseen(FeatureBadgeCatalog.imageExportFormat)
-        guard needsImageExportSeen || appState.settings.settingsGuidance.hasUnseenFeatures(
+        guard appState.settings.settingsGuidance.hasUnseenFeatures(
             in: guidanceSection,
             isAdvanced: includeAdvanced ? nil : false
         ) else {
@@ -642,9 +619,6 @@ struct SettingsPanelView: View {
                 includeBasic: true,
                 includeAdvanced: includeAdvanced
             )
-            if section == .general {
-                $0.settingsGuidance.markFeatureSeen(FeatureBadgeCatalog.imageExportFormat)
-            }
         }
     }
 
@@ -727,8 +701,8 @@ enum SettingsSidebarGroup: CaseIterable, Identifiable {
     var sections: [SettingsSection] {
         switch self {
         case .preferences: [.general, .appearance, .shortcuts]
-        case .features: [.history, .screenshot, .recording, .agents]
-        case .system: [.permissions, .diagnostics]
+        case .features: [.panels, .history, .screenshot, .recording, .agents]
+        case .system: [.permissions, .support]
         }
     }
 }
@@ -742,12 +716,13 @@ enum SettingsSection: CaseIterable, Identifiable {
     case general
     case appearance
     case shortcuts
+    case panels
     case history
     case screenshot
     case recording
     case agents
     case permissions
-    case diagnostics
+    case support
 
     var id: Self { self }
 
@@ -756,12 +731,13 @@ enum SettingsSection: CaseIterable, Identifiable {
         case .general: .general
         case .appearance: .appearance
         case .shortcuts: .shortcuts
+        case .panels: .panels
         case .history: .history
         case .screenshot: .screenshot
         case .recording: .recording
         case .agents: .agents
         case .permissions: .permissions
-        case .diagnostics: .diagnostics
+        case .support: .support
         }
     }
 
@@ -770,12 +746,13 @@ enum SettingsSection: CaseIterable, Identifiable {
         case .general: L("通用", "General")
         case .appearance: L("外观", "Appearance")
         case .shortcuts: L("快捷键", "Shortcuts")
+        case .panels: L("面板", "Panels")
         case .history: L("历史与存储", "History & Storage")
         case .screenshot: L("截图", "Screenshot")
         case .recording: L("录屏", "Recording")
         case .agents: L("AI 与 Agent", "AI & Agents")
         case .permissions: L("权限", "Permissions")
-        case .diagnostics: L("诊断", "Diagnostics")
+        case .support: L("关于与支持", "About & Support")
         }
     }
 
@@ -788,12 +765,13 @@ enum SettingsSection: CaseIterable, Identifiable {
         case .general: "gearshape"
         case .appearance: "paintpalette"
         case .shortcuts: "keyboard"
+        case .panels: "rectangle.grid.2x2"
         case .history: "externaldrive"
         case .screenshot: "camera.viewfinder"
         case .recording: "record.circle"
         case .agents: "sparkles"
         case .permissions: "hand.raised"
-        case .diagnostics: "stethoscope"
+        case .support: "questionmark.circle"
         }
     }
 }

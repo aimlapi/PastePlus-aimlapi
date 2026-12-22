@@ -7,8 +7,6 @@ struct HistoryTabsSettingsView: View {
     @ObservedObject var appState: AppState
     @Binding var isExpanded: Bool
     var hasNewBadge: Bool = false
-    var isOpenTodoHighlighted: Bool = false
-    var openTodoRowID: String = "open_todo_in_history"
     @ObservedObject private var theme = PanelThemeController.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -72,8 +70,8 @@ struct HistoryTabsSettingsView: View {
                             .foregroundStyle(PanelDesign.warning)
                         Text(
                             L(
-                                "已因隐藏「待办」标签自动关闭「在历史面板中打开待办」",
-                                "Automatically turned off \"Open Todos in History Panel\" because Todos was hidden."
+                                "「待办」标签已隐藏，待办改为在独立窗口中打开",
+                                "Todos tab hidden; Todos now open in the standalone window."
                             )
                         )
                         .font(PanelDesign.captionFont)
@@ -104,19 +102,6 @@ struct HistoryTabsSettingsView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 9)
             }
-
-            SettingsDivider()
-
-            SettingsRow(
-                title: L("在历史面板中打开待办", "Open Todos in History Panel"),
-                detail: openTodoInHistoryDetail(containsTodos: tabs.containsTodos),
-                isEnabled: tabs.containsTodos,
-                isHighlighted: isOpenTodoHighlighted
-            ) {
-                SettingsToggle(isOn: openTodoInHistoryBinding)
-                    .disabled(!tabs.containsTodos)
-            }
-            .id(openTodoRowID)
         }
         .task(id: draggedTab) {
             guard draggedTab != nil else { return }
@@ -337,38 +322,6 @@ struct HistoryTabsSettingsView: View {
             .padding(.vertical, 2)
             .background(isDefault ? PanelDesign.selectedFill : PanelDesign.bgHighlight)
             .clipShape(PanelChromeShape(role: .capsule))
-    }
-
-    private func openTodoInHistoryDetail(containsTodos: Bool) -> String {
-        guard containsTodos else {
-            return L(
-                "需先在上方开启「待办」标签；隐藏「待办」时此开关会自动关闭。",
-                "Enable the Todos tab above first. Turning off Todos automatically disables this option."
-            )
-        }
-        if appState.settings.todoHotKey.isAssigned {
-            let key = appState.settings.todoHotKey.displayString
-            return L(
-                "使用待办全局快捷键（\(key)）时，改为打开历史面板并自动选中「待办」标签。",
-                "Pressing the Todos global shortcut (\(key)) opens the History panel and selects the Todos tab."
-            )
-        }
-        return L(
-            "使用待办全局快捷键时，改为打开历史面板并自动选中「待办」标签。",
-            "Pressing the Todos global shortcut opens the History panel and selects the Todos tab."
-        )
-    }
-
-    private var openTodoInHistoryBinding: Binding<Bool> {
-        Binding(
-            get: { appState.settings.openTodoInHistoryPanel && historyTabs.containsTodos },
-            set: { next in
-                appState.updateSettings { settings in
-                    settings.openTodoInHistoryPanel = next
-                    settings.normalizeHistoryTabs()
-                }
-            }
-        )
     }
 
     private func visibilityBinding(for tab: HistoryFilter) -> Binding<Bool> {

@@ -27,6 +27,30 @@ extension SettingsPanelView {
         return VStack(alignment: .leading, spacing: 18) {
             historyUsageSummaryCard
 
+            SettingsGroup(title: L("记录", "Capture")) {
+                SettingsRow(
+                    title: L("暂停监听剪贴板", "Pause Clipboard Monitoring"),
+                    detail: appState.settings.isMonitoringPaused
+                        ? L("已暂停，新复制的内容不会进入历史", "Paused. New copies are not saved to history")
+                        : nil,
+                    isHighlighted: highlightedTargetID == "pause_monitoring"
+                ) {
+                    SettingsToggle(isOn: pausedBinding)
+                }
+                .id("pause_monitoring")
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title: L("图片离线文字索引", "Offline Image OCR Index"),
+                    detail: L("在后台离线识别图片（含已有历史）中的文字，便于搜索与复制", "Recognizes text in images (including existing history) offline for search and copy"),
+                    isHighlighted: highlightedTargetID == "history_image_ocr_index"
+                ) {
+                    SettingsToggle(isOn: imageOCRIndexBinding)
+                }
+                .id("history_image_ocr_index")
+            }
+
             VStack(alignment: .leading, spacing: 7) {
                 SettingsGroupHeader(title: L("保留与容量", "Retention & Capacity")) {
                     if hasNonDefaultBudgets {
@@ -82,25 +106,6 @@ extension SettingsPanelView {
                         unit: L("条", "items"),
                         range: ClipboardHistoryLimits.minimumRecordCount...ClipboardHistoryLimits.maximumRecordCount
                     )
-
-                    SettingsDivider()
-
-                    SettingsRow(
-                        title: L("图片离线文字索引", "Offline Image OCR Index"),
-                        detail: L("开启后在后台离线识别复制的图片（包括已有的历史图片）中的文字，便于搜索与复制", "When on, text in copied images (including existing history) is recognized offline in the background so you can search and copy it"),
-                        isHighlighted: highlightedTargetID == "history_image_ocr_index"
-                    ) {
-                        Toggle("", isOn: Binding(
-                            get: { appState.settings.indexClipboardImagesWithOCR },
-                            set: { enabled in
-                                appState.updateSettings { $0.indexClipboardImagesWithOCR = enabled }
-                            }
-                        ))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                    }
-                    .id("history_image_ocr_index")
                 }
             }
 
@@ -194,6 +199,22 @@ extension SettingsPanelView {
         }
         .onAppear {
             loadHistoryDraftFields()
+        }
+    }
+
+    private var pausedBinding: Binding<Bool> {
+        Binding {
+            appState.settings.isMonitoringPaused
+        } set: { value in
+            appState.updateSettings { $0.isMonitoringPaused = value }
+        }
+    }
+
+    private var imageOCRIndexBinding: Binding<Bool> {
+        Binding {
+            appState.settings.indexClipboardImagesWithOCR
+        } set: { value in
+            appState.updateSettings { $0.indexClipboardImagesWithOCR = value }
         }
     }
 

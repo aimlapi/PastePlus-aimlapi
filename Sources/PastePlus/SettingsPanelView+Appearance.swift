@@ -32,7 +32,7 @@ extension SettingsPanelView {
                 }
             }
 
-            SettingsGroup(title: L("质感与物理", "Surface & Physics")) {
+            SettingsGroup(title: L("面板质感", "Panel Surface")) {
                 if appState.settings.themeStyle == .glass {
                     let supportsNativeGlass = PanelTheme.supportsNativeLiquidGlass
                     SettingsRow(
@@ -68,28 +68,6 @@ extension SettingsPanelView {
                                 $0.themeStyleSurfaceSolidity.removeValue(forKey: .glass)
                             }
                         }
-                    }
-                }
-
-                SettingsDivider()
-
-                SettingsRow(
-                    title: L("晾衣杆软硬度", "Rail Softness"),
-                    help: L(
-                        "数值越高横杆越自然垂弯、卡片顺弧微倾，不改变横杆原有材质。",
-                        "Adds natural catenary sag and card tilt without changing the rail material."
-                    )
-                ) {
-                    SettingsSliderControl(
-                        value: clotheslineSoftnessBinding,
-                        range: 0...1,
-                        valueText: "\(Int((appState.settings.effectiveClotheslineRailSoftness * 100).rounded()))%",
-                        accessibilityLabel: L("晾衣杆软硬度", "Rail Softness"),
-                        accessibilityValue: clotheslineSoftnessDetail,
-                        canReset: appState.settings.clotheslineRailSoftness != nil,
-                        resetHelp: L("恢复形态默认", "Reset to style default")
-                    ) {
-                        appState.updateSettings { $0.clotheslineRailSoftness = nil }
                     }
                 }
             }
@@ -385,24 +363,5 @@ extension SettingsPanelView {
         return appState.settings.isCustomSurfaceOpacity
             ? pct
             : L("形态默认（\(pct)）", "Style Default (\(pct))")
-    }
-
-    private var clotheslineSoftnessBinding: Binding<Double> {
-        Binding(
-            get: { appState.settings.effectiveClotheslineRailSoftness },
-            set: { value in
-                let stepped = (ClotheslineRailSoftness.clamped(value) * 20).rounded() / 20
-                guard abs(stepped - appState.settings.effectiveClotheslineRailSoftness) >= 0.001 else { return }
-                appState.updateSettings { $0.clotheslineRailSoftness = stepped }
-            }
-        )
-    }
-
-    private var clotheslineSoftnessDetail: String {
-        let value = appState.settings.effectiveClotheslineRailSoftness
-        let pct = "\(Int((value * 100).rounded()))%"
-        return appState.settings.clotheslineRailSoftness == nil
-            ? L("形态默认（\(pct)）", "Style Default (\(pct))")
-            : pct
     }
 }

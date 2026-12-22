@@ -198,11 +198,19 @@ enum AppSymbols {
         if let cached = sizedIconCache.object(forKey: cacheKey) {
             return cached
         }
-        let source = lucideNames[systemName].flatMap { loadVendoredIcon(named: $0) }
+        let vendored = lucideNames[systemName].flatMap { loadVendoredIcon(named: $0) }
+        let source = vendored
             ?? NSImage(systemSymbolName: systemName, accessibilityDescription: nil)
             ?? NSImage(size: NSSize(width: pointSize, height: pointSize))
         let image = (source.copy() as? NSImage) ?? source
-        image.size = NSSize(width: pointSize, height: pointSize)
+        // Lucide 画布是正方形；SF Symbols 有宽有扁，按原比例放进同一方框，避免信封等图标被拉变形。
+        let longestSide = max(source.size.width, source.size.height)
+        image.size = vendored != nil || longestSide <= 0
+            ? NSSize(width: pointSize, height: pointSize)
+            : NSSize(
+                width: source.size.width / longestSide * pointSize,
+                height: source.size.height / longestSide * pointSize
+            )
         image.isTemplate = true
         sizedIconCache.setObject(image, forKey: cacheKey)
         return image

@@ -5,12 +5,13 @@ public enum SettingsGuidanceSection: String, Codable, CaseIterable, Hashable, Se
     case general
     case appearance
     case shortcuts
+    case panels
     case history
     case screenshot
     case recording
     case agents
     case permissions
-    case diagnostics
+    case support
 }
 
 /// 单个「NEW」引导角标的静态元数据。
@@ -44,8 +45,8 @@ public enum FeatureBadgeCatalog {
     public static let all: [FeatureBadgeDescriptor] = [
         FeatureBadgeDescriptor(
             id: historyTabs,
-            section: .general,
-            isAdvanced: true,
+            section: .panels,
+            isAdvanced: false,
             introducedVersion: "0.21.0"
         ),
         FeatureBadgeDescriptor(
@@ -63,7 +64,7 @@ public enum FeatureBadgeCatalog {
         FeatureBadgeDescriptor(
             id: imageExportFormat,
             section: .general,
-            isAdvanced: true,
+            isAdvanced: false,
             introducedVersion: "0.21.1"
         ),
         FeatureBadgeDescriptor(
