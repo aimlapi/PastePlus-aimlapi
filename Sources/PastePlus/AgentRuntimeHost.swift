@@ -822,7 +822,7 @@ final class AgentRuntimeHost: @unchecked Sendable {
         let wroteToPasteboard: Bool = try await MainActor.run {
             let limits = appState.settings.historyLimits
             let previewRecord = try ClipboardRecordFactory.record(from: payload, limits: limits)
-            return ClipboardCoordinator.shared.writeRecord(previewRecord, policy: .ignore)
+            return ClipboardCoordinator.shared.writeRecord(previewRecord, policy: .share)
         }
 
         guard wroteToPasteboard else {

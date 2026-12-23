@@ -1,2 +1,3 @@
 "NSScreenCaptureUsageDescription" = "PastePlus needs Screen Recording permission to capture your screen for screenshots, annotations, and screen recording.";
 "NSMicrophoneUsageDescription" = "PastePlus needs Microphone permission to record your voice alongside screen recordings.";
+"NSLocalNetworkUsageDescription" = "PastePlus uses the local network to find your other devices and sync the clipboard directly with them.";

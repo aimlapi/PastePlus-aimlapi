@@ -1,0 +1,693 @@
+import AppKit
+import PastePlusCore
+import PastePlusSync
+import SwiftUI
+
+/// 「同步」页：开始或加入同步、核对数字、管理设备和收发偏好。
+struct SyncSettingsView: View {
+    @ObservedObject var appState: AppState
+    let highlightedTargetID: String?
+
+    @ObservedObject private var sync = SyncController.shared
+    @ObservedObject private var theme = PanelThemeController.shared
+    @Environment(\.isPanelVisible) private var isPanelVisible
+
+    @State private var isJoining = false
+    @State private var pairingAddress = ""
+    @State private var recoveryCode = ""
+    @State private var recoveryAddress = ""
+    @State private var usesRecoveryCode = false
+    @State private var inputError: String?
+    @State private var showsRecoveryCode = false
+    @State private var didCopyRecoveryCode = false
+    @State private var renamedDevice: String?
+    @State private var draftName = ""
+    @State private var manualAddress = ""
+    @FocusState private var isNameFocused: Bool
+
+    var body: some View {
+        let _ = theme.revision
+        VStack(alignment: .leading, spacing: 20) {
+            problems
+            pairingCard
+            if sync.status.isConfigured {
+                overview
+                devices
+                clipboardOptions
+                recovery
+            } else if sync.pairing == .idle || isFailure(sync.pairing) {
+                if isJoining { join } else { introduction }
+            }
+        }
+        .onChange(of: isPanelVisible) { _, isVisible in
+            if !isVisible { leavePage() }
+        }
+        .onDisappear(perform: leavePage)
+        .onChange(of: sync.status.isConfigured) { _, isConfigured in
+            guard isConfigured else { return }
+            isJoining = false
+            sync.browseForNearbyDevices(false)
+        }
+    }
+
+    /// 离开这一页就不再寻找附近的设备。等待配对的窗口留着：用户多半是走到另一台电脑前去了。
+    private func leavePage() {
+        sync.browseForNearbyDevices(false)
+        isJoining = false
+        showsRecoveryCode = false
+        renamedDevice = nil
+        if case .finished = sync.pairing { sync.cancelPairing() }
+    }
+
+    // MARK: - 还没有开始同步
+
+    private var introduction: some View {
+        SettingsGroup(
+            title: L("跨设备剪贴板", "Clipboard Across Devices"),
+            footer: L(
+                "内容在你的电脑之间直接传送，全程加密，不经过任何服务器。电脑要在同一个局域网里，或者都装了 Tailscale 之类的组网工具。",
+                "Content goes directly between your computers, end-to-end encrypted, without any server. They need to be on the same local network, or on Tailscale or a similar VPN."
+            ),
+            isNew: appState.settings.settingsGuidance.isFeatureUnseen(FeatureBadgeCatalog.deviceSync)
+        ) {
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L("在一台电脑上复制，另一台马上就能粘贴", "Copy on one computer, paste on another"))
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(PanelDesign.textPrimary)
+                    Text(L("支持 Mac 和 Windows，文字、图片和文件都可以。", "Works between Mac and Windows, with text, images and files."))
+                        .font(.system(size: 12))
+                        .foregroundStyle(PanelDesign.textMuted)
+                }
+                HStack(spacing: 8) {
+                    Button(L("从这台电脑开始", "Start with This Computer")) {
+                        sync.createSpace()
+                    }
+                    .buttonStyle(CapsuleActionButtonStyle(isProminent: true))
+                    Button(L("加入已有的设备", "Join Existing Devices")) {
+                        isJoining = true
+                        sync.browseForNearbyDevices(true)
+                    }
+                    .buttonStyle(CapsuleActionButtonStyle())
+                }
+            }
+            .padding(16)
+        }
+        .id("sync_start")
+    }
+
+    private var join: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            SettingsGroup(
+                title: L("加入已有的设备", "Join Existing Devices"),
+                footer: L(
+                    "先在已经开始同步的电脑上打开“设置 → 同步”，点“添加设备”，它就会出现在上面。",
+                    "On a computer that already syncs, open Settings → Sync and click Add Device. It will appear above."
+                )
+            ) {
+                if sync.nearby.isEmpty {
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text(L("正在寻找附近的电脑…", "Looking for nearby computers…"))
+                            .font(PanelDesign.bodyFont)
+                            .foregroundStyle(PanelDesign.textMuted)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(16)
+                }
+                ForEach(sync.nearby) { device in
+                    if device.id != sync.nearby.first?.id { SettingsDivider() }
+                    HStack(spacing: 12) {
+                        deviceIcon(device.platform, isOnline: true)
+                        Text(device.name)
+                            .font(PanelDesign.bodyFont.weight(.medium))
+                            .foregroundStyle(PanelDesign.textPrimary)
+                        Spacer(minLength: 8)
+                        Button(L("连接", "Connect")) { sync.pair(withNearby: device.id) }
+                            .buttonStyle(CapsuleActionButtonStyle(isProminent: true))
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 9)
+                }
+                SettingsDivider()
+                inputRow(
+                    title: L("找不到？输入它的地址", "Not listed? Enter its address"),
+                    prompt: L("例如 100.64.0.3", "e.g. 100.64.0.3"), text: $pairingAddress, action: L("连接", "Connect")
+                ) {
+                    guard let endpoint = parse(pairingAddress) else { return }
+                    sync.pair(at: endpoint)
+                }
+            }
+
+            if usesRecoveryCode {
+                SettingsGroup(
+                    title: L("用恢复码加入", "Join with a Recovery Code"),
+                    footer: L(
+                        "恢复码在已经同步的电脑上，“设置 → 同步”的最下面。",
+                        "Find it at the bottom of Settings → Sync on a computer that already syncs."
+                    )
+                ) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        TextField("XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX", text: $recoveryCode)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12.5, design: .monospaced))
+                        HStack(spacing: 8) {
+                            TextField(
+                                L("另一台的地址（同一局域网可以不填）", "Address of the other computer (optional on the same network)"),
+                                text: $recoveryAddress
+                            )
+                            .textFieldStyle(.roundedBorder)
+                            Button(L("加入", "Join"), action: joinWithRecoveryCode)
+                                .buttonStyle(CapsuleActionButtonStyle(isProminent: true))
+                                .disabled(recoveryCode.isEmpty)
+                        }
+                    }
+                    .padding(16)
+                }
+            }
+
+            if let inputError { errorText(inputError) }
+
+            HStack(spacing: 8) {
+                Button(L("返回", "Back")) {
+                    inputError = nil
+                    leavePage()
+                }
+                .buttonStyle(CapsuleActionButtonStyle())
+                if !usesRecoveryCode {
+                    Button(L("改用恢复码", "Use a Recovery Code")) { usesRecoveryCode = true }
+                        .buttonStyle(CapsuleActionButtonStyle())
+                }
+            }
+        }
+    }
+
+    private func joinWithRecoveryCode() {
+        inputError = nil
+        var endpoint: SyncEndpoint?
+        if !recoveryAddress.trimmingCharacters(in: .whitespaces).isEmpty {
+            guard let parsed = parse(recoveryAddress) else { return }
+            endpoint = parsed
+        }
+        do {
+            try sync.joinSpace(recoveryCode: recoveryCode, address: endpoint)
+            recoveryCode = ""
+        } catch SyncSpaceKey.CodeError.wrongLength {
+            inputError = L("恢复码应该有 32 个字符，请检查有没有漏掉。", "A recovery code has 32 characters. Check if some are missing.")
+        } catch {
+            inputError = L("恢复码不对，请逐字核对。", "This recovery code isn't valid. Check it character by character.")
+        }
+    }
+
+    private func parse(_ text: String) -> SyncEndpoint? {
+        inputError = nil
+        guard let endpoint = SyncEndpoint(userInput: text) else {
+            inputError = L("地址格式不对。可以填 IP 地址，或 Tailscale 里的设备域名。", "Invalid address. Enter an IP address or a Tailscale device name.")
+            return nil
+        }
+        return endpoint
+    }
+
+    // MARK: - 配对
+
+    @ViewBuilder
+    private var pairingCard: some View {
+        switch sync.pairing {
+        case .idle:
+            EmptyView()
+        case let .hosting(until):
+            pairingGroup(L("添加设备", "Add Device")) {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Text(L("正在等待另一台电脑…  ", "Waiting for the other computer…  ") + Self.countdown(until, from: context.date))
+                            .font(PanelDesign.bodyFont.weight(.medium).monospacedDigit())
+                            .foregroundStyle(PanelDesign.textPrimary)
+                    }
+                    Spacer(minLength: 8)
+                    cancelButton
+                }
+                Text(L(
+                    "在另一台电脑的 PastePlus 里打开“设置 → 同步”，点“加入已有的设备”，再选择“\(sync.status.deviceName)”。",
+                    "On the other computer, open Settings → Sync in PastePlus, click Join Existing Devices, then choose “\(sync.status.deviceName)”."
+                ))
+                .font(.system(size: 12))
+                .foregroundStyle(PanelDesign.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+                if !addresses.isEmpty {
+                    Text(L("那边找不到时，输入这台电脑的地址：", "If it isn't listed there, enter this computer's address: ") + addresses)
+                        .font(.system(size: 12))
+                        .foregroundStyle(PanelDesign.textMuted)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        case .connecting:
+            pairingGroup(L("加入已有的设备", "Join Existing Devices")) {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text(L("正在连接…", "Connecting…"))
+                        .font(PanelDesign.bodyFont.weight(.medium))
+                        .foregroundStyle(PanelDesign.textPrimary)
+                    Spacer(minLength: 8)
+                    cancelButton
+                }
+            }
+        case let .verifying(digits, deviceName, _, isConfirmed):
+            pairingGroup(L("核对数字", "Compare the Numbers")) {
+                Text(digits.prefix(3) + " " + digits.dropFirst(3))
+                    .font(.system(size: 34, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(PanelDesign.textPrimary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .accessibilityLabel(digits.map(String.init).joined(separator: " "))
+                Text(isConfirmed
+                    ? L("还需要在“\(deviceName)”上也点一次“一样”。", "Now click They Match on “\(deviceName)” too.")
+                    : L("“\(deviceName)”的屏幕上也是这个数字吗？", "Does “\(deviceName)” show the same number?"))
+                    .font(PanelDesign.bodyFont)
+                    .foregroundStyle(PanelDesign.textSecondary)
+                    .frame(maxWidth: .infinity)
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    if isConfirmed {
+                        ProgressView().controlSize(.small)
+                        cancelButton
+                    } else {
+                        Button(L("不一样", "They Don't Match")) { sync.confirmPairing(matches: false) }
+                            .buttonStyle(CapsuleActionButtonStyle())
+                        Button(L("一样", "They Match")) { sync.confirmPairing(matches: true) }
+                            .buttonStyle(CapsuleActionButtonStyle(isProminent: true))
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        case let .finished(deviceName):
+            pairingGroup(L("添加设备", "Add Device")) {
+                HStack(spacing: 10) {
+                    AppIcon(systemName: "checkmark.circle", size: .md, foregroundColor: PanelDesign.success)
+                    Text(L("已经和“\(deviceName)”连上，可以试试在那边粘贴", "Connected to “\(deviceName)”. Try pasting over there."))
+                        .font(PanelDesign.bodyFont.weight(.medium))
+                        .foregroundStyle(PanelDesign.textPrimary)
+                    Spacer(minLength: 8)
+                    Button(L("好", "OK")) { sync.cancelPairing() }
+                        .buttonStyle(CapsuleActionButtonStyle())
+                }
+            }
+        case let .failed(reason):
+            pairingGroup(L("没有连上", "Couldn't Connect")) {
+                HStack(spacing: 10) {
+                    AppIcon(systemName: "exclamationmark.triangle", size: .md, foregroundColor: PanelDesign.warning)
+                    Text(Self.explain(reason))
+                        .font(PanelDesign.bodyFont)
+                        .foregroundStyle(PanelDesign.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Button(L("好", "OK")) { sync.cancelPairing() }
+                        .buttonStyle(CapsuleActionButtonStyle())
+                }
+            }
+        }
+    }
+
+    private func pairingGroup(_ title: String, @ViewBuilder content: () -> some View) -> some View {
+        SettingsGroup(title: title) {
+            VStack(alignment: .leading, spacing: 10, content: content)
+                .padding(16)
+        }
+    }
+
+    private var cancelButton: some View {
+        Button(L("取消", "Cancel")) { sync.cancelPairing() }
+            .buttonStyle(CapsuleActionButtonStyle())
+    }
+
+    private func isFailure(_ state: SyncPairingState) -> Bool {
+        if case .failed = state { true } else { false }
+    }
+
+    private var addresses: String {
+        let port = sync.status.port ?? SyncProtocol.defaultPort
+        return sync.status.addresses.prefix(4).map { host in
+            port == SyncProtocol.defaultPort ? host : host.contains(":") ? "[\(host)]:\(port)" : "\(host):\(port)"
+        }.joined(separator: L("、", ", "))
+    }
+
+    private static func countdown(_ until: Date, from now: Date) -> String {
+        let seconds = max(0, Int(until.timeIntervalSince(now).rounded(.up)))
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+
+    private static func explain(_ failure: SyncPairingFailure) -> String {
+        switch failure {
+        case .cannotConnect:
+            L("连不上那台电脑。请确认它正在等待添加设备，并且两台电脑的网络互通。",
+              "Can't reach that computer. Make sure it is waiting to add a device and that both are on a shared network.")
+        case .cancelledByPeer: L("对方取消了。", "The other computer cancelled.")
+        case .expired: L("等待超时，请重新开始。", "Timed out. Please start again.")
+        case .tooManyAttempts: L("失败次数太多，请过 10 分钟再试。", "Too many failed attempts. Try again in 10 minutes.")
+        case .connectionLost: L("连接中断，请重新开始。", "The connection was lost. Please start again.")
+        }
+    }
+
+    // MARK: - 已经开始同步
+
+    @ViewBuilder
+    private var problems: some View {
+        if let failure = sync.failure {
+            warning(L("同步打不开：\(failure)", "Sync can't start: \(failure)"))
+        }
+        ForEach(Array(sync.status.issues.enumerated()), id: \.offset) { _, issue in
+            switch issue {
+            case .removed:
+                warning(L("这台电脑已被其他设备移出同步。需要的话可以重新加入。", "This computer was removed from sync by another device. You can join again."))
+            case .outdatedCode:
+                warning(L("这个恢复码已经换过了，请在其他设备上查看新的恢复码。", "This recovery code has been replaced. Get the new one from another device."))
+            case .cannotListen:
+                warning(L("无法接受其他设备的连接，正在重试。", "Can't accept connections from other devices. Retrying."))
+            case .localNetworkDenied:
+                warning(
+                    L("没有“本地网络”权限，找不到同一局域网里的设备。", "Without Local Network access, devices on your network can't be found."),
+                    action: L("打开系统设置", "Open Settings")
+                ) {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            }
+        }
+    }
+
+    private func warning(_ text: String, action title: String? = nil, perform: @escaping () -> Void = {}) -> some View {
+        HStack(spacing: 10) {
+            Label(text, appSymbol: "exclamationmark.triangle.fill")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(PanelDesign.warning)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if let title {
+                Button(title, action: perform).buttonStyle(CapsuleActionButtonStyle())
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(PanelDesign.warning.opacity(0.12))
+        .clipShape(PanelChromeShape(role: .control, corner: 8))
+    }
+
+    private var overview: some View {
+        SettingsGroup {
+            SettingsRow(title: L("同步剪贴板", "Sync Clipboard"), detail: summary, isHighlighted: highlightedTargetID == "sync_enabled") {
+                SettingsToggle(isOn: setting(\.isEnabled))
+            }
+            .id("sync_enabled")
+        }
+    }
+
+    private var isEnabled: Bool { appState.settings.sync.isEnabled }
+
+    private var summary: String {
+        guard isEnabled else { return L("已关闭，不会连接任何设备", "Off. No devices are connected.") }
+        let online = sync.status.devices.filter { $0.connection != .offline }.count
+        if online > 0 { return L("已连接 \(online) 台设备", online == 1 ? "1 device connected" : "\(online) devices connected") }
+        if sync.status.isLookingForDevices {
+            return L("正在寻找其他设备，请确认它们开着，并且也打开了同步", "Looking for your other devices. Make sure they're on and syncing.")
+        }
+        return sync.status.devices.isEmpty ? L("还没有其他设备", "No other devices yet") : L("其他设备都不在线", "Other devices are offline")
+    }
+
+    private var devices: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SettingsGroupHeader(title: L("我的设备", "My Devices")) {
+                Button {
+                    sync.openPairingWindow()
+                } label: {
+                    Label(L("添加设备", "Add Device"), appSymbol: "plus")
+                }
+                .buttonStyle(CapsuleActionButtonStyle(isProminent: sync.status.devices.isEmpty && !sync.status.isLookingForDevices))
+                .disabled(!isEnabled || !(sync.pairing == .idle || isFailure(sync.pairing)))
+            }
+            SettingsGroup {
+                deviceRow(
+                    id: sync.status.deviceID, name: sync.status.deviceName, platform: .mac, isOnline: isEnabled,
+                    detail: L("这台电脑", "This computer"), isSelf: true
+                )
+                ForEach(sync.status.devices) { device in
+                    SettingsDivider()
+                    deviceRow(
+                        id: device.id, name: device.name, platform: device.platform, isOnline: device.connection != .offline,
+                        detail: Self.describe(device), isSelf: false
+                    )
+                }
+                if isEnabled, sync.status.isLookingForDevices || sync.status.devices.contains(where: { $0.connection == .offline }) {
+                    SettingsDivider()
+                    inputRow(
+                        title: L("连不上？输入另一台的地址", "Can't connect? Enter the other address"),
+                        prompt: L("例如 100.64.0.3", "e.g. 100.64.0.3"), text: $manualAddress, action: L("连接", "Connect")
+                    ) {
+                        guard let endpoint = parse(manualAddress) else { return }
+                        sync.connect(to: endpoint)
+                        manualAddress = ""
+                    }
+                }
+            }
+            if let inputError { errorText(inputError) }
+        }
+        .id("sync_devices")
+    }
+
+    private static func describe(_ device: SyncDeviceStatus) -> String {
+        switch device.connection {
+        case .lan: return L("已连接 · 局域网", "Connected · Local network")
+        case .overlay: return L("已连接 · Tailscale 等组网", "Connected · Tailscale or VPN")
+        case .offline:
+            guard let lastSeen = device.lastSeen else { return L("还没有连上过", "Not connected yet") }
+            guard lastSeen.timeIntervalSinceNow < -60 else { return L("离线 · 刚刚还连着", "Offline · Connected moments ago") }
+            let formatter = RelativeDateTimeFormatter()
+            formatter.locale = AppLocalization.locale
+            let ago = formatter.localizedString(for: lastSeen, relativeTo: Date())
+            return L("离线 · 上次连接：\(ago)", "Offline · Last connected \(ago)")
+        }
+    }
+
+    private func deviceIcon(_ platform: SyncPlatform, isOnline: Bool) -> some View {
+        AppIcon(systemName: platform == .mac ? "laptopcomputer" : "desktopcomputer", size: .lg, style: .subtleContainer)
+            .overlay(alignment: .bottomTrailing) {
+                Circle()
+                    .fill(isOnline ? PanelDesign.success : PanelDesign.textDim)
+                    .frame(width: 8, height: 8)
+                    .overlay(Circle().stroke(PanelDesign.settingsGroup, lineWidth: 1.5))
+                    .offset(x: 2, y: 2)
+            }
+            .accessibilityHidden(true)
+    }
+
+    private func deviceRow(id: String, name: String, platform: SyncPlatform, isOnline: Bool, detail: String, isSelf: Bool) -> some View {
+        HStack(spacing: 12) {
+            deviceIcon(platform, isOnline: isOnline)
+            if renamedDevice == id {
+                TextField(L("设备名称", "Device Name"), text: $draftName)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($isNameFocused)
+                    .onSubmit(finishRenaming)
+                    .onExitCommand { renamedDevice = nil }
+                Button(L("完成", "Done"), action: finishRenaming)
+                    .buttonStyle(CapsuleActionButtonStyle())
+            } else {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name)
+                        .font(PanelDesign.bodyFont.weight(.medium))
+                        .foregroundStyle(PanelDesign.textPrimary)
+                        .lineLimit(1)
+                    Text(detail)
+                        .font(PanelDesign.captionFont)
+                        .foregroundStyle(PanelDesign.textMuted)
+                }
+                Spacer(minLength: 8)
+                PanelToolbarIconButton(systemName: "pencil", helpText: L("改名", "Rename")) {
+                    (draftName, renamedDevice) = (name, id)
+                    isNameFocused = true
+                }
+                if !isSelf {
+                    PanelToolbarIconButton(systemName: "trash", helpText: L("移除", "Remove")) { confirmRemoval(id: id, name: name) }
+                        .disabled(!isEnabled)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .frame(minHeight: 48)
+    }
+
+    private func finishRenaming() {
+        if let renamedDevice { sync.rename(device: renamedDevice, to: draftName) }
+        renamedDevice = nil
+    }
+
+    private func confirmRemoval(id: String, name: String) {
+        confirm(
+            L("移除“\(name)”？", "Remove “\(name)”?"),
+            L("它会收不到之后的内容，恢复码也会更换。已经同步到它上面的内容收不回来。",
+              "It won't receive anything new, and the recovery code will change. Content already synced to it can't be taken back."),
+            action: L("移除", "Remove")
+        ) { sync.remove(device: id) }
+    }
+
+    private var clipboardOptions: some View {
+        SettingsGroup(
+            title: L("实时剪贴板", "Realtime Clipboard"),
+            footer: L(
+                "密码管理器等标记为机密的内容不会发送。暂停剪贴板监听时，这台电脑的复制也不会发送。",
+                "Content marked confidential, such as from password managers, is never sent. Nothing is sent while clipboard monitoring is paused."
+            )
+        ) {
+            SettingsRow(
+                title: L("把这台电脑的复制发给其他设备", "Send Copies to Other Devices"), isEnabled: isEnabled,
+                isHighlighted: highlightedTargetID == "sync_send"
+            ) {
+                SettingsToggle(isOn: setting(\.sendsClipboard)).disabled(!isEnabled)
+            }
+            .id("sync_send")
+            SettingsDivider()
+            SettingsRow(title: L("接收其他设备的复制", "Receive Copies from Other Devices"), isEnabled: isEnabled) {
+                SettingsToggle(isOn: setting(\.receivesClipboard)).disabled(!isEnabled)
+            }
+            SettingsDivider()
+            SettingsRow(
+                title: L("自动接收的大小上限", "Receive Automatically Up To"),
+                detail: L("更大的内容会先问你要不要接收", "You'll be asked before receiving anything larger"),
+                isEnabled: isEnabled, isHighlighted: highlightedTargetID == "sync_limit"
+            ) {
+                Picker("", selection: setting(\.automaticLimitMB)) {
+                    ForEach(limitOptions, id: \.self) { value in
+                        Text(value >= 1000 ? "\(value / 1000) GB" : "\(value) MB").tag(value)
+                    }
+                }
+                .settingsMenuPicker(width: 110)
+                .disabled(!isEnabled)
+            }
+            .id("sync_limit")
+            SettingsDivider()
+            SettingsRow(
+                title: L("收到的文件", "Received Files"),
+                detail: L("保留 7 天，最多占用 2 GB。收藏了的会一直保留。", "Kept for 7 days, up to 2 GB. Favorites are always kept.")
+            ) {
+                Button(L("在访达中显示", "Show in Finder"), action: showReceivedFiles)
+                    .buttonStyle(CapsuleActionButtonStyle())
+            }
+        }
+    }
+
+    private var limitOptions: [Int] {
+        let current = appState.settings.sync.automaticLimitMB
+        return SyncSettings.automaticLimitOptions.contains(current)
+            ? SyncSettings.automaticLimitOptions : (SyncSettings.automaticLimitOptions + [current]).sorted()
+    }
+
+    private func showReceivedFiles() {
+        guard let directory = sync.receivedDirectory else { return }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(directory)
+    }
+
+    private var recovery: some View {
+        SettingsGroup(
+            title: L("恢复码", "Recovery Code"),
+            footer: L(
+                "用它可以在新电脑上直接加入。拿到它的人能读到你同步的内容，请像密码一样保管。移除设备后恢复码会更换。",
+                "Use it to join from a new computer. Anyone who has it can read what you sync, so keep it like a password. It changes when you remove a device."
+            )
+        ) {
+            HStack(spacing: 8) {
+                Text(showsRecoveryCode ? sync.recoveryCode ?? "" : "••••-••••-••••-••••-••••-••••-••••-••••")
+                    .font(.system(size: 12.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(showsRecoveryCode ? PanelDesign.textPrimary : PanelDesign.textDim)
+                    .textSelection(.enabled)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 8)
+                Button(showsRecoveryCode ? L("隐藏", "Hide") : L("显示", "Show")) { showsRecoveryCode.toggle() }
+                    .buttonStyle(CapsuleActionButtonStyle())
+                Button(didCopyRecoveryCode ? L("已复制", "Copied") : L("复制", "Copy"), action: copyRecoveryCode)
+                    .buttonStyle(CapsuleActionButtonStyle())
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9)
+            .id("sync_recovery")
+            SettingsDivider()
+            SettingsRow(
+                title: L("退出同步", "Leave Sync"),
+                detail: L("只影响这台电脑，历史记录都会保留", "Only affects this computer. Your history is kept.")
+            ) {
+                Button(L("退出…", "Leave…"), action: confirmLeaving)
+                    .buttonStyle(CapsuleActionButtonStyle())
+            }
+        }
+    }
+
+    private func copyRecoveryCode() {
+        guard let code = sync.recoveryCode, ClipboardCoordinator.shared.writeSecret(code) else { return }
+        didCopyRecoveryCode = true
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            didCopyRecoveryCode = false
+        }
+    }
+
+    private func confirmLeaving() {
+        confirm(
+            L("退出同步？", "Leave sync?"),
+            sync.status.devices.isEmpty
+                ? L("这是唯一的设备，退出后恢复码作废。", "This is the only device, so the recovery code will stop working.")
+                : L("这台电脑会忘掉同步密钥和设备名单，其他设备之间照常同步。",
+                    "This computer will forget the sync key and device list. Other devices keep syncing with each other."),
+            action: L("退出", "Leave")
+        ) { sync.leaveSpace() }
+    }
+
+    // MARK: - 小部件
+
+    private func confirm(_ title: String, _ detail: String, action: String, perform: @escaping () -> Void) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = detail
+        alert.addButton(withTitle: action).hasDestructiveAction = true
+        alert.addButton(withTitle: L("取消", "Cancel"))
+        NonModalAlert.show(alert, group: "sync") { if $0 == .alertFirstButtonReturn { perform() } }
+    }
+
+    private func setting<Value>(_ path: WritableKeyPath<SyncSettings, Value>) -> Binding<Value> {
+        Binding(
+            get: { appState.settings.sync[keyPath: path] },
+            set: { value in appState.updateSettings { $0.sync[keyPath: path] = value } }
+        )
+    }
+
+    private func inputRow(
+        title: String, prompt: String, text: Binding<String>, action: String, perform: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(PanelDesign.bodyFont)
+                .foregroundStyle(PanelDesign.textSecondary)
+                .fixedSize()
+            Spacer(minLength: 8)
+            TextField(prompt, text: text)
+                .textFieldStyle(.roundedBorder)
+                .frame(maxWidth: 190)
+                .onSubmit { if !text.wrappedValue.isEmpty { perform() } }
+            Button(action, action: perform)
+                .buttonStyle(CapsuleActionButtonStyle())
+                .disabled(text.wrappedValue.trimmingCharacters(in: .whitespaces).isEmpty)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 9)
+    }
+
+    private func errorText(_ text: String) -> some View {
+        Text(text)
+            .font(PanelDesign.captionFont)
+            .foregroundStyle(PanelDesign.danger)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 4)
+    }
+}

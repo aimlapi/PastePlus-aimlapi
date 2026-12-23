@@ -590,6 +590,8 @@ public struct AppSettings: Equatable, Sendable {
     public var panelBackdrop: PanelBackdropSettings = .default
     /// 操作音效反馈配置（默认关闭）。
     public var soundFeedback: SoundFeedbackSettings = .default
+    /// 跨设备同步的开关。
+    public var sync: SyncSettings = .default
     /// 历史面板自定义标签页顺序与显隐配置。
     public var historyTabs: HistoryTabSettings = .default
     /// 待办快捷键是否在历史面板内直接打开待办标签页（仅当待办标签页可见时生效）。
@@ -815,6 +817,7 @@ public struct AppSettings: Equatable, Sendable {
         todoPanelPlacement: TodoPanelPlacement = .right,
         panelBackdrop: PanelBackdropSettings = .default,
         soundFeedback: SoundFeedbackSettings = .default,
+        sync: SyncSettings = .default,
         historyTabs: HistoryTabSettings = .default,
         openTodoInHistoryPanel: Bool = false,
         lastHistoryTab: HistoryFilter? = nil,
@@ -924,6 +927,7 @@ public struct AppSettings: Equatable, Sendable {
         self.todoPanelPlacement = todoPanelPlacement
         self.panelBackdrop = panelBackdrop.clamped()
         self.soundFeedback = soundFeedback.clamped()
+        self.sync = sync
         self.historyTabs = historyTabs
         self.openTodoInHistoryPanel = openTodoInHistoryPanel
         self.lastHistoryTab = lastHistoryTab
@@ -967,6 +971,8 @@ public struct AppSettingsChange: Equatable, Sendable {
     public var panelBackdropChanged = false
     /// 操作音效配置变化时需要同步到 SoundFeedbackManager。
     public var soundFeedbackChanged = false
+    /// 同步开关或收发偏好变化时需要通知同步引擎。
+    public var syncChanged = false
     /// 历史面板标签页顺序、显隐或待办快捷键路由配置变化。
     public var historyTabsChanged = false
     public var appearanceChanged: Bool {
@@ -1038,6 +1044,7 @@ public struct AppSettingsChange: Equatable, Sendable {
         languageChanged = previous.language != next.language
         panelBackdropChanged = previous.panelBackdrop != next.panelBackdrop
         soundFeedbackChanged = previous.soundFeedback != next.soundFeedback
+        syncChanged = previous.sync != next.sync
         historyTabsChanged =
             previous.historyTabs != next.historyTabs
             || previous.openTodoInHistoryPanel != next.openTodoInHistoryPanel

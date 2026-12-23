@@ -218,6 +218,7 @@ struct PastePlusCoreBehaviorTests {
         localizedCoreStringsFollowResolvedLanguage()
         try soundFeedbackSettingsDefaultsCodableAndPersistence()
         soundFeedbackFallbackResolutionCooldownAndChangeDetection()
+        try syncSettingsPersistence()
         try historyTabSettingsNormalizeReorderAndNavigate()
         try historyTabSettingsPersistenceAndTodoShortcutRouting()
         try combinedSoundFeedbackAndHistoryTabsPersistence()
@@ -386,6 +387,19 @@ struct PastePlusCoreBehaviorTests {
         expectTrue(try ClipboardPasteboardSnapshot.restore(snapshot, preview: png, to: pasteboard))
         expectEqual(pasteboard.data(forType: .png), png)
         expectEqual(pasteboard.data(forType: nativeType), nativeData)
+
+        // 发给另一台电脑之前把预览图放回快照，那边不需要预览也能还原。
+        let standalone = try ClipboardPasteboardSnapshot.embeddingPreview(png, in: snapshot)
+        pasteboard.clearContents()
+        expectTrue(try ClipboardPasteboardSnapshot.restore(standalone, to: pasteboard))
+        expectEqual(pasteboard.data(forType: .png), png)
+        expectEqual(pasteboard.data(forType: nativeType), nativeData)
+        // 只取其中一种格式，其余的不计入大小。
+        let nativeOnly = try ClipboardPasteboardSnapshot.capture(from: pasteboard, only: [nativeType], maximumBytes: Int64(png.count) - 1)
+        pasteboard.clearContents()
+        expectTrue(try ClipboardPasteboardSnapshot.restore(nativeOnly, to: pasteboard))
+        expectEqual(pasteboard.data(forType: nativeType), nativeData)
+        expectNil(pasteboard.data(forType: .png))
 
         let record = try ClipboardRecordFactory.record(
             from: .image(data: png, fileExtension: "png", pasteboardData: snapshot)
@@ -7883,6 +7897,17 @@ extension PastePlusCoreBehaviorTests {
         expectEqual(parsed.demoSeedProfile, "showcase")
         expectTrue(parsed.resetSeed)
         expectTrue(parsed.requiresIsolatedDataDirectory)
+        expectNil(parsed.pasteboardName)
+        expectFalse(parsed.syncLoopbackOnly)
+
+        let sync = LaunchOptions.parse(arguments: ["PastePlus", "--pasteboard", "test-a", "--sync-loopback"], environment: [:])
+        expectEqual(sync.pasteboardName, "test-a")
+        expectTrue(sync.syncLoopbackOnly)
+        let syncEnvironment = LaunchOptions.parse(
+            arguments: ["PastePlus", "--pasteboard=test-b"], environment: ["PASTEPLUS_PASTEBOARD": "test-a", "PASTEPLUS_SYNC_LOOPBACK": "1"]
+        )
+        expectEqual(syncEnvironment.pasteboardName, "test-b")
+        expectTrue(syncEnvironment.syncLoopbackOnly)
 
         let plain = LaunchOptions.parse(arguments: ["PastePlus", "--no-hotkeys"], environment: [:])
         expectEqual(plain.dataDirectoryOverride, nil)
@@ -9159,6 +9184,31 @@ extension PastePlusCoreBehaviorTests {
         let persistedData = try encoder.encode(PersistentSettings(settings: appSettings))
         let decodedPersisted = try decoder.decode(PersistentSettings.self, from: persistedData)
         expectEqual(decodedPersisted.domainSettings.soundFeedback, custom)
+    }
+
+    private static func syncSettingsPersistence() throws {
+        var settings = AppSettings()
+        expectEqual(settings.sync, SyncSettings(isEnabled: true, sendsClipboard: true, receivesClipboard: true, automaticLimitMB: 50))
+        let previous = settings
+        settings.sync = SyncSettings(isEnabled: false, sendsClipboard: false, receivesClipboard: true, automaticLimitMB: 200)
+        expectTrue(AppSettingsChange(previous: previous, next: settings).syncChanged)
+        expectFalse(AppSettingsChange(previous: settings, next: settings).syncChanged)
+
+        let data = try JSONEncoder().encode(PersistentSettings(settings: settings))
+        expectEqual(try JSONDecoder().decode(PersistentSettings.self, from: data).domainSettings.sync, settings.sync)
+
+        // 旧版本没有这一项；个别字段缺失、写坏时只影响它自己。
+        var stored = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        for (value, expected) in [
+            (nil, SyncSettings.default),
+            ("坏的", .default),
+            (["sendsClipboard": false], SyncSettings(sendsClipboard: false)),
+            (["isEnabled": "也许", "automaticLimitMB": -5], SyncSettings(automaticLimitMB: 1)),
+        ] as [(Any?, SyncSettings)] {
+            stored["sync"] = value
+            let decoded = try JSONDecoder().decode(PersistentSettings.self, from: JSONSerialization.data(withJSONObject: stored))
+            expectEqual(decoded.domainSettings.sync, expected)
+        }
     }
 
     private static func soundFeedbackFallbackResolutionCooldownAndChangeDetection() {

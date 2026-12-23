@@ -922,7 +922,7 @@ struct ClotheslineHistoryPanelView: View {
             ?? fallbackPasteTarget
         guard let target else {
             // 连兜底目标都没有，只把内容留在剪贴板里。
-            if ClipboardCoordinator.shared.writeRecord(record, policy: .ignore) {
+            if ClipboardCoordinator.shared.writeRecord(record, policy: .share) {
                 model.showFeedback(.dragCopiedToClipboardOnly)
             } else {
                 model.showFeedback(.persistenceFailed)

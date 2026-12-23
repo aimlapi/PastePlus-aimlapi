@@ -1698,7 +1698,7 @@ struct MenuBarDropdownView: View {
                 createdAt: Date()
             )
             onPaste(synthetic)
-        } else if ClipboardCoordinator.shared.writeString(result.output, policy: .ignore) {
+        } else if ClipboardCoordinator.shared.writeString(result.output, policy: .share) {
             appState.showClipboardFeedback(result.summary)
         }
     }
@@ -1894,7 +1894,7 @@ struct MenuBarDropdownView: View {
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: qr.imagePath)) else {
             return
         }
-        guard ClipboardCoordinator.shared.writePNG(data, policy: .ignore) else {
+        guard ClipboardCoordinator.shared.writePNG(data, policy: .share) else {
             return
         }
         onClose()

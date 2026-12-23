@@ -304,6 +304,12 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
     <string>PastePlus needs Screen Recording permission to capture your screen for screenshots, annotations, and screen recording.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>PastePlus needs Microphone permission to record your voice alongside screen recordings.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>PastePlus uses the local network to find your other devices and sync the clipboard directly with them.</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_pasteplus-sync._tcp</string>
+    </array>
 $UPDATE_PLIST_KEYS
 </dict>
 </plist>

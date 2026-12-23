@@ -15,6 +15,10 @@ public struct LaunchOptions: Equatable, Sendable {
     public var resetSeed: Bool
     public var enableControlPlane: Bool
     public var allowSelfSnap: Bool
+    /// 用这个名字的独立剪贴板代替系统剪贴板：可以在一台电脑上开几个实例互相同步，也不会动到用户正在用的剪贴板。
+    public var pasteboardName: String?
+    /// 同步只走本机回环，不监听真实网卡，也不广播。
+    public var syncLoopbackOnly: Bool
 
     public init(
         dataDirectoryOverride: String? = nil,
@@ -26,7 +30,9 @@ public struct LaunchOptions: Equatable, Sendable {
         demoSeedProfile: String? = nil,
         resetSeed: Bool = false,
         enableControlPlane: Bool = false,
-        allowSelfSnap: Bool = false
+        allowSelfSnap: Bool = false,
+        pasteboardName: String? = nil,
+        syncLoopbackOnly: Bool = false
     ) {
         self.dataDirectoryOverride = dataDirectoryOverride
         self.instanceID = instanceID
@@ -38,6 +44,8 @@ public struct LaunchOptions: Equatable, Sendable {
         self.resetSeed = resetSeed
         self.enableControlPlane = enableControlPlane
         self.allowSelfSnap = allowSelfSnap
+        self.pasteboardName = pasteboardName
+        self.syncLoopbackOnly = syncLoopbackOnly
     }
 
     /// 是否请求了只能在隔离数据目录里执行的能力。
@@ -59,6 +67,8 @@ public struct LaunchOptions: Equatable, Sendable {
         var resetSeed = isTruthy(environment["PASTEPLUS_RESET_SEED"])
         var enableControlPlane = isTruthy(environment["PASTEPLUS_CONTROL_PLANE"])
         var allowSelfSnap = isTruthy(environment["PASTEPLUS_ALLOW_SELF_SNAP"])
+        var pasteboardName = nonEmpty(environment["PASTEPLUS_PASTEBOARD"])
+        var syncLoopbackOnly = isTruthy(environment["PASTEPLUS_SYNC_LOOPBACK"])
 
         let args = Array(arguments.dropFirst())
         var index = 0
@@ -80,6 +90,13 @@ public struct LaunchOptions: Equatable, Sendable {
                     demoSeedProfile = nonEmpty(args[index + 1])
                     index += 1
                 }
+            case "--pasteboard":
+                if index + 1 < args.count {
+                    pasteboardName = nonEmpty(args[index + 1])
+                    index += 1
+                }
+            case "--sync-loopback":
+                syncLoopbackOnly = true
             case "--no-hotkeys":
                 disableHotKeys = true
             case "--no-clipboard-monitor":
@@ -101,6 +118,8 @@ public struct LaunchOptions: Equatable, Sendable {
                     explicitInstanceID = nonEmpty(value)
                 } else if let value = splitOption(arg, prefix: "--demo-seed=") {
                     demoSeedProfile = nonEmpty(value)
+                } else if let value = splitOption(arg, prefix: "--pasteboard=") {
+                    pasteboardName = nonEmpty(value)
                 }
             }
             index += 1
@@ -125,7 +144,9 @@ public struct LaunchOptions: Equatable, Sendable {
             demoSeedProfile: demoSeedProfile,
             resetSeed: resetSeed,
             enableControlPlane: enableControlPlane,
-            allowSelfSnap: allowSelfSnap
+            allowSelfSnap: allowSelfSnap,
+            pasteboardName: pasteboardName,
+            syncLoopbackOnly: syncLoopbackOnly
         )
     }
 

@@ -208,6 +208,8 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
     public var panelBackdrop: PanelBackdropSettings
     /// 操作音效反馈配置；旧版本缺失时默认关闭。
     public var soundFeedback: SoundFeedbackSettings
+    /// 跨设备同步的开关；旧版本缺失时用默认值（没有加入同步空间时不起作用）。
+    public var sync: SyncSettings
     /// 历史面板自定义标签页配置；旧版本缺失时回落到默认全部显示。
     public var historyTabs: HistoryTabSettings
     /// 待办快捷键在历史面板内打开待办标签页；旧版本缺失时默认关闭。
@@ -304,6 +306,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         case clotheslineRailSoftness
         case panelBackdrop
         case soundFeedback
+        case sync
         case historyTabs
         case openTodoInHistoryPanel
         case lastHistoryTab
@@ -405,6 +408,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         clotheslineRailSoftness = settings.clotheslineRailSoftness.map { ClotheslineRailSoftness.clamped($0) }
         panelBackdrop = settings.panelBackdrop.clamped()
         soundFeedback = settings.soundFeedback.clamped()
+        sync = settings.sync
         let normalizedHistoryTabs = settings.historyTabs.normalized()
         historyTabs = normalizedHistoryTabs
         openTodoInHistoryPanel = normalizedHistoryTabs.containsTodos ? settings.openTodoInHistoryPanel : false
@@ -592,6 +596,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
             .map { ClotheslineRailSoftness.clamped($0) }
         panelBackdrop = (try? container.decodeIfPresent(PanelBackdropSettings.self, forKey: .panelBackdrop))?.clamped() ?? .default
         soundFeedback = (try? container.decodeIfPresent(SoundFeedbackSettings.self, forKey: .soundFeedback))?.clamped() ?? .default
+        sync = (try? container.decodeIfPresent(SyncSettings.self, forKey: .sync)) ?? .default
         historyTabs = (try? container.decodeIfPresent(HistoryTabSettings.self, forKey: .historyTabs))?.normalized() ?? .default
         let decodedOpenTodoInHistoryPanel = (try? container.decodeIfPresent(Bool.self, forKey: .openTodoInHistoryPanel)) ?? false
         openTodoInHistoryPanel = historyTabs.containsTodos ? decodedOpenTodoInHistoryPanel : false
@@ -712,6 +717,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
             todoPanelPlacement: todoPanelPlacement,
             panelBackdrop: panelBackdrop,
             soundFeedback: soundFeedback.clamped(),
+            sync: sync,
             historyTabs: historyTabs,
             openTodoInHistoryPanel: openTodoInHistoryPanel,
             lastHistoryTab: lastHistoryTab,

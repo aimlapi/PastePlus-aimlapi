@@ -144,6 +144,9 @@ struct SettingsPanelView: View {
             searchQuery = ""
             selectedSection = .agents
         }
+        .onReceive(NotificationCenter.default.publisher(for: SettingsPanelNavigation.sectionRequested)) { _ in
+            showPendingSection()
+        }
         .onChange(of: selectedSection) { oldSection, newSection in
             if oldSection != newSection {
                 markBadgesSeen(
@@ -203,6 +206,7 @@ struct SettingsPanelView: View {
             case "appearance", "theme", "外观", "主题", "外觀", "主題": selectedSection = .appearance
             case "screenshot", "截图", "截圖": selectedSection = .screenshot
             case "history", "storage", "历史", "历史与存储", "歷史", "歷史與儲存": selectedSection = .history
+            case "sync", "同步": selectedSection = .sync
             case "recording", "录屏", "錄屏", "錄影": selectedSection = .recording
             case "agents", "agent", "ai", "ai 与 agent", "ai & agents": selectedSection = .agents
             case "shortcuts", "hotkeys", "快捷键", "快速鍵": selectedSection = .shortcuts
@@ -499,6 +503,8 @@ struct SettingsPanelView: View {
                                 panelsSettings
                             case .history:
                                 historyStorageSettings
+                            case .sync:
+                                SyncSettingsView(appState: appState, highlightedTargetID: highlightedTargetID)
                             case .recording:
                                 recordingSettings
                             case .agents:
@@ -561,12 +567,15 @@ struct SettingsPanelView: View {
         )
     }
 
+    private func showPendingSection() {
+        guard let pending = SettingsPanelNavigation.pendingSection else { return }
+        SettingsPanelNavigation.pendingSection = nil
+        searchQuery = ""
+        selectedSection = pending
+    }
+
     private func syncWindowOpenState() {
-        if let pending = SettingsPanelNavigation.pendingSection {
-            SettingsPanelNavigation.pendingSection = nil
-            searchQuery = ""
-            selectedSection = pending
-        }
+        showPendingSection()
         syncShortcutDraftsFromSettings()
         historyDraft = appState.settings.historyLimits
         loadHistoryDraftFields()
@@ -701,7 +710,7 @@ enum SettingsSidebarGroup: CaseIterable, Identifiable {
     var sections: [SettingsSection] {
         switch self {
         case .preferences: [.general, .appearance, .shortcuts]
-        case .features: [.panels, .history, .screenshot, .recording, .agents]
+        case .features: [.panels, .history, .sync, .screenshot, .recording, .agents]
         case .system: [.permissions, .support]
         }
     }
@@ -710,6 +719,8 @@ enum SettingsSidebarGroup: CaseIterable, Identifiable {
 @MainActor
 enum SettingsPanelNavigation {
     static var pendingSection: SettingsSection?
+    /// 设置窗口已经打开时，用它通知窗口切到 `pendingSection`。
+    static let sectionRequested = Notification.Name("pasteplus.settingsSectionRequested")
 }
 
 enum SettingsSection: CaseIterable, Identifiable {
@@ -718,6 +729,7 @@ enum SettingsSection: CaseIterable, Identifiable {
     case shortcuts
     case panels
     case history
+    case sync
     case screenshot
     case recording
     case agents
@@ -733,6 +745,7 @@ enum SettingsSection: CaseIterable, Identifiable {
         case .shortcuts: .shortcuts
         case .panels: .panels
         case .history: .history
+        case .sync: .sync
         case .screenshot: .screenshot
         case .recording: .recording
         case .agents: .agents
@@ -748,6 +761,7 @@ enum SettingsSection: CaseIterable, Identifiable {
         case .shortcuts: L("快捷键", "Shortcuts")
         case .panels: L("面板", "Panels")
         case .history: L("历史与存储", "History & Storage")
+        case .sync: L("同步", "Sync")
         case .screenshot: L("截图", "Screenshot")
         case .recording: L("录屏", "Recording")
         case .agents: L("AI 与 Agent", "AI & Agents")
@@ -767,6 +781,7 @@ enum SettingsSection: CaseIterable, Identifiable {
         case .shortcuts: "keyboard"
         case .panels: "rectangle.grid.2x2"
         case .history: "externaldrive"
+        case .sync: "arrow.triangle.2.circlepath"
         case .screenshot: "camera.viewfinder"
         case .recording: "record.circle"
         case .agents: "sparkles"

@@ -297,6 +297,53 @@ enum SettingsSearchCatalog {
                 targetID: "history_disk_budget"
             ),
 
+            // MARK: - Sync
+            SettingsSearchEntry(
+                id: "sync.enabled",
+                section: .sync,
+                groupTitle: L("同步", "Sync"),
+                title: L("在电脑之间同步剪贴板", "Sync Clipboard Between Computers"),
+                summary: L("一台电脑上复制，另一台马上能粘贴，支持 Mac 和 Windows", "Copy on one computer and paste on another, Mac or Windows"),
+                keywords: "sync 同步 跨设备 多端 实时 剪贴板 局域网 lan wifi tailscale zerotier 端到端 加密 windows",
+                targetID: "sync_enabled"
+            ),
+            SettingsSearchEntry(
+                id: "sync.devices",
+                section: .sync,
+                groupTitle: L("我的设备", "My Devices"),
+                title: L("添加、改名或移除设备", "Add, Rename or Remove Devices"),
+                summary: L("查看哪些设备在线，核对数字后添加新电脑", "See which devices are online and add new computers"),
+                keywords: "device pair 设备 配对 添加 移除 改名 ip 地址 连接",
+                targetID: "sync_devices"
+            ),
+            SettingsSearchEntry(
+                id: "sync.send",
+                section: .sync,
+                groupTitle: L("实时剪贴板", "Realtime Clipboard"),
+                title: L("发送与接收剪贴板", "Send & Receive Clipboard"),
+                summary: L("分别开关发送和接收", "Turn sending and receiving on or off separately"),
+                keywords: "send receive 发送 接收 单向",
+                targetID: "sync_send"
+            ),
+            SettingsSearchEntry(
+                id: "sync.limit",
+                section: .sync,
+                groupTitle: L("实时剪贴板", "Realtime Clipboard"),
+                title: L("自动接收的大小上限", "Receive Automatically Up To"),
+                summary: L("更大的文件和图片会先询问", "You'll be asked before receiving anything larger"),
+                keywords: "size limit 大文件 上限 大小 询问 下载 收到的文件",
+                targetID: "sync_limit"
+            ),
+            SettingsSearchEntry(
+                id: "sync.recovery",
+                section: .sync,
+                groupTitle: L("恢复码", "Recovery Code"),
+                title: L("查看恢复码与退出同步", "Recovery Code & Leaving Sync"),
+                summary: L("在新电脑上用恢复码直接加入", "Join from a new computer with the recovery code"),
+                keywords: "recovery code leave 恢复码 密钥 退出",
+                targetID: "sync_recovery"
+            ),
+
             // MARK: - Screenshot
             SettingsSearchEntry(
                 id: "cap.after",

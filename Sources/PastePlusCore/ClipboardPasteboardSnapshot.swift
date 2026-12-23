@@ -182,18 +182,20 @@ public struct ClipboardPasteboardSnapshot: Codable, Equatable, Sendable {
 
     /// 立即读取延迟提供的数据。与预览相同的位图只记引用，不计入预算；
     /// 进程绑定/承诺标记类型忽略，通用格式读不出时略过，原生格式读不出时拒绝保存残缺的源数据。
+    /// 传入 `only` 时只取这些格式。
     @MainActor
     public static func capture(
         from pasteboard: NSPasteboard,
         preview: Data? = nil,
         previewType: NSPasteboard.PasteboardType? = nil,
+        only wantedTypes: Set<NSPasteboard.PasteboardType>? = nil,
         maximumBytes: Int64
     ) throws -> Data {
         let changeCount = pasteboard.changeCount
         var items: [[Representation]] = []
         var totalBytes: Int64 = 0
         for item in pasteboard.pasteboardItems ?? [] {
-            let persistentTypes = item.types.filter { !isEphemeral($0) }
+            let persistentTypes = item.types.filter { !isEphemeral($0) && wantedTypes?.contains($0) ?? true }
             guard !persistentTypes.isEmpty else { continue }
             var representations: [Representation] = []
             for type in persistentTypes {
@@ -224,6 +226,17 @@ public struct ClipboardPasteboardSnapshot: Codable, Equatable, Sendable {
             throw ClipboardRecordFactoryError.imageTooLarge(maximumBytes: maximumBytes)
         }
         return data
+    }
+
+    /// 把「与预览图相同」的引用换回真正的数据，之后就不再依赖预览图。
+    public static func embeddingPreview(_ preview: Data, in snapshot: Data) throws -> Data {
+        let decoded = try PropertyListDecoder().decode(Self.self, from: snapshot)
+        let items = decoded.items.map { representations in
+            representations.map { $0.usesPreview == true ? Representation(type: $0.type, data: preview, usesPreview: nil) : $0 }
+        }
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        return try encoder.encode(Self(items: items))
     }
 
     /// 先验证和准备全部格式，成功后再替换目标剪贴板。

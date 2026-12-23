@@ -125,6 +125,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if integrations.clipboardMonitor {
             clipboardCoordinator.start()
         }
+        SyncController.shared.configure(appState: appState)
+        SyncController.shared.hud.onOpenSettings = { [weak self] in self?.openSettings(at: .sync) }
 
         screenRecordController.configure(appState: appState)
         screenshotController.configure(
@@ -168,6 +170,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if change.autoHideChanged {
                 self?.applyAutoHideSetting()
             }
+            if change.syncChanged {
+                SyncController.shared.settingsDidChange()
+            }
             if change.themeChanged {
                 self?.applyThemeSetting()
             }
@@ -199,6 +204,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
         screenRecordController.cancelForTermination()
         clipboardCoordinator.stop()
+        SyncController.shared.shutDown()
         PinPersistenceStore.shared.flush()
         appState.flushPendingSave()
         appState.cancelActiveExports()
@@ -1014,6 +1020,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showSettingsPanel()
     }
 
+    /// 打开设置并切到指定页；设置已经开着时也会切过去。
+    private func openSettings(at section: SettingsSection) {
+        SettingsPanelNavigation.pendingSection = section
+        NotificationCenter.default.post(name: SettingsPanelNavigation.sectionRequested, object: nil)
+        showSettingsPanel()
+    }
+
     private func showSettingsPanel() {
         ensureSettingsPanel().show()
     }
@@ -1335,6 +1348,9 @@ extension AppDelegate {
         }
         if let p = menuBarDropdown {
             result.append(DebugWindowSnapshot(key: "dropdown", windowNumber: p.windowNumber, isVisible: p.isVisible, level: p.windowLevel, frame: p.windowFrame))
+        }
+        if let hud = SyncController.shared.hud.debugPanel {
+            result.append(DebugWindowSnapshot(key: "syncHUD", windowNumber: hud.windowNumber, isVisible: hud.isVisible, level: hud.level.rawValue, frame: hud.frame))
         }
         for (idx, pin) in ScreenshotPinBoard.shared.windowFrames.enumerated() {
             result.append(DebugWindowSnapshot(key: "pin-\(idx)", windowNumber: pin.windowNumber, isVisible: true, level: pin.level, frame: pin.frame))

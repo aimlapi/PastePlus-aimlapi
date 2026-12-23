@@ -483,7 +483,7 @@ final class HistoryPanelViewModel: ObservableObject {
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: qrCode.imagePath)) else {
             return false
         }
-        return ClipboardCoordinator.shared.writePNG(data, policy: .ignore)
+        return ClipboardCoordinator.shared.writePNG(data, policy: .share)
     }
 
     // MARK: - Image OCR & Text Transforms
@@ -493,7 +493,7 @@ final class HistoryPanelViewModel: ObservableObject {
               !text.isEmpty else {
             return
         }
-        if ClipboardCoordinator.shared.writeString(text, policy: .ignore) {
+        if ClipboardCoordinator.shared.writeString(text, policy: .share) {
             showFeedback(.copiedImageOCRText)
         }
     }
@@ -518,7 +518,7 @@ final class HistoryPanelViewModel: ObservableObject {
             )
             isDismissingAfterPaste = true
             onPasteDerived(synthetic)
-        } else if ClipboardCoordinator.shared.writeString(result.output, policy: .ignore) {
+        } else if ClipboardCoordinator.shared.writeString(result.output, policy: .share) {
             showFeedback(.textTransformed(result.summary))
         }
     }

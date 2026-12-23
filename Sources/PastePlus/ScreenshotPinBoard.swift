@@ -1902,17 +1902,17 @@ final class PinnedScreenshotWindow: NSPanel {
 
     private func performCopy(liveRecord: ClipboardRecord?) {
         if let record = liveRecord,
-           ClipboardCoordinator.shared.writeRecord(record, policy: .ignore) {
+           ClipboardCoordinator.shared.writeRecord(record, policy: .share) {
             showHUD(L("已复制", "Copied"))
             return
         }
         if let data = fallbackPNGData,
-           ClipboardCoordinator.shared.writePNG(data, policy: .ignore) {
+           ClipboardCoordinator.shared.writePNG(data, policy: .share) {
             showHUD(L("已复制", "Copied"))
             return
         }
         if let image = imageView.image,
-           ClipboardCoordinator.shared.writeImage(image, policy: .ignore) {
+           ClipboardCoordinator.shared.writeImage(image, policy: .share) {
             showHUD(L("已复制", "Copied"))
             return
         }
