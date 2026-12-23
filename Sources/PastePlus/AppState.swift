@@ -739,7 +739,7 @@ final class AppState: ObservableObject {
         return true
     }
 
-    /// `dynamic`：不加的话，编译器会为一百多个调用处的闭包各克隆一份本函数，合计约 200 KB。
+    /// `dynamic`：不加的话，编译器会为一百多个调用处的闭包各克隆一份本函数，合计约 160 KB。
     dynamic func updateSettings(_ update: (inout AppSettings) -> Void) {
         guard persistenceWritesAllowed else {
             persistenceMessage = L("数据库处于损坏保护状态，本次设置未写入磁盘。", "Database is in corruption protection mode; this setting was not written to disk.")

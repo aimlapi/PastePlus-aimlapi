@@ -59,10 +59,10 @@ if [[ "$ADHOC" == 1 && -n "$SELF_SIGNED_IDENTITY" ]]; then
 fi
 
 PRODUCT_NAME="PastePlus"
-# 体积优先的编译参数，只影响打包，不影响日常 `swift build`；主程序约小三分之一：
-# - `-Osize`：少展开、多复用。逐像素、逐帧的热点函数在源码里用 `@_optimize(speed)` 单独保持速度优先。
+# 体积优先的编译参数，只影响打包，不影响日常 `swift build`；主程序约小三成：
+# - `-Osize`：少展开、多复用。实测会变慢的逐像素函数在源码里用 `@_optimize(speed)` 单独保持速度优先。
 # - `-enable-single-module-llvm-emission`：整个模块合成一份机器码（默认每个源文件一份），
-#   重复片段才能跨文件合并；代价是发行编译多花约两分钟。
+#   重复片段才能跨文件合并。
 # - `-internalize-at-link`：PastePlusCore 的 public 符号只给本应用用，没用到的由链接器剔除。
 SWIFT_SIZE_ARGS=(
     -Xswiftc -Osize
