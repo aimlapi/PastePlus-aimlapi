@@ -24,6 +24,12 @@ struct PastePlusCoreBehaviorTests {
             print("Clipboard source data checks passed")
             return
         }
+        if let index = CommandLine.arguments.firstIndex(of: "--write-sync-vectors"), CommandLine.arguments.count > index + 2 {
+            try SyncVectors.write(noisePath: CommandLine.arguments[index + 1], to: CommandLine.arguments[index + 2])
+            return
+        }
+        try await SyncBehaviorTests.runAll()
+        if CommandLine.arguments.contains("--sync") { return }
         try urlTextIsClassifiedAsLink()
         try plainTextIsClassifiedAsText()
         try filePathsAreStoredAsFileRecords()
@@ -7469,25 +7475,25 @@ private extension Date {
     static let constant = Date(timeIntervalSince1970: 1_700_000_000)
 }
 
-private func expectTrue(_ value: Bool, _ message: String = "") {
+func expectTrue(_ value: Bool, _ message: String = "") {
     guard value else {
         fatalError(message.isEmpty ? "Expected true" : message)
     }
 }
 
-private func expectFalse(_ value: Bool, _ message: String = "") {
+func expectFalse(_ value: Bool, _ message: String = "") {
     guard !value else {
         fatalError(message.isEmpty ? "Expected false" : message)
     }
 }
 
-private func expectNil(_ value: Any?, _ message: String = "") {
+func expectNil(_ value: Any?, _ message: String = "") {
     guard value == nil else {
         fatalError(message.isEmpty ? "Expected nil, got \(String(describing: value))" : message)
     }
 }
 
-private func expectEqual<T: Equatable>(_ lhs: T, _ rhs: T, _ message: String = "") {
+func expectEqual<T: Equatable>(_ lhs: T, _ rhs: T, _ message: String = "") {
     guard lhs == rhs else {
         fatalError(message.isEmpty ? "Expected \(lhs) to equal \(rhs)" : message)
     }

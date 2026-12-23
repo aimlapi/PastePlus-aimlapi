@@ -34,11 +34,15 @@ let package = Package(
             dependencies: ["PastePlusAgentWire"],
             swiftSettings: debugToolsSettings
         ),
+        .target(
+            name: "PastePlusSync"
+        ),
         .executableTarget(
             name: "PastePlus",
             dependencies: [
                 "PastePlusCore",
                 "PastePlusAgentWire",
+                "PastePlusSync",
                 .product(name: "Sparkle", package: "Sparkle")
             ],
             exclude: [
@@ -61,7 +65,10 @@ let package = Package(
         ),
         .executableTarget(
             name: "PastePlusCoreBehaviorTests",
-            dependencies: ["PastePlusCore", "PastePlusAgentWire"],
+            dependencies: ["PastePlusCore", "PastePlusAgentWire", "PastePlusSync"],
+            resources: [
+                .copy("Fixtures")
+            ],
             swiftSettings: debugToolsSettings
         ),
         .executableTarget(

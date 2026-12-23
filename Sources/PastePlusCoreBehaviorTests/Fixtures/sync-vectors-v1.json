@@ -1,0 +1,4538 @@
+{
+  "addresses" : [
+    {
+      "host" : "127.0.0.1",
+      "kind" : "loopback"
+    },
+    {
+      "host" : "10.1.2.3",
+      "kind" : "lan"
+    },
+    {
+      "host" : "172.16.0.1",
+      "kind" : "lan"
+    },
+    {
+      "host" : "172.32.0.1",
+      "kind" : "public"
+    },
+    {
+      "host" : "192.168.31.8",
+      "kind" : "lan"
+    },
+    {
+      "host" : "192.169.0.1",
+      "kind" : "public"
+    },
+    {
+      "host" : "100.64.0.1",
+      "kind" : "overlay"
+    },
+    {
+      "host" : "100.127.255.254",
+      "kind" : "overlay"
+    },
+    {
+      "host" : "100.128.0.1",
+      "kind" : "public"
+    },
+    {
+      "host" : "169.254.3.4",
+      "kind" : "linkLocal"
+    },
+    {
+      "host" : "198.18.0.1",
+      "kind" : "excluded"
+    },
+    {
+      "host" : "198.19.255.1",
+      "kind" : "excluded"
+    },
+    {
+      "host" : "8.8.8.8",
+      "kind" : "public"
+    },
+    {
+      "host" : "::1",
+      "kind" : "loopback"
+    },
+    {
+      "host" : "fe80::1%en0",
+      "kind" : "linkLocal"
+    },
+    {
+      "host" : "fd7a:115c:a1e0::1234",
+      "kind" : "overlay"
+    },
+    {
+      "host" : "fd00::1",
+      "kind" : "lan"
+    },
+    {
+      "host" : "2408:8000::1",
+      "kind" : "public"
+    },
+    {
+      "host" : "::ffff:192.168.1.2",
+      "kind" : "lan"
+    },
+    {
+      "host" : "not-an-ip",
+      "kind" : "public"
+    }
+  ],
+  "chunks" : [
+    {
+      "blob" : {
+        "id" : "00112233445566ff",
+        "key" : "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+        "size" : 1048586
+      },
+      "index" : 1,
+      "plain" : "30313233343536373839",
+      "sealed" : "TlRT4jXmb+kDX/JLzJ7bfj6mQTJtUlHYDA7d1RE4KizB0dpG/TA=",
+      "writer" : "swift"
+    }
+  ],
+  "endpoints" : [
+    {
+      "host" : "100.64.0.3",
+      "input" : "100.64.0.3",
+      "port" : 47823
+    },
+    {
+      "host" : "my-mac.tail1234.ts.net",
+      "input" : " my-mac.tail1234.ts.net ",
+      "port" : 47823
+    },
+    {
+      "host" : "192.168.1.5",
+      "input" : "192.168.1.5:50000",
+      "port" : 50000
+    },
+    {
+      "host" : "fd7a::1",
+      "input" : "[fd7a::1]:50001",
+      "port" : 50001
+    },
+    {
+      "host" : "fd7a::1",
+      "input" : "fd7a::1",
+      "port" : 47823
+    },
+    {
+      "host" : "fd7a::1",
+      "input" : "[fd7a::1]",
+      "port" : 47823
+    },
+    {
+      "input" : "host:0"
+    },
+    {
+      "input" : "host:70000"
+    },
+    {
+      "input" : "300.1.1.1"
+    },
+    {
+      "input" : "a b"
+    },
+    {
+      "input" : ""
+    },
+    {
+      "input" : "http://x"
+    },
+    {
+      "input" : "-bad.com"
+    },
+    {
+      "host" : "mac",
+      "input" : "mac",
+      "port" : 47823
+    },
+    {
+      "input" : "x..y"
+    },
+    {
+      "input" : "[mac]:80"
+    },
+    {
+      "input" : "1.2.3.4:"
+    }
+  ],
+  "envelopes" : [
+    {
+      "body" : "",
+      "header" : {
+        "from" : "a1b2c3d4e5f60718",
+        "k" : 1,
+        "mid" : "0000000000000000",
+        "to" : "*",
+        "v" : 1
+      },
+      "key" : "400edcaa2c32ae657cb4f16d8a14ecdb231fea47e013837739ab60f7a9f6a79b",
+      "meta" : "{\"type\":\"test\"}",
+      "sealed" : "UFBFMQAAAEl7ImZyb20iOiJhMWIyYzNkNGU1ZjYwNzE4IiwiayI6MSwibWlkIjoiMDAwMDAwMDAwMDAwMDAwMCIsInRvIjoiKiIsInYiOjF9Wulqp+QBdCuUjk6M8oXAIMgaHvGjN31vR7tGNpjXPFgZ2io0aGMtuF0pKUnFh/u5kb0hDW2v1dUEoU8bZO0ZaUn3LAVOVdzK5Oa6jWWHrPys9RB7BA8MoGcvcKXPmG3uTqiY7tESOkzdC9KFofxBUQHFFLMZ/qjwgTEhgY2U+60ozNYk0CN7j0WCQZucmQLxzuY+BGqNAfIIdHqqdxBA5h239is0cFPdB0PwaidVqKqKUNC6HotsBalzof8JSanmPnqUVgN6EYd03zk9DLK6eqQ1+XFX7Uyf1hJAmTTkPTtpTuPqG+p0VzTEuFynUbHxTyeMj6yBZ14b6uy5OHSByOFtyiewbhuNJfHaqpBKL1xKR62/r0++NtS8nKc=",
+      "writer" : "swift"
+    },
+    {
+      "body" : "你好，world",
+      "header" : {
+        "from" : "a1b2c3d4e5f60718",
+        "k" : 2,
+        "mid" : "0000000000000001",
+        "to" : "1122334455667788",
+        "v" : 1
+      },
+      "key" : "400edcaa2c32ae657cb4f16d8a14ecdb231fea47e013837739ab60f7a9f6a79b",
+      "meta" : "{\"type\":\"test\"}",
+      "sealed" : "UFBFMQAAAFh7ImZyb20iOiJhMWIyYzNkNGU1ZjYwNzE4IiwiayI6MiwibWlkIjoiMDAwMDAwMDAwMDAwMDAwMSIsInRvIjoiMTEyMjMzNDQ1NTY2Nzc4OCIsInYiOjF92iSSSpyqRxCosZ4lixYnmEftytOzlbY8uB1+tO8XUaQ6Cef9kRXAqPx1Ef8vcuKHQsiwYgzSurtaQzcyXRaH20N1d1iZ2C8ig1mMNlkmDiLwdBNn974mes84+RYHvVtdT2DgXFD9G8/g0sibp5//YJq3JU8EC8ByuFpq/XHRf0ojFg6C0BnQC6ka5evQU+3CZP3t+oX0chntreXQCNhY3OjC0jjN1Csq+e1xcqGp+swhrhlDQlQqDcOL6ZwjEhVcIinDahqHCbCvuAN17TEAWv1oUBKgWTeHXVRyfMa824aEzPB2ECR3jsEoNGBm0yy1Mzkxs5MqvgfubRb0sd169zZzlnzdqcfaR0FaPQ4HMWZt9gYiyZTYC71hTSk=",
+      "writer" : "swift"
+    },
+    {
+      "body" : "<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n",
+      "header" : {
+        "from" : "a1b2c3d4e5f60718",
+        "k" : 3,
+        "mid" : "0000000000000002",
+        "to" : "1122334455667788",
+        "v" : 1
+      },
+      "key" : "400edcaa2c32ae657cb4f16d8a14ecdb231fea47e013837739ab60f7a9f6a79b",
+      "meta" : "{\"type\":\"test\"}",
+      "sealed" : "UFBFMQAAAFh7ImZyb20iOiJhMWIyYzNkNGU1ZjYwNzE4IiwiayI6MywibWlkIjoiMDAwMDAwMDAwMDAwMDAwMiIsInRvIjoiMTEyMjMzNDQ1NTY2Nzc4OCIsInYiOjF99jUa2EOG8D18tGhJ9bpdjnCx/vv9vzYzp0t7kJG1Fp2gWJ9IhK7Dj73MmZqbpnbeiCQsqMEwAoXpY5EAY86T9kkLMtwwQq5A4/uH29k/LOf6XzBvVNVksngPFSonRUNoLDeVK6w7nmal3182XyiO0RfgHhvhTNc+u1Op3jiGUjpVheKO+kSH/kTnsQbE0c4cXiVR7O44nDw/8r/+769A1xNmt8caE6dVDOBUftjc/dZpnVqPZFI5b6PeBEYt0tnGbICbEdF5ZXddeHoVGmZoVMlwiBBYrWY3D27NHdUnG53Qlw2iaDZ1+6WEz2R6aUGX5DSb77TomgT8o7SJmLpbOR3Srms+EUZBlFqJvSnLXMSsY0tAKWQEf/Mf+TU=",
+      "writer" : "swift"
+    }
+  ],
+  "fileFingerprints" : [
+    {
+      "fingerprint" : "0ba323e7fa070c643b99a9dc4cce8fdb",
+      "items" : [
+        {
+          "m" : 1766500000987,
+          "n" : "报告.pdf",
+          "s" : 1024
+        }
+      ]
+    },
+    {
+      "fingerprint" : "0388499495792fd4de76f7a6fe70694a",
+      "items" : [
+        {
+          "m" : 1,
+          "n" : "é",
+          "s" : 1
+        },
+        {
+          "d" : true,
+          "n" : "b"
+        },
+        {
+          "m" : 5,
+          "n" : "b/x.txt",
+          "s" : 3
+        },
+        {
+          "m" : 1000,
+          "n" : "a.txt"
+        }
+      ]
+    }
+  ],
+  "fileNames" : [
+    {
+      "mac" : [
+        "照片.jpg",
+        "a/b/c.txt",
+        "a/b/C (2).txt",
+        "A (2)/d.txt",
+        "a/b"
+      ],
+      "paths" : [
+        "照片.jpg",
+        "a/b/c.txt",
+        "a/b/C.txt",
+        "A/d.txt",
+        "a/b"
+      ],
+      "windows" : [
+        "照片.jpg",
+        "a/b/c.txt",
+        "a/b/C (2).txt",
+        "A (2)/d.txt",
+        "a/b"
+      ]
+    },
+    {
+      "mac" : [
+        null
+      ],
+      "paths" : [
+        "../x"
+      ],
+      "windows" : [
+        null
+      ]
+    },
+    {
+      "mac" : [
+        null
+      ],
+      "paths" : [
+        "a/../../x"
+      ],
+      "windows" : [
+        null
+      ]
+    },
+    {
+      "mac" : [
+        null
+      ],
+      "paths" : [
+        "/etc/passwd"
+      ],
+      "windows" : [
+        null
+      ]
+    },
+    {
+      "mac" : [
+        null
+      ],
+      "paths" : [
+        "a//b"
+      ],
+      "windows" : [
+        null
+      ]
+    },
+    {
+      "mac" : [
+        null
+      ],
+      "paths" : [
+        "."
+      ],
+      "windows" : [
+        null
+      ]
+    },
+    {
+      "mac" : [
+        null
+      ],
+      "paths" : [
+        ""
+      ],
+      "windows" : [
+        null
+      ]
+    },
+    {
+      "mac" : [
+        null
+      ],
+      "paths" : [
+        "a/./b"
+      ],
+      "windows" : [
+        null
+      ]
+    },
+    {
+      "mac" : [
+        "CON",
+        "con.txt",
+        "COM1.log",
+        "COM10",
+        "lpt9",
+        "nul.tar.gz",
+        "aux "
+      ],
+      "paths" : [
+        "CON",
+        "con.txt",
+        "COM1.log",
+        "COM10",
+        "lpt9",
+        "nul.tar.gz",
+        "aux "
+      ],
+      "windows" : [
+        "_CON",
+        "_con.txt",
+        "_COM1.log",
+        "COM10",
+        "_lpt9",
+        "_nul.tar.gz",
+        "_aux"
+      ]
+    },
+    {
+      "mac" : [
+        "a:b.txt",
+        "a?b.txt",
+        "tab_here",
+        "back\\slash",
+        "..\\..\\x",
+        "trailing. ",
+        "trailing"
+      ],
+      "paths" : [
+        "a:b.txt",
+        "a?b.txt",
+        "tab\there",
+        "back\\slash",
+        "..\\..\\x",
+        "trailing. ",
+        "trailing"
+      ],
+      "windows" : [
+        "a_b.txt",
+        "a_b (2).txt",
+        "tab_here",
+        "back_slash",
+        ".._.._x",
+        "trailing",
+        "trailing (2)"
+      ]
+    },
+    {
+      "mac" : [
+        ".gitignore",
+        ".GITIGNORE (2)",
+        "é.txt",
+        "é (2).txt",
+        "README",
+        "readme (2)",
+        "README"
+      ],
+      "paths" : [
+        ".gitignore",
+        ".GITIGNORE",
+        "é.txt",
+        "é.txt",
+        "README",
+        "readme",
+        "README"
+      ],
+      "windows" : [
+        ".gitignore",
+        ".GITIGNORE (2)",
+        "é.txt",
+        "é (2).txt",
+        "README",
+        "readme (2)",
+        "README"
+      ]
+    },
+    {
+      "mac" : [
+        "长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长.txt",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      ],
+      "paths" : [
+        "长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长.txt",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      ],
+      "windows" : [
+        "长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长.txt",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      ]
+    }
+  ],
+  "messages" : [
+    "{\"device\":\"a1b2c3d4e5f60718\",\"epoch\":3,\"instance\":\"ab\",\"keyID\":\"0011223344556677\",\"purpose\":\"bulk\",\"type\":\"hello\"}",
+    "{\"devices\":[{\"addedAt\":1,\"addrs\":[{\"host\":\"192.168.1.5\",\"port\":47823}],\"addrsAt\":9,\"id\":\"a1b2c3d4e5f60718\",\"name\":\"书房的 Mac\",\"os\":\"mac\",\"pub\":\"AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=\",\"renamedAt\":5}],\"latest\":{\"age\":1500,\"id\":\"1766500000123-0000-a1b2c3d4e5f60718\"},\"removed\":[\"ffffffffffffffff\"],\"type\":\"info\"}",
+    "{\"devices\":[],\"removed\":[],\"type\":\"info\"}",
+    "{\"fp\":\"00ff\",\"id\":\"1766500000123-0000-a1b2c3d4e5f60718\",\"reps\":[{\"len\":5,\"t\":\"text/plain\"},{\"blob\":{\"id\":\"00112233445566ff\",\"key\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\",\"size\":9},\"t\":\"image/png\"},{\"files\":[{\"d\":true,\"n\":\"a\"},{\"m\":7,\"n\":\"a/run.sh\",\"q\":true,\"s\":3,\"x\":true},{\"l\":\"run.sh\",\"n\":\"a/link\"}],\"t\":\"files\"}],\"src\":{\"app\":\"Safari\"},\"type\":\"clip\"}",
+    "{\"id\":\"1766500000123-0000-a1b2c3d4e5f60718\",\"type\":\"ack\"}",
+    "{\"id\":\"1766500000123-0000-a1b2c3d4e5f60718\",\"type\":\"want\"}",
+    "{\"blob\":\"00112233445566ff\",\"index\":4,\"type\":\"fetch\"}",
+    "{\"type\":\"dial\"}",
+    "{\"devices\":[{\"addedAt\":1,\"addrs\":[{\"host\":\"192.168.1.5\",\"port\":47823}],\"addrsAt\":9,\"id\":\"a1b2c3d4e5f60718\",\"name\":\"书房的 Mac\",\"os\":\"mac\",\"pub\":\"AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=\",\"renamedAt\":5}],\"epoch\":4,\"removed\":[],\"seed\":\"BAQEBAQEBAQEBAQEBAQEBAQEBA==\",\"type\":\"rekey\"}",
+    "{\"reason\":\"outdated\",\"type\":\"bye\"}"
+  ],
+  "noise" : [
+    {
+      "init_ephemeral" : "893e28b9dc6ca8d611ab664754b8ceb7bac5117349a4439a6b0569da977c464a",
+      "init_prologue" : "4a6f686e2047616c74",
+      "init_psks" : [
+
+      ],
+      "init_static" : "e61ef9919cde45dd5f82166404bd08e38bceb5dfdfded0a34c8df7ed542214d1",
+      "messages" : [
+        {
+          "ciphertext" : "ca35def5ae56cec33dc2036731ab14896bc4c75dbb07a61f879f8e3afa4c79444c756477696720766f6e204d69736573",
+          "payload" : "4c756477696720766f6e204d69736573"
+        },
+        {
+          "ciphertext" : "95ebc60d2b1fa672c1f46a8aa265ef51bfe38e7ccb39ec5be34069f144808843757117acceb05bd7a45733bc22015c97a9d0cbaf41b80446d5988ff5127235d76b79eade70f473d6a4ef521fdcbeda5340d01e028ba793fc059f2724a83af05f12dda0448a7621a926b379a92477fd",
+          "payload" : "4d757272617920526f746862617264"
+        },
+        {
+          "ciphertext" : "c90f1cf77eba4e50edb038991565e36c9758943a989229b6051244dc4fbecb6946744b401af2ee1a5881b65fbb87fd07cb6a328ececc9ce6ce84c399dc332d4fd521fa4bb7f467ce909395",
+          "payload" : "462e20412e20486179656b"
+        },
+        {
+          "ciphertext" : "bc3fa77f6aca3e8466d7dc6bea10013e88a6a29add5132b461806c",
+          "payload" : "4361726c204d656e676572"
+        },
+        {
+          "ciphertext" : "250b01074cdfe0df2ecf8ccbf1737b15a2ddb5b52fd9a396604e9c793cee3b3bb9",
+          "payload" : "4a65616e2d426170746973746520536179"
+        },
+        {
+          "ciphertext" : "449d4d433b3cdc3d02bf6fc881774b9df54366ebcffb9689bb13f14709822cd7ef42bcdb4d",
+          "payload" : "457567656e2042f6686d20766f6e2042617765726b"
+        }
+      ],
+      "protocol_name" : "Noise_XX_25519_AESGCM_SHA256",
+      "resp_ephemeral" : "bbdb4cdbd309f1a1f2e1456967fe288cadd6f712d65dc7b7793d5e63da6b375b",
+      "resp_prologue" : "4a6f686e2047616c74",
+      "resp_psks" : [
+
+      ],
+      "resp_static" : "4a3acbfdb163dec651dfa3194dece676d437029c62a408b4c5ea9114246e4893"
+    },
+    {
+      "init_ephemeral" : "fe7ace7ddd4689645f2ff18a860ddf8f05a656eccb9c93a2ffa23c5e3017c3d3",
+      "init_prologue" : "5468657265206973206e6f20726967687420616e642077726f6e672e2054686572652773206f6e6c792066756e20616e6420626f72696e672e",
+      "init_psks" : [
+        "7b066eaf83ee72139438eae833a8a1c1da6be21fca430e699cfd058dfb949d1b",
+        "804d28a976d21baec035b3aa327d6bd1e574cc62e2999569659fb3a4ca448d77"
+      ],
+      "init_static" : "653fda60c79fdc62cb762cc095b5ff3b15ddedce9910178801a5790ee679a3a1",
+      "messages" : [
+        {
+          "ciphertext" : "6897c095aff74dfe88c1f7110dfcb7d0bcb8c2527b433a8ca9f20c9b4e8df75c1d62fd182c62a70e0dfc0c4a8e7298869efab99e683aa466baa58090ac9a880211ce1b08b3b6ccf58536fcbc5a179783",
+          "payload" : "7d7a9181083cb2b8f54eb52c11c08ec89fec0645f5c780f60cddbe1a2cec56ba"
+        },
+        {
+          "ciphertext" : "bf29f8ac801677a8d105befb78df9f30763c4a198ea39dde7823374bc8a9df5fb66890a953fdad3a565ba3f79b361394b3774baad03b280906d173348b91b185fed0ef9b6eee607c30dd7dbd29032fd11fa938884f9db58cfd9a35df87e0463e1e7b8ab8c650251a113cce7f973bbe7831f6212a2809dcee27aed0c983b21355",
+          "payload" : "39ea3c2a3639b7593ed944d42a39e4f8f8a973a1160b096c2abc7e0eac19a74b"
+        },
+        {
+          "ciphertext" : "9c458815d2593deff97b7cbc7c7904420344c2e435ac3a93cc781717b9e950cdde1947fa43f0bda112ec9b9b25a3cd3731a7af26cb6fa8ab3e03dab1d0600a091b964e8b9caf6dc8efe563e4f6aebb38770524095e6fa4d522c0cd06ab4a6c43",
+          "payload" : "fb3c8abb26bcf832e7e931816ed32069971df91f06f3a987ea118f94a7261e6f"
+        },
+        {
+          "ciphertext" : "233c6b91a668de5dcc1788fdde18ba3909d183223a9dea535eae55d591dadf8f65bfa4b5b81918e961affe89d8650b8f",
+          "payload" : "3f0a8a3fa2529d3acb1bdb8dd6aaae67ad2810345ccd5d36f503eacde94978e6"
+        },
+        {
+          "ciphertext" : "7ae4e6950d639b2dea8a0c7e1807a567bfeb50f3e05c336ad610d1e4b8c0562782a2918008cd7719888448d31c3ce425",
+          "payload" : "aa472f13cab99e2f71dffb40187f52db04573ef222e148b28362dbf11fb2e840"
+        }
+      ],
+      "protocol_name" : "Noise_XXpsk0+psk3_25519_AESGCM_SHA256",
+      "resp_ephemeral" : "50889db4992f57f2248197a79262274048bac43ff8e8de1f81a632cb5e897661",
+      "resp_prologue" : "5468657265206973206e6f20726967687420616e642077726f6e672e2054686572652773206f6e6c792066756e20616e6420626f72696e672e",
+      "resp_psks" : [
+        "7b066eaf83ee72139438eae833a8a1c1da6be21fca430e699cfd058dfb949d1b",
+        "804d28a976d21baec035b3aa327d6bd1e574cc62e2999569659fb3a4ca448d77"
+      ],
+      "resp_static" : "2e478d62fc001093fb3dbda98f9f6ee04e3b807c57ad237276cc0f6be61d3dce"
+    }
+  ],
+  "pairingCodes" : [
+    {
+      "commitment" : "13ffed887a9eafa51e7fb48d6506a5cba8de89f899e834d875f0efb0ca08cd43",
+      "digits" : "737670",
+      "hostNonce" : "0303030303030303030303030303030303030303030303030303030303030303",
+      "joinerNonce" : "0202020202020202020202020202020202020202020202020202020202020202",
+      "transcript" : "0101010101010101010101010101010101010101010101010101010101010101"
+    },
+    {
+      "commitment" : "b4a5b5ea1ad1e53cc2ad268336335dc9714fde7ce5f48def76701eb1aae0daff",
+      "digits" : "812844",
+      "hostNonce" : "0707070707070707070707070707070707070707070707070707070707070707",
+      "joinerNonce" : "0808080808080808080808080808080808080808080808080808080808080808",
+      "transcript" : "0909090909090909090909090909090909090909090909090909090909090909"
+    }
+  ],
+  "pixelFingerprints" : [
+    {
+      "fingerprint" : "0646b31ea1cffa5911a9abd5bc400b13",
+      "height" : 1,
+      "rgba" : "ff0000ff00ff0080",
+      "width" : 2
+    }
+  ],
+  "policy" : [
+    {
+      "attended" : true,
+      "expect" : "send:1766500040000-0000-00000000000000aa",
+      "fingerprint" : "f4",
+      "now" : 130,
+      "op" : "local",
+      "wall" : 1766500040000
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766500145000-0000-00000000000000aa",
+      "fingerprint" : "f0",
+      "now" : 145,
+      "op" : "local",
+      "wall" : 1766500145000
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f5",
+      "id" : "1766500150200-0002-00000000000000bb",
+      "now" : 145.2,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f0",
+      "id" : "1766500165200-0001-00000000000000bb",
+      "now" : 160.2,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f1",
+      "id" : "1766500169200-0000-00000000000000bb",
+      "now" : 164.2,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f5",
+      "id" : "1766500174160-0002-00000000000000bb",
+      "now" : 174.2,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f5",
+      "id" : "1766500184200-0001-00000000000000bb",
+      "now" : 184.2,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766500195200-0000-00000000000000aa",
+      "fingerprint" : "f0",
+      "now" : 195.2,
+      "op" : "local",
+      "wall" : 1766500195200
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f5",
+      "id" : "1766500150200-0002-00000000000000bb",
+      "now" : 196.2,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f5",
+      "id" : "1766500196439-0000-00000000000000bb",
+      "now" : 196.39999999999998,
+      "op" : "remote"
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f4",
+      "id" : "1766500169200-0000-00000000000000bb",
+      "now" : 257.4,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f4",
+      "id" : "1766500318360-0002-00000000000000bb",
+      "now" : 318.4,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f4",
+      "id" : "1766500319440-0001-00000000000000bb",
+      "now" : 319.4,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766500320400-0000-00000000000000aa",
+      "fingerprint" : "f0",
+      "now" : 320.4,
+      "op" : "local",
+      "wall" : 1766500320400
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766500330400-0000-00000000000000aa",
+      "fingerprint" : "f2",
+      "now" : 330.4,
+      "op" : "local",
+      "wall" : 1766500330400
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766500334400-0000-00000000000000aa",
+      "fingerprint" : "f1",
+      "now" : 334.4,
+      "op" : "local",
+      "wall" : 1766500334400
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f4",
+      "id" : "1766500275400-0002-00000000000000bb",
+      "now" : 395.4,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f3",
+      "id" : "1766500456360-0000-00000000000000bb",
+      "now" : 456.4,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f0",
+      "id" : "1766500466440-0000-00000000000000bb",
+      "now" : 466.4,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f4",
+      "id" : "1766500476360-0000-00000000000000bb",
+      "now" : 476.4,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f5",
+      "id" : "1766500537400-0002-00000000000000bb",
+      "now" : 537.4,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f5",
+      "id" : "1766500546360-0001-00000000000000bb",
+      "now" : 546.4,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766500556400-0000-00000000000000aa",
+      "fingerprint" : "f3",
+      "now" : 556.4,
+      "op" : "local",
+      "wall" : 1766500556400
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f3",
+      "now" : 571.4,
+      "op" : "local",
+      "wall" : 1766500571400
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766500580400-0000-00000000000000aa",
+      "fingerprint" : "f5",
+      "now" : 580.4,
+      "op" : "local",
+      "wall" : 1766500580400
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f4",
+      "id" : "1766500610440-0000-00000000000000bb",
+      "now" : 610.4,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766500619400-0000-00000000000000aa",
+      "fingerprint" : "f1",
+      "now" : 619.4,
+      "op" : "local",
+      "wall" : 1766500619400
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f4",
+      "id" : "1766500628360-0002-00000000000000bb",
+      "now" : 628.4,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f4",
+      "now" : 637.4,
+      "op" : "local",
+      "wall" : 1766500637400
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766500646400-0000-00000000000000aa",
+      "fingerprint" : "f0",
+      "now" : 646.4,
+      "op" : "local",
+      "wall" : 1766500646400
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f3",
+      "id" : "1766500650360-0002-00000000000000bb",
+      "now" : 650.4,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f0",
+      "now" : 659.4,
+      "op" : "local",
+      "wall" : 1766500659400
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f3",
+      "now" : 668.4,
+      "op" : "local",
+      "wall" : 1766500668400
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f2",
+      "id" : "1766500319440-0001-00000000000000bb",
+      "now" : 683.4,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766500713400-0000-00000000000000aa",
+      "fingerprint" : "f0",
+      "now" : 713.4,
+      "op" : "local",
+      "wall" : 1766500713400
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f2",
+      "id" : "1766500722440-0001-00000000000000bb",
+      "now" : 722.4,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766500731400-0000-00000000000000aa",
+      "fingerprint" : "f0",
+      "now" : 731.4,
+      "op" : "local",
+      "wall" : 1766500731400
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f1",
+      "id" : "1766500650440-0001-00000000000000bb",
+      "now" : 740.4,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766500749400-0000-00000000000000aa",
+      "fingerprint" : "f2",
+      "now" : 749.4,
+      "op" : "local",
+      "wall" : 1766500749400
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f2",
+      "now" : 750.4,
+      "op" : "local",
+      "wall" : 1766500750400
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f1",
+      "id" : "1766500811440-0002-00000000000000bb",
+      "now" : 811.4,
+      "op" : "remote"
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f1",
+      "id" : "1766500165200-0001-00000000000000bb",
+      "now" : 820.4,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f5",
+      "id" : "1766500821440-0001-00000000000000bb",
+      "now" : 821.4,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f5",
+      "id" : "1766500836440-0000-00000000000000bb",
+      "now" : 836.4,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f5",
+      "now" : 845.4,
+      "op" : "local",
+      "wall" : 1766500845400
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f0",
+      "id" : "1766500880400-0000-00000000000000bb",
+      "now" : 875.4,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f1",
+      "id" : "1766500941400-0002-00000000000000bb",
+      "now" : 936.4,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f3",
+      "id" : "1766500956400-0001-00000000000000bb",
+      "now" : 951.4,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766500960400-0000-00000000000000aa",
+      "fingerprint" : "f0",
+      "now" : 960.4,
+      "op" : "local",
+      "wall" : 1766500960400
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f0",
+      "now" : 990.4,
+      "op" : "local",
+      "wall" : 1766500990400
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766501020400-0000-00000000000000aa",
+      "fingerprint" : "f0",
+      "now" : 1020.4,
+      "op" : "local",
+      "wall" : 1766501020400
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f0",
+      "now" : 1029.4,
+      "op" : "local",
+      "wall" : 1766501029400
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f2",
+      "id" : "1766501040400-0000-00000000000000bb",
+      "now" : 1040.4,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f2",
+      "now" : 1049.4,
+      "op" : "local",
+      "wall" : 1766501049400
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f2",
+      "id" : "1766500174160-0002-00000000000000bb",
+      "now" : 1049.6000000000001,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f4",
+      "id" : "1766501053560-0001-00000000000000bb",
+      "now" : 1053.6000000000001,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f1",
+      "id" : "1766501064600-0000-00000000000000bb",
+      "now" : 1064.6000000000001,
+      "op" : "remote"
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f5",
+      "id" : "1766500955600-0002-00000000000000bb",
+      "now" : 1075.6000000000001,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f3",
+      "id" : "1766501080800-0002-00000000000000bb",
+      "now" : 1075.8000000000002,
+      "op" : "remote"
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f5",
+      "id" : "1766500150200-0002-00000000000000bb",
+      "now" : 1076.8000000000002,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f2",
+      "now" : 1080.8000000000002,
+      "op" : "local",
+      "wall" : 1766501080800
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f3",
+      "id" : "1766501146800-0001-00000000000000bb",
+      "now" : 1141.8000000000002,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f2",
+      "id" : "1766501150840-0000-00000000000000bb",
+      "now" : 1150.8000000000002,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f3",
+      "now" : 1151.0000000000002,
+      "op" : "local",
+      "wall" : 1766501151000
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766501181000-0000-00000000000000aa",
+      "fingerprint" : "f5",
+      "now" : 1181.0000000000002,
+      "op" : "local",
+      "wall" : 1766501181000
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f2",
+      "now" : 1182.0000000000002,
+      "op" : "local",
+      "wall" : 1766501182000
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766501197000-0000-00000000000000aa",
+      "fingerprint" : "f2",
+      "now" : 1197.0000000000002,
+      "op" : "local",
+      "wall" : 1766501197000
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766501207000-0000-00000000000000aa",
+      "fingerprint" : "f1",
+      "now" : 1207.0000000000002,
+      "op" : "local",
+      "wall" : 1766501207000
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f0",
+      "id" : "1766500650440-0001-00000000000000bb",
+      "now" : 1268.0000000000002,
+      "op" : "remote"
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f0",
+      "id" : "1766500650360-0002-00000000000000bb",
+      "now" : 1279.0000000000002,
+      "op" : "remote"
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f3",
+      "id" : "1766500150200-0002-00000000000000bb",
+      "now" : 1294.0000000000002,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f4",
+      "id" : "1766501303000-0000-00000000000000bb",
+      "now" : 1298.0000000000002,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f0",
+      "id" : "1766501308040-0000-00000000000000bb",
+      "now" : 1308.0000000000002,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766501369000-0000-00000000000000aa",
+      "fingerprint" : "f3",
+      "now" : 1369.0000000000002,
+      "op" : "local",
+      "wall" : 1766501369000
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f3",
+      "id" : "1766501340040-0001-00000000000000bb",
+      "now" : 1430.0000000000002,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f2",
+      "id" : "1766501450000-0000-00000000000000bb",
+      "now" : 1445.0000000000002,
+      "op" : "remote"
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f5",
+      "id" : "1766501336000-0000-00000000000000bb",
+      "now" : 1456.0000000000002,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f0",
+      "id" : "1766501470000-0002-00000000000000bb",
+      "now" : 1465.0000000000002,
+      "op" : "remote"
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f0",
+      "id" : "1766500150200-0002-00000000000000bb",
+      "now" : 1475.0000000000002,
+      "op" : "remote"
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f5",
+      "id" : "1766501366000-0001-00000000000000bb",
+      "now" : 1486.0000000000002,
+      "op" : "remote"
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f4",
+      "id" : "1766500174160-0002-00000000000000bb",
+      "now" : 1495.0000000000002,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f5",
+      "id" : "1766501499040-0002-00000000000000bb",
+      "now" : 1499.0000000000002,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f0",
+      "id" : "1766501508000-0000-00000000000000bb",
+      "now" : 1508.0000000000002,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f1",
+      "now" : 1517.0000000000002,
+      "op" : "local",
+      "wall" : 1766501517000
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766501526000-0000-00000000000000aa",
+      "fingerprint" : "f4",
+      "now" : 1526.0000000000002,
+      "op" : "local",
+      "wall" : 1766501526000
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766501535000-0000-00000000000000aa",
+      "fingerprint" : "f1",
+      "now" : 1535.0000000000002,
+      "op" : "local",
+      "wall" : 1766501535000
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766501546000-0000-00000000000000aa",
+      "fingerprint" : "f5",
+      "now" : 1546.0000000000002,
+      "op" : "local",
+      "wall" : 1766501546000
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f4",
+      "id" : "1766501546160-0001-00000000000000bb",
+      "now" : 1546.2000000000003,
+      "op" : "remote"
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f0",
+      "id" : "1766501430200-0001-00000000000000bb",
+      "now" : 1550.2000000000003,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f0",
+      "now" : 1561.2000000000003,
+      "op" : "local",
+      "wall" : 1766501561200
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f5",
+      "id" : "1766500955600-0002-00000000000000bb",
+      "now" : 1622.2000000000003,
+      "op" : "remote"
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f4",
+      "id" : "1766500456360-0000-00000000000000bb",
+      "now" : 1637.2000000000003,
+      "op" : "remote"
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f5",
+      "id" : "1766501518200-0001-00000000000000bb",
+      "now" : 1638.2000000000003,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f4",
+      "now" : 1699.2000000000003,
+      "op" : "local",
+      "wall" : 1766501699200
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766501714200-0000-00000000000000aa",
+      "fingerprint" : "f2",
+      "now" : 1714.2000000000003,
+      "op" : "local",
+      "wall" : 1766501714200
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f1",
+      "id" : "1766501150840-0000-00000000000000bb",
+      "now" : 1723.2000000000003,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766501734200-0000-00000000000000aa",
+      "fingerprint" : "f1",
+      "now" : 1734.2000000000003,
+      "op" : "local",
+      "wall" : 1766501734200
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766501745200-0000-00000000000000aa",
+      "fingerprint" : "f2",
+      "now" : 1745.2000000000003,
+      "op" : "local",
+      "wall" : 1766501745200
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766501756200-0000-00000000000000aa",
+      "fingerprint" : "f0",
+      "now" : 1756.2000000000003,
+      "op" : "local",
+      "wall" : 1766501756200
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f2",
+      "now" : 1756.4000000000003,
+      "op" : "local",
+      "wall" : 1766501756400
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766501817400-0000-00000000000000aa",
+      "fingerprint" : "f3",
+      "now" : 1817.4000000000003,
+      "op" : "local",
+      "wall" : 1766501817400
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f3",
+      "now" : 1832.4000000000003,
+      "op" : "local",
+      "wall" : 1766501832400
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f3",
+      "id" : "1766501518200-0001-00000000000000bb",
+      "now" : 1843.4000000000003,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f1",
+      "id" : "1766501844360-0002-00000000000000bb",
+      "now" : 1844.4000000000003,
+      "op" : "remote"
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f3",
+      "id" : "1766501040400-0000-00000000000000bb",
+      "now" : 1905.4000000000003,
+      "op" : "remote"
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f0",
+      "id" : "1766501800400-0002-00000000000000bb",
+      "now" : 1920.4000000000003,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766501950400-0000-00000000000000aa",
+      "fingerprint" : "f3",
+      "now" : 1950.4000000000003,
+      "op" : "local",
+      "wall" : 1766501950400
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f5",
+      "id" : "1766501965400-0000-00000000000000bb",
+      "now" : 1960.4000000000003,
+      "op" : "remote"
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f0",
+      "id" : "1766501080800-0002-00000000000000bb",
+      "now" : 1975.4000000000003,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766501985400-0000-00000000000000aa",
+      "fingerprint" : "f1",
+      "now" : 1985.4000000000003,
+      "op" : "local",
+      "wall" : 1766501985400
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f2",
+      "id" : "1766501989400-0000-00000000000000bb",
+      "now" : 1989.4000000000003,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766501989400-0001-00000000000000aa",
+      "fingerprint" : "f3",
+      "now" : 2019.4000000000003,
+      "op" : "local",
+      "wall" : 1766501929400
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f3",
+      "id" : "1766502080440-0000-00000000000000bb",
+      "now" : 2080.4000000000005,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f0",
+      "now" : 2089.4000000000005,
+      "op" : "local",
+      "wall" : 1766502089400
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766502150400-0000-00000000000000aa",
+      "fingerprint" : "f5",
+      "now" : 2150.4000000000005,
+      "op" : "local",
+      "wall" : 1766502150400
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f4",
+      "id" : "1766502151440-0000-00000000000000bb",
+      "now" : 2151.4000000000005,
+      "op" : "remote"
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f4",
+      "id" : "1766502032400-0001-00000000000000bb",
+      "now" : 2152.4000000000005,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766502163400-0000-00000000000000aa",
+      "fingerprint" : "f3",
+      "now" : 2163.4000000000005,
+      "op" : "local",
+      "wall" : 1766502163400
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f0",
+      "now" : 2172.4000000000005,
+      "op" : "local",
+      "wall" : 1766502172400
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f3",
+      "id" : "1766502176400-0002-00000000000000bb",
+      "now" : 2176.4000000000005,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f3",
+      "now" : 2187.4000000000005,
+      "op" : "local",
+      "wall" : 1766502187400
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766502188400-0000-00000000000000aa",
+      "fingerprint" : "f1",
+      "now" : 2188.4000000000005,
+      "op" : "local",
+      "wall" : 1766502188400
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f4",
+      "id" : "1766502218400-0001-00000000000000bb",
+      "now" : 2218.4000000000005,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f5",
+      "now" : 2218.6000000000004,
+      "op" : "local",
+      "wall" : 1766502218600
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766502248600-0000-00000000000000aa",
+      "fingerprint" : "f5",
+      "now" : 2248.6000000000004,
+      "op" : "local",
+      "wall" : 1766502248600
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f0",
+      "id" : "1766502249560-0002-00000000000000bb",
+      "now" : 2249.6000000000004,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f2",
+      "id" : "1766502250560-0000-00000000000000bb",
+      "now" : 2250.6000000000004,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f1",
+      "id" : "1766502285600-0002-00000000000000bb",
+      "now" : 2280.6000000000004,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f2",
+      "id" : "1766502310640-0002-00000000000000bb",
+      "now" : 2310.6000000000004,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766502320600-0000-00000000000000aa",
+      "fingerprint" : "f5",
+      "now" : 2320.6000000000004,
+      "op" : "local",
+      "wall" : 1766502320600
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766502330600-0000-00000000000000aa",
+      "fingerprint" : "f4",
+      "now" : 2330.6000000000004,
+      "op" : "local",
+      "wall" : 1766502330600
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f3",
+      "id" : "1766501800400-0002-00000000000000bb",
+      "now" : 2360.6000000000004,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f4",
+      "id" : "1766502370600-0002-00000000000000bb",
+      "now" : 2370.6000000000004,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f4",
+      "now" : 2371.6000000000004,
+      "op" : "local",
+      "wall" : 1766502371600
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766502371800-0000-00000000000000aa",
+      "fingerprint" : "f5",
+      "now" : 2371.8,
+      "op" : "local",
+      "wall" : 1766502371800
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f0",
+      "id" : "1766501989400-0000-00000000000000bb",
+      "now" : 2372.8,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766502373000-0000-00000000000000aa",
+      "fingerprint" : "f1",
+      "now" : 2373,
+      "op" : "local",
+      "wall" : 1766502373000
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f3",
+      "id" : "1766502383960-0000-00000000000000bb",
+      "now" : 2384,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766502414000-0000-00000000000000aa",
+      "fingerprint" : "f0",
+      "now" : 2414,
+      "op" : "local",
+      "wall" : 1766502414000
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766502425000-0000-00000000000000aa",
+      "fingerprint" : "f3",
+      "now" : 2425,
+      "op" : "local",
+      "wall" : 1766502425000
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f0",
+      "id" : "1766501450000-0000-00000000000000bb",
+      "now" : 2436,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766502445000-0000-00000000000000aa",
+      "fingerprint" : "f1",
+      "now" : 2445,
+      "op" : "local",
+      "wall" : 1766502445000
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f0",
+      "id" : "1766502446040-0000-00000000000000bb",
+      "now" : 2446,
+      "op" : "remote"
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f0",
+      "id" : "1766502151440-0000-00000000000000bb",
+      "now" : 2447,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766502447200-0000-00000000000000aa",
+      "fingerprint" : "f2",
+      "now" : 2447.2,
+      "op" : "local",
+      "wall" : 1766502447200
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f5",
+      "id" : "1766502447439-0002-00000000000000bb",
+      "now" : 2447.3999999999996,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766502477399-0000-00000000000000aa",
+      "fingerprint" : "f4",
+      "now" : 2477.3999999999996,
+      "op" : "local",
+      "wall" : 1766502477399
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f1",
+      "id" : "1766502538439-0001-00000000000000bb",
+      "now" : 2538.3999999999996,
+      "op" : "remote"
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f5",
+      "id" : "1766502464399-0001-00000000000000bb",
+      "now" : 2549.3999999999996,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f5",
+      "id" : "1766502610399-0001-00000000000000bb",
+      "now" : 2610.3999999999996,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f2",
+      "id" : "1766502611439-0002-00000000000000bb",
+      "now" : 2611.3999999999996,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f3",
+      "id" : "1766502615439-0002-00000000000000bb",
+      "now" : 2615.3999999999996,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766502624399-0000-00000000000000aa",
+      "fingerprint" : "f2",
+      "now" : 2624.3999999999996,
+      "op" : "local",
+      "wall" : 1766502624399
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f5",
+      "id" : "1766502446040-0000-00000000000000bb",
+      "now" : 2635.3999999999996,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766502650399-0000-00000000000000aa",
+      "fingerprint" : "f2",
+      "now" : 2650.3999999999996,
+      "op" : "local",
+      "wall" : 1766502650399
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f2",
+      "id" : "1766502659359-0000-00000000000000bb",
+      "now" : 2659.3999999999996,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766502669399-0000-00000000000000aa",
+      "fingerprint" : "f0",
+      "now" : 2669.3999999999996,
+      "op" : "local",
+      "wall" : 1766502669399
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766502680399-0000-00000000000000aa",
+      "fingerprint" : "f2",
+      "now" : 2680.3999999999996,
+      "op" : "local",
+      "wall" : 1766502680399
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f0",
+      "id" : "1766502561399-0001-00000000000000bb",
+      "now" : 2681.3999999999996,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766502711399-0000-00000000000000aa",
+      "fingerprint" : "f0",
+      "now" : 2711.3999999999996,
+      "op" : "local",
+      "wall" : 1766502711399
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f1",
+      "id" : "1766502715439-0000-00000000000000bb",
+      "now" : 2715.3999999999996,
+      "op" : "remote"
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f5",
+      "id" : "1766501053560-0001-00000000000000bb",
+      "now" : 2719.3999999999996,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f5",
+      "id" : "1766502733399-0000-00000000000000bb",
+      "now" : 2728.3999999999996,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f5",
+      "now" : 2729.3999999999996,
+      "op" : "local",
+      "wall" : 1766502729399
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f1",
+      "id" : "1766501518200-0001-00000000000000bb",
+      "now" : 2729.5999999999995,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f5",
+      "now" : 2729.7999999999993,
+      "op" : "local",
+      "wall" : 1766502729799
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f2",
+      "id" : "1766500956400-0001-00000000000000bb",
+      "now" : 2744.7999999999993,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766502745799-0000-00000000000000aa",
+      "fingerprint" : "f4",
+      "now" : 2745.7999999999993,
+      "op" : "local",
+      "wall" : 1766502745799
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f1",
+      "id" : "1766502806839-0000-00000000000000bb",
+      "now" : 2806.7999999999993,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766502815799-0000-00000000000000aa",
+      "fingerprint" : "f4",
+      "now" : 2815.7999999999993,
+      "op" : "local",
+      "wall" : 1766502815799
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f0",
+      "now" : 2815.999999999999,
+      "op" : "local",
+      "wall" : 1766502815999
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f2",
+      "id" : "1766502756999-0001-00000000000000bb",
+      "now" : 2876.999999999999,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766502937999-0000-00000000000000aa",
+      "fingerprint" : "f3",
+      "now" : 2937.999999999999,
+      "op" : "local",
+      "wall" : 1766502937999
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f0",
+      "now" : 2946.999999999999,
+      "op" : "local",
+      "wall" : 1766502946999
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766503007999-0000-00000000000000aa",
+      "fingerprint" : "f1",
+      "now" : 3007.999999999999,
+      "op" : "local",
+      "wall" : 1766503007999
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f4",
+      "now" : 3008.999999999999,
+      "op" : "local",
+      "wall" : 1766503008999
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f2",
+      "id" : "1766502561399-0001-00000000000000bb",
+      "now" : 3018.999999999999,
+      "op" : "remote"
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f1",
+      "id" : "1766502907999-0000-00000000000000bb",
+      "now" : 3027.999999999999,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766503037999-0000-00000000000000aa",
+      "fingerprint" : "f2",
+      "now" : 3037.999999999999,
+      "op" : "local",
+      "wall" : 1766503037999
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f1",
+      "id" : "1766502151440-0000-00000000000000bb",
+      "now" : 3052.999999999999,
+      "op" : "remote"
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f0",
+      "id" : "1766502943999-0002-00000000000000bb",
+      "now" : 3063.999999999999,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766503078999-0000-00000000000000aa",
+      "fingerprint" : "f2",
+      "now" : 3078.999999999999,
+      "op" : "local",
+      "wall" : 1766503078999
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f3",
+      "now" : 3079.999999999999,
+      "op" : "local",
+      "wall" : 1766503079999
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766503089999-0000-00000000000000aa",
+      "fingerprint" : "f3",
+      "now" : 3089.999999999999,
+      "op" : "local",
+      "wall" : 1766503089999
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f2",
+      "id" : "1766503090959-0001-00000000000000bb",
+      "now" : 3090.999999999999,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f2",
+      "now" : 3105.999999999999,
+      "op" : "local",
+      "wall" : 1766503015999
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f4",
+      "id" : "1766503119999-0001-00000000000000bb",
+      "now" : 3114.999999999999,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766503129999-0000-00000000000000aa",
+      "fingerprint" : "f2",
+      "now" : 3129.999999999999,
+      "op" : "local",
+      "wall" : 1766503129999
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f0",
+      "now" : 3130.999999999999,
+      "op" : "local",
+      "wall" : 1766503130999
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f2",
+      "now" : 3191.999999999999,
+      "op" : "local",
+      "wall" : 1766503191999
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766503202999-0000-00000000000000aa",
+      "fingerprint" : "f1",
+      "now" : 3202.999999999999,
+      "op" : "local",
+      "wall" : 1766503202999
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766503232999-0000-00000000000000aa",
+      "fingerprint" : "f5",
+      "now" : 3232.999999999999,
+      "op" : "local",
+      "wall" : 1766503232999
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f1",
+      "id" : "1766503242999-0001-00000000000000bb",
+      "now" : 3242.999999999999,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f1",
+      "now" : 3243.999999999999,
+      "op" : "local",
+      "wall" : 1766503243999
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f3",
+      "id" : "1766503132999-0002-00000000000000bb",
+      "now" : 3252.999999999999,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766503313999-0000-00000000000000aa",
+      "fingerprint" : "f1",
+      "now" : 3313.999999999999,
+      "op" : "local",
+      "wall" : 1766503313999
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f0",
+      "id" : "1766503322959-0000-00000000000000bb",
+      "now" : 3322.999999999999,
+      "op" : "remote"
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f1",
+      "id" : "1766500319440-0001-00000000000000bb",
+      "now" : 3332.999999999999,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766503333999-0000-00000000000000aa",
+      "fingerprint" : "f4",
+      "now" : 3333.999999999999,
+      "op" : "local",
+      "wall" : 1766503333999
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f4",
+      "id" : "1766503349999-0001-00000000000000bb",
+      "now" : 3344.999999999999,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f4",
+      "id" : "1766503355999-0000-00000000000000bb",
+      "now" : 3355.999999999999,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766503416999-0000-00000000000000aa",
+      "fingerprint" : "f1",
+      "now" : 3416.999999999999,
+      "op" : "local",
+      "wall" : 1766503416999
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766503426999-0000-00000000000000aa",
+      "fingerprint" : "f3",
+      "now" : 3426.999999999999,
+      "op" : "local",
+      "wall" : 1766503426999
+    },
+    {
+      "attended" : true,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f3",
+      "now" : 3427.999999999999,
+      "op" : "local",
+      "wall" : 1766503427999
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f0",
+      "now" : 3428.999999999999,
+      "op" : "local",
+      "wall" : 1766503428999
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766503439999-0000-00000000000000aa",
+      "fingerprint" : "f5",
+      "now" : 3439.999999999999,
+      "op" : "local",
+      "wall" : 1766503439999
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766503469999-0000-00000000000000aa",
+      "fingerprint" : "f5",
+      "now" : 3469.999999999999,
+      "op" : "local",
+      "wall" : 1766503469999
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f3",
+      "id" : "1766503470959-0000-00000000000000bb",
+      "now" : 3470.999999999999,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766503480999-0000-00000000000000aa",
+      "fingerprint" : "f2",
+      "now" : 3480.999999999999,
+      "op" : "local",
+      "wall" : 1766503480999
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766503481999-0000-00000000000000aa",
+      "fingerprint" : "f4",
+      "now" : 3481.999999999999,
+      "op" : "local",
+      "wall" : 1766503481999
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f2",
+      "id" : "1766503495999-0002-00000000000000bb",
+      "now" : 3490.999999999999,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766503505999-0000-00000000000000aa",
+      "fingerprint" : "f2",
+      "now" : 3505.999999999999,
+      "op" : "local",
+      "wall" : 1766503505999
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f5",
+      "now" : 3506.199999999999,
+      "op" : "local",
+      "wall" : 1766503506199
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f4",
+      "id" : "1766500956400-0001-00000000000000bb",
+      "now" : 3516.199999999999,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f3",
+      "id" : "1766503531239-0001-00000000000000bb",
+      "now" : 3531.199999999999,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f1",
+      "id" : "1766503541159-0000-00000000000000bb",
+      "now" : 3541.199999999999,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f1",
+      "now" : 3545.199999999999,
+      "op" : "local",
+      "wall" : 1766503545199
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766503545399-0000-00000000000000aa",
+      "fingerprint" : "f2",
+      "now" : 3545.3999999999987,
+      "op" : "local",
+      "wall" : 1766503545399
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f5",
+      "id" : "1766503545559-0001-00000000000000bb",
+      "now" : 3545.5999999999985,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766503554599-0000-00000000000000aa",
+      "fingerprint" : "f4",
+      "now" : 3554.5999999999985,
+      "op" : "local",
+      "wall" : 1766503554599
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f3",
+      "now" : 3554.7999999999984,
+      "op" : "local",
+      "wall" : 1766503554799
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766503564799-0000-00000000000000aa",
+      "fingerprint" : "f0",
+      "now" : 3564.7999999999984,
+      "op" : "local",
+      "wall" : 1766503564799
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f4",
+      "id" : "1766503489799-0001-00000000000000bb",
+      "now" : 3579.7999999999984,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f0",
+      "now" : 3589.7999999999984,
+      "op" : "local",
+      "wall" : 1766503589799
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766503604799-0000-00000000000000aa",
+      "fingerprint" : "f5",
+      "now" : 3604.7999999999984,
+      "op" : "local",
+      "wall" : 1766503604799
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f5",
+      "id" : "1766503624799-0000-00000000000000bb",
+      "now" : 3619.7999999999984,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f2",
+      "id" : "1766503634799-0000-00000000000000bb",
+      "now" : 3634.7999999999984,
+      "op" : "remote"
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f3",
+      "id" : "1766501053560-0001-00000000000000bb",
+      "now" : 3645.7999999999984,
+      "op" : "remote"
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f5",
+      "id" : "1766502561399-0001-00000000000000bb",
+      "now" : 3675.7999999999984,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f0",
+      "id" : "1766503685839-0002-00000000000000bb",
+      "now" : 3685.7999999999984,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f2",
+      "id" : "1766503685999-0002-00000000000000bb",
+      "now" : 3685.999999999998,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f0",
+      "id" : "1766503686199-0000-00000000000000bb",
+      "now" : 3686.199999999998,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f1",
+      "now" : 3695.199999999998,
+      "op" : "local",
+      "wall" : 1766503695199
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f4",
+      "id" : "1766503704199-0000-00000000000000bb",
+      "now" : 3699.199999999998,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f1",
+      "id" : "1766503709239-0001-00000000000000bb",
+      "now" : 3709.199999999998,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f4",
+      "id" : "1766503710159-0002-00000000000000bb",
+      "now" : 3710.199999999998,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f0",
+      "now" : 3714.199999999998,
+      "op" : "local",
+      "wall" : 1766503714199
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766503724199-0000-00000000000000aa",
+      "fingerprint" : "f4",
+      "now" : 3724.199999999998,
+      "op" : "local",
+      "wall" : 1766503724199
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766503733199-0000-00000000000000aa",
+      "fingerprint" : "f3",
+      "now" : 3733.199999999998,
+      "op" : "local",
+      "wall" : 1766503733199
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f3",
+      "now" : 3733.399999999998,
+      "op" : "local",
+      "wall" : 1766503733399
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f3",
+      "now" : 3734.399999999998,
+      "op" : "local",
+      "wall" : 1766503734399
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766503749399-0000-00000000000000aa",
+      "fingerprint" : "f2",
+      "now" : 3749.399999999998,
+      "op" : "local",
+      "wall" : 1766503749399
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f0",
+      "id" : "1766503760399-0002-00000000000000bb",
+      "now" : 3760.399999999998,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f0",
+      "id" : "1766503795399-0002-00000000000000bb",
+      "now" : 3790.399999999998,
+      "op" : "remote"
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f0",
+      "id" : "1766503794359-0000-00000000000000bb",
+      "now" : 3794.399999999998,
+      "op" : "remote"
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f3",
+      "id" : "1766503678399-0000-00000000000000bb",
+      "now" : 3798.399999999998,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f2",
+      "id" : "1766503798559-0001-00000000000000bb",
+      "now" : 3798.5999999999976,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f0",
+      "id" : "1766503813639-0002-00000000000000bb",
+      "now" : 3813.5999999999976,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f4",
+      "id" : "1766503833599-0002-00000000000000bb",
+      "now" : 3828.5999999999976,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766503839599-0000-00000000000000aa",
+      "fingerprint" : "f5",
+      "now" : 3839.5999999999976,
+      "op" : "local",
+      "wall" : 1766503839599
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766503850599-0000-00000000000000aa",
+      "fingerprint" : "f0",
+      "now" : 3850.5999999999976,
+      "op" : "local",
+      "wall" : 1766503850599
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f1",
+      "id" : "1766503860559-0001-00000000000000bb",
+      "now" : 3860.5999999999976,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766503870599-0000-00000000000000aa",
+      "fingerprint" : "f4",
+      "now" : 3870.5999999999976,
+      "op" : "local",
+      "wall" : 1766503870599
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f4",
+      "id" : "1766503900559-0001-00000000000000bb",
+      "now" : 3900.5999999999976,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f0",
+      "now" : 3909.5999999999976,
+      "op" : "local",
+      "wall" : 1766503909599
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f4",
+      "id" : "1766503790599-0002-00000000000000bb",
+      "now" : 3910.5999999999976,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f2",
+      "id" : "1766503925559-0002-00000000000000bb",
+      "now" : 3925.5999999999976,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f0",
+      "id" : "1766503934599-0000-00000000000000bb",
+      "now" : 3934.5999999999976,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766503964599-0000-00000000000000aa",
+      "fingerprint" : "f1",
+      "now" : 3964.5999999999976,
+      "op" : "local",
+      "wall" : 1766503964599
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766503964599-0001-00000000000000aa",
+      "fingerprint" : "f4",
+      "now" : 3979.5999999999976,
+      "op" : "local",
+      "wall" : 1766503889599
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f5",
+      "id" : "1766503989559-0000-00000000000000bb",
+      "now" : 3989.5999999999976,
+      "op" : "remote"
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f0",
+      "id" : "1766502715439-0000-00000000000000bb",
+      "now" : 4000.5999999999976,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766504015599-0000-00000000000000aa",
+      "fingerprint" : "f4",
+      "now" : 4015.5999999999976,
+      "op" : "local",
+      "wall" : 1766504015599
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766504045599-0000-00000000000000aa",
+      "fingerprint" : "f1",
+      "now" : 4045.5999999999976,
+      "op" : "local",
+      "wall" : 1766504045599
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504060599-0000-00000000000000aa",
+      "fingerprint" : "f3",
+      "now" : 4060.5999999999976,
+      "op" : "local",
+      "wall" : 1766504060599
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f5",
+      "id" : "1766503944599-0002-00000000000000bb",
+      "now" : 4064.5999999999976,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f4",
+      "now" : 4068.5999999999976,
+      "op" : "local",
+      "wall" : 1766504068599
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504098599-0000-00000000000000aa",
+      "fingerprint" : "f5",
+      "now" : 4098.599999999998,
+      "op" : "local",
+      "wall" : 1766504098599
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f1",
+      "id" : "1766504099639-0001-00000000000000bb",
+      "now" : 4099.599999999998,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f0",
+      "id" : "1766504113599-0000-00000000000000bb",
+      "now" : 4108.599999999998,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504113599-0001-00000000000000aa",
+      "fingerprint" : "f1",
+      "now" : 4108.799999999997,
+      "op" : "local",
+      "wall" : 1766504108799
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f4",
+      "id" : "1766504108999-0002-00000000000000bb",
+      "now" : 4108.999999999997,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f0",
+      "now" : 4118.999999999997,
+      "op" : "local",
+      "wall" : 1766504118999
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f5",
+      "id" : "1766501080800-0002-00000000000000bb",
+      "now" : 4129.999999999997,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504133999-0000-00000000000000aa",
+      "fingerprint" : "f4",
+      "now" : 4133.999999999997,
+      "op" : "local",
+      "wall" : 1766504133999
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f5",
+      "id" : "1766504142959-0000-00000000000000bb",
+      "now" : 4142.999999999997,
+      "op" : "remote"
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f5",
+      "id" : "1766502176400-0002-00000000000000bb",
+      "now" : 4153.999999999997,
+      "op" : "remote"
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f1",
+      "id" : "1766504034999-0002-00000000000000bb",
+      "now" : 4154.999999999997,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f4",
+      "id" : "1766504165999-0001-00000000000000bb",
+      "now" : 4165.999999999997,
+      "op" : "remote"
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f3",
+      "id" : "1766500174160-0002-00000000000000bb",
+      "now" : 4180.999999999997,
+      "op" : "remote"
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f0",
+      "id" : "1766504070999-0002-00000000000000bb",
+      "now" : 4190.999999999997,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504191199-0000-00000000000000aa",
+      "fingerprint" : "f4",
+      "now" : 4191.199999999997,
+      "op" : "local",
+      "wall" : 1766504191199
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f1",
+      "id" : "1766504192239-0002-00000000000000bb",
+      "now" : 4192.199999999997,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f2",
+      "id" : "1766504207159-0000-00000000000000bb",
+      "now" : 4207.199999999997,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766504217199-0000-00000000000000aa",
+      "fingerprint" : "f1",
+      "now" : 4217.199999999997,
+      "op" : "local",
+      "wall" : 1766504217199
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504218199-0000-00000000000000aa",
+      "fingerprint" : "f2",
+      "now" : 4218.199999999997,
+      "op" : "local",
+      "wall" : 1766504218199
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f3",
+      "now" : 4227.199999999997,
+      "op" : "local",
+      "wall" : 1766504227199
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504242199-0000-00000000000000aa",
+      "fingerprint" : "f1",
+      "now" : 4242.199999999997,
+      "op" : "local",
+      "wall" : 1766504242199
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504251199-0000-00000000000000aa",
+      "fingerprint" : "f2",
+      "now" : 4251.199999999997,
+      "op" : "local",
+      "wall" : 1766504251199
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f0",
+      "id" : "1766504266239-0002-00000000000000bb",
+      "now" : 4266.199999999997,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f0",
+      "now" : 4277.199999999997,
+      "op" : "local",
+      "wall" : 1766504277199
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f1",
+      "id" : "1766504168199-0002-00000000000000bb",
+      "now" : 4288.199999999997,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f4",
+      "id" : "1766504303199-0001-00000000000000bb",
+      "now" : 4303.199999999997,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f5",
+      "id" : "1766504313159-0001-00000000000000bb",
+      "now" : 4313.199999999997,
+      "op" : "remote"
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f1",
+      "id" : "1766504193399-0000-00000000000000bb",
+      "now" : 4313.399999999997,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766504323399-0000-00000000000000aa",
+      "fingerprint" : "f4",
+      "now" : 4323.399999999997,
+      "op" : "local",
+      "wall" : 1766504323399
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504323399-0001-00000000000000aa",
+      "fingerprint" : "f1",
+      "now" : 4324.399999999997,
+      "op" : "local",
+      "wall" : 1766504234399
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f2",
+      "id" : "1766501518200-0001-00000000000000bb",
+      "now" : 4328.399999999997,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766504338399-0000-00000000000000aa",
+      "fingerprint" : "f5",
+      "now" : 4338.399999999997,
+      "op" : "local",
+      "wall" : 1766504338399
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766504348399-0000-00000000000000aa",
+      "fingerprint" : "f3",
+      "now" : 4348.399999999997,
+      "op" : "local",
+      "wall" : 1766504348399
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504348899-0000-00000000000000aa",
+      "fingerprint" : "burst300",
+      "now" : 4348.899999999997,
+      "op" : "local",
+      "wall" : 1766504348899
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504349399-0000-00000000000000aa",
+      "fingerprint" : "burst301",
+      "now" : 4349.399999999997,
+      "op" : "local",
+      "wall" : 1766504349399
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504349899-0000-00000000000000aa",
+      "fingerprint" : "burst302",
+      "now" : 4349.899999999997,
+      "op" : "local",
+      "wall" : 1766504349899
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504350399-0000-00000000000000aa",
+      "fingerprint" : "burst303",
+      "now" : 4350.399999999997,
+      "op" : "local",
+      "wall" : 1766504350399
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504350899-0000-00000000000000aa",
+      "fingerprint" : "burst304",
+      "now" : 4350.899999999997,
+      "op" : "local",
+      "wall" : 1766504350899
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504351399-0000-00000000000000aa",
+      "fingerprint" : "burst305",
+      "now" : 4351.399999999997,
+      "op" : "local",
+      "wall" : 1766504351399
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504351899-0000-00000000000000aa",
+      "fingerprint" : "burst306",
+      "now" : 4351.899999999997,
+      "op" : "local",
+      "wall" : 1766504351899
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504352399-0000-00000000000000aa",
+      "fingerprint" : "burst307",
+      "now" : 4352.399999999997,
+      "op" : "local",
+      "wall" : 1766504352399
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504352899-0000-00000000000000aa",
+      "fingerprint" : "burst308",
+      "now" : 4352.899999999997,
+      "op" : "local",
+      "wall" : 1766504352899
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504353399-0000-00000000000000aa",
+      "fingerprint" : "burst309",
+      "now" : 4353.399999999997,
+      "op" : "local",
+      "wall" : 1766504353399
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504353899-0000-00000000000000aa",
+      "fingerprint" : "burst310",
+      "now" : 4353.899999999997,
+      "op" : "local",
+      "wall" : 1766504353899
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504354399-0000-00000000000000aa",
+      "fingerprint" : "burst311",
+      "now" : 4354.399999999997,
+      "op" : "local",
+      "wall" : 1766504354399
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504354899-0000-00000000000000aa",
+      "fingerprint" : "burst312",
+      "now" : 4354.899999999997,
+      "op" : "local",
+      "wall" : 1766504354899
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504355399-0000-00000000000000aa",
+      "fingerprint" : "burst313",
+      "now" : 4355.399999999997,
+      "op" : "local",
+      "wall" : 1766504355399
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504355899-0000-00000000000000aa",
+      "fingerprint" : "burst314",
+      "now" : 4355.899999999997,
+      "op" : "local",
+      "wall" : 1766504355899
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504356399-0000-00000000000000aa",
+      "fingerprint" : "burst315",
+      "now" : 4356.399999999997,
+      "op" : "local",
+      "wall" : 1766504356399
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504356899-0000-00000000000000aa",
+      "fingerprint" : "burst316",
+      "now" : 4356.899999999997,
+      "op" : "local",
+      "wall" : 1766504356899
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504357399-0000-00000000000000aa",
+      "fingerprint" : "burst317",
+      "now" : 4357.399999999997,
+      "op" : "local",
+      "wall" : 1766504357399
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504357899-0000-00000000000000aa",
+      "fingerprint" : "burst318",
+      "now" : 4357.899999999997,
+      "op" : "local",
+      "wall" : 1766504357899
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504358399-0000-00000000000000aa",
+      "fingerprint" : "burst319",
+      "now" : 4358.399999999997,
+      "op" : "local",
+      "wall" : 1766504358399
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504358899-0000-00000000000000aa",
+      "fingerprint" : "burst320",
+      "now" : 4358.899999999997,
+      "op" : "local",
+      "wall" : 1766504358899
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504359399-0000-00000000000000aa",
+      "fingerprint" : "burst321",
+      "now" : 4359.399999999997,
+      "op" : "local",
+      "wall" : 1766504359399
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504359899-0000-00000000000000aa",
+      "fingerprint" : "burst322",
+      "now" : 4359.899999999997,
+      "op" : "local",
+      "wall" : 1766504359899
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504360399-0000-00000000000000aa",
+      "fingerprint" : "burst323",
+      "now" : 4360.399999999997,
+      "op" : "local",
+      "wall" : 1766504360399
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504360899-0000-00000000000000aa",
+      "fingerprint" : "burst324",
+      "now" : 4360.899999999997,
+      "op" : "local",
+      "wall" : 1766504360899
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504361399-0000-00000000000000aa",
+      "fingerprint" : "burst325",
+      "now" : 4361.399999999997,
+      "op" : "local",
+      "wall" : 1766504361399
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504361899-0000-00000000000000aa",
+      "fingerprint" : "burst326",
+      "now" : 4361.899999999997,
+      "op" : "local",
+      "wall" : 1766504361899
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504362399-0000-00000000000000aa",
+      "fingerprint" : "burst327",
+      "now" : 4362.399999999997,
+      "op" : "local",
+      "wall" : 1766504362399
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504362899-0000-00000000000000aa",
+      "fingerprint" : "burst328",
+      "now" : 4362.899999999997,
+      "op" : "local",
+      "wall" : 1766504362899
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504363399-0000-00000000000000aa",
+      "fingerprint" : "burst329",
+      "now" : 4363.399999999997,
+      "op" : "local",
+      "wall" : 1766504363399
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504363899-0000-00000000000000aa",
+      "fingerprint" : "burst330",
+      "now" : 4363.899999999997,
+      "op" : "local",
+      "wall" : 1766504363899
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504364399-0000-00000000000000aa",
+      "fingerprint" : "burst331",
+      "now" : 4364.399999999997,
+      "op" : "local",
+      "wall" : 1766504364399
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504364899-0000-00000000000000aa",
+      "fingerprint" : "burst332",
+      "now" : 4364.899999999997,
+      "op" : "local",
+      "wall" : 1766504364899
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504364899-0001-00000000000000aa",
+      "fingerprint" : "burst333",
+      "now" : 4365.399999999997,
+      "op" : "local",
+      "wall" : 1766504275399
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504365899-0000-00000000000000aa",
+      "fingerprint" : "burst334",
+      "now" : 4365.899999999997,
+      "op" : "local",
+      "wall" : 1766504365899
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504366399-0000-00000000000000aa",
+      "fingerprint" : "burst335",
+      "now" : 4366.399999999997,
+      "op" : "local",
+      "wall" : 1766504366399
+    },
+    {
+      "attended" : true,
+      "expect" : "skip:startedPause",
+      "fingerprint" : "burst336",
+      "now" : 4366.899999999997,
+      "op" : "local",
+      "wall" : 1766504366899
+    },
+    {
+      "attended" : true,
+      "expect" : "skip:paused",
+      "fingerprint" : "burst337",
+      "now" : 4367.399999999997,
+      "op" : "local",
+      "wall" : 1766504367399
+    },
+    {
+      "attended" : true,
+      "expect" : "skip:paused",
+      "fingerprint" : "burst338",
+      "now" : 4367.899999999997,
+      "op" : "local",
+      "wall" : 1766504367899
+    },
+    {
+      "attended" : true,
+      "expect" : "skip:paused",
+      "fingerprint" : "burst339",
+      "now" : 4368.399999999997,
+      "op" : "local",
+      "wall" : 1766504368399
+    },
+    {
+      "attended" : true,
+      "expect" : "skip:paused",
+      "fingerprint" : "burst340",
+      "now" : 4368.899999999997,
+      "op" : "local",
+      "wall" : 1766504368899
+    },
+    {
+      "attended" : true,
+      "expect" : "skip:paused",
+      "fingerprint" : "burst341",
+      "now" : 4369.399999999997,
+      "op" : "local",
+      "wall" : 1766504369399
+    },
+    {
+      "attended" : true,
+      "expect" : "skip:paused",
+      "fingerprint" : "burst342",
+      "now" : 4369.899999999997,
+      "op" : "local",
+      "wall" : 1766504369899
+    },
+    {
+      "attended" : true,
+      "expect" : "skip:paused",
+      "fingerprint" : "burst343",
+      "now" : 4370.399999999997,
+      "op" : "local",
+      "wall" : 1766504370399
+    },
+    {
+      "attended" : true,
+      "expect" : "skip:paused",
+      "fingerprint" : "burst344",
+      "now" : 4370.899999999997,
+      "op" : "local",
+      "wall" : 1766504370899
+    },
+    {
+      "attended" : true,
+      "expect" : "skip:paused",
+      "fingerprint" : "burst345",
+      "now" : 4371.399999999997,
+      "op" : "local",
+      "wall" : 1766504371399
+    },
+    {
+      "attended" : true,
+      "expect" : "skip:paused",
+      "fingerprint" : "burst346",
+      "now" : 4371.899999999997,
+      "op" : "local",
+      "wall" : 1766504371899
+    },
+    {
+      "attended" : true,
+      "expect" : "skip:paused",
+      "fingerprint" : "burst347",
+      "now" : 4372.399999999997,
+      "op" : "local",
+      "wall" : 1766504372399
+    },
+    {
+      "attended" : true,
+      "expect" : "skip:paused",
+      "fingerprint" : "burst348",
+      "now" : 4372.899999999997,
+      "op" : "local",
+      "wall" : 1766504372899
+    },
+    {
+      "attended" : true,
+      "expect" : "skip:paused",
+      "fingerprint" : "burst349",
+      "now" : 4373.399999999997,
+      "op" : "local",
+      "wall" : 1766504373399
+    },
+    {
+      "attended" : true,
+      "expect" : "skip:paused",
+      "fingerprint" : "f5",
+      "now" : 4373.599999999997,
+      "op" : "local",
+      "wall" : 1766504373599
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f1",
+      "id" : "1766504384599-0002-00000000000000bb",
+      "now" : 4384.599999999997,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f3",
+      "now" : 4385.599999999997,
+      "op" : "local",
+      "wall" : 1766504385599
+    },
+    {
+      "attended" : true,
+      "expect" : "skip:paused",
+      "fingerprint" : "f4",
+      "now" : 4395.599999999997,
+      "op" : "local",
+      "wall" : 1766504395599
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f4",
+      "id" : "1766504404639-0002-00000000000000bb",
+      "now" : 4404.599999999997,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f4",
+      "id" : "1766504418599-0000-00000000000000bb",
+      "now" : 4413.599999999997,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f4",
+      "now" : 4428.599999999997,
+      "op" : "local",
+      "wall" : 1766504428599
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766504437599-0000-00000000000000aa",
+      "fingerprint" : "f2",
+      "now" : 4437.599999999997,
+      "op" : "local",
+      "wall" : 1766504437599
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f3",
+      "id" : "1766503686199-0000-00000000000000bb",
+      "now" : 4447.599999999997,
+      "op" : "remote"
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f1",
+      "id" : "1766504342599-0001-00000000000000bb",
+      "now" : 4462.599999999997,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504477599-0000-00000000000000aa",
+      "fingerprint" : "f5",
+      "now" : 4477.599999999997,
+      "op" : "local",
+      "wall" : 1766504477599
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504538599-0000-00000000000000aa",
+      "fingerprint" : "f4",
+      "now" : 4538.599999999997,
+      "op" : "local",
+      "wall" : 1766504538599
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504538799-0000-00000000000000aa",
+      "fingerprint" : "f2",
+      "now" : 4538.7999999999965,
+      "op" : "local",
+      "wall" : 1766504538799
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504548799-0000-00000000000000aa",
+      "fingerprint" : "f4",
+      "now" : 4548.7999999999965,
+      "op" : "local",
+      "wall" : 1766504548799
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504609799-0000-00000000000000aa",
+      "fingerprint" : "f4",
+      "now" : 4609.7999999999965,
+      "op" : "local",
+      "wall" : 1766504609799
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f3",
+      "id" : "1766504519799-0001-00000000000000bb",
+      "now" : 4639.7999999999965,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504640799-0000-00000000000000aa",
+      "fingerprint" : "f5",
+      "now" : 4640.7999999999965,
+      "op" : "local",
+      "wall" : 1766504640799
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f5",
+      "id" : "1766501150840-0000-00000000000000bb",
+      "now" : 4670.7999999999965,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766504685799-0000-00000000000000aa",
+      "fingerprint" : "f1",
+      "now" : 4685.7999999999965,
+      "op" : "local",
+      "wall" : 1766504685799
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766504700799-0000-00000000000000aa",
+      "fingerprint" : "f2",
+      "now" : 4700.7999999999965,
+      "op" : "local",
+      "wall" : 1766504700799
+    },
+    {
+      "attended" : true,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f2",
+      "now" : 4704.7999999999965,
+      "op" : "local",
+      "wall" : 1766504614799
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504715799-0000-00000000000000aa",
+      "fingerprint" : "f1",
+      "now" : 4715.7999999999965,
+      "op" : "local",
+      "wall" : 1766504715799
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f1",
+      "now" : 4725.7999999999965,
+      "op" : "local",
+      "wall" : 1766504725799
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766504726799-0000-00000000000000aa",
+      "fingerprint" : "f2",
+      "now" : 4726.7999999999965,
+      "op" : "local",
+      "wall" : 1766504726799
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f1",
+      "now" : 4735.7999999999965,
+      "op" : "local",
+      "wall" : 1766504735799
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766504750799-0000-00000000000000aa",
+      "fingerprint" : "f0",
+      "now" : 4750.7999999999965,
+      "op" : "local",
+      "wall" : 1766504750799
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f0",
+      "now" : 4759.7999999999965,
+      "op" : "local",
+      "wall" : 1766504759799
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766504774799-0000-00000000000000aa",
+      "fingerprint" : "f1",
+      "now" : 4774.7999999999965,
+      "op" : "local",
+      "wall" : 1766504774799
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f3",
+      "id" : "1766504658799-0001-00000000000000bb",
+      "now" : 4778.7999999999965,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f3",
+      "now" : 4789.7999999999965,
+      "op" : "local",
+      "wall" : 1766504789799
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f3",
+      "id" : "1766504673799-0001-00000000000000bb",
+      "now" : 4793.7999999999965,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f4",
+      "id" : "1766504794039-0001-00000000000000bb",
+      "now" : 4793.999999999996,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504794999-0000-00000000000000aa",
+      "fingerprint" : "f5",
+      "now" : 4794.999999999996,
+      "op" : "local",
+      "wall" : 1766504794999
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f3",
+      "now" : 4795.999999999996,
+      "op" : "local",
+      "wall" : 1766504795999
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504804999-0000-00000000000000aa",
+      "fingerprint" : "f3",
+      "now" : 4804.999999999996,
+      "op" : "local",
+      "wall" : 1766504804999
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504814999-0000-00000000000000aa",
+      "fingerprint" : "f4",
+      "now" : 4814.999999999996,
+      "op" : "local",
+      "wall" : 1766504814999
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f2",
+      "id" : "1766504755999-0000-00000000000000bb",
+      "now" : 4875.999999999996,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f5",
+      "id" : "1766504881999-0000-00000000000000bb",
+      "now" : 4876.999999999996,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766504937999-0000-00000000000000aa",
+      "fingerprint" : "f0",
+      "now" : 4937.999999999996,
+      "op" : "local",
+      "wall" : 1766504937999
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f2",
+      "now" : 4938.999999999996,
+      "op" : "local",
+      "wall" : 1766504938999
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f1",
+      "id" : "1766504939239-0002-00000000000000bb",
+      "now" : 4939.199999999996,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504939399-0000-00000000000000aa",
+      "fingerprint" : "f3",
+      "now" : 4939.399999999996,
+      "op" : "local",
+      "wall" : 1766504939399
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f3",
+      "id" : "1766504940439-0002-00000000000000bb",
+      "now" : 4940.399999999996,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766504951399-0000-00000000000000aa",
+      "fingerprint" : "f3",
+      "now" : 4951.399999999996,
+      "op" : "local",
+      "wall" : 1766504951399
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f1",
+      "id" : "1766504952399-0000-00000000000000bb",
+      "now" : 4952.399999999996,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f4",
+      "id" : "1766504953399-0002-00000000000000bb",
+      "now" : 4953.399999999996,
+      "op" : "remote"
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f3",
+      "id" : "1766503934599-0000-00000000000000bb",
+      "now" : 4963.399999999996,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f3",
+      "id" : "1766504963599-0000-00000000000000bb",
+      "now" : 4963.599999999996,
+      "op" : "remote"
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f4",
+      "id" : "1766504843799-0002-00000000000000bb",
+      "now" : 4963.799999999996,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f2",
+      "id" : "1766504972799-0001-00000000000000bb",
+      "now" : 4972.799999999996,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f0",
+      "now" : 4973.799999999996,
+      "op" : "local",
+      "wall" : 1766504973799
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766504983799-0000-00000000000000aa",
+      "fingerprint" : "f3",
+      "now" : 4983.799999999996,
+      "op" : "local",
+      "wall" : 1766504983799
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f3",
+      "now" : 4984.799999999996,
+      "op" : "local",
+      "wall" : 1766504984799
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f4",
+      "now" : 4985.799999999996,
+      "op" : "local",
+      "wall" : 1766504985799
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f5",
+      "id" : "1766504266239-0002-00000000000000bb",
+      "now" : 4995.799999999996,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f1",
+      "id" : "1766505005799-0002-00000000000000bb",
+      "now" : 5005.799999999996,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766505009799-0000-00000000000000aa",
+      "fingerprint" : "f4",
+      "now" : 5009.799999999996,
+      "op" : "local",
+      "wall" : 1766505009799
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766505009799-0001-00000000000000aa",
+      "fingerprint" : "f0",
+      "now" : 5019.799999999996,
+      "op" : "local",
+      "wall" : 1766504929799
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766505020799-0000-00000000000000aa",
+      "fingerprint" : "f4",
+      "now" : 5020.799999999996,
+      "op" : "local",
+      "wall" : 1766505020799
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766505030799-0000-00000000000000aa",
+      "fingerprint" : "f4",
+      "now" : 5030.799999999996,
+      "op" : "local",
+      "wall" : 1766505030799
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f3",
+      "id" : "1766505060759-0002-00000000000000bb",
+      "now" : 5060.799999999996,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f3",
+      "now" : 5061.799999999996,
+      "op" : "local",
+      "wall" : 1766505061799
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f5",
+      "id" : "1766503545559-0001-00000000000000bb",
+      "now" : 5065.799999999996,
+      "op" : "remote"
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f1",
+      "id" : "1766504975799-0000-00000000000000bb",
+      "now" : 5095.799999999996,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766505099799-0000-00000000000000aa",
+      "fingerprint" : "f0",
+      "now" : 5099.799999999996,
+      "op" : "local",
+      "wall" : 1766505099799
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766505109799-0000-00000000000000aa",
+      "fingerprint" : "f2",
+      "now" : 5109.799999999996,
+      "op" : "local",
+      "wall" : 1766505109799
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766505124799-0000-00000000000000aa",
+      "fingerprint" : "f5",
+      "now" : 5124.799999999996,
+      "op" : "local",
+      "wall" : 1766505124799
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f1",
+      "id" : "1766505135759-0001-00000000000000bb",
+      "now" : 5135.799999999996,
+      "op" : "remote"
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f3",
+      "id" : "1766505025799-0001-00000000000000bb",
+      "now" : 5145.799999999996,
+      "op" : "remote"
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f5",
+      "id" : "1766505036799-0002-00000000000000bb",
+      "now" : 5156.799999999996,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f2",
+      "id" : "1766505176799-0000-00000000000000bb",
+      "now" : 5171.799999999996,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f2",
+      "id" : "1766505186759-0001-00000000000000bb",
+      "now" : 5186.799999999996,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f3",
+      "now" : 5186.999999999995,
+      "op" : "local",
+      "wall" : 1766505186999
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f1",
+      "id" : "1766505217039-0001-00000000000000bb",
+      "now" : 5216.999999999995,
+      "op" : "remote"
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f3",
+      "id" : "1766503489799-0001-00000000000000bb",
+      "now" : 5226.999999999995,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766505256999-0000-00000000000000aa",
+      "fingerprint" : "f5",
+      "now" : 5256.999999999995,
+      "op" : "local",
+      "wall" : 1766505256999
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f2",
+      "now" : 5257.999999999995,
+      "op" : "local",
+      "wall" : 1766505257999
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f3",
+      "id" : "1766505258999-0002-00000000000000bb",
+      "now" : 5258.999999999995,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f3",
+      "now" : 5268.999999999995,
+      "op" : "local",
+      "wall" : 1766505268999
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766505283999-0000-00000000000000aa",
+      "fingerprint" : "f0",
+      "now" : 5283.999999999995,
+      "op" : "local",
+      "wall" : 1766505283999
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f4",
+      "now" : 5284.199999999995,
+      "op" : "local",
+      "wall" : 1766505284199
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f0",
+      "id" : "1766505293199-0000-00000000000000bb",
+      "now" : 5293.199999999995,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f1",
+      "id" : "1766505308199-0002-00000000000000bb",
+      "now" : 5308.199999999995,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766505318199-0000-00000000000000aa",
+      "fingerprint" : "f5",
+      "now" : 5318.199999999995,
+      "op" : "local",
+      "wall" : 1766505318199
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f2",
+      "id" : "1766505202199-0001-00000000000000bb",
+      "now" : 5322.199999999995,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766505333199-0000-00000000000000aa",
+      "fingerprint" : "f0",
+      "now" : 5333.199999999995,
+      "op" : "local",
+      "wall" : 1766505333199
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766505344199-0000-00000000000000aa",
+      "fingerprint" : "f3",
+      "now" : 5344.199999999995,
+      "op" : "local",
+      "wall" : 1766505344199
+    },
+    {
+      "attended" : true,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f3",
+      "now" : 5345.199999999995,
+      "op" : "local",
+      "wall" : 1766505345199
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766505356199-0000-00000000000000aa",
+      "fingerprint" : "f0",
+      "now" : 5356.199999999995,
+      "op" : "local",
+      "wall" : 1766505356199
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766505367199-0000-00000000000000aa",
+      "fingerprint" : "f2",
+      "now" : 5367.199999999995,
+      "op" : "local",
+      "wall" : 1766505367199
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f0",
+      "now" : 5368.199999999995,
+      "op" : "local",
+      "wall" : 1766505368199
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f1",
+      "id" : "1766505369199-0002-00000000000000bb",
+      "now" : 5369.199999999995,
+      "op" : "remote"
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f4",
+      "id" : "1766501340040-0001-00000000000000bb",
+      "now" : 5370.199999999995,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f3",
+      "id" : "1766505374239-0002-00000000000000bb",
+      "now" : 5374.199999999995,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766505374239-0003-00000000000000aa",
+      "fingerprint" : "f2",
+      "now" : 5404.199999999995,
+      "op" : "local",
+      "wall" : 1766505314199
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f4",
+      "id" : "1766505419199-0002-00000000000000bb",
+      "now" : 5414.199999999995,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f5",
+      "id" : "1766505475159-0000-00000000000000bb",
+      "now" : 5475.199999999995,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766505505199-0000-00000000000000aa",
+      "fingerprint" : "f0",
+      "now" : 5505.199999999995,
+      "op" : "local",
+      "wall" : 1766505505199
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f2",
+      "id" : "1766505515159-0000-00000000000000bb",
+      "now" : 5515.199999999995,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766505525199-0000-00000000000000aa",
+      "fingerprint" : "f4",
+      "now" : 5525.199999999995,
+      "op" : "local",
+      "wall" : 1766505525199
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f3",
+      "id" : "1766505555239-0000-00000000000000bb",
+      "now" : 5555.199999999995,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f5",
+      "id" : "1766505556199-0000-00000000000000bb",
+      "now" : 5556.199999999995,
+      "op" : "remote"
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f5",
+      "id" : "1766502370600-0002-00000000000000bb",
+      "now" : 5560.199999999995,
+      "op" : "remote"
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f4",
+      "id" : "1766505501199-0000-00000000000000bb",
+      "now" : 5621.199999999995,
+      "op" : "remote"
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f2",
+      "id" : "1766505531199-0000-00000000000000bb",
+      "now" : 5651.199999999995,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f2",
+      "id" : "1766505662239-0002-00000000000000bb",
+      "now" : 5662.199999999995,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766505672199-0000-00000000000000aa",
+      "fingerprint" : "f4",
+      "now" : 5672.199999999995,
+      "op" : "local",
+      "wall" : 1766505672199
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f2",
+      "id" : "1766500275400-0002-00000000000000bb",
+      "now" : 5682.199999999995,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766505697199-0000-00000000000000aa",
+      "fingerprint" : "f3",
+      "now" : 5697.199999999995,
+      "op" : "local",
+      "wall" : 1766505697199
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f4",
+      "id" : "1766505712199-0002-00000000000000bb",
+      "now" : 5712.199999999995,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f0",
+      "id" : "1766505717399-0002-00000000000000bb",
+      "now" : 5712.399999999995,
+      "op" : "remote"
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f1",
+      "id" : "1766505602399-0001-00000000000000bb",
+      "now" : 5722.399999999995,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f2",
+      "id" : "1766505752359-0000-00000000000000bb",
+      "now" : 5752.399999999995,
+      "op" : "remote"
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f2",
+      "id" : "1766505005799-0002-00000000000000bb",
+      "now" : 5761.399999999995,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766505772399-0000-00000000000000aa",
+      "fingerprint" : "f0",
+      "now" : 5772.399999999995,
+      "op" : "local",
+      "wall" : 1766505772399
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766505781399-0000-00000000000000aa",
+      "fingerprint" : "f4",
+      "now" : 5781.399999999995,
+      "op" : "local",
+      "wall" : 1766505781399
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766505791399-0000-00000000000000aa",
+      "fingerprint" : "f4",
+      "now" : 5791.399999999995,
+      "op" : "local",
+      "wall" : 1766505791399
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f0",
+      "id" : "1766505806439-0002-00000000000000bb",
+      "now" : 5806.399999999995,
+      "op" : "remote"
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f1",
+      "id" : "1766505687399-0001-00000000000000bb",
+      "now" : 5807.399999999995,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766505837399-0000-00000000000000aa",
+      "fingerprint" : "f1",
+      "now" : 5837.399999999995,
+      "op" : "local",
+      "wall" : 1766505837399
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f2",
+      "id" : "1766505847439-0001-00000000000000bb",
+      "now" : 5847.399999999995,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766505862399-0000-00000000000000aa",
+      "fingerprint" : "f4",
+      "now" : 5862.399999999995,
+      "op" : "local",
+      "wall" : 1766505862399
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f2",
+      "id" : "1766505475159-0000-00000000000000bb",
+      "now" : 5892.399999999995,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f3",
+      "id" : "1766505907399-0001-00000000000000bb",
+      "now" : 5902.399999999995,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f4",
+      "id" : "1766505911359-0000-00000000000000bb",
+      "now" : 5911.399999999995,
+      "op" : "remote"
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f1",
+      "id" : "1766505802399-0001-00000000000000bb",
+      "now" : 5922.399999999995,
+      "op" : "remote"
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f3",
+      "id" : "1766505717399-0002-00000000000000bb",
+      "now" : 5983.399999999995,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f5",
+      "id" : "1766505984399-0001-00000000000000bb",
+      "now" : 5984.399999999995,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766505985399-0000-00000000000000aa",
+      "fingerprint" : "f1",
+      "now" : 5985.399999999995,
+      "op" : "local",
+      "wall" : 1766505985399
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f4",
+      "id" : "1766505895399-0000-00000000000000bb",
+      "now" : 6015.399999999995,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f1",
+      "id" : "1766506015599-0000-00000000000000bb",
+      "now" : 6015.599999999995,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766506015599-0001-00000000000000aa",
+      "fingerprint" : "f0",
+      "now" : 6045.599999999995,
+      "op" : "local",
+      "wall" : 1766505955599
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f4",
+      "id" : "1766506049599-0001-00000000000000bb",
+      "now" : 6049.599999999995,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766506058599-0000-00000000000000aa",
+      "fingerprint" : "f5",
+      "now" : 6058.599999999995,
+      "op" : "local",
+      "wall" : 1766506058599
+    },
+    {
+      "expect" : "duplicate",
+      "fingerprint" : "f1",
+      "id" : "1766501989400-0000-00000000000000bb",
+      "now" : 6073.599999999995,
+      "op" : "remote"
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766506103599-0000-00000000000000aa",
+      "fingerprint" : "f1",
+      "now" : 6103.599999999995,
+      "op" : "local",
+      "wall" : 1766506103599
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f0",
+      "now" : 6107.599999999995,
+      "op" : "local",
+      "wall" : 1766506107599
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f3",
+      "id" : "1766506116599-0001-00000000000000bb",
+      "now" : 6111.599999999995,
+      "op" : "remote"
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f3",
+      "id" : "1766505991799-0001-00000000000000bb",
+      "now" : 6111.799999999995,
+      "op" : "remote"
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f4",
+      "id" : "1766506126799-0002-00000000000000bb",
+      "now" : 6121.799999999995,
+      "op" : "remote"
+    },
+    {
+      "expect" : "historyOnly",
+      "fingerprint" : "f2",
+      "id" : "1766506122839-0000-00000000000000bb",
+      "now" : 6122.799999999995,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766506137799-0000-00000000000000aa",
+      "fingerprint" : "f5",
+      "now" : 6137.799999999995,
+      "op" : "local",
+      "wall" : 1766506137799
+    },
+    {
+      "attended" : false,
+      "expect" : "send:1766506198799-0000-00000000000000aa",
+      "fingerprint" : "f3",
+      "now" : 6198.799999999995,
+      "op" : "local",
+      "wall" : 1766506198799
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f5",
+      "now" : 6207.799999999995,
+      "op" : "local",
+      "wall" : 1766506207799
+    },
+    {
+      "attended" : true,
+      "expect" : "send:1766506208799-0000-00000000000000aa",
+      "fingerprint" : "f4",
+      "now" : 6208.799999999995,
+      "op" : "local",
+      "wall" : 1766506208799
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f1",
+      "now" : 6209.799999999995,
+      "op" : "local",
+      "wall" : 1766506209799
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:unchanged",
+      "fingerprint" : "f4",
+      "now" : 6220.799999999995,
+      "op" : "local",
+      "wall" : 1766506220799
+    },
+    {
+      "expect" : "write",
+      "fingerprint" : "f0",
+      "id" : "1766506221839-0002-00000000000000bb",
+      "now" : 6221.799999999995,
+      "op" : "remote"
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f1",
+      "now" : 6225.799999999995,
+      "op" : "local",
+      "wall" : 1766506225799
+    },
+    {
+      "attended" : false,
+      "expect" : "skip:carriedByAnotherTool",
+      "fingerprint" : "f2",
+      "now" : 6229.799999999995,
+      "op" : "local",
+      "wall" : 1766506229799
+    }
+  ],
+  "recoveryInputs" : [
+    {
+      "input" : "04HM-ASW9-NF6Y-ZZPW-QAC7-CN1J-207H-WBYQ",
+      "result" : "0123456789abcdeffedcba98765432100f1e2c"
+    },
+    {
+      "input" : "04hm asw9 nf6y zzpw qac7 cn1j 207h wbyq",
+      "result" : "0123456789abcdeffedcba98765432100f1e2c"
+    },
+    {
+      "input" : "  04HMASW9NF6YZZPWQAC7CN1J207HWBYQ\n",
+      "result" : "0123456789abcdeffedcba98765432100f1e2c"
+    },
+    {
+      "input" : "o4HM-ASW9-NF6Y-ZZPW-QAC7-CNlJ-2o7H-WBYQ",
+      "result" : "0123456789abcdeffedcba98765432100f1e2c"
+    },
+    {
+      "input" : "74HM-ASW9-NF6Y-ZZPW-QAC7-CN1J-207H-WBYQ",
+      "result" : "checksumMismatch"
+    },
+    {
+      "input" : "04HM-ASW9-NF6Y-ZZPW-QAC7-CN1J-207H-WBY",
+      "result" : "wrongLength"
+    },
+    {
+      "input" : "04HM-ASW9-NF6Y-ZZPW-QAC7-CN1J-207H-WBYQ0",
+      "result" : "wrongLength"
+    },
+    {
+      "input" : "04HM_ASW9_NF6Y_ZZPW_QAC7_CN1J_207H_WBYQ",
+      "result" : "invalidCharacter"
+    },
+    {
+      "input" : "",
+      "result" : "wrongLength"
+    },
+    {
+      "input" : "你好",
+      "result" : "invalidCharacter"
+    }
+  ],
+  "spaceKeys" : [
+    {
+      "envelopeKey" : "2dc1bdb8215bdbc979c597a472b96c2fdb80c0dac9a51ff6cd89e01f9a61f09a",
+      "keyID" : "9275f3c6e16c45dd",
+      "lanTags" : [
+        {
+          "device" : "",
+          "hour" : 490000,
+          "tag" : "897405cc54066217"
+        },
+        {
+          "device" : "",
+          "hour" : 490001,
+          "tag" : "3334ba53aad534ee"
+        },
+        {
+          "device" : "a1b2c3d4e5f60718",
+          "hour" : 490000,
+          "tag" : "2db685fcd54d3393"
+        }
+      ],
+      "linkKeys" : [
+        "e0e3dcbe5c6ceb23503e8e10341bdfa413b112a24cd6b888ef704043a90635ab",
+        "576ff2ce708b0f870c48e1ed2055b8b126f6239bd6bdd7aa106e609ee4238b69"
+      ],
+      "recoveryCode" : "0000-0000-0000-0000-0000-0000-0000-00QR",
+      "seed" : "00000000000000000000000000000000000000"
+    },
+    {
+      "envelopeKey" : "6d66c2f03706fbaa1e91ca708647f50d335a991527e7a4ad7230ccf163a282be",
+      "keyID" : "e364614db3dc9457",
+      "lanTags" : [
+        {
+          "device" : "",
+          "hour" : 490000,
+          "tag" : "8953234fd9fa6b35"
+        },
+        {
+          "device" : "",
+          "hour" : 490001,
+          "tag" : "692525b266d4977f"
+        },
+        {
+          "device" : "a1b2c3d4e5f60718",
+          "hour" : 490000,
+          "tag" : "c9a1cb1832031b26"
+        }
+      ],
+      "linkKeys" : [
+        "68a77b7575ad35bc44180219b88844d6931358b65b645b397eb95d5432adf692",
+        "401182d0af29d5095ef2b4327a012a9ea6142a9d5d8e3f0fde76ebf09dcc0504"
+      ],
+      "recoveryCode" : "ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZBN",
+      "seed" : "fffffffffffffffffffffffffffffffffffffc"
+    },
+    {
+      "envelopeKey" : "400edcaa2c32ae657cb4f16d8a14ecdb231fea47e013837739ab60f7a9f6a79b",
+      "keyID" : "a5be69bd822e8eef",
+      "lanTags" : [
+        {
+          "device" : "",
+          "hour" : 490000,
+          "tag" : "923a8ab9bbb145e0"
+        },
+        {
+          "device" : "",
+          "hour" : 490001,
+          "tag" : "79da9eea00e88a39"
+        },
+        {
+          "device" : "a1b2c3d4e5f60718",
+          "hour" : 490000,
+          "tag" : "21b54b8a77a89217"
+        }
+      ],
+      "linkKeys" : [
+        "1dcc103fb02bb5169abe2061364bee2d4f0ca256bd9e250848cc77b1c52341f5",
+        "539d08e28a70c735717db354a40aaf351655171776618fd8cdbce713b6ad9ad0"
+      ],
+      "recoveryCode" : "04HM-ASW9-NF6Y-ZZPW-QAC7-CN1J-207H-WBYQ",
+      "seed" : "0123456789abcdeffedcba98765432100f1e2c"
+    }
+  ],
+  "textFingerprints" : [
+    {
+      "fingerprint" : "426c3d77b13e3495a692e288b674a24b",
+      "value" : ""
+    },
+    {
+      "fingerprint" : "097a0a7ebc3fe3eac503fb7a6818aa14",
+      "value" : "abc"
+    },
+    {
+      "fingerprint" : "097a0a7ebc3fe3eac503fb7a6818aa14",
+      "value" : "  abc \n"
+    },
+    {
+      "fingerprint" : "9ed216f42f14d761aefaf3dc6cb7ba4b",
+      "value" : "a\r\nb\rc\n\r\nd"
+    },
+    {
+      "fingerprint" : "8ca6d4da545dcbe4cb15c81f2ec9706d",
+      "value" : "﻿​零宽　"
+    },
+    {
+      "fingerprint" : "2da0c5a9378608921cfe0fd2a27cfd1f",
+      "value" : "跨端同步 🍎→🪟"
+    },
+    {
+      "fingerprint" : "4cd4879e9efcb77969f50d80696ba51f",
+      "value" : "é"
+    },
+    {
+      "fingerprint" : "579869181c506bfb478c568e636c0cad",
+      "value" : "é"
+    },
+    {
+      "fingerprint" : "2591ba9dc3d36777c56d1524cfcaf44e",
+      "value" : "x "
+    },
+    {
+      "fingerprint" : "fc12cb18e9ee3434ddb32f428e9522e5",
+      "value" : "a b "
+    }
+  ],
+  "timestamps" : [
+    {
+      "device" : "aa",
+      "next" : "1766500000123-0000-aa",
+      "now" : 1766500000123
+    },
+    {
+      "device" : "aa",
+      "latest" : "1766500000123-0000-bb",
+      "next" : "1766500000124-0000-aa",
+      "now" : 1766500000124
+    },
+    {
+      "device" : "aa",
+      "latest" : "1766500000123-0000-bb",
+      "next" : "1766500000123-0001-aa",
+      "now" : 1766500000123
+    },
+    {
+      "device" : "aa",
+      "latest" : "1766500009999-0041-bb",
+      "next" : "1766500009999-0042-aa",
+      "now" : 1766500000000
+    },
+    {
+      "device" : "aa",
+      "latest" : "1766500000123-9999-bb",
+      "next" : "1766500000124-0000-aa",
+      "now" : 1766500000123
+    },
+    {
+      "device" : "aa",
+      "next" : "0000000000000-0000-aa",
+      "now" : -5
+    }
+  ]
+}
