@@ -181,7 +181,7 @@ final class ClipboardImageOCRIndexer {
     /// 进程内的 VNRecognizeTextRequest 会让约 40MB 的识别模型常驻不释放。
     private static func recognizeText(in image: CGImage?, preferredLocales: [String]) async -> String {
         guard let image else { return "" }
-        guard let result = try? await ScreenshotOCRService.recognize(image, preferredLocales: preferredLocales) else {
+        guard let result = try? await ScreenshotOCRService.analyze(image, preferredLocales: preferredLocales) else {
             return ""
         }
         let lines = result.transcript

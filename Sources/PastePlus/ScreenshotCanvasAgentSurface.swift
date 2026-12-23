@@ -1430,10 +1430,10 @@ struct ScreenshotAgentPromptDockView: View {
                                 .padding(.top, 1)
                             VStack(alignment: .leading, spacing: 3) {
                                 if session.cliCallStartedAt == nil, let preparingSince = session.runStartedAt {
-                                    // 调用模型前：截图文字识别阶段，首次准备识别模型时会久一些。
+                                    // 调用模型前：截图文字识别阶段。
                                     TimelineView(.periodic(from: preparingSince, by: 1)) { context in
                                         let elapsed = max(0, context.date.timeIntervalSince(preparingSince))
-                                        let status = LocalAgentTiming.recognitionStatusText(elapsedSeconds: elapsed)
+                                        let status = LocalAgentTiming.recognitionStatusText
                                         HStack(spacing: 6) {
                                             Text(status)
                                                 .font(.system(size: 11, weight: .medium))

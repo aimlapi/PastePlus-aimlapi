@@ -64,8 +64,6 @@ public struct LocalAgentTiming: Equatable, Sendable {
 
     /// 识别耗时低于这个值时不单独列出，避免「识别 0.2s」之类的噪音。
     public static let recognitionDisplayThreshold: Double = 0.5
-    /// 识别超过这个秒数仍未完成时，提示用户首次使用需要准备识别模型。
-    public static let recognitionSlowHintDelay: Double = 3
 
     public init(
         totalSeconds: Double,
@@ -218,15 +216,9 @@ public struct LocalAgentTiming: Equatable, Sendable {
         return L("识别 \(seconds)s", "OCR \(seconds)s")
     }
 
-    /// 文字识别进行中的状态文案；超过 `recognitionSlowHintDelay` 秒说明为什么慢。
-    public static func recognitionStatusText(elapsedSeconds: Double) -> String {
-        if elapsedSeconds >= recognitionSlowHintDelay {
-            return L(
-                "首次识别需准备模型，可能要 30 秒以上…",
-                "First-time OCR setup, may take 30s+…"
-            )
-        }
-        return L("正在识别文字…", "Recognizing text…")
+    /// 文字识别进行中的状态文案。
+    public static var recognitionStatusText: String {
+        L("正在识别文字…", "Recognizing text…")
     }
 }
 

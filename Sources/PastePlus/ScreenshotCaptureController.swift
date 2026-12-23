@@ -2269,7 +2269,7 @@ final class ScreenshotCaptureController: ObservableObject {
         let translatedLines = output.segments.map(\.translatedText)
         let sessionID = captureSessionID
         let requestID = output.requestID
-        let targetSelection = snapshot.selection
+        let targetSelection = selection ?? snapshot.selection
         isRenderingTranslatedOverlay = true
         translationRenderTask?.cancel()
         translationRenderTask = Task { @MainActor [weak self] in
@@ -2338,7 +2338,7 @@ final class ScreenshotCaptureController: ObservableObject {
         let translatedLines = output.segments.map(\.translatedText)
         let sessionID = captureSessionID
         let requestID = output.requestID
-        let targetSelection = snapshot.selection
+        let targetSelection = selection ?? snapshot.selection
         statusMessage = L("正在生成原位译文图…", "Rendering translated image…")
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -2379,6 +2379,8 @@ final class ScreenshotCaptureController: ObservableObject {
         }
     }
 
+    /// 选区里逐行的文字和位置。选区上已有实时文本结果（或正在识别）时直接用那一份，不再识别第二遍。
+    /// `targetSelection` 传屏幕上的选区：编辑贴图和长截图时，`snapshot.selection` 是另一套坐标，对不上已有结果。
     private func resolveStructuredOCRBlocks(
         for targetSelection: ScreenshotRect,
         snapshot: ScreenshotRenderSnapshot
@@ -2390,27 +2392,25 @@ final class ScreenshotCaptureController: ObservableObject {
         }
         let sessionID = captureSessionID
         let startedAt = CFAbsoluteTimeGetCurrent()
-        let work = Task.detached(priority: .userInitiated) { () -> [StructuredOCRBlock] in
-            guard !Task.isCancelled,
-                  let cropped = Self.cropImage(snapshot: snapshot) else { return [] }
-            guard !Task.isCancelled else { return [] }
-            return AgentRuntimeHost.recognizeTextBoxes(in: cropped).map { entry in
-                StructuredOCRBlock(
-                    text: entry.text,
-                    x: Double(entry.box.minX),
-                    y: Double(entry.box.minY),
-                    width: Double(entry.box.width),
-                    height: Double(entry.box.height)
-                )
+        var resolved: [StructuredOCRBlock]?
+        if ocrSelection == targetSelection {
+            await ocrTask?.value
+            if captureSessionID == sessionID, ocrSelection == targetSelection, let ocrResult {
+                resolved = ScreenshotOCRService.lines(in: ocrResult)
             }
         }
-        let blocks = await withTaskCancellationHandler {
-            await work.value
-        } onCancel: {
-            work.cancel()
+        if resolved == nil, !Task.isCancelled {
+            let cropped = await Task.detached(priority: .userInitiated) {
+                autoreleasepool { Self.cropImage(snapshot: snapshot) }
+            }.value
+            if let cropped, !Task.isCancelled {
+                resolved = await ScreenshotOCRService.recognizeLines(in: cropped)
+            }
         }
+        let blocks = resolved ?? []
         let recognitionSeconds = max(0, CFAbsoluteTimeGetCurrent() - startedAt)
         if !Task.isCancelled, captureSessionID == sessionID {
+            DiagnosticLogger.info(.screenshot, "ocr lines=\(blocks.count) ms=\(Int(recognitionSeconds * 1000))")
             cachedStructuredOCRBlocks = (sessionID, targetSelection, blocks)
             hasStructuredOCRTable = StructuredOCRFormatter.looksLikeTable(blocks)
         }
@@ -2430,16 +2430,13 @@ final class ScreenshotCaptureController: ObservableObject {
             return
         }
         let sessionID = captureSessionID
-        let targetSelection = snapshot.selection
+        let targetSelection = selection ?? snapshot.selection
         structuredOCRTask?.cancel()
-        statusMessage = LocalAgentTiming.recognitionStatusText(elapsedSeconds: 0)
-        // 识别久了（首次准备识别模型）就说明原因，免得用户以为没反应。
+        // 通常直接取选区上已有的识别结果，瞬间完成；真要重新识别时才提示。
         let hintTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(LocalAgentTiming.recognitionSlowHintDelay))
+            try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled, let self, self.captureSessionID == sessionID else { return }
-            self.statusMessage = LocalAgentTiming.recognitionStatusText(
-                elapsedSeconds: LocalAgentTiming.recognitionSlowHintDelay
-            )
+            self.statusMessage = LocalAgentTiming.recognitionStatusText
         }
         structuredOCRTask = Task { @MainActor [weak self] in
             defer { hintTask.cancel() }
@@ -2623,6 +2620,7 @@ final class ScreenshotCaptureController: ObservableObject {
         statusMessage = nil
 
         let sessionID = captureSessionID
+        let targetSelection = selection
         let snapshotForBlocks = scope == .fullTranscript ? currentRenderSnapshot() : nil
         if snapshotForBlocks != nil {
             translationState = .recognizingText(scope, providerName: providerName, startedAt: Date())
@@ -2639,8 +2637,8 @@ final class ScreenshotCaptureController: ObservableObject {
             guard let self else { return }
             let segments: [ScreenshotTranslationSegment]
             var recognitionSeconds: Double?
-            if scope == .fullTranscript, let snapshot = snapshotForBlocks {
-                let recognition = await self.resolveStructuredOCRBlocks(for: snapshot.selection, snapshot: snapshot)
+            if scope == .fullTranscript, let targetSelection, let snapshot = snapshotForBlocks {
+                let recognition = await self.resolveStructuredOCRBlocks(for: targetSelection, snapshot: snapshot)
                 guard !Task.isCancelled, self.captureSessionID == sessionID else { return }
                 recognitionSeconds = recognition.recognitionSeconds
                 let blocks = recognition.blocks
@@ -2784,6 +2782,12 @@ final class ScreenshotCaptureController: ObservableObject {
                 if shouldAutoTranslate, hasText, self.isOCRPresented {
                     self.requestFullTranslation()
                 }
+                // 分块识别的文字已经齐了，这里再整张识别一遍，只为能在图上选字；认不了就只在面板里看文字。
+                guard hasText, result.analysis == nil,
+                      let analysis = try? await ScreenshotOCRService.analyze(cropped, preferredLocales: preferredLocales),
+                      self.captureSessionID == sessionID,
+                      self.ocrRequestID == requestID else { return }
+                self.ocrResult?.analysis = analysis
             } catch is CancellationError {
                 return
             } catch {
@@ -6305,7 +6309,8 @@ final class ScreenshotCaptureController: ObservableObject {
         }
     }
 
-    /// 后台一次性完成截图裁图、OCR 缓存复用及按需单次 PNG 缩放编码，避免主线程卡顿与多份全尺寸位图叠加。
+    /// 准备发给 AI 助手的内容：逐行文字和位置，以及按需附带的截图。
+    /// 裁图、缩放和编码在后台一次做完，避免主线程卡顿与多份全尺寸位图叠加。
     func prepareAgentSurfacePayload(
         includeImage: Bool,
         maxPixelEdge: Int
@@ -6320,69 +6325,32 @@ final class ScreenshotCaptureController: ObservableObject {
             return nil
         }
         let sessionID = captureSessionID
-        let cachedBlocks: [StructuredOCRBlock]?
-        if let cached = cachedStructuredOCRBlocks,
-           cached.sessionID == sessionID,
-           cached.selection == selection {
-            cachedBlocks = cached.blocks
-        } else {
-            cachedBlocks = nil
-        }
+        let recognition = await resolveStructuredOCRBlocks(for: selection, snapshot: snapshot)
+        guard !Task.isCancelled, captureSessionID == sessionID else { return nil }
 
-        let work = Task.detached(priority: .userInitiated) { () -> (blocks: [StructuredOCRBlock], imageData: Data?, recognitionSeconds: Double)? in
-            autoreleasepool {
-                guard !Task.isCancelled else { return nil }
-                if let cachedBlocks, !includeImage {
-                    return (cachedBlocks, nil, 0)
+        var imageData: Data?
+        if includeImage {
+            let work = Task.detached(priority: .userInitiated) { () -> Data? in
+                autoreleasepool {
+                    guard !Task.isCancelled, let cropped = Self.cropImage(snapshot: snapshot) else { return nil }
+                    return AgentOutboundService.downscaleCGImageToPNG(cropped, maxPixelEdge: maxPixelEdge)
                 }
-                guard let cropped = Self.cropImage(snapshot: snapshot) else { return nil }
-                guard !Task.isCancelled else { return nil }
-                let resolvedBlocks: [StructuredOCRBlock]
-                var recognitionSeconds: Double = 0
-                if let cachedBlocks {
-                    resolvedBlocks = cachedBlocks
-                } else {
-                    let recognitionStartedAt = CFAbsoluteTimeGetCurrent()
-                    defer { recognitionSeconds = max(0, CFAbsoluteTimeGetCurrent() - recognitionStartedAt) }
-                    resolvedBlocks = AgentRuntimeHost.recognizeTextBoxes(in: cropped).map { entry in
-                        StructuredOCRBlock(
-                            text: entry.text,
-                            x: Double(entry.box.minX),
-                            y: Double(entry.box.minY),
-                            width: Double(entry.box.width),
-                            height: Double(entry.box.height)
-                        )
-                    }
-                }
-                guard !Task.isCancelled else { return nil }
-                let imageData = includeImage
-                    ? AgentOutboundService.downscaleCGImageToPNG(cropped, maxPixelEdge: maxPixelEdge)
-                    : nil
-                return (resolvedBlocks, imageData, recognitionSeconds)
             }
+            imageData = await withTaskCancellationHandler {
+                await work.value
+            } onCancel: {
+                work.cancel()
+            }
+            guard !Task.isCancelled, captureSessionID == sessionID else { return nil }
         }
-        guard let computed = await withTaskCancellationHandler(operation: {
-            await work.value
-        }, onCancel: {
-            work.cancel()
-        }) else {
-            return nil
-        }
-        guard !Task.isCancelled, captureSessionID == sessionID else {
-            return nil
-        }
-        if cachedBlocks == nil {
-            cachedStructuredOCRBlocks = (sessionID, selection, computed.blocks)
-            hasStructuredOCRTable = StructuredOCRFormatter.looksLikeTable(computed.blocks)
-        }
-        let textItems = computed.blocks.enumerated().map { idx, entry in
+        let textItems = recognition.blocks.enumerated().map { idx, entry in
             AgentSceneTextItem(
                 id: "t\(idx)",
                 text: entry.text,
                 rect: [entry.x, entry.y, entry.width, entry.height]
             )
         }
-        return (textItems, computed.imageData, selection, computed.recognitionSeconds)
+        return (textItems, imageData, selection, recognition.recognitionSeconds)
     }
 
     func beginAgentUndoTransaction() {

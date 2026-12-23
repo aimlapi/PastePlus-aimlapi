@@ -1071,7 +1071,7 @@ final class AgentRuntimeHost: @unchecked Sendable {
             let target = item["targetText"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return !target.isEmpty
         }
-        let ocrBoxes = needsOCR ? Self.recognizeTextBoxes(in: cgImage) : []
+        let ocrBoxes = needsOCR ? await Self.recognizeTextBoxes(in: cgImage) : []
         let widthDouble = Double(cgImage.width)
         let heightDouble = Double(cgImage.height)
 
@@ -1349,10 +1349,10 @@ final class AgentRuntimeHost: @unchecked Sendable {
         return max(1.0, NSScreen.main?.backingScaleFactor ?? 2.0)
     }
 
-    /// 逐行识别，坐标为左上角原点 [0...1]。识别在辅助进程里完成，避免 Vision 模型常驻主进程。
-    nonisolated static func recognizeTextBoxes(in image: CGImage) -> [(text: String, box: CGRect)] {
-        OCRTextBoxService.recognize(in: image).map { entry in
-            (entry.text, CGRect(x: entry.x, y: entry.y, width: entry.width, height: entry.height))
+    /// 逐行识别，坐标为左上角原点 [0...1]。
+    private nonisolated static func recognizeTextBoxes(in image: CGImage) async -> [(text: String, box: CGRect)] {
+        await ScreenshotOCRService.recognizeLines(in: image).map { line in
+            (line.text, CGRect(x: line.x, y: line.y, width: line.width, height: line.height))
         }
     }
 

@@ -134,7 +134,7 @@ struct ScreenshotTranslationResult: Equatable, Sendable {
 
 enum ScreenshotTranslationState: Equatable {
     case idle
-    /// 全文翻译前先逐行识别文字（拿到分段和位置）；首次使用要准备识别模型，可能较久。
+    /// 全文翻译前先拿到逐行文字（分段和位置）。
     case recognizingText(ScreenshotTranslationScope, providerName: String, startedAt: Date)
     /// `startedAt` 是开始调用翻译服务的时间，不含之前的文字识别；识别耗时记在 `recognitionSeconds`。
     case translating(

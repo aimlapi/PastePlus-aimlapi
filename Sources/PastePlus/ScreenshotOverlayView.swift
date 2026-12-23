@@ -1,6 +1,7 @@
 import AppKit
 import PastePlusCore
 import SwiftUI
+import VisionKit
 
 private enum ScreenshotOverlayGeometry {
     static func localRect(_ rect: ScreenshotRect, origin: CGPoint, screenHeight: Double) -> CGRect {
@@ -1811,9 +1812,9 @@ struct ScreenshotOverlayView: View {
                             )
                         }
                     )
-                    if controller.isOCRPresented, let result = controller.ocrResult {
+                    if controller.isOCRPresented, let analysis = controller.ocrResult?.analysis {
                         liveTextOverlay(
-                            result,
+                            analysis,
                             selection: selection,
                             origin: origin,
                             screenHeight: screenHeight
@@ -2090,14 +2091,14 @@ struct ScreenshotOverlayView: View {
     }
 
     private func liveTextOverlay(
-        _ result: ScreenshotOCRResult,
+        _ analysis: ImageAnalysis,
         selection: ScreenshotRect,
         origin: CGPoint,
         screenHeight: Double
     ) -> some View {
         let local = ScreenshotOverlayGeometry.localRect(selection, origin: origin, screenHeight: screenHeight)
         return ScreenshotLiveTextOverlay(
-            analysis: result.analysis,
+            analysis: analysis,
             translationAvailable: controller.isTranslationAvailable,
             translationEnabled: !controller.isTranslationInProgress,
             onCopySelection: controller.copyOCRSelection,
@@ -3171,7 +3172,7 @@ struct ScreenshotOverlayView: View {
         case let .recognizingText(_, _, startedAt):
             TimelineView(.periodic(from: startedAt, by: 1)) { context in
                 let elapsed = max(0, context.date.timeIntervalSince(startedAt))
-                let status = LocalAgentTiming.recognitionStatusText(elapsedSeconds: elapsed)
+                let status = LocalAgentTiming.recognitionStatusText
                 HStack(spacing: 6) {
                     ProgressView()
                         .controlSize(.small)

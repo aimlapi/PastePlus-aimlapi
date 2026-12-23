@@ -4,9 +4,11 @@ import SwiftUI
 import VisionKit
 
 struct ScreenshotOCRResult {
-    let analysis: ImageAnalysis
+    /// 在画面上直接选字用，要整张识别才有；分块识别的图先出文字，由截图面板随后补上，系统不收整张时就没有。
+    var analysis: ImageAnalysis?
     let transcript: String
-    let blocks: [StructuredOCRBlock]
+    /// 分块识别时已经拼好的逐行文字和位置。
+    let lines: [StructuredOCRBlock]?
 }
 
 enum ScreenshotOCRState: Equatable {
@@ -44,6 +46,47 @@ enum ScreenshotOCRService {
     }
 
     static func recognize(_ image: CGImage, preferredLocales: [String]) async throws -> ScreenshotOCRResult {
+        var pending = LiveTextLineLayout.tiles(width: image.width, height: image.height)
+        if pending.count == 1 {
+            let result = whole(try await analyze(image, preferredLocales: preferredLocales))
+            guard result.transcript.isEmpty, let halves = LiveTextLineLayout.halves(of: pending[0]) else { return result }
+            pending = halves
+        }
+
+        var tiles: [(frame: CGRect, lines: [LiveTextLine])] = []
+        while let frame = pending.first {
+            pending.removeFirst()
+            try Task.checkCancellation()
+            guard let tile = image.cropping(to: frame) else { continue }
+            let analysis = try await analyze(tile, preferredLocales: preferredLocales)
+            guard let blocks = blocks(in: analysis) else {
+                // 取不到位置就没法拼，退回整张识别。
+                return whole(try await analyze(image, preferredLocales: preferredLocales))
+            }
+            if blocks.isEmpty, let halves = LiveTextLineLayout.halves(of: frame) {
+                pending = halves + pending
+            } else {
+                tiles.append((frame, LiveTextLineLayout.lines(blocks, in: analysis.transcript)))
+            }
+        }
+        let lines = LiveTextLineLayout.merge(tiles, canvas: CGSize(width: image.width, height: image.height))
+        return ScreenshotOCRResult(
+            analysis: nil,
+            transcript: LiveTextLineLayout.transcript(of: lines),
+            lines: lines.map(\.block)
+        )
+    }
+
+    private static func whole(_ analysis: ImageAnalysis) -> ScreenshotOCRResult {
+        ScreenshotOCRResult(
+            analysis: analysis,
+            transcript: analysis.transcript.trimmingCharacters(in: .whitespacesAndNewlines),
+            lines: nil
+        )
+    }
+
+    /// 整张识别。高图可能漏字、什么都认不出，边长到 8192 还会报错；要文字请用 `recognize`。
+    static func analyze(_ image: CGImage, preferredLocales: [String]) async throws -> ImageAnalysis {
         guard ImageAnalyzer.isSupported else {
             throw ScreenshotOCRError.unsupported
         }
@@ -51,18 +94,76 @@ enum ScreenshotOCRService {
         var configuration = ImageAnalyzer.Configuration([.text])
         let supported = Set(ImageAnalyzer.supportedTextRecognitionLanguages)
         configuration.locales = preferredLocales.filter { supported.contains($0) }
-
-        let analysis = try await ImageAnalyzer().analyze(
-            image,
-            orientation: .up,
-            configuration: configuration
-        )
-        return ScreenshotOCRResult(
-            analysis: analysis,
-            transcript: analysis.transcript.trimmingCharacters(in: .whitespacesAndNewlines),
-            blocks: []
-        )
+        return try await ImageAnalyzer().analyze(image, orientation: .up, configuration: configuration)
     }
+
+    /// 识别一张图，返回逐行文字和位置（左上角原点，0...1）。
+    ///
+    /// 实时文本用的是系统进程里现成的模型，几百毫秒内完成。只有它用不了时（此 Mac 不支持、取不到位置）
+    /// 才改用 `OCRTextBoxService`，那条路要先编译模型，可能要等几十秒。
+    static func recognizeLines(in image: CGImage) async -> [StructuredOCRBlock] {
+        if let result = try? await recognize(image, preferredLocales: defaultPreferredLocales),
+           let lines = lines(in: result) {
+            return lines
+        }
+        return await recognizeLinesWithVision(in: image)
+    }
+
+    private static func recognizeLinesWithVision(in image: CGImage) async -> [StructuredOCRBlock] {
+        guard !Task.isCancelled else { return [] }
+        DiagnosticLogger.warn(.screenshot, "live text lines unavailable size=\(image.width)x\(image.height); using Vision helper")
+        return await Task.detached(priority: .userInitiated) {
+            OCRTextBoxService.recognize(in: image).map { box in
+                StructuredOCRBlock(text: box.text, x: box.x, y: box.y, width: box.width, height: box.height)
+            }
+        }.value
+    }
+
+    /// 从已有的识别结果里取逐行文字和位置，不重新识别；取不到位置时返回 nil。
+    static func lines(in result: ScreenshotOCRResult) -> [StructuredOCRBlock]? {
+        result.lines ?? result.analysis.flatMap { blocks(in: $0) }
+    }
+
+    /// `ImageAnalysis` 只公开纯文字，位置要向 `ImageAnalysisOverlayView` 的无障碍文字接口要。
+    private static func blocks(in analysis: ImageAnalysis) -> [StructuredOCRBlock]? {
+        guard !analysis.transcript.allSatisfy(\.isWhitespace) else { return [] }
+        let (window, view) = lineReader
+        view.analysis = analysis
+        defer { view.analysis = nil }
+        // 不先布局的话，取到的位置全是 0。
+        view.layoutSubtreeIfNeeded()
+
+        let elements = (view.accessibilityChildren() ?? []).compactMap { child -> LiveTextElement? in
+            guard let element = child as? NSAccessibilityProtocol,
+                  let text = element.accessibilityValue() as? String else { return nil }
+            return LiveTextElement(
+                text: text,
+                rangeOfLine: { element.accessibilityRange(forLine: $0) },
+                // 整块只有一行时用它自带的外框。按范围每查一次，系统都要把整张图的结果复制一遍，格子一多就要好几秒。
+                frameOfRange: { range in
+                    window.convertFromScreen(
+                        range.length == (text as NSString).length
+                            ? element.accessibilityFrame()
+                            : element.accessibilityFrame(for: range)
+                    )
+                }
+            )
+        }
+        guard let blocks = LiveTextLineLayout.blocks(from: elements, canvas: view.bounds.size),
+              !blocks.isEmpty else { return nil }
+        return blocks
+    }
+
+    /// 只用来换算坐标，不会显示出来。必须一直复用：每新建一个 `ImageAnalysisOverlayView`，系统就有约 2MB 不释放。
+    private static let lineReader: (window: NSWindow, view: ImageAnalysisOverlayView) = {
+        let view = ImageAnalysisOverlayView(frame: NSRect(x: 0, y: 0, width: 1000, height: 1000))
+        view.preferredInteractionTypes = [.textSelection]
+        view.setSupplementaryInterfaceHidden(true, animated: false)
+        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        return (window, view)
+    }()
 }
 
 struct ScreenshotLiveTextOverlay: NSViewRepresentable {

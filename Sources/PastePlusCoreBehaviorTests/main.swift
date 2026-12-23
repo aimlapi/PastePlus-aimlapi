@@ -245,6 +245,10 @@ struct PastePlusCoreBehaviorTests {
         modelEndpointPresetsAndParameterCompatibility()
         localAgentTimingFormattingAndStreamPhase()
         ocrTextBoxHelperWireAndDispatch()
+        liveTextLinesKeepVisualRowsAndPositions()
+        liveTextLinesRejectIncompleteLayout()
+        liveTextLinesFollowSystemTranscript()
+        liveTextTilesCoverOversizedImages()
         localAgentTimingRecognitionPhase()
         #if PASTEPLUS_DEBUG_TOOLS
         launchOptionsParsingAndSafetyGuards()
@@ -12775,6 +12779,188 @@ extension PastePlusCoreBehaviorTests {
         )
     }
 
+    /// 模拟实时文本的一个文字块：`lines` 是画面上的各行，`frames` 是对应外框（左下角原点）。
+    private static func liveTextElement(_ lines: [String], frames: [CGRect]) -> LiveTextElement {
+        var ranges: [NSRange] = []
+        var location = 0
+        for line in lines {
+            let length = (line as NSString).length
+            ranges.append(NSRange(location: location, length: length))
+            location += length + 1
+        }
+        return LiveTextElement(
+            text: lines.joined(separator: "\n"),
+            rangeOfLine: { $0 < ranges.count ? ranges[$0] : NSRange(location: NSNotFound, length: 0) },
+            frameOfRange: { range in ranges.firstIndex(of: range).map { frames[$0] } ?? .zero }
+        )
+    }
+
+    /// 复制为 TSV、AI 助手和翻译直接使用实时文本的结果：行、文字和坐标都要与画面一致。
+    private static func liveTextLinesKeepVisualRowsAndPositions() {
+        let canvas = CGSize(width: 1000, height: 1000)
+
+        // A wrapped paragraph is one element but must come back as one block per visual line, top-left based.
+        let paragraph = liveTextElement(
+            ["截图后可以直接识别文字 🎉", "再一键贴到屏幕上"],
+            frames: [CGRect(x: 100, y: 850, width: 400, height: 50), CGRect(x: 100, y: 780, width: 300, height: 50)]
+        )
+        let lines = LiveTextLineLayout.blocks(from: [paragraph], canvas: canvas) ?? []
+        expectEqual(lines.map(\.text), ["截图后可以直接识别文字 🎉", "再一键贴到屏幕上"])
+        expectTrue(abs(lines[0].x - 0.1) < 1e-9 && abs(lines[0].y - 0.1) < 1e-9)
+        expectTrue(abs(lines[0].width - 0.4) < 1e-9 && abs(lines[0].height - 0.05) < 1e-9)
+        expectTrue(abs(lines[1].y - 0.17) < 1e-9)
+
+        // Table cells arrive as separate elements; their positions alone must rebuild the grid.
+        let rows = [["姓名", "金额"], ["张三", "1,280.50"], ["Alice Wong", "960.00"]]
+        let cells = rows.enumerated().flatMap { row, columns in
+            columns.enumerated().map { column, text in
+                liveTextElement([text], frames: [CGRect(x: 50 + column * 450, y: 900 - row * 80, width: 120, height: 40)])
+            }
+        }
+        let table = LiveTextLineLayout.blocks(from: cells, canvas: canvas) ?? []
+        expectTrue(StructuredOCRFormatter.looksLikeTable(table))
+        expectEqual(
+            StructuredOCRFormatter.formatTable(table, format: .tsv),
+            "姓名\t金额\n张三\t1,280.50\nAlice Wong\t960.00"
+        )
+        expectEqual(LiveTextLineLayout.blocks(from: [], canvas: canvas), [])
+    }
+
+    /// 取不到完整的行或位置时必须整体放弃，不能悄悄丢字或给出错误坐标。
+    private static func liveTextLinesRejectIncompleteLayout() {
+        let canvas = CGSize(width: 1000, height: 1000)
+        let frame = CGRect(x: 10, y: 10, width: 100, height: 20)
+        func blocks(
+            _ text: String,
+            frame: CGRect = frame,
+            rangeOfLine: @escaping (Int) -> NSRange
+        ) -> [StructuredOCRBlock]? {
+            LiveTextLineLayout.blocks(
+                from: [LiveTextElement(text: text, rangeOfLine: rangeOfLine, frameOfRange: { _ in frame })],
+                canvas: canvas
+            )
+        }
+        let none = NSRange(location: NSNotFound, length: 0)
+        let whole: (Int) -> NSRange = { $0 == 0 ? NSRange(location: 0, length: 5) : none }
+
+        expectEqual(blocks("hello", rangeOfLine: whole)?.map(\.text), ["hello"])
+        // Line API missing, or always answering an empty range (must also terminate).
+        expectEqual(blocks("hello") { _ in none }, nil)
+        expectEqual(blocks("hello") { _ in NSRange(location: 0, length: 0) }, nil)
+        // Text after the last line, text skipped between lines, and out-of-bounds or repeated ranges.
+        expectEqual(blocks("hello world", rangeOfLine: whole), nil)
+        expectEqual(blocks("hello world") { $0 == 0 ? NSRange(location: 6, length: 5) : none }, nil)
+        expectEqual(blocks("hello") { _ in NSRange(location: 0, length: 9) }, nil)
+        expectEqual(blocks("hello\nworld") { _ in NSRange(location: 0, length: 5) }, nil)
+        // No usable position: view not laid out, infinite, or outside the picture.
+        expectEqual(blocks("hello", frame: .zero, rangeOfLine: whole), nil)
+        expectEqual(blocks("hello", frame: CGRect(x: CGFloat.infinity, y: 0, width: 1, height: 1), rangeOfLine: whole), nil)
+        expectEqual(blocks("hello", frame: CGRect(x: 5000, y: 10, width: 100, height: 20), rangeOfLine: whole), nil)
+    }
+
+    /// 段落折行、代码和列表换行都照系统给的全文还原；对不上时也不能丢字。
+    private static func liveTextLinesFollowSystemTranscript() {
+        let rows = ["截图后直接识别，", "不用等待。", "Copy the table", "as TSV.", "let a = 1"].map {
+            StructuredOCRBlock(text: $0, x: 0, y: 0, width: 1, height: 0.1)
+        }
+        let transcript = "截图后直接识别，不用等待。\nCopy the table as TSV.\nlet a = 1"
+        let lines = LiveTextLineLayout.lines(rows, in: transcript)
+        expectEqual(lines.map(\.separator), ["\n", "", "\n", " ", "\n"])
+        expectEqual(LiveTextLineLayout.transcript(of: lines), transcript)
+
+        let mismatched = LiveTextLineLayout.lines(rows, in: "Something else")
+        expectEqual(LiveTextLineLayout.transcript(of: mismatched), rows.map(\.text).joined(separator: "\n"))
+    }
+
+    /// 太高或太宽的图分块识别：每块都在系统上限内，拼回来的每一行不多不少、位置正确，段落也接得上。
+    private static func liveTextTilesCoverOversizedImages() {
+        typealias Row = (text: String, frame: CGRect, separator: String)
+        // What each tile reports: whole rows a few pixels off, cut ones as noise.
+        func seen(_ rows: [Row], in tiles: [CGRect]) -> [(frame: CGRect, lines: [LiveTextLine])] {
+            tiles.enumerated().map { index, tile in
+                (tile, rows.filter { $0.frame.intersects(tile) }.map { row in
+                    let visible = row.frame.intersection(tile)
+                    return LiveTextLine(
+                        block: StructuredOCRBlock(
+                            text: visible == row.frame ? row.text : "cut",
+                            x: (visible.minX - tile.minX) / tile.width,
+                            y: (visible.minY - tile.minY + (index.isMultiple(of: 2) ? 3 : -3)) / tile.height,
+                            width: visible.width / tile.width,
+                            height: visible.height / tile.height
+                        ),
+                        separator: row.separator
+                    )
+                })
+            }
+        }
+        // A column of 30px rows; every fifth one starts a new paragraph, the others are wrapped.
+        func column(_ name: String, x: Int, height: Int) -> [Row] {
+            stride(from: 5, to: height - 30, by: 47).enumerated().map { index, y in
+                ("\(name)\(index).", CGRect(x: x, y: y, width: 400, height: 30), index.isMultiple(of: 5) ? "\n" : "")
+            }
+        }
+
+        // Full-screen captures up to a 4K display stay in one piece, unless the system sees no text in them.
+        let screen = CGRect(x: 0, y: 0, width: 3456, height: 2234)
+        expectEqual(LiveTextLineLayout.tiles(width: 3456, height: 2234), [screen])
+        expectEqual(LiveTextLineLayout.halves(of: screen), [
+            CGRect(x: 0, y: 0, width: 3456, height: 1217),
+            CGRect(x: 0, y: 1017, width: 3456, height: 1217)
+        ])
+        expectEqual(LiveTextLineLayout.halves(of: CGRect(x: 0, y: 0, width: 1600, height: 1000)), nil)
+        expectEqual(LiveTextLineLayout.halves(of: CGRect(x: 0, y: 0, width: 3456, height: 700)), nil)
+        for (width, height) in [(1200, 2401), (2400, 16_384), (10_240, 2880), (16_383, 8192)] {
+            let canvas = CGSize(width: width, height: height)
+            let tiles = LiveTextLineLayout.tiles(width: width, height: height)
+            expectTrue(tiles.count > 1 && tiles.allSatisfy { $0.width < 8192 && $0.height <= 1800 })
+
+            let rows = Set(tiles.map(\.minX)).sorted().flatMap { column("\(Int($0))-", x: Int($0) + 40, height: height) }
+            let merged = LiveTextLineLayout.merge(seen(rows, in: tiles), canvas: canvas)
+            expectEqual(merged.map(\.block.text), rows.map(\.text))
+            expectEqual(
+                LiveTextLineLayout.transcript(of: merged),
+                rows.map { $0.separator + $0.text }.joined().trimmingCharacters(in: .newlines)
+            )
+            expectTrue(zip(merged.map(\.block), rows.map(\.frame)).allSatisfy { block, frame in
+                abs(block.x * canvas.width - frame.minX) < 0.01 && abs(block.y * canvas.height - frame.minY) < 3.01
+                    && abs(block.width * canvas.width - 400) < 0.01 && abs(block.height * canvas.height - 30) < 0.01
+            })
+        }
+
+        // Side-by-side columns are each read to the end, and so is an article next to a short sidebar.
+        // A chat with bubbles on both sides keeps its order, also when a tile reports the last ones side by side.
+        let canvas = CGSize(width: 1200, height: 5000)
+        let tiles = LiveTextLineLayout.tiles(width: 1200, height: 5000)
+        let columns = column("L", x: 60, height: 5000) + column("R", x: 640, height: 5000)
+        let chat = column("M", x: 60, height: 5000).enumerated().map { index, row -> Row in
+            (row.text, row.frame.offsetBy(dx: index % 7 < 3 ? 0 : 580, dy: 0), "\n")
+        }
+        let sideways = chat[..<34] + chat[35...36] + [chat[34]] + chat[37...]
+        for rows in [columns, column("L", x: 60, height: 5000) + column("R", x: 640, height: 900), chat, Array(sideways)] {
+            let merged = LiveTextLineLayout.merge(seen(rows, in: tiles), canvas: canvas)
+            expectEqual(
+                LiveTextLineLayout.transcript(of: merged),
+                rows.map { $0.separator + $0.text }.joined().trimmingCharacters(in: .newlines)
+            )
+        }
+
+        // A two-column paper is read page by page, although each tile reports its columns across the page break.
+        let paper = columns.filter { Int($0.frame.minY) % 1500 < 1200 }
+        let pages = Dictionary(grouping: paper) { Int($0.frame.minY) / 1500 }.sorted { $0.key < $1.key }.flatMap(\.value)
+        expectEqual(
+            LiveTextLineLayout.merge(seen(paper, in: tiles), canvas: canvas).map(\.block.text),
+            pages.map(\.text)
+        )
+
+        // One column ends right at the cut: the wrapped text of the other one never runs into it.
+        let ended = column("L", x: 60, height: 5000) + column("R", x: 640, height: 1700)
+        let merged = LiveTextLineLayout.merge(seen(ended, in: tiles), canvas: canvas)
+        expectEqual(merged.count, ended.count)
+        expectTrue(LiveTextLineLayout.transcript(of: merged).split(separator: "\n").allSatisfy {
+            !($0.contains("L") && $0.contains("R"))
+        })
+    }
+
     private static func localAgentTimingRecognitionPhase() {
         // CLI call + slow first-time text recognition: recognition is its own segment and counted in the total.
         let cliCall = LocalAgentTiming(totalSeconds: 7.0, invocationSeconds: 1.8, thinkingSeconds: 5.2)
@@ -12831,11 +13017,7 @@ extension PastePlusCoreBehaviorTests {
                 "调用 2s"
             )
             expectEqual(LocalAgentTiming.liveRecognitionSummary(elapsedSeconds: 12.7), "识别 12s")
-            expectEqual(LocalAgentTiming.recognitionStatusText(elapsedSeconds: 1), "正在识别文字…")
-            expectEqual(
-                LocalAgentTiming.recognitionStatusText(elapsedSeconds: 3),
-                "首次识别需准备模型，可能要 30 秒以上…"
-            )
+            expectEqual(LocalAgentTiming.recognitionStatusText, "正在识别文字…")
         }
         AppLocalization.withResolvedLanguage(.en) {
             expectEqual(
@@ -12843,7 +13025,7 @@ extension PastePlusCoreBehaviorTests {
                 "52s (OCR 45.0s · CLI 1.8s · Model 5s)"
             )
             expectEqual(LocalAgentTiming.liveRecognitionSummary(elapsedSeconds: 4), "OCR 4s")
-            expectEqual(LocalAgentTiming.recognitionStatusText(elapsedSeconds: 0.5), "Recognizing text…")
+            expectEqual(LocalAgentTiming.recognitionStatusText, "Recognizing text…")
         }
 
         // Recognition longer than the reported total is clamped instead of producing negative call time.

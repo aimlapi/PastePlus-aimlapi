@@ -4,7 +4,10 @@ import ImageIO
 import PastePlusAgentWire
 import UniformTypeIdentifiers
 
-/// 逐行带坐标的文字识别（AI 画面助手、原位翻译排版、MCP 标注）。
+/// 实时文本用不了时的备用识别（见 `ScreenshotOCRService.recognizeLines`），平时不会走到。
+///
+/// Vision 在我们自己的进程里识别前要先编译模型，换了应用版本或图片尺寸都会重来，一次几十秒；
+/// 所以只要实时文本可用就不要直接调用这里。
 ///
 /// 识别放在随包的 `pasteplus` 辅助进程里做：Vision 模型约 40MB，留在主进程里会一直不释放，
 /// 放到子进程后识别完随进程退出归还；Vision 崩溃也不会带崩主程序。
