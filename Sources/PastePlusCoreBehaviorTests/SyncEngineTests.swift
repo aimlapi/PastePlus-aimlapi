@@ -46,6 +46,7 @@ enum SyncEngineTests {
         ("removal", removedDeviceLosesAccess),
         ("removal while offline", offlineDevicesLearnAboutRemoval),
         ("concurrent removal", concurrentRemovalsConverge),
+        ("retired keys", retiredKeysAreLimited),
         ("leaving", leavingForgetsEverything),
         ("cloned identity", clonedIdentityIsReplaced),
         ("switches", sendingAndReceivingCanBeTurnedOff),
@@ -801,6 +802,32 @@ enum SyncEngineTests {
         try await d.restart()
         d.engine.connect(to: a.endpoint)
         await d.expect("丁也得知自己被移除") { !$0.status.isConfigured }
+    }
+
+    /// 换过很多次钥匙以后，旧的只留最近几把：每次握手都要逐把试，系统的密码库也放不下太多。
+    private static func retiredKeysAreLimited() async throws {
+        struct Stored: Codable {
+            struct Retired: Codable { var seed: Data; var retiredAt: Int64 }
+            var deviceID: String, privateKey: Data, seed: Data?, retired: [Retired]
+        }
+        let devices = try await space("甲", "乙")
+        defer { devices.forEach { $0.shutDown() } }
+        let (a, b) = (devices[0], devices[1])
+        func stored() throws -> Stored { try JSONDecoder().decode(Stored.self, from: a.secrets.read()!) }
+        a.engine.stop()
+        var secrets = try stored()
+        let current = secrets.seed!
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        secrets.retired = (0..<20).map { .init(seed: SyncSpaceKey().seed, retiredAt: now - Int64($0) * 1000) }
+        try a.secrets.write(JSONEncoder().encode(secrets))
+        try await a.restart()
+        a.engine.remove(device: b.status.deviceID)
+        await a.expect("名单更新") { $0.status.devices.isEmpty }
+        let kept = try stored().retired.map(\.seed)
+        expectEqual(kept, [current] + secrets.retired.prefix(15).map(\.seed))
+        // 刚换掉的那把还认得，乙才能得知自己被移除。
+        b.engine.connect(to: a.endpoint)
+        await b.expect("得知自己被移除") { !$0.status.isConfigured && $0.status.issues == [.removed] }
     }
 
     private static func leavingForgetsEverything() async throws {

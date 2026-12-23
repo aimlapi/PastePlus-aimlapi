@@ -1,8 +1,15 @@
 import Foundation
 
-public enum SyncPlatform: String, Codable, Sendable {
-    case mac
-    case windows = "win"
+/// 设备的系统。以后会有新的平台，这个版本不认识也不能拒收整条消息，转告别人时还要原样保留。
+public struct SyncPlatform: RawRepresentable, Hashable, Codable, Sendable {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public static let mac = SyncPlatform(rawValue: "mac")
+    public static let windows = SyncPlatform(rawValue: "win")
 }
 
 /// 把对方发来的相对路径变成能在本机安全创建的相对路径。

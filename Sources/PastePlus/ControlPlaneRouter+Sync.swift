@@ -124,7 +124,7 @@ extension ControlPlaneRouter {
             "issues": .array(status.issues.map { .string("\($0)") }),
             "devices": .array(status.devices.map { device in
                 .object([
-                    "id": .string(device.id), "name": .string(device.name), "platform": .string("\(device.platform)"),
+                    "id": .string(device.id), "name": .string(device.name), "platform": .string(device.platform.rawValue),
                     "connection": .string("\(device.connection)")
                 ])
             }),

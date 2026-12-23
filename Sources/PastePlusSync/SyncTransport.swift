@@ -225,7 +225,7 @@ final class SyncTransport: @unchecked Sendable {
         let found: [SyncNearbyDevice] = isBrowsingForPairing ? results.compactMap { name, result in
             guard let label = result.text[Key.pairingName], !label.isEmpty else { return nil }
             return SyncNearbyDevice(
-                id: name, name: SyncEngine.cleanName(label), platform: SyncPlatform(rawValue: result.text[Key.platform] ?? "") ?? .mac
+                id: name, name: SyncEngine.cleanName(label), platform: result.text[Key.platform].map(SyncPlatform.init(rawValue:)) ?? .mac
             )
         }.sorted { ($0.name, $0.id) < ($1.name, $1.id) } : []
         guard found != nearby else { return }

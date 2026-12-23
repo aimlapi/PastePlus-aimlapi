@@ -162,7 +162,7 @@ public struct SyncDeviceRecord: Codable, Equatable, Sendable, Identifiable {
 
     package var isValid: Bool {
         id.count == 16 && Data(syncHex: id) != nil && publicKey.count == 32 && !name.isEmpty
-            && name.count <= 128 && addresses.count <= 64
+            && name.count <= 128 && platform.rawValue.count <= 32 && addresses.count <= 64
     }
 
     /// 合并另一台设备手里的同一条记录：名字和地址各取较新的。

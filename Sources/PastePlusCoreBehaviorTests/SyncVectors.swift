@@ -48,6 +48,8 @@ struct SyncVectors: Codable {
     var policy: [PolicyStep]
     /// 每种消息的元数据样本。
     var messages: [String]
+    /// 配对时每一步的消息样本。
+    var pairingMessages: [String]
 
     static func load() throws -> SyncVectors {
         guard let url = Bundle.module.url(forResource: "sync-vectors-v1", withExtension: "json", subdirectory: "Fixtures") else {
@@ -191,13 +193,15 @@ extension SyncVectors {
             noise: noise, spaceKeys: spaceKeys, recoveryInputs: inputs.map { .init(input: $0, result: recoveryResult($0)) },
             pairingCodes: pairing, timestamps: timestamps,
             textFingerprints: texts.map { .init(value: $0, fingerprint: SyncFingerprint.text($0)) },
-            pixelFingerprints: [.init(width: 2, height: 1, rgba: "ff0000ff00ff0080", fingerprint: SyncFingerprint.pixels(width: 2, height: 1, rgba: hex("ff0000ff00ff0080")))],
+            pixelFingerprints: [(2, 1, "ff0000ff00ff0080"), (3, 2, (0..<24).map { String(format: "%02x", $0 * 11) }.joined())].map {
+                .init(width: $0.0, height: $0.1, rgba: $0.2, fingerprint: SyncFingerprint.pixels(width: $0.0, height: $0.1, rgba: hex($0.2)))
+            },
             fileFingerprints: files.map { .init(items: $0, fingerprint: SyncFingerprint.files($0)) },
             envelopes: envelopes, chunks: chunks,
             fileNames: pathSets.map { .init(paths: $0, mac: fileNameResults($0, .mac), windows: fileNameResults($0, .windows)) },
             addresses: hosts.map { .init(host: $0, kind: SyncAddress.kind(of: $0).rawValue) },
             endpoints: typed.map { let e = SyncEndpoint(userInput: $0); return .init(input: $0, host: e?.host, port: e.map { Int($0.port) }) },
-            policy: policyTrace(), messages: try messageSamples()
+            policy: policyTrace(), messages: try messageSamples(), pairingMessages: try pairingSamples()
         )
     }
 
@@ -237,11 +241,18 @@ extension SyncVectors {
         }
     }
 
+    private static let sampleDevice = SyncDeviceRecord(
+        id: "a1b2c3d4e5f60718", name: "书房的 Mac", renamedAt: 5, platform: .mac, publicKey: Data(repeating: 3, count: 32),
+        addedAt: 1, addresses: [SyncEndpoint(host: "192.168.1.5")], addressesAt: 9
+    )
+
     private static func messageSamples() throws -> [String] {
         let id = SyncTimestamp("1766500000123-0000-a1b2c3d4e5f60718")!
-        let device = SyncDeviceRecord(
-            id: "a1b2c3d4e5f60718", name: "书房的 Mac", renamedAt: 5, platform: .mac, publicKey: Data(repeating: 3, count: 32),
-            addedAt: 1, addresses: [SyncEndpoint(host: "192.168.1.5")], addressesAt: 9
+        let device = sampleDevice
+        // 以后才有的平台：这个版本不认识，也要能读出来并原样转告别人。
+        let phone = SyncDeviceRecord(
+            id: "ffeeddccbbaa0099", name: "\"手机\" \\ /", renamedAt: 6, platform: SyncPlatform(rawValue: "ios"),
+            publicKey: Data(repeating: 0xFB, count: 32), addedAt: 2
         )
         let event = SyncClipEvent(
             id: id, fingerprint: "00ff", representations: [
@@ -256,12 +267,23 @@ extension SyncVectors {
         )
         let samples: [SyncMessage] = [
             .hello(SyncHello(device: device.id, epoch: 3, keyID: "0011223344556677", purpose: .bulk, instance: "ab")),
-            .info(SyncInfo(devices: [device], removed: ["ffffffffffffffff"], clock: id, latest: .init(id: id, age: 1500))),
+            .info(SyncInfo(devices: [device, phone], removed: ["ffffffffffffffff"], clock: id, latest: .init(id: id, age: 1500))),
             .info(SyncInfo(devices: [], removed: [], clock: nil, latest: nil)),
             .clip(event, body: Data()), .ack(id), .want(id), .fetch(SyncFetch(blob: "00112233445566ff", index: 4)), .dial,
             .rekey(SyncRekey(epoch: 4, seed: Data(repeating: 4, count: 19), devices: [device], removed: [])), .bye(.outdatedCode),
         ]
         return try samples.map { String(decoding: try $0.encoded().meta, as: UTF8.self) }
+    }
+
+    private static func pairingSamples() throws -> [String] {
+        let value = Data((0..<32).map { UInt8($0 * 8) })
+        let samples: [SyncPairingMessage] = [
+            .init(step: .offer, name: "书房的 Mac", platform: .mac, value: value), .init(step: .nonce, name: "PC", platform: .windows, value: value),
+            .init(step: .reveal, value: value), .init(step: .confirm, device: sampleDevice),
+            .init(step: .welcome, space: SyncRekey(epoch: 2, seed: Data(repeating: 4, count: 19), devices: [sampleDevice], removed: ["ffffffffffffffff"])),
+            .init(step: .done), .init(step: .cancel),
+        ]
+        return try samples.map { String(decoding: try SyncJSON.encode($0), as: UTF8.self) }
     }
 
     static func write(noisePath: String, to path: String) throws {
@@ -327,6 +349,10 @@ extension SyncVectors {
             expectEqual(String(decoding: try decoded.encoded().meta, as: UTF8.self), sample)
         }
         if case .unknown = try SyncMessage(meta: Data(#"{"type":"future","x":1}"#.utf8), body: Data()) {} else { fatalError("不认识的消息应当忽略") }
+        for sample in pairingMessages {
+            let decoded = try SyncJSON.decode(SyncPairingMessage.self, from: Data(sample.utf8))
+            expectEqual(String(decoding: try SyncJSON.encode(decoded), as: UTF8.self), sample)
+        }
     }
 
     private static func checkNoise(_ vector: Noise) throws {

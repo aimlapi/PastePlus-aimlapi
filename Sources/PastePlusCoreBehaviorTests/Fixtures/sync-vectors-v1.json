@@ -90,7 +90,7 @@
       },
       "index" : 1,
       "plain" : "30313233343536373839",
-      "sealed" : "xgcLziZFuYssKQpM+aIrsBw0hXArtv3xwCn+bhep2dcmh/ryYTk=",
+      "sealed" : "5nAvjOW7dhc4iZHFvP8Cwbms3LWwdKkQDCYMEWDapt3wbbDGw/Q=",
       "writer" : "swift"
     }
   ],
@@ -173,7 +173,7 @@
       },
       "key" : "400edcaa2c32ae657cb4f16d8a14ecdb231fea47e013837739ab60f7a9f6a79b",
       "meta" : "{\"type\":\"test\"}",
-      "sealed" : "UFBFMQAAAFp7ImZyb20iOiJhMWIyYzNkNGU1ZjYwNzE4IiwiayI6ImE1YmU2OWJkODIyZThlZWYiLCJtaWQiOiIwMDAwMDAwMDAwMDAwMDAwIiwidG8iOiIqIiwidiI6MX3bX/5RYN3icYaUL9KzIfoKmBiKSJbKusVYOKwwJjhPhmJ71/95GXonp4AVaoSlJdGM2ufCNr43ryUTh8UmujSlbzuALu4yMEo8WxuP6nkWXCaaJibblGfqB66NR+/XC21mBr3eiFUA8kjffkiTFsxmW6h06zvrRJGZRW1F7y5Vuk94gLJizLaZRH+tvEZY+4k+kp66GIwYPZ3O4NGAfSfWejuGMXOGWh7fQm02+M0P+34OTLkSsHYrdnDOfu3Kbtd5nGnqm7kOUJ6UHZe3wn2fKm8uyWpd3yCwiehb4VMR/3R4rl8HFwjmsAkG+tNhCeZ3OYVhn3gtU3qeKXzFj91Pc8saCKuGkReZT7lbLjCgCcK6Z2q1fZvcgDOSsQ==",
+      "sealed" : "UFBFMQAAAFp7ImZyb20iOiJhMWIyYzNkNGU1ZjYwNzE4IiwiayI6ImE1YmU2OWJkODIyZThlZWYiLCJtaWQiOiIwMDAwMDAwMDAwMDAwMDAwIiwidG8iOiIqIiwidiI6MX33bbn29vCUAVk/wv3UAcP/G9Tc8jlLvhujU3JKSv0zkFgDs60nR+qLT0sJPNnpvX4BGHRjOiNY6VxwWdlLawNELYEfmi52bc9+SYulOcqCa+78JQPDhu7yjt4eB6H1zN1dco+Bydk5eFT9VVQ0g7EnkgrpaCvQjP2dBIjS2uL+PvuWkvmYRprRPRYt9FKfQL4bdNMLiT4Cwcr/U6gE919Sn3Erf4Jxta15RMnxkfygoTs0bcoMA/cfz8YmuYdx61D7S9FJz4Rv2Pz3e28rZ+xvyOJGBpUwZzpNH7sCS94FrZdb1fm8mpqrcbFMLc5bjSe1SCWGukwGGPch04vi9kqxnt8RqylBrMRUsce4Fuwga9ZR7iQVIL9REw+Q/g==",
       "writer" : "swift"
     },
     {
@@ -187,7 +187,7 @@
       },
       "key" : "400edcaa2c32ae657cb4f16d8a14ecdb231fea47e013837739ab60f7a9f6a79b",
       "meta" : "{\"type\":\"test\"}",
-      "sealed" : "UFBFMQAAAGl7ImZyb20iOiJhMWIyYzNkNGU1ZjYwNzE4IiwiayI6ImE1YmU2OWJkODIyZThlZWYiLCJtaWQiOiIwMDAwMDAwMDAwMDAwMDAxIiwidG8iOiIxMTIyMzM0NDU1NjY3Nzg4IiwidiI6MX2ReRGm+4QgLxbwMKP0a5fX+6B1hnbiEXRmeCjEsqzuO3b92S3YP+d9aBWjvJZZJPLL8lDGtjpi9eX350ixeo6Yfg5+oEWbM4jAS2mlS6j979hvocdMuCOtx11X14HEuVkUSIfsccIHFdE79NGbkieEgiAkia0octfH2rRRIpOywcdKhqot4nKifYjOcM4AGSXK7UdiXsOvo9qHMcz5yZ5x6OYLnq5H95tdKdxc4lRAwi85JADPe3LOZGhe/nr2nQEV88AzK9+mybVS3LQ+mu+nZrqitf3wUv22wDhUFM9ccdOH8GbFOSZelSDUnw7V9rHKa9Kt5kpiatUPMyuRG0TJqn1V26dE8FworHVUTlsHnlROJ3ktoHCxxPLoYA==",
+      "sealed" : "UFBFMQAAAGl7ImZyb20iOiJhMWIyYzNkNGU1ZjYwNzE4IiwiayI6ImE1YmU2OWJkODIyZThlZWYiLCJtaWQiOiIwMDAwMDAwMDAwMDAwMDAxIiwidG8iOiIxMTIyMzM0NDU1NjY3Nzg4IiwidiI6MX2LMhHo5SShMFaV1BOUciFy+Yf5SGBez+85rSZdwaqD1N+Q+JMlcx7cMLiMUTnbTvdc1vq4OokgZiflq/SGbh/enec/AabJ6AtQHQLJQHzYrGHlIdOVDsBQMYm7O2s346azHXkclqQ61CU6BJgmEm62QQKB5uVrKuIe3JBGvO0J6x6ecx0xGvQqq17Cg0IZ3dUuIAoaQo569VZixxzDxC0oYA8JzOoYFMx4MPfC8v2syJTMzhKUmXeQTfacvlJxsn3ba8n6wHWzKly/ClxCNTOYZXxdIJqLBgXbaNdHBd79E3Fo4/kKa9jvvfIFmi2aGpO/DLDSMVXAiA65SgaPDleLxqoPPtJQCgL7tDmaoKU3c5MGD1wS9/FHOOQeIg==",
       "writer" : "swift"
     },
     {
@@ -201,7 +201,7 @@
       },
       "key" : "400edcaa2c32ae657cb4f16d8a14ecdb231fea47e013837739ab60f7a9f6a79b",
       "meta" : "{\"type\":\"test\"}",
-      "sealed" : "UFBFMQAAAGl7ImZyb20iOiJhMWIyYzNkNGU1ZjYwNzE4IiwiayI6ImE1YmU2OWJkODIyZThlZWYiLCJtaWQiOiIwMDAwMDAwMDAwMDAwMDAyIiwidG8iOiIxMTIyMzM0NDU1NjY3Nzg4IiwidiI6MX0X0Qfehus8jBfoghp84/CClFsNw3M5bzs1l1LnwwZeBxxjZJt+sytOfJjpShz+c+n7VX13bACP4XHA/+GAVTUUrEiilFaokxYKq1/OLCaw4J18V+1NhsczBJh1q+TYkZ2rBxAaVR8kax2BbVo6/2XLwsgJsXIZ8xmUlLWMbw6pIfM+8nriiOsvIqGNVoWDAsQ/H0tsQOXFmhwVXZ/9xbPQmU2t94/CXxjrsDY9F88tl5KdOonQGP2MUvAW+bXSxsVWhbOmDiXn1bFJcCiM/6Le4lKXBgeCbO94LII4l86HTFOOriU07igU3LGhsAfwqgFlDAnBq3cyGAHvHPhjsaDdrMD29uGnbqgiSxHltJ6Ck/syDGrnDr+c9FUtvg==",
+      "sealed" : "UFBFMQAAAGl7ImZyb20iOiJhMWIyYzNkNGU1ZjYwNzE4IiwiayI6ImE1YmU2OWJkODIyZThlZWYiLCJtaWQiOiIwMDAwMDAwMDAwMDAwMDAyIiwidG8iOiIxMTIyMzM0NDU1NjY3Nzg4IiwidiI6MX0SniP8ZL7Vjlc/BYS9tWq1YKYJKW53KENypOIDbhxeb/KabgRhv42kEmtvynkOiq4JQv813y4cC5+5/JOxWQPfGE9FlyLethZR7vslAWAsDbfyeB++x/BKJU4bMrBq3QXyk+5c+jKokVv4kBe8p/RgoKLZwqyLpRj9VQ3RMgtXk9/YhTaO8UHcEYOrr8l0kM47GA+Xnv5ABF2c5GHkL1r+9HWVkP0BcRNV//KwtoYG8Ppp6cmTyPrBOV2dusz+H3i0dBONtgF/hb8k0vPPaNizNnCcwxsjIO8I4JFLqpdtyhho+aEfmsbZG76rJtF18zhK0nTZ3MHS1vDtlAQPzrwUbWs5MK6A61PoErdSwROui6oRTW2AhtBsbBinsQ==",
       "writer" : "swift"
     }
   ],
@@ -445,7 +445,7 @@
   ],
   "messages" : [
     "{\"device\":\"a1b2c3d4e5f60718\",\"epoch\":3,\"instance\":\"ab\",\"keyID\":\"0011223344556677\",\"purpose\":\"bulk\",\"type\":\"hello\"}",
-    "{\"clock\":\"1766500000123-0000-a1b2c3d4e5f60718\",\"devices\":[{\"addedAt\":1,\"addrs\":[{\"host\":\"192.168.1.5\",\"port\":47823}],\"addrsAt\":9,\"id\":\"a1b2c3d4e5f60718\",\"name\":\"书房的 Mac\",\"os\":\"mac\",\"pub\":\"AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=\",\"renamedAt\":5}],\"latest\":{\"age\":1500,\"id\":\"1766500000123-0000-a1b2c3d4e5f60718\"},\"removed\":[\"ffffffffffffffff\"],\"type\":\"info\"}",
+    "{\"clock\":\"1766500000123-0000-a1b2c3d4e5f60718\",\"devices\":[{\"addedAt\":1,\"addrs\":[{\"host\":\"192.168.1.5\",\"port\":47823}],\"addrsAt\":9,\"id\":\"a1b2c3d4e5f60718\",\"name\":\"书房的 Mac\",\"os\":\"mac\",\"pub\":\"AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=\",\"renamedAt\":5},{\"addedAt\":2,\"addrs\":[],\"addrsAt\":0,\"id\":\"ffeeddccbbaa0099\",\"name\":\"\\\"手机\\\" \\\\ /\",\"os\":\"ios\",\"pub\":\"+/v7+/v7+/v7+/v7+/v7+/v7+/v7+/v7+/v7+/v7+/s=\",\"renamedAt\":6}],\"latest\":{\"age\":1500,\"id\":\"1766500000123-0000-a1b2c3d4e5f60718\"},\"removed\":[\"ffffffffffffffff\"],\"type\":\"info\"}",
     "{\"devices\":[],\"removed\":[],\"type\":\"info\"}",
     "{\"fp\":\"00ff\",\"id\":\"1766500000123-0000-a1b2c3d4e5f60718\",\"reps\":[{\"len\":5,\"t\":\"text/plain\"},{\"blob\":{\"id\":\"00112233445566ff\",\"key\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\",\"size\":9},\"t\":\"image/png\"},{\"files\":[{\"d\":true,\"n\":\"a\"},{\"m\":7,\"n\":\"a/run.sh\",\"q\":true,\"s\":3,\"x\":true},{\"l\":\"run.sh\",\"n\":\"a/link\"}],\"t\":\"files\"}],\"src\":{\"app\":\"Safari\"},\"type\":\"clip\"}",
     "{\"id\":\"1766500000123-0000-a1b2c3d4e5f60718\",\"type\":\"ack\"}",
@@ -553,12 +553,27 @@
       "transcript" : "0909090909090909090909090909090909090909090909090909090909090909"
     }
   ],
+  "pairingMessages" : [
+    "{\"name\":\"书房的 Mac\",\"os\":\"mac\",\"step\":\"offer\",\"value\":\"AAgQGCAoMDhASFBYYGhweICIkJigqLC4wMjQ2ODo8Pg=\"}",
+    "{\"name\":\"PC\",\"os\":\"win\",\"step\":\"nonce\",\"value\":\"AAgQGCAoMDhASFBYYGhweICIkJigqLC4wMjQ2ODo8Pg=\"}",
+    "{\"step\":\"reveal\",\"value\":\"AAgQGCAoMDhASFBYYGhweICIkJigqLC4wMjQ2ODo8Pg=\"}",
+    "{\"device\":{\"addedAt\":1,\"addrs\":[{\"host\":\"192.168.1.5\",\"port\":47823}],\"addrsAt\":9,\"id\":\"a1b2c3d4e5f60718\",\"name\":\"书房的 Mac\",\"os\":\"mac\",\"pub\":\"AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=\",\"renamedAt\":5},\"step\":\"confirm\"}",
+    "{\"space\":{\"devices\":[{\"addedAt\":1,\"addrs\":[{\"host\":\"192.168.1.5\",\"port\":47823}],\"addrsAt\":9,\"id\":\"a1b2c3d4e5f60718\",\"name\":\"书房的 Mac\",\"os\":\"mac\",\"pub\":\"AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=\",\"renamedAt\":5}],\"epoch\":2,\"removed\":[\"ffffffffffffffff\"],\"seed\":\"BAQEBAQEBAQEBAQEBAQEBAQEBA==\"},\"step\":\"welcome\"}",
+    "{\"step\":\"done\"}",
+    "{\"step\":\"cancel\"}"
+  ],
   "pixelFingerprints" : [
     {
       "fingerprint" : "i2x1.0646b31ea1cffa5911a9abd5bc400b13",
       "height" : 1,
       "rgba" : "ff0000ff00ff0080",
       "width" : 2
+    },
+    {
+      "fingerprint" : "i3x2.96cb8f57baceb04a042bee4754cfc09c",
+      "height" : 2,
+      "rgba" : "000b16212c37424d58636e79848f9aa5b0bbc6d1dce7f2fd",
+      "width" : 3
     }
   ],
   "policy" : [

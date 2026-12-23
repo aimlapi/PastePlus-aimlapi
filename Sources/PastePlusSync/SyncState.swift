@@ -45,6 +45,8 @@ struct SyncState: Codable {
 /// 读写本机状态。只在引擎的队列上使用。
 final class SyncVault {
     static let retiredKeyLifetime: Int64 = 30 * 24 * 3600 * 1000
+    /// 每次握手都要逐把试，Windows 凭据管理器一项也只能存 2560 字节，所以不能无限攒下去。
+    static let maximumRetiredKeys = 16
 
     private let file: URL
     private let secretStore: SyncSecretStore
@@ -86,6 +88,7 @@ final class SyncVault {
     func adopt(_ key: SyncSpaceKey, epoch: Int, now: Int64) throws {
         if let space, space != key { retired.insert((space, now), at: 0) }
         retired.removeAll { $0.key == key || now - $0.retiredAt >= Self.retiredKeyLifetime }
+        retired = Array(retired.prefix(Self.maximumRetiredKeys))
         space = key
         state.epoch = epoch
         try saveSecrets()
