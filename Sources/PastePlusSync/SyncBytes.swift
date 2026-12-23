@@ -24,12 +24,12 @@ public enum SyncRejection: String, Codable, Equatable, Sendable {
     case removed
     /// 恢复码是换钥匙之前的旧码。
     case outdatedCode = "outdated"
-    /// 两边的空间密钥对不上，需要用户处理。
-    case conflict
     /// 已经有一条更合适的连接。
     case duplicate
     /// 对方关闭了同步。
     case stopped
+    /// 对方退出了同步空间。
+    case left
 }
 
 /// 按大端序读取。协议里的整数都是大端序。

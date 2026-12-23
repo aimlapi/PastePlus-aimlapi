@@ -153,9 +153,10 @@ extension SyncVectors {
         ]
 
         let bodies = ["", "你好，world", String(repeating: "<p style=\"color:#333\">rich 富文本</p>\n", count: 60)]
-        let envelopeKey = SyncSpaceKey(seed: hex(seeds[2]))!.envelopeKey
+        let envelopeSpace = SyncSpaceKey(seed: hex(seeds[2]))!
+        let envelopeKey = envelopeSpace.envelopeKey
         let envelopes = try bodies.enumerated().map { index, body in
-            let header = SyncEnvelopeHeader(k: index + 1, from: "a1b2c3d4e5f60718", to: index == 0 ? "*" : "1122334455667788", mid: "000000000000000\(index)")
+            let header = SyncEnvelopeHeader(k: envelopeSpace.keyID, from: "a1b2c3d4e5f60718", to: index == 0 ? "*" : "1122334455667788", mid: "000000000000000\(index)")
             return Envelope(
                 writer: "swift", key: envelopeKey.syncData.syncHex, header: header, meta: #"{"type":"test"}"#, body: body,
                 sealed: try SyncEnvelope.seal(header: header, meta: Data(#"{"type":"test"}"#.utf8), body: Data(body.utf8), key: envelopeKey)
@@ -250,8 +251,8 @@ extension SyncVectors {
         )
         let samples: [SyncMessage] = [
             .hello(SyncHello(device: device.id, epoch: 3, keyID: "0011223344556677", purpose: .bulk, instance: "ab")),
-            .info(SyncInfo(devices: [device], removed: ["ffffffffffffffff"], latest: .init(id: id, age: 1500))),
-            .info(SyncInfo(devices: [], removed: [], latest: nil)),
+            .info(SyncInfo(devices: [device], removed: ["ffffffffffffffff"], clock: id, latest: .init(id: id, age: 1500))),
+            .info(SyncInfo(devices: [], removed: [], clock: nil, latest: nil)),
             .clip(event, body: Data()), .ack(id), .want(id), .fetch(SyncFetch(blob: "00112233445566ff", index: 4)), .dial,
             .rekey(SyncRekey(epoch: 4, seed: Data(repeating: 4, count: 19), devices: [device], removed: [])), .bye(.outdatedCode),
         ]

@@ -95,12 +95,15 @@ package struct SyncRelayPolicy: Sendable {
     package mutating func decideRemote(id: SyncTimestamp, fingerprint: String, now: TimeInterval) -> RemoteDecision {
         guard !seenEvents.contains(id) else { return .duplicate }
         remember(id)
-        latest = max(latest ?? id, id)
+        observe(id)
         note(fingerprint, now)
         if let currentID, id < currentID { return .historyOnly }
         share(id, fingerprint, now)
         return .write
     }
+
+    /// 得知其他设备见过的时刻。即使不接收它的内容也要跟上，否则时钟较慢的一方后复制的会被当成旧的。
+    package mutating func observe(_ id: SyncTimestamp) { latest = max(latest ?? id, id) }
 
     /// 这个事件现在还是最新的吗？取大内容要花时间，取完后可能已经有了新的复制。
     package func isCurrent(_ id: SyncTimestamp) -> Bool { currentID == id }

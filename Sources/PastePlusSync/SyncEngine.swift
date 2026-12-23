@@ -1,0 +1,453 @@
+import Foundation
+import Network
+
+/// 实时剪贴板的引擎：管理名单、连接、配对和传输。界面层只调用这里的公开方法，并读取 `events`。
+///
+/// 全部状态都只在 `queue` 上读写，网络回调也投递到这条队列，所以不需要锁，也没有先后不定的问题。
+/// 读写文件和大块加解密放在 `files` 队列，不会堵住小消息。
+public final class SyncEngine: @unchecked Sendable {
+    public struct Configuration: Sendable {
+        /// 状态文件和收到的文件放在这里。
+        public var directory: URL
+        public var secrets: SyncSecretStore
+        public var deviceName: String
+        /// 用来识别「数据是从另一台电脑迁移过来的」，例如主板编号的哈希。
+        public var host: String
+        public var preferences: SyncPreferences
+        /// 诊断日志。只写发生了什么和设备编号，不写内容、名字和密钥。
+        public var log: @Sendable (String) -> Void = { _ in }
+
+        package var port: UInt16 = SyncProtocol.defaultPort
+        package var timing = Timing()
+        /// 只在测试里打开：全部走本机回环，不监听真实网卡，也不广播。
+        package var isLoopbackOnly = false
+        /// 只在测试里关闭：不告诉其他设备自己的地址，让它们只能走指定的线路。
+        package var sharesAddresses = true
+
+        public init(directory: URL, secrets: SyncSecretStore, deviceName: String, host: String, preferences: SyncPreferences = .init()) {
+            self.directory = directory
+            self.secrets = secrets
+            self.deviceName = deviceName
+            self.host = host
+            self.preferences = preferences
+        }
+    }
+
+    package struct Timing: Sendable {
+        package var heartbeat: TimeInterval = 20
+        package var probe: TimeInterval = 4
+        package var handshake: TimeInterval = 6
+        package var dialStagger: TimeInterval = 0.15
+        package var housekeeping: TimeInterval = 5
+        /// 断开不久的设备重试得勤一些，之后逐步放慢。
+        package var retry: [(within: TimeInterval, delay: TimeInterval)] = [(120, 5), (600, 15), (.infinity, 60)]
+        package var bulkIdle: TimeInterval = 60
+        package var pairingWindow: TimeInterval = 300
+    }
+
+    /// 断线期间的复制，超过这个时间就不再补写。
+    static let catchUpWindow: TimeInterval = 600
+
+    public let events: AsyncStream<SyncEvent>
+    let emitter: AsyncStream<SyncEvent>.Continuation
+    let queue = DispatchQueue(label: "local.pasteplus.sync", qos: .userInitiated)
+    let files = DispatchQueue(label: "local.pasteplus.sync.files", qos: .userInitiated)
+    let configuration: Configuration
+    let instance = Data.syncRandom(8).syncHex
+
+    var vault: SyncVault
+    var policy: SyncRelayPolicy
+    var preferences: SyncPreferences
+    var isRunning = false
+    var peers: [String: SyncPeer] = [:]
+    var links: [Int: SyncLink] = [:]
+    /// 用户手动输入、还不知道对应哪台设备的地址。
+    var manualEndpoints: [SyncEndpoint] = []
+    var issues: [SyncIssue] = []
+    /// 其他设备可以用来连接本机的地址，以及它们最近一次变化的时间。
+    var ownEndpoints: [SyncEndpoint] = []
+    private var ownEndpointsAt: Int64 = 0
+    var pairing = SyncPairingContext()
+    var outgoing = SyncOutgoingStore()
+    var transfers: [SyncTimestamp: SyncTransfer] = [:]
+    var offers: [SyncTimestamp: SyncPendingOffer] = [:]
+    lazy var transport = SyncTransport(engine: self)
+
+    private var nextLinkNumber = 0
+    private var housekeeping: DispatchSourceTimer?
+    private var pendingSave: DispatchWorkItem?
+    private var lastStatus: SyncStatus?
+    private var lastCarrierNotice: TimeInterval?
+    var lastCleaning = SyncClock.now
+
+    public init(configuration: Configuration) throws {
+        self.configuration = configuration
+        preferences = configuration.preferences
+        vault = try SyncVault(
+            directory: configuration.directory, secrets: configuration.secrets,
+            name: configuration.deviceName, host: configuration.host, now: SyncClock.wallMillis
+        )
+        policy = SyncRelayPolicy(device: vault.identity.id, latest: vault.state.latest, seen: vault.state.seen)
+        (events, emitter) = AsyncStream.makeStream(of: SyncEvent.self, bufferingPolicy: .unbounded)
+    }
+
+    // MARK: - 公开方法
+
+    /// 开始监听和拨号。没有加入同步空间时什么也不做。
+    public func start() {
+        queue.async { self.startNetwork() }
+    }
+
+    /// 停止全部网络活动，保留名单和钥匙。等状态写完才返回，可以在退出应用时调用。
+    public func stop() {
+        queue.sync {
+            stopNetwork(telling: .stopped)
+            saveNow()
+        }
+    }
+
+    public func update(preferences: SyncPreferences) {
+        queue.async { self.preferences = preferences }
+    }
+
+    /// 在这台设备上新建同步空间。
+    public func createSpace() {
+        queue.async {
+            guard !self.vault.isConfigured else { return }
+            self.join(SyncSpaceKey(), epoch: 1)
+        }
+    }
+
+    /// 用恢复码加入。不在同一局域网时，还要用 `connect(to:)` 给出另一台设备的地址。
+    public func joinSpace(recoveryCode: String) throws {
+        let key = try SyncSpaceKey(recoveryCode: recoveryCode)
+        queue.async {
+            guard !self.vault.isConfigured else { return }
+            self.join(key, epoch: 0)
+        }
+    }
+
+    public var recoveryCode: String? {
+        queue.sync { vault.space?.recoveryCode }
+    }
+
+    /// 退出同步空间，忘掉名单和钥匙。其他设备之间的同步不受影响。
+    public func leaveSpace() {
+        queue.async { self.forgetSpace(telling: .left) }
+    }
+
+    /// 手动添加地址，例如 Tailscale 地址。已知设备会连得更快，未知设备要已经在同一个空间里。
+    public func connect(to endpoint: SyncEndpoint) {
+        queue.async {
+            self.manualEndpoints.removeAll { $0 == endpoint }
+            self.manualEndpoints.append(endpoint)
+            self.dialManualEndpoints()
+        }
+    }
+
+    public func rename(device id: String, to name: String) {
+        let name = Self.cleanName(name)
+        guard !name.isEmpty else { return }
+        queue.async {
+            let now = SyncClock.wallMillis
+            if id == self.vault.identity.id {
+                (self.vault.state.name, self.vault.state.renamedAt) = (name, now)
+            } else if let index = self.vault.state.devices.firstIndex(where: { $0.id == id }) {
+                self.vault.state.devices[index].name = name
+                self.vault.state.devices[index].renamedAt = now
+            }
+            self.saveSoon()
+            self.broadcastInfo()
+            self.transport.refreshAdvertisement()
+            self.emitStatus()
+        }
+    }
+
+    /// 移除设备并更换空间密钥。恢复码会随之改变。
+    public func remove(device id: String) {
+        queue.async { self.rotateKey(removing: id) }
+    }
+
+    /// 系统刚唤醒，或者用户想立即重连。
+    public func refreshConnections() {
+        queue.async { self.reconnect() }
+    }
+
+    // MARK: - 空间
+
+    func join(_ key: SyncSpaceKey, epoch: Int, devices: [SyncDeviceRecord] = [], removed: [String] = []) {
+        let now = SyncClock.wallMillis
+        vault.state.joinedAt = now
+        vault.state.devices = devices.filter { $0.id != vault.identity.id }
+        vault.state.removed = removed
+        issues.removeAll { $0 == .removed || $0 == .outdatedCode }
+        do {
+            try vault.adopt(key, epoch: epoch, now: now)
+        } catch {
+            return emitStatus()
+        }
+        isRunning ? transport.refreshAdvertisement() : startNetwork()
+        dialEveryone()
+        emitStatus()
+    }
+
+    func forgetSpace(telling reason: SyncRejection?) {
+        stopNetwork(telling: reason)
+        try? vault.forget(now: SyncClock.wallMillis)
+        policy = SyncRelayPolicy(device: vault.identity.id, latest: vault.state.latest)
+        manualEndpoints = []
+        outgoing = SyncOutgoingStore()
+        issues.removeAll { $0 != .removed && $0 != .outdatedCode }
+        emitStatus()
+    }
+
+    func rotateKey(removing removedID: String?) {
+        guard vault.isConfigured else { return }
+        log("changing key after epoch \(vault.state.epoch), removing \(removedID ?? "nobody")")
+        if let removedID { drop(device: removedID) }
+        do {
+            try vault.adopt(SyncSpaceKey(), epoch: vault.state.epoch + 1, now: SyncClock.wallMillis)
+        } catch {
+            return
+        }
+        for peer in peers.values { if let link = peer.main { sendRekey(on: link) } }
+        transport.refreshAdvertisement()
+        dialEveryone()
+        emitStatus()
+    }
+
+    // MARK: - 名单
+
+    var selfRecord: SyncDeviceRecord {
+        SyncDeviceRecord(
+            id: vault.identity.id, name: vault.state.name, renamedAt: vault.state.renamedAt, platform: .mac,
+            publicKey: vault.identity.publicKey, addedAt: vault.state.joinedAt, addresses: ownEndpoints, addressesAt: ownEndpointsAt
+        )
+    }
+
+    /// 端口就绪或网络变化后调用。返回地址有没有变。
+    @discardableResult
+    func refreshOwnEndpoints() -> Bool {
+        let hosts = !configuration.sharesAddresses ? [] : configuration.isLoopbackOnly ? ["127.0.0.1"] : SyncAddress.localAddresses()
+        let endpoints = transport.port.map { port in hosts.map { SyncEndpoint(host: $0, port: port) } } ?? []
+        guard endpoints != ownEndpoints else { return false }
+        (ownEndpoints, ownEndpointsAt) = (endpoints, SyncClock.wallMillis)
+        broadcastInfo()
+        return true
+    }
+
+    func record(_ id: String) -> SyncDeviceRecord? { vault.state.devices.first { $0.id == id } }
+
+    func name(of id: String) -> String { record(id)?.name ?? L10n.unknownDevice }
+
+    func peer(_ id: String) -> SyncPeer {
+        if let peer = peers[id] { return peer }
+        let peer = SyncPeer(id: id)
+        peers[id] = peer
+        return peer
+    }
+
+    /// 合并对方手里的名单。有变化就转告其他设备，没有变化就到此为止，所以不会来回传。
+    func merge(devices: [SyncDeviceRecord], removed: [String], from peerID: String) {
+        var joined: [String] = []
+        var hasChanged = false
+        for record in devices.prefix(64) where record.isValid {
+            if record.id == vault.identity.id {
+                // 在另一台设备上给本机改了名。
+                guard record.renamedAt > vault.state.renamedAt else { continue }
+                (vault.state.name, vault.state.renamedAt) = (record.name, record.renamedAt)
+                hasChanged = true
+            } else if let index = vault.state.devices.firstIndex(where: { $0.id == record.id }) {
+                if vault.state.devices[index].merge(record) { hasChanged = true }
+            } else if !vault.state.removed.contains(record.id) {
+                vault.state.devices.append(record)
+                hasChanged = true
+                if record.addedAt > vault.state.joinedAt { joined.append(record.name) }
+                scheduleDial(record.id, after: 0)
+            }
+        }
+        for id in removed.prefix(256) where id != peerID && id != vault.identity.id && !vault.state.removed.contains(id) {
+            drop(device: id)
+            hasChanged = true
+        }
+        for name in joined { emitter.yield(.notice(.deviceJoined(name: name))) }
+        guard hasChanged else { return }
+        broadcastInfo(except: peerID)
+        saveSoon()
+        emitStatus()
+    }
+
+    /// 从名单里去掉一台设备。它还连着的话，告诉它一声。
+    func drop(device id: String) {
+        if !vault.state.removed.contains(id) { vault.state.removed.append(id) }
+        vault.state.devices.removeAll { $0.id == id }
+        vault.state.reachable[id] = nil
+        vault.state.lastSeen[id] = nil
+        if let link = peers[id]?.main { reject(link, .removed) }
+        peers[id]?.close()
+        peers[id] = nil
+    }
+
+    // MARK: - 存盘与状态
+
+    func saveSoon() {
+        guard pendingSave == nil else { return }
+        let work = DispatchWorkItem { [weak self] in self?.saveNow() }
+        pendingSave = work
+        queue.asyncAfter(deadline: .now() + 1, execute: work)
+    }
+
+    private func saveNow() {
+        pendingSave?.cancel()
+        pendingSave = nil
+        vault.state.latest = policy.latest
+        vault.state.seen = policy.remembered
+        try? vault.save()
+    }
+
+    func emitStatus() {
+        var status = SyncStatus()
+        status.isConfigured = vault.isConfigured
+        status.isRunning = isRunning
+        status.deviceID = vault.identity.id
+        status.deviceName = vault.state.name
+        status.issues = issues
+        status.port = transport.port
+        status.addresses = ownEndpoints.map(\.host)
+        status.devices = vault.state.devices.map { record in
+            let connection: SyncDeviceStatus.Connection = if let link = peers[record.id]?.main {
+                SyncAddress.kind(of: link.remoteHost ?? "") == .overlay ? .overlay : .lan
+            } else {
+                .offline
+            }
+            return SyncDeviceStatus(
+                id: record.id, name: record.name, platform: record.platform, connection: connection,
+                lastSeen: vault.state.lastSeen[record.id].map { Date(timeIntervalSince1970: Double($0) / 1000) }
+            )
+        }
+        guard status != lastStatus else { return }
+        lastStatus = status
+        emitter.yield(.status(status))
+    }
+
+    func set(_ issue: SyncIssue, active: Bool) {
+        let wasActive = issues.contains(issue)
+        guard wasActive != active else { return }
+        if active { issues.append(issue) } else { issues.removeAll { $0 == issue } }
+        emitStatus()
+    }
+
+    /// 同一个提示一小时最多出现一次。
+    func noticeCarrier() {
+        let now = SyncClock.now
+        if let lastCarrierNotice, now - lastCarrierNotice < 3600 { return }
+        lastCarrierNotice = now
+        emitter.yield(.notice(.anotherToolIsCarrying))
+    }
+
+    // MARK: - 启停
+
+    private func startNetwork() {
+        guard vault.isConfigured, !isRunning else { return emitStatus() }
+        isRunning = true
+        transport.start()
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + configuration.timing.housekeeping, repeating: configuration.timing.housekeeping, leeway: .seconds(1))
+        timer.setEventHandler { [weak self] in self?.keepHouse() }
+        timer.resume()
+        housekeeping = timer
+        discardUnfinishedFiles()
+        cleanReceivedFiles()
+        dialEveryone()
+        emitStatus()
+    }
+
+    private func stopNetwork(telling reason: SyncRejection?) {
+        closePairing()
+        guard isRunning else { return }
+        isRunning = false
+        housekeeping?.cancel()
+        housekeeping = nil
+        for transfer in Array(transfers.values) { cancel(transfer) }
+        for id in Array(offers.keys) { withdrawOffer(id) }
+        for peer in peers.values {
+            if let reason, let link = peer.main { reject(link, reason) }
+            peer.close()
+        }
+        peers = [:]
+        for link in Array(links.values) where !link.isClosed { link.closeAfterSending() }
+        transport.stop()
+        emitStatus()
+    }
+
+    /// 测试用：现在还开着的连接数。
+    package var openLinkCount: Int { queue.sync { links.values.count { !$0.isClosed } } }
+
+    func makeLinkNumber() -> Int {
+        nextLinkNumber += 1
+        return nextLinkNumber
+    }
+
+    private func keepHouse() {
+        let now = SyncClock.now
+        for peer in peers.values {
+            for link in peer.bulk + [peer.main].compactMap(\.self) {
+                let idle = now - link.lastReceived
+                if link.purpose == .bulk, link.isInitiator, !isBusy(link), idle > configuration.timing.bulkIdle {
+                    link.close()
+                } else if idle >= configuration.timing.heartbeat, link.purpose == .main || isBusy(link) {
+                    link.probe(timeout: configuration.timing.probe)
+                }
+            }
+        }
+        // 用恢复码加入后还没找到任何设备：附近有的话隔一会儿再试一次。
+        if vault.state.devices.isEmpty { transport.evaluateServices() }
+        expireOutgoing(now: now)
+        if now - lastCleaning > 3600 { cleanReceivedFiles() }
+    }
+
+    func log(_ text: String) { configuration.log(text) }
+
+    static func cleanName(_ name: String) -> String {
+        let cleaned = name.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
+        return String(String(String.UnicodeScalarView(cleaned)).trimmingCharacters(in: .whitespaces).prefix(40))
+    }
+}
+
+enum L10n {
+    /// 名单里一定有名字，这里只是兜底。
+    static let unknownDevice = "PastePlus"
+}
+
+/// 一台其他设备的连接状况。
+final class SyncPeer {
+    let id: String
+    /// 传消息的连接，最多一条。
+    var main: SyncLink?
+    /// 专门传大内容的连接。
+    var bulk: [SyncLink] = []
+    var attempt: SyncDialAttempt?
+    var retry: DispatchWorkItem?
+    var lostAt = SyncClock.now
+    /// 对方主动说了要停止同步，不用急着重连。
+    var saidGoodbye = false
+    /// 自动发现得到的位置，按服务名区分。
+    var services: [String: NWEndpoint] = [:]
+
+    init(id: String) {
+        self.id = id
+    }
+
+    func close() {
+        attempt?.cancel()
+        attempt = nil
+        retry?.cancel()
+        retry = nil
+        let open = bulk + [main].compactMap(\.self)
+        (main, bulk) = (nil, [])
+        for link in open {
+            link.isRegistered = false
+            link.closeAfterSending()
+        }
+    }
+}

@@ -6,14 +6,14 @@ import Foundation
 package struct SyncEnvelopeHeader: Codable, Equatable, Sendable {
     /// 协议版本。
     package var v: Int
-    /// 用的是第几代空间密钥。
-    package var k: Int
+    /// 用的是哪一把空间密钥。换钥匙的前后，两把会短暂并存。
+    package var k: String
     package var from: String
     /// `*` 表示空间里的所有设备。
     package var to: String
     package var mid: String
 
-    package init(v: Int = SyncProtocol.version, k: Int, from: String, to: String = "*", mid: String = Data.syncRandom(8).syncHex) {
+    package init(v: Int = SyncProtocol.version, k: String, from: String, to: String = "*", mid: String = Data.syncRandom(8).syncHex) {
         self.v = v
         self.k = k
         self.from = from

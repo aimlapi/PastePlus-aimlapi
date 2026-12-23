@@ -116,12 +116,15 @@ package struct SyncInfo: Codable, Equatable, Sendable {
 
     package var devices: [SyncDeviceRecord]
     package var removed: [String]
+    /// 见过的最大时刻。两台电脑的时钟可能差几小时，对齐之后，后复制的才总是排在后面。
+    package var clock: SyncTimestamp?
     /// 本机自己最近的一次复制，只在它仍是当前共享内容时才带上。
     package var latest: Latest?
 
-    package init(devices: [SyncDeviceRecord], removed: [String], latest: Latest?) {
+    package init(devices: [SyncDeviceRecord], removed: [String], clock: SyncTimestamp?, latest: Latest?) {
         self.devices = devices
         self.removed = removed
+        self.clock = clock
         self.latest = latest
     }
 }
@@ -163,11 +166,14 @@ public struct SyncDeviceRecord: Codable, Equatable, Sendable, Identifiable {
     }
 
     /// 合并另一台设备手里的同一条记录：名字和地址各取较新的。
-    mutating func merge(_ other: SyncDeviceRecord) {
-        guard other.id == id, other.publicKey == publicKey else { return }
+    /// - Returns: 内容有没有变化。只有时间变了不算，不值得再转告别人。
+    mutating func merge(_ other: SyncDeviceRecord) -> Bool {
+        guard other.id == id, other.publicKey == publicKey else { return false }
+        let before = (name, addresses)
         if other.renamedAt > renamedAt { (name, renamedAt) = (other.name, other.renamedAt) }
         if other.addressesAt > addressesAt { (addresses, addressesAt) = (other.addresses, other.addressesAt) }
         addedAt = min(addedAt, other.addedAt)
+        return before != (name, addresses)
     }
 }
 

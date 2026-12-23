@@ -18,6 +18,7 @@ enum SyncBehaviorTests {
         relayPolicyFollowsTheRules()
         relayPolicyRemembersAcrossRestarts()
         await relayPolicyNeverLoops()
+        try await SyncEngineTests.runAll()
         print("Sync checks passed")
     }
 
@@ -48,7 +49,7 @@ enum SyncBehaviorTests {
 
     private static func envelopeRejectsTamperingAndOversizedContent() throws {
         let key = SyncSpaceKey().envelopeKey
-        let header = SyncEnvelopeHeader(k: 1, from: "a1b2c3d4e5f60718")
+        let header = SyncEnvelopeHeader(k: "0011223344556677", from: "a1b2c3d4e5f60718")
         // 压不动的数据要按原样发送，对方不能收到空内容。
         let noise = Data.syncRandom(100_000)
         let sealed = try SyncEnvelope.seal(header: header, meta: Data("{}".utf8), body: noise, key: key)
@@ -63,7 +64,7 @@ enum SyncBehaviorTests {
         expectThrows(.tooLarge) {
             try SyncEnvelope.seal(header: header, meta: Data("{}".utf8), body: Data(count: SyncProtocol.maximumMessage), key: key)
         }
-        let future = try SyncEnvelope.seal(header: SyncEnvelopeHeader(v: 2, k: 1, from: "x"), meta: Data("{}".utf8), key: key)
+        let future = try SyncEnvelope.seal(header: SyncEnvelopeHeader(v: 2, k: "0011223344556677", from: "x"), meta: Data("{}".utf8), key: key)
         expectThrows(.unsupportedVersion(2)) { try SyncEnvelope.open(future, key: key) }
         // 短文字不暴露长度。
         expectEqual(
