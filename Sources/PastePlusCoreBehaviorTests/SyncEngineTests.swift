@@ -37,6 +37,7 @@ enum SyncEngineTests {
         ("received files", oldReceivedFilesAreCleaned),
         ("large content", largeContentWaitsForTheUser),
         ("interrupted transfer", interruptedTransferContinues),
+        ("lost connection", transferSurvivesLosingItsConnection),
         ("changed source", changedSourceIsReported),
         ("newer copy", newerCopyWinsOverRunningTransfer),
         ("catch up", missedCopyArrivesAfterReconnecting),
@@ -307,14 +308,17 @@ enum SyncEngineTests {
         let record = SyncDeviceRecord(id: c.identity.id, name: "丙", renamedAt: 1, platform: .mac, publicKey: c.identity.publicKey, addedAt: 1)
         try c.send(.info(SyncInfo(devices: [record], removed: [], clock: nil, latest: nil)), key: key)
         await a.expect("丙连上了") { $0.status.devices.contains { $0.name == "丙" && $0.connection != .offline } }
-        for (device, text) in [(b.status.deviceID, "冒充乙发的"), (c.identity.id, "丙自己复制的")] {
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        // 同一条送来两次，也只算一次。
+        for (device, text) in [(b.status.deviceID, "冒充乙发的"), (c.identity.id, "丙自己复制的"), (c.identity.id, "丙自己复制的")] {
             let body = Data(text.utf8)
             try c.send(.clip(SyncClipEvent(
-                id: SyncTimestamp(millis: Int64(Date().timeIntervalSince1970 * 1000), counter: 0, device: device), fingerprint: text,
+                id: SyncTimestamp(millis: now, counter: 0, device: device), fingerprint: text,
                 representations: [SyncRepresentation(type: SyncRepresentation.Format.text, length: body.count)], source: .init(app: nil)
             ), body: body), key: key)
         }
         await a.expect("收到丙自己的") { $0.clipboard == "丙自己复制的" }
+        try await Task.sleep(for: .milliseconds(100))
         expectEqual(a.now.received.compactMap(text), ["丙自己复制的"])
     }
 
@@ -500,6 +504,54 @@ enum SyncEngineTests {
         }
     }
 
+    /// 传到一半，专门传大内容的那条连接断了就再拨一条；对方整个离线就等它回来接着传。
+    private static func transferSurvivesLosingItsConnection() async throws {
+        let (a, b) = (try SyncTestDevice("甲") { $0.sharesAddresses = false }, try SyncTestDevice("乙") {
+            $0.sharesAddresses = false
+            $0.preferences.automaticLimit = 1 << 30
+        })
+        let source = try temporaryFolder()
+        defer {
+            [a, b].forEach { $0.shutDown() }
+            try? FileManager.default.removeItem(at: source)
+        }
+        await a.createSpace()
+        let cable = try await SyncTestCable(to: a.endpoint)
+        defer { cable.close() }
+        try b.engine.joinSpace(recoveryCode: a.engine.recoveryCode!)
+        b.engine.connect(to: cable.endpoint)
+        await expectConnected([a, b])
+        await expectSettled([a, b])
+        let connections = SyncTestLog.current.count(of: "乙  connected #")
+
+        for (index, name) in ["只断传输.bin", "整个离线.bin"].enumerated() {
+            try await a.copy(SyncClipContent(kind: .files, files: [try sparse(name, 200 << 20, in: source)]))
+            await b.expect("开始传 \(name)") { $0.transfers.last.map { $0.phase == .running && $0.completed > 0 } ?? false }
+            if index == 0 {
+                cable.snapNewest()
+            } else {
+                // 对方断网时几条连接不会同时断开。先断传输的这一条，这时还以为对方在线。
+                cable.snapNewest(redials: false)
+                try await Task.sleep(for: .milliseconds(50))
+                cable.cut()
+                await b.expect("显示正在等待") { $0.transfers.last?.phase == .waiting }
+                cable.restore()
+            }
+            await b.expect("接着传完 \(name)", within: 30) { $0.received.count == index + 1 }
+            if index == 0 { expectEqual(SyncTestLog.current.count(of: "乙  connected #"), connections, "传消息的连接不该断") }
+        }
+    }
+
+    /// 稀疏文件：不占磁盘，也不会在动手之前就传完。
+    private static func sparse(_ name: String, _ size: UInt64, in folder: URL) throws -> URL {
+        let url = folder.appendingPathComponent(name)
+        _ = FileManager.default.createFile(atPath: url.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.truncate(atOffset: size)
+        try handle.close()
+        return url
+    }
+
     private static func oldReceivedFilesAreCleaned() async throws {
         let wanted = OSAllocatedUnfairLock<[URL]?>(initialState: [])
         let devices = try await space("甲", "乙") {
@@ -562,17 +614,8 @@ enum SyncEngineTests {
             try? FileManager.default.removeItem(at: source)
         }
         let (a, b) = (devices[0], devices[1])
-        // 稀疏文件，不占磁盘，也不会在动手之前就传完。
-        func sparse(_ name: String, _ size: UInt64) throws -> URL {
-            let url = source.appendingPathComponent(name)
-            _ = FileManager.default.createFile(atPath: url.path, contents: nil)
-            let handle = try FileHandle(forWritingTo: url)
-            try handle.truncate(atOffset: size)
-            try handle.close()
-            return url
-        }
         // 自动接收的内容传到一半，乙自己又复制了别的：停止传输，剪贴板保持乙的内容。
-        try await a.copy(SyncClipContent(kind: .files, files: [sparse("大文件.bin", 3 << 30)]))
+        try await a.copy(SyncClipContent(kind: .files, files: [sparse("大文件.bin", 3 << 30, in: source)]))
         await b.expect("开始传") { ($0.transfers.last?.completed ?? 0) > 0 }
         // 传大文件的同时，小内容照样马上能到。
         let start = SyncClock.now
@@ -585,7 +628,7 @@ enum SyncEngineTests {
 
         // 用户点了「接收」的，有了新的复制也继续传，传完只进历史，不覆盖剪贴板。
         b.engine.update(preferences: SyncPreferences(automaticLimit: 0))
-        try await a.copy(SyncClipContent(kind: .files, files: [sparse("用户要的.bin", 300 << 20)]))
+        try await a.copy(SyncClipContent(kind: .files, files: [sparse("用户要的.bin", 300 << 20, in: source)]))
         await b.expect("出现卡片") { $0.offers.count == 1 }
         b.engine.acceptOffer(b.now.offers[0].id)
         await b.expect("开始传") { $0.transfers.last?.isRequested == true && ($0.transfers.last?.completed ?? 0) > 0 }
@@ -804,7 +847,7 @@ enum SyncEngineTests {
         await d.expect("丁也得知自己被移除") { !$0.status.isConfigured }
     }
 
-    /// 换过很多次钥匙以后，旧的只留最近几把：每次握手都要逐把试，系统的密码库也放不下太多。
+    /// 换过很多次钥匙以后，旧的只留最近几把：每次握手都要逐把试。
     private static func retiredKeysAreLimited() async throws {
         struct Stored: Codable {
             struct Retired: Codable { var seed: Data; var retiredAt: Int64 }

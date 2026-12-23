@@ -31,7 +31,6 @@ final class SyncMemorySecrets: SyncSecretStore, @unchecked Sendable {
 
     func read() throws -> Data? { lock.withLock { data } }
     func write(_ data: Data) throws { lock.withLock { self.data = data } }
-    func delete() throws { lock.withLock { data = nil } }
 }
 
 /// 一台「设备」：真实的引擎加一块假剪贴板，设备之间走本机回环的真实连接。
@@ -236,6 +235,17 @@ final class SyncTestCable: @unchecked Sendable {
     func snap() {
         cut()
         restore()
+    }
+
+    /// 只断开最后拨通的那一条。
+    /// - Parameter redials: 断开以后还能不能再拨。
+    func snapNewest(redials: Bool = true) {
+        queue.sync {
+            isCut = !redials
+            guard let (a, b) = pairs.popLast() else { return }
+            a.forceCancel()
+            b.forceCancel()
+        }
     }
 
     /// 从现在起，每传到其中一个字节数就断开一次。不受电脑快慢影响，一定断在传输途中。

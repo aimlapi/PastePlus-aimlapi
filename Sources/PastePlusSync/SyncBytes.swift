@@ -15,8 +15,6 @@ public enum SyncError: Error, Equatable, Sendable {
     /// 来源内容在传输途中变了，或已经不在了。
     case sourceUnavailable
     case diskFull
-    /// 对方明确拒绝：自己已被移除、恢复码过期等。
-    case rejected(SyncRejection)
 }
 
 public enum SyncRejection: String, Codable, Equatable, Sendable {

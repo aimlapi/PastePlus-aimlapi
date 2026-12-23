@@ -447,8 +447,9 @@ extension SyncEngine {
         link.isRegistered = true
         peer.bulk.append(link)
         if !link.isInitiator || !link.didSendHello { acknowledgeBulk(link) }
-        // 已经退回主连接的也换过来，把主连接让给小消息。
-        for transfer in transfers.values where transfer.peerID == id && (transfer.link == nil || transfer.link === peer.main) {
+        // 已经退回主连接的也换过来，把主连接让给小消息。还在准备的不能给：准备好以后它看到已经有连接，就不会再去要内容。
+        for transfer in transfers.values
+        where transfer.peerID == id && !transfer.jobs.isEmpty && (transfer.link == nil || transfer.link === peer.main) {
             use(link, for: transfer)
         }
     }
@@ -459,11 +460,10 @@ extension SyncEngine {
         for transfer in Array(transfers.values) where transfer.peerID == id && transfer.link == nil && !transfer.jobs.isEmpty { findLink(for: transfer) }
     }
 
-    func transferLinkClosed(_ link: SyncLink, peerIsOffline: Bool) {
-        for transfer in Array(transfers.values) where transfer.link === link {
-            transfer.link = nil
-            findLink(for: transfer)
-        }
+    /// 断开的连接上正在传的内容改走别的连接。对方已经离线的话，正等着连接的也一起转为等待，太久就取消。
+    func transferLinkClosed(_ link: SyncLink, to id: String) {
+        for transfer in transfers.values where transfer.link === link { transfer.link = nil }
+        resumeTransfers(from: id)
     }
 
     private func use(_ link: SyncLink, for transfer: SyncTransfer) {

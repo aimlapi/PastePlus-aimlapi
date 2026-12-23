@@ -39,11 +39,6 @@ struct SyncKeychainStore: SyncSecretStore {
         }
         guard status == errSecSuccess else { throw Failure(status: status) }
     }
-
-    func delete() throws {
-        let status = SecItemDelete(Self.item as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure(status: status) }
-    }
 }
 
 #if PASTEPLUS_DEBUG_TOOLS
@@ -58,10 +53,6 @@ struct SyncDebugSecretStore: SyncSecretStore {
     func write(_ data: Data) throws {
         try data.write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
-    }
-
-    func delete() throws {
-        if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
     }
 }
 #endif

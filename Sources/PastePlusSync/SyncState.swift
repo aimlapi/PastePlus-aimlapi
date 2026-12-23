@@ -1,11 +1,10 @@
 import CryptoKit
 import Foundation
 
-/// 保存密钥的地方：macOS 钥匙串 / Windows 凭据管理器。密钥不进数据库，也不进设置导出。
+/// 保存密钥的地方：macOS 是钥匙串，Windows 是用系统数据保护加密的文件。密钥不进数据库，也不进设置导出。
 public protocol SyncSecretStore: Sendable {
     func read() throws -> Data?
     func write(_ data: Data) throws
-    func delete() throws
 }
 
 /// 只存在于系统钥匙串里的内容。
@@ -45,7 +44,7 @@ struct SyncState: Codable {
 /// 读写本机状态。只在引擎的队列上使用。
 final class SyncVault {
     static let retiredKeyLifetime: Int64 = 30 * 24 * 3600 * 1000
-    /// 每次握手都要逐把试，Windows 凭据管理器一项也只能存 2560 字节，所以不能无限攒下去。
+    /// 每次握手都要逐把试，不能无限攒下去。
     static let maximumRetiredKeys = 16
 
     private let file: URL

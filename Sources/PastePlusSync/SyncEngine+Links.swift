@@ -344,7 +344,7 @@ extension SyncEngine {
         } else if link.isInitiator, link.purpose == .main, peer.main == nil, peer.attempt == nil, isRunning {
             scheduleDial(id, after: retryDelay(for: peer))
         }
-        transferLinkClosed(link, peerIsOffline: peer.main == nil)
+        transferLinkClosed(link, to: id)
     }
 
     private func renewIdentity() {
