@@ -1,0 +1,132 @@
+namespace PastePlus.Sync;
+
+/// <param name="Sends">本机的复制是否发给其他设备。</param>
+/// <param name="Receives">是否接收其他设备的复制。</param>
+/// <param name="AutomaticLimit">不超过这个大小的内容自动接收，更大的要用户点一下。</param>
+public sealed record SyncPreferences(bool Sends = true, bool Receives = true, long AutomaticLimit = 50L << 20);
+
+public enum SyncConnection
+{
+    Offline,
+    Lan,
+    /// <summary>Tailscale 及同类组网工具。</summary>
+    Overlay,
+}
+
+public sealed record SyncDeviceStatus(string Id, string Name, SyncPlatform Platform, SyncConnection Connection, DateTimeOffset? LastSeen);
+
+/// <summary>需要用户处理的问题，一直显示到解决为止。</summary>
+public enum SyncIssue
+{
+    /// <summary>本机被其他设备移出了同步。</summary>
+    Removed,
+    /// <summary>输入的恢复码已经更换。</summary>
+    OutdatedCode,
+    CannotListen,
+}
+
+/// <param name="IsLookingForDevices">用恢复码加入后，还没有连上过任何设备。</param>
+/// <param name="Addresses">其他设备手动添加本机时可以输入的地址。</param>
+public sealed record SyncStatus(
+    bool IsConfigured,
+    bool IsRunning,
+    bool IsLookingForDevices,
+    string DeviceId,
+    string DeviceName,
+    IReadOnlyList<SyncDeviceStatus> Devices,
+    IReadOnlyList<SyncIssue> Issues,
+    int? Port,
+    IReadOnlyList<string> Addresses)
+{
+    public static readonly SyncStatus Empty = new(false, false, false, "", "", [], [], null, []);
+
+    /// <summary>记录类型默认按引用比较列表，这里要比较内容，没有变化就不通知界面。</summary>
+    public bool Equals(SyncStatus? other) => other is not null
+        && (IsConfigured, IsRunning, IsLookingForDevices, DeviceId, DeviceName, Port)
+            == (other.IsConfigured, other.IsRunning, other.IsLookingForDevices, other.DeviceId, other.DeviceName, other.Port)
+        && Devices.SequenceEqual(other.Devices) && Issues.SequenceEqual(other.Issues) && Addresses.SequenceEqual(other.Addresses);
+
+    public override int GetHashCode() => HashCode.Combine(DeviceId, IsConfigured, IsRunning, Devices.Count);
+}
+
+public enum SyncNoticeKind
+{
+    DeviceJoined,
+    DeviceLeft,
+    /// <summary>远程桌面、虚拟机之类的工具也在搬运剪贴板。</summary>
+    AnotherToolIsCarrying,
+    SendingPaused,
+    PeerNeedsUpgrade,
+}
+
+/// <summary>收到的内容的概要，用在提示和卡片里。</summary>
+/// <param name="Names">最外层的前几个文件名。</param>
+/// <param name="Count">最外层一共有几项。</param>
+public sealed record SyncClipSummary(SyncClipKind Kind, long Size, IReadOnlyList<string> Names, int Count);
+
+public enum SyncTransferPhase
+{
+    Running,
+    /// <summary>对方不在线，连上后继续。</summary>
+    Waiting,
+    Finished,
+    Cancelled,
+    Failed,
+}
+
+/// <param name="Failure">失败的原因，只在 <see cref="SyncTransferPhase.Failed"/> 时有。</param>
+/// <param name="IsRequested">由用户点了「接收」。</param>
+public sealed record SyncTransferStatus(
+    SyncTimestamp Id, string DeviceName, SyncClipSummary Summary, long Completed, SyncTransferPhase Phase, SyncError? Failure, bool IsRequested);
+
+/// <summary>正在等待配对的设备。</summary>
+public sealed record SyncNearbyDevice(string Id, string Name, SyncPlatform Platform);
+
+public enum SyncPairingFailure
+{
+    CannotConnect,
+    CancelledByPeer,
+    Expired,
+    /// <summary>10 分钟内失败次数太多。</summary>
+    TooManyAttempts,
+    ConnectionLost,
+}
+
+public abstract record SyncPairingState
+{
+    public sealed record Idle : SyncPairingState;
+
+    /// <summary>窗口已打开，等另一台设备来连。</summary>
+    public sealed record Hosting(DateTimeOffset Until) : SyncPairingState;
+
+    public sealed record Connecting : SyncPairingState;
+
+    /// <summary>两边核对 6 位数字。</summary>
+    public sealed record Verifying(string Digits, string DeviceName, SyncPlatform Platform, bool IsConfirmed) : SyncPairingState;
+
+    public sealed record Finished(string DeviceName) : SyncPairingState;
+
+    public sealed record Failed(SyncPairingFailure Reason) : SyncPairingState;
+}
+
+public abstract record SyncEvent
+{
+    public sealed record StatusChanged(SyncStatus Status) : SyncEvent;
+
+    /// <summary>一次性的提示。</summary>
+    public sealed record Notice(SyncNoticeKind Kind, string DeviceName = "") : SyncEvent;
+
+    public sealed record ClipReceived(SyncIncomingClip Clip) : SyncEvent;
+
+    /// <summary>太大、没有自动接收的内容，等用户决定。</summary>
+    public sealed record Offered(SyncTimestamp Id, string DeviceName, string? Application, SyncClipSummary Summary) : SyncEvent;
+
+    /// <summary>有了更新的复制，或内容已经开始接收，之前的卡片可以收起。</summary>
+    public sealed record OfferWithdrawn(SyncTimestamp Id) : SyncEvent;
+
+    public sealed record TransferChanged(SyncTransferStatus Transfer) : SyncEvent;
+
+    public sealed record PairingChanged(SyncPairingState State) : SyncEvent;
+
+    public sealed record NearbyChanged(IReadOnlyList<SyncNearbyDevice> Devices) : SyncEvent;
+}

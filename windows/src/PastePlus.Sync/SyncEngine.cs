@@ -1,0 +1,456 @@
+using System.Globalization;
+using System.Threading.Channels;
+
+namespace PastePlus.Sync;
+
+/// <summary>
+/// 实时剪贴板的引擎：管理名单、连接、配对和传输。界面层只调用这里的公开方法，并读取 <see cref="Events"/>。
+///
+/// 全部状态都只在 <see cref="Queue"/> 上读写，网络回调也投递到这条队列，所以不需要锁，也没有先后不定的问题。
+/// 读写文件和大块加解密放在 <see cref="_files"/> 队列，不会堵住小消息。
+/// </summary>
+public sealed partial class SyncEngine
+{
+    /// <summary>断线期间的复制，超过这个时间就不再补写。</summary>
+    internal const double CatchUpWindow = 600;
+
+    /// <summary>名单里一定有名字，这里只是兜底。</summary>
+    private const string UnknownDevice = "PastePlus";
+
+    private readonly Channel<SyncEvent> _events = Channel.CreateUnbounded<SyncEvent>();
+    private readonly SyncQueue _files;
+    private readonly string _instance = SyncBytes.RandomId();
+    private readonly SyncTransport _transport;
+    private readonly Dictionary<string, SyncPeer> _peers = new(StringComparer.Ordinal);
+    private readonly Dictionary<int, SyncLink> _links = [];
+    /// <summary>用户手动输入、还不知道对应哪台设备的地址。</summary>
+    private readonly List<SyncEndpoint> _manualEndpoints = [];
+    private readonly List<SyncIssue> _issues = [];
+
+    private SyncRelayPolicy _policy;
+    private SyncPreferences _preferences;
+    private bool _isRunning;
+    /// <summary>其他设备可以用来连接本机的地址，以及它们最近一次变化的时间。</summary>
+    private IReadOnlyList<SyncEndpoint> _ownEndpoints = [];
+    private long _ownEndpointsAt;
+    private int _nextLinkNumber;
+    private SyncDelayedAction? _housekeeping;
+    private SyncDelayedAction? _pendingSave;
+    private SyncStatus? _lastStatus;
+    private double? _lastCarrierNotice;
+    private double? _lastCarrierSighting;
+    private double _lastCleaning = SyncClock.Now;
+
+    public SyncEngine(SyncConfiguration configuration)
+    {
+        Configuration = configuration;
+        _preferences = configuration.Preferences;
+        Vault = new SyncVault(configuration.Directory, configuration.Secrets, configuration.DeviceName, configuration.Host, SyncClock.WallMillis);
+        _policy = new SyncRelayPolicy(Vault.Identity.Id, Vault.State.Latest, Vault.State.Seen);
+        Queue = new SyncQueue(error => Log($"unexpected {error.GetType().Name}: {error.StackTrace}"));
+        _files = new SyncQueue(error => Log($"unexpected {error.GetType().Name} on files: {error.StackTrace}"));
+        _transport = new SyncTransport(this);
+        // 还没有启动（用户关着同步）时，设置页也要能看到名单。
+        Queue.Post(EmitStatus);
+    }
+
+    /// <summary>引擎发给界面层的事件，按发生的顺序排列。</summary>
+    public ChannelReader<SyncEvent> Events => _events.Reader;
+
+    internal SyncConfiguration Configuration { get; }
+    internal SyncQueue Queue { get; }
+    internal SyncVault Vault { get; }
+
+    // MARK: 公开方法
+
+    /// <summary>开始监听和拨号。没有加入同步空间时什么也不做。</summary>
+    public void Start() => Queue.Post(StartNetwork);
+
+    /// <summary>停止全部网络活动，保留名单和钥匙。等状态写完才返回，可以在退出应用时调用。</summary>
+    public void Stop() => Queue.Invoke(() =>
+    {
+        StopNetwork(SyncRejection.Stopped);
+        SaveNow();
+        return true;
+    });
+
+    public void Update(SyncPreferences preferences) => Queue.Post(() => _preferences = preferences);
+
+    /// <summary>在这台设备上新建同步空间。</summary>
+    public void CreateSpace() => Queue.Post(() =>
+    {
+        if (!Vault.IsConfigured) Join(SyncSpaceKey.Create(), epoch: 1, [], []);
+    });
+
+    /// <summary>用恢复码加入。不在同一局域网时，还要用 <see cref="Connect"/> 给出另一台设备的地址。</summary>
+    /// <exception cref="SyncCodeException">恢复码输入有误。</exception>
+    public void JoinSpace(string recoveryCode)
+    {
+        var key = SyncSpaceKey.FromRecoveryCode(recoveryCode);
+        Queue.Post(() =>
+        {
+            if (!Vault.IsConfigured) Join(key, epoch: 0, [], []);
+        });
+    }
+
+    public Task<string?> RecoveryCodeAsync() => Queue.InvokeAsync(() => Vault.Space?.RecoveryCode);
+
+    /// <summary>退出同步空间，忘掉名单和钥匙。其他设备之间的同步不受影响。</summary>
+    public void LeaveSpace() => Queue.Post(() => ForgetSpace(SyncRejection.Left));
+
+    /// <summary>手动添加地址，例如 Tailscale 地址。已知设备会连得更快，未知设备要已经在同一个空间里。</summary>
+    public void Connect(SyncEndpoint endpoint) => Queue.Post(() =>
+    {
+        _manualEndpoints.Remove(endpoint);
+        _manualEndpoints.Add(endpoint);
+        DialManualEndpoints();
+    });
+
+    public void Rename(string deviceId, string name)
+    {
+        var cleaned = CleanName(name);
+        if (cleaned.Length == 0) return;
+        Queue.Post(() =>
+        {
+            var now = SyncClock.WallMillis;
+            var devices = Vault.State.Devices;
+            if (deviceId == Vault.Identity.Id)
+            {
+                (Vault.State.Name, Vault.State.RenamedAt) = (cleaned, now);
+            }
+            else if (devices.FindIndex(device => device.Id == deviceId) is >= 0 and var index)
+            {
+                devices[index] = devices[index] with { Name = cleaned, RenamedAt = now };
+            }
+            SaveSoon();
+            BroadcastInfo();
+            _transport.RefreshAdvertisement();
+            EmitStatus();
+        });
+    }
+
+    /// <summary>移除设备并更换空间密钥。恢复码会随之改变。</summary>
+    public void Remove(string deviceId) => Queue.Post(() => RotateKey(deviceId));
+
+    /// <summary>系统刚唤醒，或者用户想立即重连。</summary>
+    public void RefreshConnections() => Queue.Post(Reconnect);
+
+    // MARK: 空间
+
+    private void Join(SyncSpaceKey key, int epoch, IReadOnlyList<SyncDeviceRecord> devices, IReadOnlyList<string> removed)
+    {
+        var now = SyncClock.WallMillis;
+        Vault.State.JoinedAt = now;
+        Vault.State.Devices = [.. devices.Where(device => device.Id != Vault.Identity.Id)];
+        Vault.State.Removed = [.. removed];
+        _issues.RemoveAll(issue => issue is SyncIssue.Removed or SyncIssue.OutdatedCode);
+        Persist(() => Vault.Adopt(key, epoch, now));
+        if (_isRunning) _transport.RefreshAdvertisement(); else StartNetwork();
+        DialEveryone();
+        EmitStatus();
+    }
+
+    private void ForgetSpace(SyncRejection? telling)
+    {
+        StopNetwork(telling);
+        Persist(Vault.Forget);
+        _policy = new SyncRelayPolicy(Vault.Identity.Id, Vault.State.Latest);
+        _manualEndpoints.Clear();
+        _outgoing.Clear();
+        _issues.RemoveAll(issue => issue is not (SyncIssue.Removed or SyncIssue.OutdatedCode));
+        EmitStatus();
+    }
+
+    private void RotateKey(string? removing)
+    {
+        if (!Vault.IsConfigured) return;
+        Log($"changing key after epoch {Vault.State.Epoch}, removing {removing ?? "nobody"}");
+        if (removing is not null) Drop(removing);
+        Persist(() => Vault.Adopt(SyncSpaceKey.Create(), Vault.State.Epoch + 1, SyncClock.WallMillis));
+        foreach (var link in MainLinks()) SendRekey(link);
+        _transport.RefreshAdvertisement();
+        DialEveryone();
+        EmitStatus();
+    }
+
+    // MARK: 名单
+
+    private SyncDeviceRecord SelfRecord => new(
+        Vault.Identity.Id, Vault.State.Name, Vault.State.RenamedAt, SyncPlatform.Windows,
+        Vault.Identity.PublicKey, Vault.State.JoinedAt, _ownEndpoints, _ownEndpointsAt);
+
+    internal void NetworkDidChange()
+    {
+        if (!_isRunning) return;
+        if (RefreshOwnEndpoints() && _ownEndpoints.Count > 0) Reconnect();
+        EmitStatus();
+    }
+
+    /// <summary>端口就绪或网络变化后调用。返回地址有没有变。</summary>
+    internal bool RefreshOwnEndpoints()
+    {
+        IReadOnlyList<string> hosts = !Configuration.SharesAddresses ? [] : Configuration.IsLoopbackOnly ? ["127.0.0.1"] : SyncAddress.LocalAddresses();
+        IReadOnlyList<SyncEndpoint> endpoints = _transport.Port is { } port ? [.. hosts.Select(host => new SyncEndpoint(host, port))] : [];
+        if (endpoints.SequenceEqual(_ownEndpoints)) return false;
+        (_ownEndpoints, _ownEndpointsAt) = (endpoints, SyncClock.WallMillis);
+        BroadcastInfo();
+        return true;
+    }
+
+    private SyncDeviceRecord? Record(string id) => Vault.State.Devices.Find(device => device.Id == id);
+
+    private string NameOf(string id) => Record(id)?.Name ?? UnknownDevice;
+
+    internal SyncPeer Peer(string id)
+    {
+        if (!_peers.TryGetValue(id, out var peer)) _peers[id] = peer = new SyncPeer(id);
+        return peer;
+    }
+
+    /// <summary>现在能用来传消息的全部连接。返回副本，边发边断开也没有关系。</summary>
+    private List<SyncLink> MainLinks() => [.. _peers.Values.Select(peer => peer.Main).OfType<SyncLink>()];
+
+    /// <summary>合并对方手里的名单。有变化就转告其他设备，没有变化就到此为止，所以不会来回传。</summary>
+    private void Merge(IReadOnlyList<SyncDeviceRecord> devices, IReadOnlyList<string> removed, string from)
+    {
+        var state = Vault.State;
+        List<string> joined = [];
+        var hasChanged = false;
+        foreach (var record in devices.Take(64).Where(record => record.IsValid))
+        {
+            var index = state.Devices.FindIndex(device => device.Id == record.Id);
+            if (record.Id == Vault.Identity.Id)
+            {
+                // 在另一台设备上给本机改了名。
+                if (record.RenamedAt <= state.RenamedAt) continue;
+                (state.Name, state.RenamedAt) = (record.Name, record.RenamedAt);
+                hasChanged = true;
+            }
+            else if (index >= 0)
+            {
+                state.Devices[index] = state.Devices[index].Merge(record, out var isDifferent);
+                hasChanged |= isDifferent;
+            }
+            else if (!state.Removed.Contains(record.Id))
+            {
+                state.Devices.Add(record);
+                hasChanged = true;
+                if (record.AddedAt > state.JoinedAt) joined.Add(record.Name);
+                ScheduleDial(record.Id, 0);
+            }
+        }
+        foreach (var id in removed.Take(256).Where(id => id != from && id != Vault.Identity.Id && !state.Removed.Contains(id)).ToList())
+        {
+            Drop(id);
+            hasChanged = true;
+        }
+        foreach (var name in joined) Emit(new SyncEvent.Notice(SyncNoticeKind.DeviceJoined, name));
+        if (!hasChanged) return;
+        BroadcastInfo(except: from);
+        SaveSoon();
+        EmitStatus();
+    }
+
+    /// <summary>从名单里去掉一台设备。它还连着的话，告诉它一声。</summary>
+    private void Drop(string id)
+    {
+        var state = Vault.State;
+        if (!state.Removed.Contains(id)) state.Removed.Add(id);
+        state.Devices.RemoveAll(device => device.Id == id);
+        state.Reachable.Remove(id);
+        state.LastSeen.Remove(id);
+        if (!_peers.Remove(id, out var peer)) return;
+        if (peer.Main is { } link) Reject(link, SyncRejection.Removed);
+        peer.Close();
+    }
+
+    // MARK: 存盘与状态
+
+    private void SaveSoon() => _pendingSave ??= Queue.PostDelayed(1, SaveNow);
+
+    private void SaveNow()
+    {
+        _pendingSave?.Cancel();
+        _pendingSave = null;
+        Vault.State.Latest = _policy.Latest;
+        Vault.State.Seen = [.. _policy.Remembered];
+        Persist(Vault.Save);
+    }
+
+    /// <summary>写不进磁盘时只记日志：内存里的状态仍然有效，这次运行期间照常同步。</summary>
+    private void Persist(Action save)
+    {
+        try
+        {
+            save();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Log($"cannot save the state: {error.GetType().Name}");
+        }
+    }
+
+    internal void Emit(SyncEvent value) => _events.Writer.TryWrite(value);
+
+    internal void EmitStatus()
+    {
+        var status = new SyncStatus(
+            Vault.IsConfigured, _isRunning, Vault.IsConfigured && Vault.State.Epoch == 0, Vault.Identity.Id, Vault.State.Name,
+            [.. Vault.State.Devices.Select(Describe)], [.. _issues], _transport.Port, [.. _ownEndpoints.Select(endpoint => endpoint.Host)]);
+        if (status.Equals(_lastStatus)) return;
+        _lastStatus = status;
+        Emit(new SyncEvent.StatusChanged(status));
+
+        SyncDeviceStatus Describe(SyncDeviceRecord record)
+        {
+            var connection = _peers.GetValueOrDefault(record.Id)?.Main is not { } link ? SyncConnection.Offline
+                : SyncAddress.Kind(link.RemoteHost ?? "") == SyncNetworkKind.Overlay ? SyncConnection.Overlay : SyncConnection.Lan;
+            return new SyncDeviceStatus(
+                record.Id, record.Name, record.Platform, connection,
+                Vault.State.LastSeen.TryGetValue(record.Id, out var seen) ? DateTimeOffset.FromUnixTimeMilliseconds(seen) : null);
+        }
+    }
+
+    internal void Set(SyncIssue issue, bool isActive)
+    {
+        if (_issues.Contains(issue) == isActive) return;
+        if (isActive) _issues.Add(issue); else _issues.Remove(issue);
+        EmitStatus();
+    }
+
+    /// <summary>同一个提示一小时最多出现一次。</summary>
+    private void NoticeCarrier()
+    {
+        var now = SyncClock.Now;
+        var sighting = _lastCarrierSighting;
+        _lastCarrierSighting = now;
+        // 只见到一次多半是误会：用户也可能把刚才的内容又复制了一遍。
+        if (sighting is not { } last || now - last >= 600) return;
+        if (now - _lastCarrierNotice < 3600) return;
+        _lastCarrierNotice = now;
+        Emit(new SyncEvent.Notice(SyncNoticeKind.AnotherToolIsCarrying));
+    }
+
+    // MARK: 启停
+
+    private void StartNetwork()
+    {
+        if (!Vault.IsConfigured || _isRunning)
+        {
+            EmitStatus();
+            return;
+        }
+        _isRunning = true;
+        _transport.Start();
+        ScheduleHousekeeping();
+        DiscardUnfinishedFiles();
+        CleanReceivedFiles();
+        DialEveryone();
+        EmitStatus();
+    }
+
+    private void StopNetwork(SyncRejection? telling)
+    {
+        ClosePairing();
+        if (!_isRunning) return;
+        _isRunning = false;
+        _housekeeping?.Cancel();
+        _housekeeping = null;
+        foreach (var transfer in _transfers.Values.ToList()) Cancel(transfer);
+        foreach (var id in _offers.Keys.ToList()) WithdrawOffer(id);
+        foreach (var peer in _peers.Values)
+        {
+            if (telling is { } reason && peer.Main is { } link) Reject(link, reason);
+            peer.Close();
+        }
+        _peers.Clear();
+        foreach (var link in _links.Values.ToList()) link.CloseAfterSending();
+        _transport.Stop();
+        _ownEndpoints = [];
+        EmitStatus();
+    }
+
+    /// <summary>测试用：现在还开着的连接数。</summary>
+    internal int OpenLinkCount => Queue.Invoke(() => _links.Values.Count(link => !link.IsClosed));
+
+    private int MakeLinkNumber() => ++_nextLinkNumber;
+
+    private void ScheduleHousekeeping() => _housekeeping = Queue.PostDelayed(Configuration.Timing.Housekeeping, () =>
+    {
+        ScheduleHousekeeping();
+        KeepHouse();
+    });
+
+    private void KeepHouse()
+    {
+        var now = SyncClock.Now;
+        var timing = Configuration.Timing;
+        foreach (var link in _peers.Values.SelectMany(peer => peer.OpenLinks).ToList())
+        {
+            var idle = now - link.LastReceived;
+            if (link.Purpose == SyncLinkPurpose.Bulk && link.IsInitiator && !IsBusy(link) && idle > timing.BulkIdle)
+            {
+                link.Close();
+            }
+            else if (idle >= timing.Heartbeat && (link.Purpose == SyncLinkPurpose.Main || IsBusy(link)))
+            {
+                link.Probe(timing.Probe);
+            }
+        }
+        // 用恢复码加入后还没找到任何设备：附近有的话隔一会儿再试一次。
+        if (Vault.State.Devices.Count == 0) _transport.EvaluateServices();
+        ExpireOutgoing(now);
+        if (now - _lastCleaning > 3600) CleanReceivedFiles();
+    }
+
+    private void Log(string text) => Configuration.Log(text);
+
+    internal static string CleanName(string name)
+    {
+        var cleaned = string.Concat(SyncBytes.WellFormed(name).Where(character => !char.IsControl(character)
+            && char.GetUnicodeCategory(character) != UnicodeCategory.Format)).Trim();
+        // 按看到的字数截断，和 macOS 版一致：不会把一个表情切成两半。
+        var text = new StringInfo(cleaned);
+        return text.LengthInTextElements <= 40 ? cleaned : text.SubstringByTextElements(0, 40);
+    }
+}
+
+/// <summary>一台其他设备的连接状况。</summary>
+internal sealed class SyncPeer(string id)
+{
+    public string Id { get; } = id;
+
+    /// <summary>传消息的连接，最多一条。</summary>
+    public SyncLink? Main { get; set; }
+
+    /// <summary>专门传大内容的连接。</summary>
+    public List<SyncLink> Bulk { get; } = [];
+
+    public SyncDialAttempt? Attempt { get; set; }
+    public SyncDelayedAction? Retry { get; set; }
+    public double LostAt { get; set; } = SyncClock.Now;
+
+    /// <summary>对方主动说了要停止同步，不用急着重连。</summary>
+    public bool SaidGoodbye { get; set; }
+
+    /// <summary>自动发现得到的位置，按服务名区分。</summary>
+    public Dictionary<string, IReadOnlyList<SyncEndpoint>> Services { get; set; } = [];
+
+    public IEnumerable<SyncLink> OpenLinks => Main is null ? Bulk : [Main, .. Bulk];
+
+    public void Close()
+    {
+        Attempt?.Cancel();
+        Attempt = null;
+        Retry?.Cancel();
+        Retry = null;
+        var open = OpenLinks.ToList();
+        Main = null;
+        Bulk.Clear();
+        foreach (var link in open)
+        {
+            link.IsRegistered = false;
+            link.CloseAfterSending();
+        }
+    }
+}

@@ -35,7 +35,8 @@ jobs:
           else
             echo "macos=false" >> "$GITHUB_OUTPUT"
           fi
-          if printf '%s\n' "$CHANGED" | grep -Eq '^windows/'; then
+          # 同步的对照数据由两端的测试共用。
+          if printf '%s\n' "$CHANGED" | grep -Eq '^(windows/|Sources/PastePlusCoreBehaviorTests/Fixtures/)'; then
             echo "windows=true" >> "$GITHUB_OUTPUT"
           else
             echo "windows=false" >> "$GITHUB_OUTPUT"

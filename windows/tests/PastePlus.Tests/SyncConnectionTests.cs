@@ -1,0 +1,155 @@
+using PastePlus.Sync;
+
+namespace PastePlus.Tests;
+
+/// <summary>几台「设备」真实对连：断线、重连、同时拨号。</summary>
+public class SyncConnectionTests
+{
+    [Fact]
+    public async Task MissedCopyArrivesAfterReconnecting()
+    {
+        using var bench = new SyncTestBench();
+        var (a, b, cable) = await bench.CabledPairAsync();
+        cable.Cut();
+        await a.Until("发现乙离线", now => now.Device("乙")?.Connection == SyncConnection.Offline);
+        await a.CopyAsync("第一条");
+        var last = await a.CopyAsync("第二条");
+        cable.Restore();
+        await b.ReceivedAsync(last);
+        Assert.Equal(["第二条"], b.Now.Received.Select(clip => clip.Content.Text));
+
+        // 两边在断开期间各复制了一次：后复制的赢，两边一致。
+        cable.Cut();
+        await b.Until("发现甲离线", now => now.Device("甲")?.Connection == SyncConnection.Offline);
+        await a.CopyAsync("甲先复制");
+        await Task.Delay(5);
+        var newest = await b.CopyAsync("乙后复制");
+        cable.Restore();
+        await a.ReceivedAsync(newest);
+        await bench.ConnectedAsync(a, b);
+        await Task.Delay(100);
+        Assert.Equal(newest, b.Now.Clipboard);
+        Assert.Single(b.Now.Received);
+
+        // 重新连接很多次，同一条也只送一次。
+        for (var round = 0; round < 5; round++)
+        {
+            cable.Snap();
+            await bench.ConnectedAsync(a, b);
+        }
+        Assert.Single(a.Now.Received);
+    }
+
+    [Fact]
+    public async Task SilentConnectionIsReplaced()
+    {
+        using var bench = new SyncTestBench();
+        var (a, b, cable) = await bench.CabledPairAsync();
+        // 拔掉网线那种断法：系统不会告诉任何一方。
+        cable.Freeze();
+        await b.Until("靠心跳发现断线", now => now.Device("甲")?.Connection == SyncConnection.Offline);
+        await a.Until("另一边也发现", now => now.Device("乙")?.Connection == SyncConnection.Offline);
+        cable.Restore();
+        await bench.ConnectedAsync(a, b);
+        await b.ReceivedAsync(await a.CopyAsync("恢复之后"));
+    }
+
+    /// <summary>两台同时开机，互相拨通。两边要留下同一条，否则各自关掉对方留的那条，又得重来。</summary>
+    [Fact]
+    public async Task StartingTogetherKeepsOneConnection()
+    {
+        using var bench = new SyncTestBench();
+        var pair = await bench.SpaceAsync(["早", "晚"], configuration => configuration with { Port = SyncTestDevice.FreePort() });
+        for (var round = 1; round <= 5; round++)
+        {
+            foreach (var device in pair) device.Engine.Stop();
+            var before = pair.Select(Connections).ToList();
+            foreach (var device in pair) device.Engine.Start();
+            await bench.UntilAsync($"第 {round} 次同时开机后连上", () => pair.Zip(before).All(item => Connections(item.First) > item.Second));
+            await bench.SettledAsync(pair);
+            Assert.All(pair.Zip(before), item => Assert.True(Connections(item.First) - item.Second <= 2, "连接换来换去"));
+        }
+
+        int Connections(SyncTestDevice device) => bench.Count($"{device.Name}  connected #");
+    }
+
+    [Fact]
+    public async Task WakingTogetherKeepsOneConnection()
+    {
+        using var bench = new SyncTestBench();
+        var devices = await bench.SpaceAsync(["甲", "乙", "丙"]);
+        for (var round = 1; round <= 4; round++)
+        {
+            // 网络恢复、同时唤醒时，每一台都会立刻拨所有人。
+            foreach (var device in devices) device.Engine.RefreshConnections();
+            await Task.Delay(round * 30);
+            await bench.ConnectedAsync(devices);
+        }
+        await bench.SettledAsync(devices);
+        await Task.Delay(1000);
+        Assert.All(devices, device => Assert.Equal(2, device.Engine.OpenLinkCount));
+        await bench.ConnectedAsync(devices);
+        var fingerprint = await devices[2].CopyAsync("稳定之后");
+        foreach (var device in devices) await device.ReceivedAsync(fingerprint);
+    }
+
+    /// <summary>端口一直被别的程序占着时换一个；关掉同步又马上打开时要用回原来的端口。</summary>
+    [Fact]
+    public async Task OccupiedPortIsReplaced()
+    {
+        using var bench = new SyncTestBench();
+        var occupied = bench.Cable(new SyncEndpoint("127.0.0.1", 1)).Endpoint.Port;
+        var a = bench.Device("甲", configuration => configuration with { Port = occupied });
+        var b = bench.Device("乙", configuration => configuration with { Port = SyncTestDevice.FreePort() });
+        await a.CreateSpaceAsync();
+        Assert.NotEqual(occupied, a.Status.Port);
+        b.Join(a, a.Endpoint);
+        await bench.ConnectedAsync(a, b);
+        for (var round = 1; round <= 3; round++)
+        {
+            b.Engine.Stop();
+            b.Engine.Start();
+            await b.Until("重新监听", now => now.Status.Port is not null);
+            Assert.Equal(b.Configuration.Port, b.Status.Port);
+            await bench.ConnectedAsync(a, b);
+        }
+    }
+
+    /// <summary>更新 PastePlus 时，旧的还没完全退出，新的就启动了：等一会儿，仍然用原来的端口。</summary>
+    [Fact]
+    public async Task PortIsTakenBackOnceReleased()
+    {
+        using var bench = new SyncTestBench();
+        var previous = bench.Cable(new SyncEndpoint("127.0.0.1", 1));
+        var a = bench.Device("甲", configuration => configuration with { Port = previous.Endpoint.Port });
+        a.Engine.Start();
+        a.Engine.CreateSpace();
+        await Task.Delay(400);
+        Assert.Null(a.Status.Port);
+        previous.Dispose();
+        await a.Until("开始监听", now => now.Status.Port == previous.Endpoint.Port);
+    }
+
+    /// <summary>三台设备同时乱复制一通，停手后剪贴板一致，而且不再有任何自动发送。</summary>
+    [Fact]
+    public async Task BusyDevicesConverge()
+    {
+        using var bench = new SyncTestBench();
+        var devices = await bench.SpaceAsync(["甲", "乙", "丙"]);
+        await bench.SettledAsync(devices);
+        await Task.WhenAll(devices.Select(async (device, index) =>
+        {
+            for (var step = 0; step < 35; step++)
+            {
+                await device.CopyAsync($"{index}-{step}-{new string('字', Random.Shared.Next(1, 3000))}");
+                await Task.Delay(Random.Shared.Next(0, 12));
+            }
+        }));
+        await bench.UntilAsync("三块剪贴板一致", () => devices.Select(device => device.Now.Clipboard).Distinct().Count() == 1);
+        // 每条都到了每一台，没有重复也没有遗漏。
+        await bench.UntilAsync("历史完整", () => devices.All(device => device.Now.Received.Count == 70));
+        Assert.All(devices, device => Assert.Equal(70, device.Now.Received.Select(clip => clip.Id).Distinct().Count()));
+        await Task.Delay(300);
+        Assert.All(devices, device => Assert.Equal(70, device.Now.Received.Count));
+    }
+}
