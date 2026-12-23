@@ -254,7 +254,7 @@ enum FavoriteFolderMenu {
         }
         let recent = appState.recentGroups()
         var entries = recent.map(entry(for:))
-        let others = appState.groups.dropFirst(recent.count).map(\.group).sorted {
+        let others = appState.groups.dropFirst(recent.count).map(\.group).stableSorted {
             $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }
         if !others.isEmpty {

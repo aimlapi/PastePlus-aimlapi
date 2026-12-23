@@ -961,7 +961,7 @@ final class ScreenshotCaptureController: ObservableObject {
                     pairs.append((idx, maybeImage))
                 }
             }
-            return pairs.sorted { $0.0 < $1.0 }
+            return pairs.stableSorted { $0.0 < $1.0 }
         }
         let (collectedCandidates, resolvedAXContext) = await windowAndAXTask
         let captureMs = Int((CFAbsoluteTimeGetCurrent() - startedAt) * 1000)

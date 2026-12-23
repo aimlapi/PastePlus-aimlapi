@@ -181,7 +181,6 @@ struct ThemeDefinition: Identifiable {
 
     var id: ThemePaletteID { paletteID }
     var styleName: String { L(styleNameZh, styleNameEn) }
-    var paletteName: String { L(paletteNameZh, paletteNameEn) }
     var name: String { styleName }
 
     /// 按通用表面不透明度（0.50–1.0）调整全部表面背景色 alpha，文字、图标与边框不受影响。
@@ -1033,15 +1032,6 @@ enum PanelDesign {
             CGFloat(ClotheslineLayout.rodInset + ClotheslineLayout.rodThickness / 2) - rodVisualThickness / 2
         }
 
-        /// 端帽内缩偏移，避免横杆从端帽外侧冒头。
-        static var finialInset: CGFloat {
-            switch railStyle {
-            case .brushedMetal, .glassTube, .pixelChain: 11
-            case .cyberTrack: 12
-            case .brutalBeam: 10
-            }
-        }
-
         /// 悬挂件视觉令牌：五套物理悬挂形态共用一套语义结构，视图层不硬编码颜色或阴影。
         struct FastenerTokens {
             let style: ThemeClotheslineFastenerStyle
@@ -1369,15 +1359,6 @@ enum PanelDesign {
         return accent.opacity(0.20)
     }
     static var selectedFill: Color { accentSoft }
-    /// 内容卡片被选中时的底色：保持卡片洁白通透（仅极淡一丝微光），依靠高亮边框表达选中，避免整张卡片发蓝。
-    static var selectedCardFill: Color {
-        if PanelTheme.current.style == .glass {
-            return isDark
-                ? Color(hex: 0x1F3250, opacity: 0.80)
-                : Color(hex: 0xFCFEFF, opacity: 0.95)
-        }
-        return selectedFill
-    }
     /// 分段选择器中被选中的抬升滑块底色：在暗色主题与流光玻璃凹槽轨道上始终高于轨道亮度。
     static var segmentedThumbFill: Color {
         if PanelTheme.current.style == .glass {
@@ -1430,10 +1411,7 @@ enum PanelDesign {
     static var secondary: Color { accentSecondary }
     static var ink: Color { textPrimary }
     static var mutedInk: Color { textMuted }
-    static var trayFill: Color { bgBase }
-    static var trayChrome: Color { bgHighlight }
     static var cardFill: Color { bgElevated }
-    static var subtleFill: Color { bgHighlight }
     /// 输入框、搜索框、分段选择器底轨与进度槽：暗色流光玻璃采用深曜石内凹槽，亮色采用冰蓝微凹槽。
     static var fieldFill: Color {
         if PanelTheme.current.style == .glass && isDark {
@@ -1444,7 +1422,6 @@ enum PanelDesign {
     static var controlFill: Color { bgHighlight }
     static var inspectorFill: Color { bgElevated }
     static var settingsBackground: Color { bgBase }
-    static var settingsSidebar: Color { bgSidebar }
     static var settingsGroup: Color { bgElevated }
 
     // MARK: - Shadows (theme-dependent)
@@ -1530,12 +1507,6 @@ enum PanelDesign {
         }
     }
 
-    static var themeAnimation: Animation {
-        recipe.motion == .stepped || recipe.motion == .brutal
-            ? .linear(duration: 0.10)
-            : .easeInOut(duration: 0.22)
-    }
-
     // MARK: - Typography
 
     private static var titleFontDesign: Font.Design {
@@ -1563,12 +1534,6 @@ enum PanelDesign {
             design: titleFontDesign
         )
         return recipe.typography == .technical ? font.italic() : font
-    }
-
-    static var brandFont: Font {
-        isBrutal
-            ? Font.custom("Impact", size: 16)
-            : Font.system(size: 14, weight: .semibold, design: titleFontDesign)
     }
 
     static var sectionTitleFont: Font {
@@ -2837,42 +2802,6 @@ struct PremiumPanelBackground: ViewModifier {
     }
 }
 
-struct PremiumSurface: ViewModifier {
-    var isSelected = false
-    var isAttention = false
-    /// 直接订阅主题控制器：只靠环境值时，按钮样式等被 SwiftUI 缓存的部分
-    /// 切换主题后不会重画，要等悬停之类的内部状态变化才更新。
-    @ObservedObject private var themeController = PanelThemeController.shared
-    private var themeRevision: UInt { themeController.revision }
-
-    func body(content: Content) -> some View {
-        let _ = themeRevision
-        content
-            .background(
-                PanelSurfaceFill(
-                    role: .control,
-                    color: isSelected ? PanelDesign.selectedFill : PanelDesign.controlFill,
-                    glassLayer: .control
-                )
-            )
-            .overlay(
-                PanelChromeBorder(
-                    role: .control,
-                    color: borderColor,
-                    calibrationColor: isSelected ? PanelDesign.accentSecondary : borderColor,
-                    lineWidth: isSelected ? PanelDesign.selectionBorderWidth : 1
-                )
-            )
-    }
-
-    private var borderColor: Color {
-        if isAttention {
-            return PanelDesign.danger.opacity(0.70)
-        }
-        return isSelected ? PanelDesign.accent.opacity(0.90) : PanelDesign.hairline
-    }
-}
-
 struct PasteCardSurface: ViewModifier {
     var isAttention = false
     var isSelected = false
@@ -3124,10 +3053,6 @@ private struct PanelHoverSurface: ViewModifier {
 extension View {
     func premiumPanelBackground() -> some View {
         modifier(PremiumPanelBackground())
-    }
-
-    func premiumSurface(isSelected: Bool = false, isAttention: Bool = false) -> some View {
-        modifier(PremiumSurface(isSelected: isSelected, isAttention: isAttention))
     }
 
     func pasteCardSurface(isAttention: Bool = false, isSelected: Bool = false) -> some View {

@@ -46,15 +46,6 @@ enum AgentOutboundService {
 
     // MARK: - Discovery
 
-    static func installedDesktopAgents(custom: [AgentDescriptor]) -> [AgentDescriptor] {
-        AgentRegistry.mergedDescriptors(custom: custom).filter { descriptor in
-            let supportsPaste = descriptor.capabilities.contains(.acceptsImagePaste)
-                || descriptor.capabilities.contains(.acceptsTextPaste)
-            guard supportsPaste else { return false }
-            return applicationURL(for: descriptor) != nil
-        }
-    }
-
     nonisolated static func installedCLIAgents(custom: [AgentDescriptor]) -> [(descriptor: AgentDescriptor, executableURL: URL)] {
         AgentRegistry.mergedDescriptors(custom: custom).compactMap { descriptor in
             guard descriptor.capabilities.contains(.acceptsCLIPathReference) else { return nil }

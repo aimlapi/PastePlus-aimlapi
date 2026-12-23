@@ -495,15 +495,14 @@ public enum TraditionalChineseConverter {
             guard let first = pUnits.first else { continue }
             buckets[first, default: []].append(PhraseRule(pattern: pUnits, replacement: rUnits))
         }
-        for key in buckets.keys {
-            buckets[key]?.sort {
+        return buckets.mapValues { rules in
+            rules.stableSorted {
                 if $0.pattern.count != $1.pattern.count {
                     return $0.pattern.count > $1.pattern.count
                 }
                 return $0.pattern.lexicographicallyPrecedes($1.pattern)
             }
         }
-        return buckets
     }()
 
     private static let singleCharMap: [UInt16: UInt16] = {

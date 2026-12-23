@@ -535,32 +535,6 @@ extension SettingsPanelView {
         applyDraftAssignment(HotKeyAssignmentSet.from(settings: appState.settings))
     }
 
-    private var hotKeysHaveChanges: Bool {
-        historyHotKey != appState.settings.historyHotKey
-            || quickActions != appState.settings.quickActions
-            || screenshotQuickPresets != appState.settings.screenshotQuickPresets
-            || favoriteHotKey != appState.settings.favoriteHotKey
-            || todoHotKey != appState.settings.todoHotKey
-            || collageHotKey != appState.settings.collageHotKey
-            || screenshotHotKey != appState.settings.screenshotHotKey
-            || ocrScreenshotHotKey != appState.settings.ocrScreenshotHotKey
-            || translateScreenshotHotKey != appState.settings.translateScreenshotHotKey
-            || recordScreenshotHotKey != appState.settings.recordScreenshotHotKey
-            || pinHotKey != appState.settings.pinHotKey
-            || copyHotKey != appState.settings.copyHotKey
-            || screenshotSaveHotKey != appState.settings.screenshotSaveHotKey
-            || screenshotLongCaptureHotKey != appState.settings.screenshotLongCaptureHotKey
-            || screenshotOCRHotKey != appState.settings.screenshotOCRHotKey
-            || screenshotTranslateHotKey != appState.settings.screenshotTranslateHotKey
-            || screenshotRecordHotKey != appState.settings.screenshotRecordHotKey
-            || screenshotColorPickerHotKey != appState.settings.screenshotColorPickerHotKey
-            || previousScreenshotRegionHotKey != appState.settings.previousScreenshotRegionHotKey
-            || nextScreenshotRegionHotKey != appState.settings.nextScreenshotRegionHotKey
-            || pinClickThroughToggleHotKey != appState.settings.pinClickThroughToggleHotKey
-            || pasteQueueNextHotKey != appState.settings.pasteQueueNextHotKey
-            || pastePlainTextHotKey != appState.settings.pastePlainTextHotKey
-    }
-
     var draftAssignmentSet: HotKeyAssignmentSet {
         HotKeyAssignmentSet(
             history: historyHotKey,

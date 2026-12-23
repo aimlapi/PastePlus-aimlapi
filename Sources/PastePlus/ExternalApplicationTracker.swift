@@ -23,11 +23,6 @@ final class ExternalApplicationTracker {
         }
     }
 
-    /// 最近一次到前台的外部应用，已退出则为空。
-    var recentApplication: NSRunningApplication? {
-        lastApplication?.isTerminated == false ? lastApplication : nil
-    }
-
     func currentExternalApplication() -> NSRunningApplication? {
         guard let frontmost = NSWorkspace.shared.frontmostApplication,
               frontmost.bundleIdentifier != Bundle.main.bundleIdentifier,

@@ -188,7 +188,7 @@ public enum LiveTextLineLayout {
         let lines = columns.flatMap { $0 }
         var sections: [Set<Int>] = [[]]
         var bottom = 0.0
-        for item in lines.sorted(by: { $0.line.block.y < $1.line.block.y }) {
+        for item in lines.stableSorted(by: { $0.line.block.y < $1.line.block.y }) {
             if item.line.block.y - bottom > blankGap { sections.append([]) }
             sections[sections.count - 1].insert(item.index)
             bottom = max(bottom, item.line.block.y + item.line.block.height)

@@ -250,6 +250,7 @@ struct PastePlusCoreBehaviorTests {
         liveTextLinesFollowSystemTranscript()
         liveTextTilesCoverOversizedImages()
         localAgentTimingRecognitionPhase()
+        stableSortedMatchesStandardSort()
         #if PASTEPLUS_DEBUG_TOOLS
         launchOptionsParsingAndSafetyGuards()
         debugDataDirectoryPolicyProtectsProductionData()
@@ -13033,5 +13034,47 @@ extension PastePlusCoreBehaviorTests {
         expectEqual(clamped.recognitionSeconds, 2)
         expectEqual(clamped.invocationSeconds, 0)
         expectEqual(clamped.thinkingSeconds, 0)
+    }
+}
+
+// MARK: - 共用排序
+
+extension PastePlusCoreBehaviorTests {
+    /// 全工程共用的 `stableSorted` 必须和标准库的 `sorted(by:)` 逐项一致，包括相等元素的先后。
+    private static func stableSortedMatchesStandardSort() {
+        struct Row: Equatable {
+            let key: Int
+            let tag: Int
+        }
+
+        for count in [0, 1, 2, 3, 31, 32, 33, 64, 65, 500] {
+            let scattered = (0..<count).map { Row(key: ($0 * 7_919) % 23, tag: $0) }
+            let inputs = [
+                scattered,
+                scattered.sorted { $0.key < $1.key },
+                scattered.sorted { $0.key > $1.key },
+                (0..<count).map { Row(key: 0, tag: $0) },
+            ]
+            for input in inputs {
+                expectEqual(
+                    input.stableSorted { $0.key < $1.key },
+                    input.sorted { $0.key < $1.key },
+                    "升序结果应与标准排序一致（\(count) 项）"
+                )
+                expectEqual(
+                    input.stableSorted { $0.key > $1.key },
+                    input.sorted { $0.key > $1.key },
+                    "降序结果应与标准排序一致（\(count) 项）"
+                )
+            }
+        }
+
+        let ties = [Row(key: 2, tag: 0), Row(key: 1, tag: 1), Row(key: 2, tag: 2), Row(key: 1, tag: 3)]
+        expectEqual(ties.stableSorted { $0.key < $1.key }.map(\.tag), [1, 3, 0, 2], "相等元素应保持原来的先后")
+
+        // 字典、集合切片等非数组来源也要可用。
+        let counts = ["b": 2, "a": 2, "c": 5]
+        let ranked = counts.stableSorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+        expectEqual(ranked.map(\.key), ["c", "a", "b"], "字典条目应按给定规则排序")
     }
 }

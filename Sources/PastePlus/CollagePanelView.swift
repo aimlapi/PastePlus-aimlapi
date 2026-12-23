@@ -1294,7 +1294,7 @@ struct CollagePanelView: View {
             schedulePagerAnalysis()
             return
         }
-        if let firstAssigned = slotImages.sorted(by: { $0.key < $1.key }).first?.value {
+        if let firstAssigned = slotImages.min(by: { $0.key < $1.key })?.value {
             pagerSourceImage = firstAssigned
             pagerSourcePixelSize = nil
             schedulePagerAnalysis()

@@ -686,23 +686,6 @@ struct SettingsThemePaletteInlineGrid: View {
     }
 }
 
-struct SettingsThemePalettePicker: View {
-    let style: ThemeStyle
-    let selection: ThemeColorSelection
-    let onSelect: (ThemeColorSelection) -> Void
-
-    var body: some View {
-        SettingsGroup(title: L("配色方案", "Color Scheme")) {
-            SettingsThemePaletteInlineGrid(
-                style: style,
-                selection: selection,
-                onSelect: onSelect
-            )
-            .padding(12)
-        }
-    }
-}
-
 private struct ThemePaletteOptionChip: View {
     enum SwatchKind {
         case solid(bg: Color, accent: Color, secondary: Color)

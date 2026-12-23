@@ -501,35 +501,6 @@ public enum CollagePlacementMath {
         return (placement.offsetX * range.x, placement.offsetY * range.y)
     }
 
-    /// Pixel-space origin of the drawn image (top-left of draw rect in a top-left origin space).
-    public static func drawOriginTopLeft(
-        imageWidth: Double,
-        imageHeight: Double,
-        slotX: Double,
-        slotY: Double,
-        slotWidth: Double,
-        slotHeight: Double,
-        placement: CollageImagePlacement
-    ) -> (x: Double, y: Double) {
-        let size = drawSize(
-            imageWidth: imageWidth,
-            imageHeight: imageHeight,
-            slotWidth: slotWidth,
-            slotHeight: slotHeight,
-            placement: placement
-        )
-        let offset = centerOffset(
-            placement: placement,
-            drawWidth: size.width,
-            drawHeight: size.height,
-            slotWidth: slotWidth,
-            slotHeight: slotHeight
-        )
-        let centerX = slotX + slotWidth / 2 + offset.x
-        let centerY = slotY + slotHeight / 2 + offset.y
-        return (centerX - size.width / 2, centerY - size.height / 2)
-    }
-
     public static func clamped(_ placement: CollageImagePlacement) -> CollageImagePlacement {
         CollageImagePlacement(
             zoom: placement.zoom,

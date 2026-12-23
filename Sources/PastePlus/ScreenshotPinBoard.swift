@@ -769,8 +769,6 @@ final class PinnedScreenshotWindow: NSPanel {
     private let minOpacity: CGFloat = 0.2
     private let maxOpacity: CGFloat = 1.0
 
-    var isEditableImagePin: Bool { isImageContent && editablePayload != nil }
-
     var imageScreenFrame: NSRect {
         let content = imageContentFrame
         return NSRect(

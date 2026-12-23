@@ -133,8 +133,8 @@ final class AppState: ObservableObject {
         historyNextCursor = historyHasMore ? snapshot.records.last.map {
             HistoryCursor(createdAt: $0.createdAt, recordID: $0.id, matchedOffset: snapshot.records.count)
         } : nil
-        todos = snapshot.todos.sorted { $0.createdAt > $1.createdAt }
-        qrCodes = snapshot.qrCodes.sorted { $0.createdAt > $1.createdAt }
+        todos = snapshot.todos.stableSorted { $0.createdAt > $1.createdAt }
+        qrCodes = snapshot.qrCodes.stableSorted { $0.createdAt > $1.createdAt }
         settings = snapshot.settings
         let previousGuidance = settings.settingsGuidance
         settings.settingsGuidance.reconcileOnLaunch(
@@ -645,19 +645,6 @@ final class AppState: ObservableObject {
         return true
     }
 
-    func updateTodoTitle(_ todo: TodoItem, title: String) {
-        guard let index = todos.firstIndex(where: { $0.id == todo.id }) else {
-            return
-        }
-        let previous = todos
-        guard todos[index].rename(to: title) else {
-            return
-        }
-        if !persistTodo(todos[index]) {
-            todos = previous
-        }
-    }
-
     func toggleTodo(_ todo: TodoItem) {
         guard let index = todos.firstIndex(where: { $0.id == todo.id }) else {
             return
@@ -752,7 +739,8 @@ final class AppState: ObservableObject {
         return true
     }
 
-    func updateSettings(_ update: (inout AppSettings) -> Void) {
+    /// `dynamic`：不加的话，编译器会为一百多个调用处的闭包各克隆一份本函数，合计约 200 KB。
+    dynamic func updateSettings(_ update: (inout AppSettings) -> Void) {
         guard persistenceWritesAllowed else {
             persistenceMessage = L("数据库处于损坏保护状态，本次设置未写入磁盘。", "Database is in corruption protection mode; this setting was not written to disk.")
             return
@@ -1341,12 +1329,6 @@ final class AppState: ObservableObject {
 
     private func finalizePendingTodoDeletion() {
         pendingTodoDeletion = nil
-    }
-
-    private func finalizePendingQRCodeDeletion() {
-        guard let pending = pendingQRCodeDeletion else { return }
-        pendingQRCodeDeletion = nil
-        removeManagedFile(path: pending.item.imagePath, under: AppPaths.qrCodesDirectory)
     }
 
     private func persistTodo(_ todo: TodoItem) -> Bool {

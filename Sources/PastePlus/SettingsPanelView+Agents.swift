@@ -98,7 +98,7 @@ private struct AgentSettingsSectionView: View {
 
     /// 将本机已安装的 AI 目标排在前面，方便用户直接选择。
     private var orderedAgents: [AgentDescriptor] {
-        mergedAgents.sorted { lhs, rhs in
+        mergedAgents.stableSorted { lhs, rhs in
             let lInstalled = installedAgentIDs.contains(lhs.id)
             let rInstalled = installedAgentIDs.contains(rhs.id)
             if lInstalled != rInstalled {

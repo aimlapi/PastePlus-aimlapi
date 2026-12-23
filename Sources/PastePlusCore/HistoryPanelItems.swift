@@ -232,7 +232,7 @@ public enum HistoryPanelItems {
     }
 
     public static func qrCodeItems(_ qrCodes: [QRCodeRecord], query: String) -> [HistoryPanelItem] {
-        let ordered = qrCodes.sorted { $0.createdAt > $1.createdAt }
+        let ordered = qrCodes.stableSorted { $0.createdAt > $1.createdAt }
         guard !query.isEmpty else { return ordered.map(HistoryPanelItem.qrCode) }
         return ordered
             .filter { FuzzySearch.matches(query, in: FuzzySearch.normalize($0.content)) }
@@ -245,7 +245,7 @@ public enum HistoryPanelItems {
         let records = input.records.map(HistoryPanelItem.record)
         guard input.filter.showsGroupCards, !input.groups.isEmpty else { return records }
         let groups = matchingGroups(input.groups, query: query)
-            .sorted(by: groupOrder(\.updatedAt))
+            .stableSorted(by: groupOrder(\.updatedAt))
             .map(HistoryPanelItem.group)
         return groups + records
     }

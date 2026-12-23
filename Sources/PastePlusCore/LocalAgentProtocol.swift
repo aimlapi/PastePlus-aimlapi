@@ -738,7 +738,7 @@ public struct LocalAgentCLIPreference: Codable, Equatable, Sendable {
     public static func upserting(_ preference: LocalAgentCLIPreference, into list: [LocalAgentCLIPreference]) -> [LocalAgentCLIPreference] {
         var updated = list.filter { $0.agentID != preference.agentID }
         updated.append(preference)
-        return updated.sorted { $0.agentID < $1.agentID }
+        return updated.stableSorted { $0.agentID < $1.agentID }
     }
 }
 

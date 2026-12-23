@@ -323,10 +323,6 @@ public struct AgentWireResponse: Codable, Equatable, Sendable {
 // MARK: - Socket Path Resolution
 
 public enum AgentWireSocketPath {
-    public static var defaultSocketURL: URL {
-        resolve()
-    }
-
     public static func resolve(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> URL {
@@ -463,16 +459,6 @@ public struct AgentWireSocketClient: Sendable {
     ) {
         self.socketURL = socketURL
         self.timeout = max(0.1, timeout)
-    }
-
-    public func isReachable(timeout: TimeInterval = 0.25) -> Bool {
-        do {
-            let fd = try connectSocket(deadline: Date().addingTimeInterval(max(0.05, timeout)))
-            Darwin.close(fd)
-            return true
-        } catch {
-            return false
-        }
     }
 
     public func send(_ request: AgentWireRequest) throws -> AgentWireResponse {

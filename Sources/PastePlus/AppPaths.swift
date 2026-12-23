@@ -25,10 +25,6 @@ enum AppPaths {
         supportDirectory.appendingPathComponent("database.json")
     }
 
-    static var databaseSQLiteURL: URL {
-        supportDirectory.appendingPathComponent("database.sqlite3")
-    }
-
     static var imagesDirectory: URL {
         supportDirectory.appendingPathComponent("Images", isDirectory: true)
     }

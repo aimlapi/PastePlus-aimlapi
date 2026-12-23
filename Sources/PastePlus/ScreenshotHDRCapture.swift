@@ -145,10 +145,6 @@ enum ScreenshotHDRCapture {
         try await SCDisplayCache.shared.display(for: displayID)?.display
     }
 
-    static func invalidateDisplayCache() async {
-        await SCDisplayCache.shared.invalidate()
-    }
-
     struct ScreenCaptureInput: Sendable {
         let displayID: CGDirectDisplayID
         let pointWidth: Double
