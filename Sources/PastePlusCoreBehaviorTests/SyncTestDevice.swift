@@ -14,6 +14,9 @@ final class SyncTestLog: @unchecked Sendable {
         lock.withLock { lines.append(time + line) }
     }
 
+    func contains(_ text: String) -> Bool { count(of: text) > 0 }
+    func count(of text: String) -> Int { lock.withLock { lines.count { $0.contains(text) } } }
+
     func fail(_ reason: String) -> Never {
         let recent = lock.withLock { lines.suffix(300).joined(separator: "\n") }
         FileHandle.standardError.write(Data("\(recent)\n".utf8))
@@ -142,6 +145,23 @@ final class SyncTestDevice: @unchecked Sendable {
         await start()
     }
 
+    /// 现在没有人用的端口。重启后端口不变，和真实的应用一样。
+    static func freePort() -> UInt16 {
+        let socket = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        defer { close(socket) }
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { pointer in
+                _ = bind(socket, pointer, length)
+                _ = getsockname(socket, pointer, &length)
+            }
+        }
+        return UInt16(bigEndian: address.sin_port)
+    }
+
     func shutDown() {
         engine.stop()
         reader?.cancel()
@@ -150,8 +170,8 @@ final class SyncTestDevice: @unchecked Sendable {
 
     /// 在这台设备上复制。返回内容指纹。
     @discardableResult
-    func copy(_ content: SyncClipContent, attended: Bool = true) async throws -> String {
-        let clip = try SyncLocalClip.prepare(content, isAttended: attended, capturedAt: SyncClock.now, application: "测试应用")!
+    func copy(_ content: SyncClipContent, presence: SyncPresence = .acting) async throws -> String {
+        let clip = try SyncLocalClip.prepare(content, presence: presence, capturedAt: SyncClock.now, application: "测试应用")!
         lock.withLock { snapshot.clipboard = clip.fingerprint }
         await engine.publish(clip)
         // 先后按毫秒比较。真实的人不可能在一毫秒内换一台电脑再复制一次。
@@ -160,8 +180,8 @@ final class SyncTestDevice: @unchecked Sendable {
     }
 
     @discardableResult
-    func copy(_ text: String, attended: Bool = true) async throws -> String {
-        try await copy(SyncClipContent(kind: .text, text: text), attended: attended)
+    func copy(_ text: String, presence: SyncPresence = .acting) async throws -> String {
+        try await copy(SyncClipContent(kind: .text, text: text), presence: presence)
     }
 
     /// 等到条件成立，太久就报错。
@@ -187,6 +207,7 @@ final class SyncTestCable: @unchecked Sendable {
     private var isCut = false
     private var isFrozen = false
     private(set) var carried = 0
+    private var snapPoints: [Int] = []
 
     init(to target: SyncEndpoint) async throws {
         self.target = target
@@ -216,6 +237,10 @@ final class SyncTestCable: @unchecked Sendable {
         cut()
         restore()
     }
+
+    /// 从现在起，每传到其中一个字节数就断开一次。不受电脑快慢影响，一定断在传输途中。
+    func snap(after points: [Int]) { queue.sync { snapPoints = points.map { carried + $0 } } }
+    var snapsLeft: Int { queue.sync { snapPoints.count } }
 
     /// 连接都还在，但什么也传不过去。
     func freeze() { queue.sync { isFrozen = true } }
@@ -249,6 +274,12 @@ final class SyncTestCable: @unchecked Sendable {
             if self.isFrozen { return }
             if let data, !data.isEmpty {
                 self.carried += data.count
+                if let point = self.snapPoints.first, self.carried >= point {
+                    self.snapPoints.removeFirst()
+                    for (a, b) in self.pairs { a.forceCancel(); b.forceCancel() }
+                    self.pairs = []
+                    return
+                }
                 to.send(content: data, completion: .contentProcessed { [weak self] error in
                     if error == nil { self?.pump(from, to) } else { from.cancel() }
                 })
@@ -260,16 +291,18 @@ final class SyncTestCable: @unchecked Sendable {
     }
 }
 
-/// 不按规矩来的加入方：直接按协议收发，可以在任何一步作弊。
-struct SyncRawJoiner {
+/// 直接按协议收发的一方，可以在任何一步不守规矩。
+struct SyncRawPeer {
+    let identity = SyncDeviceIdentity()
     private let connection: NWConnection
     private(set) var session: SyncHandshake.Session
 
-    init(to endpoint: SyncEndpoint) async throws {
+    /// 给出恢复码就作为已经加入的设备连接，否则请求配对。
+    init(to endpoint: SyncEndpoint, key: SyncSpaceKey? = nil) async throws {
         connection = NWConnection(host: NWEndpoint.Host(endpoint.host), port: NWEndpoint.Port(rawValue: endpoint.port)!, using: .tcp)
-        connection.start(queue: DispatchQueue(label: "sync-raw-joiner"))
-        var handshake = SyncHandshake(initiator: true, mode: .pairing, staticKey: .init())
-        Self.transmit(Data("PPP1".utf8) + (try handshake.write()), on: connection)
+        connection.start(queue: DispatchQueue(label: "sync-raw-peer"))
+        var handshake = SyncHandshake(initiator: true, mode: key.map { .link($0.linkKeys) } ?? .pairing, staticKey: identity.privateKey)
+        Self.transmit(Data((key == nil ? "PPP1" : "PPL1").utf8) + (try handshake.write()), on: connection)
         guard let reply = await Self.frame(on: connection) else { throw SyncError.closed }
         try handshake.read(reply)
         Self.transmit(try handshake.write(), on: connection)
@@ -278,6 +311,12 @@ struct SyncRawJoiner {
 
     mutating func send(_ message: SyncPairingMessage) async throws {
         Self.transmit(try session.sending.seal(Data([6]) + SyncJSON.encode(message)), on: connection)
+    }
+
+    mutating func send(_ message: SyncMessage, key: SyncSpaceKey) throws {
+        let (meta, body) = try message.encoded()
+        let envelope = try SyncEnvelope.seal(header: .init(k: key.keyID, from: identity.id), meta: meta, body: body, key: key.envelopeKey)
+        Self.transmit(try session.sending.seal(Data([1]) + envelope), on: connection)
     }
 
     /// 对方断开时返回 nil。

@@ -71,7 +71,7 @@ final class SyncTransport: @unchecked Sendable {
 
     // MARK: - 监听
 
-    private func listen(on requested: UInt16) {
+    private func listen(on requested: UInt16, attempt: Int = 1) {
         guard isActive else { return }
         let parameters = SyncLink.parameters()
         if engine.configuration.isLoopbackOnly { parameters.requiredInterfaceType = .loopback }
@@ -91,8 +91,14 @@ final class SyncTransport: @unchecked Sendable {
                 listener.cancel()
                 self.listener = nil
                 self.port = nil
-                if requested != 0 {
-                    // 端口被占用，让系统分配一个。对方靠自动发现和交换地址得知新端口。
+                if requested != 0, attempt < 10 {
+                    // 刚关掉同步又打开时，系统还没来得及收回端口，等一会儿再试。
+                    self.queue.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                        guard let self, self.listener == nil else { return }
+                        self.listen(on: requested, attempt: attempt + 1)
+                    }
+                } else if requested != 0 {
+                    // 端口一直被别的程序占着，让系统分配一个。对方靠自动发现和交换地址得知新端口。
                     self.listen(on: 0)
                 } else {
                     self.engine.set(.cannotListen, active: true)

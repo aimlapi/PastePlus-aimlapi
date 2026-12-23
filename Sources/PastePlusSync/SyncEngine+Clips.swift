@@ -214,7 +214,7 @@ extension SyncEngine {
     private func send(_ clip: SyncLocalClip) -> Bool {
         guard isRunning else { return false }
         let decision = policy.decideLocal(
-            fingerprint: clip.fingerprint, attended: clip.isAttended, now: clip.capturedAt, wallMillis: SyncClock.wallMillis
+            fingerprint: clip.fingerprint, presence: clip.presence, now: clip.capturedAt, wallMillis: SyncClock.wallMillis
         )
         guard case let .send(id) = decision else {
             guard preferences.sends else { return false }
@@ -599,19 +599,28 @@ extension SyncEngine {
     /// 清掉 7 天前或超出 2 GB 的旧文件。最近一小时收到的一定保留。
     func cleanReceivedFiles() {
         lastCleaning = SyncClock.now
-        let received = receivedDirectory
-        files.async {
-            let manager = FileManager.default
-            let folders = (try? manager.contentsOfDirectory(at: received, includingPropertiesForKeys: [.addedToDirectoryDateKey])) ?? []
-            var kept: Int64 = 0
-            let dated = folders.map { url in
-                (url, (try? url.resourceValues(forKeys: [.addedToDirectoryDateKey]))?.addedToDirectoryDate ?? .distantPast)
-            }.sorted { $0.1 > $1.1 }
-            for (url, date) in dated {
-                let age = Date().timeIntervalSince(date)
-                kept += Self.size(of: url)
-                if age > 7 * 24 * 3600 || (kept > 2 << 30 && age > 3600) { try? manager.removeItem(at: url) }
-            }
+        let (received, configuration) = (receivedDirectory, configuration)
+        Task {
+            // 说不准哪些还要用的时候，这次先不清理。
+            guard let wanted = await configuration.filesToKeep() else { return }
+            files.async { Self.clean(received, keeping: wanted, for: configuration.timing.receivedFiles) }
+        }
+    }
+
+    private static func clean(_ received: URL, keeping wanted: [URL], for lifetime: TimeInterval) {
+        let manager = FileManager.default
+        let depth = received.standardizedFileURL.pathComponents.count
+        // 每次收到的文件各有一个文件夹，要留就整个留下。
+        let wantedFolders = Set(wanted.map(\.standardizedFileURL.pathComponents).filter { $0.count > depth }.map { Array($0.prefix(depth + 1)) })
+        let folders = (try? manager.contentsOfDirectory(at: received, includingPropertiesForKeys: [.addedToDirectoryDateKey])) ?? []
+        var kept: Int64 = 0
+        let dated = folders.filter { !wantedFolders.contains($0.standardizedFileURL.pathComponents) }.map { url in
+            (url, (try? url.resourceValues(forKeys: [.addedToDirectoryDateKey]))?.addedToDirectoryDate ?? .distantPast)
+        }.sorted { $0.1 > $1.1 }
+        for (url, date) in dated {
+            let age = Date().timeIntervalSince(date)
+            kept += size(of: url)
+            if age > lifetime || (kept > 2 << 30 && age > 3600) { try? manager.removeItem(at: url) }
         }
     }
 

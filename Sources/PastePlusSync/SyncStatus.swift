@@ -44,6 +44,8 @@ public enum SyncIssue: Sendable, Equatable {
 public struct SyncStatus: Sendable, Equatable {
     public var isConfigured = false
     public var isRunning = false
+    /// 用恢复码加入后，还没有连上过任何设备。
+    public var isLookingForDevices = false
     public var deviceID = ""
     public var deviceName = ""
     public var devices: [SyncDeviceStatus] = []

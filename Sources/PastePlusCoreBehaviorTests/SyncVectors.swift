@@ -30,7 +30,7 @@ struct SyncVectors: Codable {
     struct FileNames: Codable { let paths: [String]; let mac, windows: [String?] }
     struct Address: Codable { let host, kind: String }
     struct Endpoint: Codable { let input: String; let host: String?; let port: Int? }
-    struct PolicyStep: Codable { let op, fingerprint: String; let id: String?; let attended: Bool?; let now: Double; let wall: Int64?; let expect: String? }
+    struct PolicyStep: Codable { let op, fingerprint: String; let id: String?; let presence: SyncPresence?; let now: Double; let wall: Int64?; let expect: String? }
 
     var noise: [Noise]
     var spaceKeys: [SpaceKey]
@@ -60,7 +60,8 @@ struct SyncVectors: Codable {
 /// 可重复的随机数（SplitMix64）。
 struct SeededGenerator: RandomNumberGenerator {
     var state: UInt64
-    init(_ seed: UInt64) { state = seed &* 0x9E37_79B9_7F4A_7C15 &+ 1 }
+    /// 不能先乘上 `next()` 里那个步长，否则相邻的种子只是同一串数字错开一位。
+    init(_ seed: UInt64) { state = seed }
     mutating func next() -> UInt64 {
         state &+= 0x9E37_79B9_7F4A_7C15
         var z = state
@@ -95,7 +96,7 @@ extension SyncVectors {
             switch step.op {
             case "local":
                 switch policy.decideLocal(
-                    fingerprint: step.fingerprint, attended: step.attended ?? false, now: step.now, wallMillis: step.wall ?? 0
+                    fingerprint: step.fingerprint, presence: step.presence ?? .away, now: step.now, wallMillis: step.wall ?? 0
                 ) {
                 case let .send(id): return "send:\(id)"
                 case let .skip(reason): return "skip:\(reason)"
@@ -211,11 +212,15 @@ extension SyncVectors {
             let burst = (300..<350).contains(index)
             now += burst ? 0.5 : [0.2, 1, 4, 9, 10, 11, 15, 30, 61].randomElement(using: &random)!
             let wall = 1_766_500_000_000 + Int64(now * 1000) - (index % 37 == 0 ? 90_000 : 0)
-            let fingerprint = burst ? "burst\(index)" : "f\(Int.random(in: 0..<6, using: &random))"
+            // 文字、尺寸相同的图片、只换了修改时间的文件都要有。
+            let fingerprint = burst ? "burst\(index)" : [
+                "t\(Int.random(in: 0..<4, using: &random))", "t\(index)", "i8x8.\(Int.random(in: 0..<3, using: &random))",
+                "f\(Int.random(in: 0..<2, using: &random)).\(Int.random(in: 0..<3, using: &random))",
+            ].randomElement(using: &random)!
             let step: PolicyStep
             switch burst ? 0 : Int.random(in: 0..<10, using: &random) {
             case 0..<5:
-                step = .init(op: "local", fingerprint: fingerprint, id: nil, attended: burst || Bool.random(using: &random), now: now, wall: wall, expect: nil)
+                step = .init(op: "local", fingerprint: fingerprint, id: nil, presence: burst ? .acting : SyncPresence(rawValue: Int.random(in: 0..<3, using: &random)), now: now, wall: wall, expect: nil)
             default:
                 let reuse = !issued.isEmpty && Int.random(in: 0..<5, using: &random) == 0
                 let shift = [-120_000, -40, 0, 40, 5000].randomElement(using: &random)!
@@ -223,12 +228,12 @@ extension SyncVectors {
                     millis: wall + Int64(shift), counter: Int.random(in: 0..<3, using: &random), device: "00000000000000bb"
                 ).description
                 issued.append(id)
-                step = .init(op: "remote", fingerprint: fingerprint, id: id, attended: nil, now: now, wall: nil, expect: nil)
+                step = .init(op: "remote", fingerprint: fingerprint, id: id, presence: nil, now: now, wall: nil, expect: nil)
             }
             steps.append(step)
         }
         return zip(steps, runPolicy(steps)).map { step, result in
-            .init(op: step.op, fingerprint: step.fingerprint, id: step.id, attended: step.attended, now: step.now, wall: step.wall, expect: result)
+            .init(op: step.op, fingerprint: step.fingerprint, id: step.id, presence: step.presence, now: step.now, wall: step.wall, expect: result)
         }
     }
 

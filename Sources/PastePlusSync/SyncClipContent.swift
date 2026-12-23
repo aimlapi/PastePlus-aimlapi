@@ -46,8 +46,7 @@ public struct SyncClipContent: Sendable {
 public struct SyncLocalClip: Sendable {
     public var content: SyncClipContent
     public var fingerprint: String
-    /// 有人正在操作这台电脑，且内容没有「来自其他设备」的标记。
-    public var isAttended: Bool
+    public var presence: SyncPresence
     /// 发现这次复制时的单调时钟，见 `SyncClock.now`。
     public var capturedAt: TimeInterval
     public var application: String?
@@ -58,7 +57,7 @@ public struct SyncLocalClip: Sendable {
     /// 计算指纹、列出文件夹里的内容，可能要几十毫秒，在后台调用。
     /// 返回 nil 表示没有能同步的内容；文件太多时抛出 `.tooLarge`。
     public static func prepare(
-        _ content: SyncClipContent, isAttended: Bool, capturedAt: TimeInterval, application: String?
+        _ content: SyncClipContent, presence: SyncPresence, capturedAt: TimeInterval, application: String?
     ) throws -> SyncLocalClip? {
         var manifest: SyncFileManifest?
         var inlineFiles: Data?
@@ -76,7 +75,7 @@ public struct SyncLocalClip: Sendable {
         }
         guard let fingerprint else { return nil }
         return SyncLocalClip(
-            content: content, fingerprint: fingerprint, isAttended: isAttended,
+            content: content, fingerprint: fingerprint, presence: presence,
             capturedAt: capturedAt, application: application, files: manifest, inlineFiles: inlineFiles
         )
     }

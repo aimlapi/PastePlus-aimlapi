@@ -16,6 +16,8 @@ public final class SyncEngine: @unchecked Sendable {
         public var preferences: SyncPreferences
         /// 诊断日志。只写发生了什么和设备编号，不写内容、名字和密钥。
         public var log: @Sendable (String) -> Void = { _ in }
+        /// 清理收到的文件之前问一声：哪些还要留着，例如收藏了的。暂时说不准就返回 nil。
+        public var filesToKeep: @Sendable () async -> [URL]? = { [] }
 
         package var port: UInt16 = SyncProtocol.defaultPort
         package var timing = Timing()
@@ -43,6 +45,7 @@ public final class SyncEngine: @unchecked Sendable {
         package var retry: [(within: TimeInterval, delay: TimeInterval)] = [(120, 5), (600, 15), (.infinity, 60)]
         package var bulkIdle: TimeInterval = 60
         package var pairingWindow: TimeInterval = 300
+        package var receivedFiles: TimeInterval = 7 * 24 * 3600
     }
 
     /// 断线期间的复制，超过这个时间就不再补写。
@@ -78,6 +81,7 @@ public final class SyncEngine: @unchecked Sendable {
     private var pendingSave: DispatchWorkItem?
     private var lastStatus: SyncStatus?
     private var lastCarrierNotice: TimeInterval?
+    private var lastCarrierSighting: TimeInterval?
     var lastCleaning = SyncClock.now
 
     public init(configuration: Configuration) throws {
@@ -89,6 +93,8 @@ public final class SyncEngine: @unchecked Sendable {
         )
         policy = SyncRelayPolicy(device: vault.identity.id, latest: vault.state.latest, seen: vault.state.seen)
         (events, emitter) = AsyncStream.makeStream(of: SyncEvent.self, bufferingPolicy: .unbounded)
+        // 还没有启动（用户关着同步）时，设置页也要能看到名单。
+        queue.async { self.emitStatus() }
     }
 
     // MARK: - 公开方法
@@ -309,6 +315,7 @@ public final class SyncEngine: @unchecked Sendable {
         var status = SyncStatus()
         status.isConfigured = vault.isConfigured
         status.isRunning = isRunning
+        status.isLookingForDevices = vault.isConfigured && vault.state.epoch == 0
         status.deviceID = vault.identity.id
         status.deviceName = vault.state.name
         status.issues = issues
@@ -340,6 +347,9 @@ public final class SyncEngine: @unchecked Sendable {
     /// 同一个提示一小时最多出现一次。
     func noticeCarrier() {
         let now = SyncClock.now
+        defer { lastCarrierSighting = now }
+        // 只见到一次多半是误会：用户也可能把刚才的内容又复制了一遍。
+        guard let lastCarrierSighting, now - lastCarrierSighting < 600 else { return }
         if let lastCarrierNotice, now - lastCarrierNotice < 3600 { return }
         lastCarrierNotice = now
         emitter.yield(.notice(.anotherToolIsCarrying))

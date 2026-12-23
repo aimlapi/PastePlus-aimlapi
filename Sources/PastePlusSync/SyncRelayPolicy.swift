@@ -1,15 +1,26 @@
 import Foundation
 
-/// 决定「这次剪贴板变化要不要发出去」「收到的内容要不要写进剪贴板」，保证任何情况下都不会来回弹。
+/// 剪贴板变化的那一刻，这台电脑上的人在做什么。
+public enum SyncPresence: Int, Sendable, Codable {
+    /// 没有动静，或者内容带有「来自其他设备」的标记。
+    case away
+    /// 有人在用，但看不出是在复制，例如一直在打字。
+    case present
+    /// 刚点过鼠标或用过快捷键，多半就是在复制。
+    case acting
+}
+
+/// 决定「这次剪贴板变化要不要发出去」「收到的内容要不要写进剪贴板」，不让内容在几台电脑之间来回弹。
 ///
+/// 难点是通用剪贴板、远程桌面、虚拟机之类的工具也在搬运剪贴板，而系统不告诉我们内容是谁写的。
 /// 规则（编号与设计文档一致）：
 /// 0. 只有最初复制的那台设备发送，收到的内容永不转发。由 `SyncEngine` 保证：它只发送本机的复制。
 /// 1. 自己写进剪贴板的内容不当成新复制。由剪贴板监听按变更计数判断，不会走到这里。
-/// 2. 和当前共享内容一致就不发。例外：有人正在操作，且共享剪贴板已 10 秒没动，按重新复制处理。
-/// 3. 没人操作、而共享剪贴板 10 秒内刚动过，或同样内容 15 秒内出现过，就不发：那是通用剪贴板、
-///    远程桌面之类的工具在搬运。
-/// 4. 编号去重，先后按混合时钟比较。
-/// 5. 一分钟内发送超过 40 次，暂停 60 秒。
+/// 2. 和当前共享内容一致就不发。例外：共享剪贴板已 10 秒没动，又有人在操作，按重新复制处理。
+/// 3. 看不出有人在复制时，刚见过的内容不发：那些工具搬来的，都是在别的电脑上见过的内容。
+/// 4. 看不出有人在复制时，没见过的内容限量发送。有的工具每搬一次都会改写内容，靠这一条断掉循环。
+/// 5. 编号去重，先后按混合时钟比较。
+/// 6. 一分钟内发送超过 40 次，暂停 60 秒。
 ///
 /// 所有时间参数都用同一个单调时钟的秒数，睡眠期间也要继续走。
 package struct SyncRelayPolicy: Sendable {
@@ -20,9 +31,9 @@ package struct SyncRelayPolicy: Sendable {
 
     package enum SkipReason: Equatable, Sendable {
         case unchanged
-        /// 有别的工具也在搬运剪贴板。
+        /// 看样子是别的工具搬来的。
         case carriedByAnotherTool
-        /// 刚触发了第 5 条。
+        /// 刚触发了第 6 条。
         case startedPause
         case paused
     }
@@ -37,6 +48,11 @@ package struct SyncRelayPolicy: Sendable {
 
     private static let settle: TimeInterval = 10
     private static let echoWindow: TimeInterval = 15
+    /// 同一批文件反复出现、只是修改时间不同，几乎只会是工具搬的，可以记久一点。
+    private static let fileEchoWindow: TimeInterval = 600
+    /// 规则 4 的额度。
+    private static let uncertainLimits: [(count: Int, window: TimeInterval)] = [(5, 30), (10, 600)]
+    private static let awayLimit = 8
     private static let burstWindow: TimeInterval = 60
     private static let burstLimit = 40
     private static let pauseDuration: TimeInterval = 60
@@ -50,6 +66,8 @@ package struct SyncRelayPolicy: Sendable {
     private var lastShared: TimeInterval?
     private var lastSeen: [String: TimeInterval] = [:]
     private var recentSends: [TimeInterval] = []
+    private var uncertainSends: [TimeInterval] = []
+    private var awayStreak = 0
     private var pausedUntil: TimeInterval?
     private var seenEvents: Set<SyncTimestamp> = []
     private var seenOrder: [SyncTimestamp] = []
@@ -64,18 +82,19 @@ package struct SyncRelayPolicy: Sendable {
     package var remembered: [SyncTimestamp] { seenOrder }
 
     /// 本机剪贴板出现了不是 PastePlus 写入的新内容。
-    /// - Parameter attended: 这台电脑 2 秒内有键盘或鼠标输入，且内容没有「来自其他设备」的标记。
     package mutating func decideLocal(
-        fingerprint: String, attended: Bool, now: TimeInterval, wallMillis: Int64
+        fingerprint: String, presence: SyncPresence, now: TimeInterval, wallMillis: Int64
     ) -> LocalDecision {
-        let sinceShared = lastShared.map { now - $0 } ?? .infinity
-        if fingerprint == currentFingerprint, !(attended && sinceShared >= Self.settle) {
-            return .skip(.unchanged)
+        let isSame = fingerprint == currentFingerprint
+        if isSame || currentFingerprint.map({ Self.areSameFiles(fingerprint, $0) }) == true {
+            // 文件改过内容、大小却没变，也会走到这里，所以要有明确的复制动作才放行。
+            guard lastShared.map({ now - $0 >= Self.settle }) ?? true,
+                  presence == .acting || (presence == .present && isSame)
+            else { return .skip(.unchanged) }
+        } else if presence != .acting, isKnown(fingerprint, now) {
+            return .skip(.carriedByAnotherTool)
         }
-        if !attended {
-            let sinceSeen = lastSeen[fingerprint].map { now - $0 } ?? .infinity
-            if sinceShared < Self.settle || sinceSeen < Self.echoWindow { return .skip(.carriedByAnotherTool) }
-        }
+        guard spendQuota(presence, now) else { return .skip(.carriedByAnotherTool) }
         if let pausedUntil, now < pausedUntil { return .skip(.paused) }
         recentSends.removeAll { now - $0 > Self.burstWindow }
         recentSends.append(now)
@@ -113,6 +132,38 @@ package struct SyncRelayPolicy: Sendable {
         !seenEvents.contains(id) && (currentID.map { id > $0 } ?? true)
     }
 
+    private static func areSameFiles(_ a: String, _ b: String) -> Bool {
+        a.hasPrefix("f") && SyncFingerprint.family(of: a) != nil && SyncFingerprint.family(of: a) == SyncFingerprint.family(of: b)
+    }
+
+    /// 刚见过这份内容。搬运图片的工具可能重新编码，尺寸一样就算同一张。
+    private func isKnown(_ fingerprint: String, _ now: TimeInterval) -> Bool {
+        let family = SyncFingerprint.family(of: fingerprint)
+        return lastSeen.contains { seen, time in
+            let isSameFamily = family != nil && SyncFingerprint.family(of: seen) == family
+            return now - time < Self.echoWindow && (seen == fingerprint || isSameFamily)
+                || now - time < Self.fileEchoWindow && Self.areSameFiles(seen, fingerprint)
+        }
+    }
+
+    /// 规则 4。
+    private mutating func spendQuota(_ presence: SyncPresence, _ now: TimeInterval) -> Bool {
+        if presence != .away { awayStreak = 0 }
+        guard presence != .acting else { return true }
+        uncertainSends.removeAll { now - $0 >= Self.fileEchoWindow }
+        for limit in Self.uncertainLimits where uncertainSends.count(where: { now - $0 < limit.window }) >= limit.count { return false }
+        if presence == .away {
+            // 没人操作时，每连续发几次就停一次：真是循环的话，停这一次就断了。
+            guard awayStreak < Self.awayLimit else {
+                awayStreak = 0
+                return false
+            }
+            awayStreak += 1
+        }
+        uncertainSends.append(now)
+        return true
+    }
+
     private mutating func share(_ id: SyncTimestamp, _ fingerprint: String, _ now: TimeInterval) {
         currentID = id
         currentFingerprint = fingerprint
@@ -121,7 +172,7 @@ package struct SyncRelayPolicy: Sendable {
     }
 
     private mutating func note(_ fingerprint: String, _ now: TimeInterval) {
-        lastSeen = lastSeen.filter { now - $0.value < Self.echoWindow }
+        lastSeen = lastSeen.filter { now - $0.value < Self.fileEchoWindow }
         lastSeen[fingerprint] = now
     }
 

@@ -6,6 +6,7 @@ import ImageIO
 /// 规范内容指纹：用来认出「同一份内容又从别的渠道回来了」。
 ///
 /// 不能用历史记录的 `contentHash`：两个平台对链接的判定、图片的转码方式不同，同一份内容算出来不一样。
+/// 图片和文件的指纹分两段，用点隔开：前一段是「族」，搬运工具改写之后通常还是一样的。
 public enum SyncFingerprint {
     /// 两端必须用同一份空白字符表，系统自带的 trim 在 macOS 和 Windows 上范围不同。
     private static func isBlank(_ scalar: Unicode.Scalar) -> Bool {
@@ -61,19 +62,25 @@ public enum SyncFingerprint {
     }
 
     package static func pixels(width: Int, height: Int, rgba: Data) -> String {
-        finish(Data("i|\(width)x\(height)|".utf8), rgba)
+        "i\(width)x\(height).\(finish(Data("i|\(width)x\(height)|".utf8), rgba))"
     }
 
     /// 只看最外层的文件和文件夹。副本保留原修改时间，所以换了存放位置仍然是同一个指纹。
+    /// 「族」不看修改时间：虚拟机之类的工具每搬一次都会换掉它。
     package static func files(_ items: [SyncFileItem]) -> String {
-        let lines = items
-            .filter { !$0.path.contains("/") }
-            .map { item in
-                let name = item.path.precomposedStringWithCanonicalMapping
-                return item.isDirectory ? "\(name)|d" : "\(name)|\(item.size)|\(item.modifiedMillis / 1000)"
-            }
-            .sorted { Array($0.utf8).lexicographicallyPrecedes(Array($1.utf8)) }
-        return finish(Data("f|".utf8), Data(lines.joined(separator: "\n").utf8))
+        func digest(_ describe: (SyncFileItem) -> String) -> String {
+            let lines = items
+                .filter { !$0.path.contains("/") }
+                .map { "\($0.path.precomposedStringWithCanonicalMapping)|\($0.isDirectory ? "d" : describe($0))" }
+                .sorted { Array($0.utf8).lexicographicallyPrecedes(Array($1.utf8)) }
+            return finish(Data("f|".utf8), Data(lines.joined(separator: "\n").utf8))
+        }
+        return "f\(digest { "\($0.size)" }.prefix(16)).\(digest { "\($0.size)|\($0.modifiedMillis / 1000)" })"
+    }
+
+    /// 图片的尺寸，或一批文件的名称和大小。文字没有。
+    package static func family(of fingerprint: String) -> Substring? {
+        fingerprint.firstIndex(of: ".").map { fingerprint[..<$0] }
     }
 
     private static func finish(_ label: Data, _ content: Data) -> String {
