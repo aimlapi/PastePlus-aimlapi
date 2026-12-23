@@ -1,0 +1,101 @@
+name: Windows promo snapshots
+
+# 独立的 Windows 宣传截图工作流：
+# 零重编译，直接拉取最新 Windows 正式版 Release 的绿色便携包（Portable.zip），
+# 在高分宽屏桌面下以简体中文实机拍摄 5 张对外宣传截图并作为 Actions artifact 上传（不进仓库）。
+on:
+  push:
+    branches-ignore: [main]
+    paths:
+      - .github/workflows/windows-promo-snapshots.yml
+      - windows/scripts/ci/promo-snapshots.ps1
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Windows Release 标签（留空自动选取最新非预发布 windows-v*）'
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  promo-snapshots:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      # 跳过后台更新检查，避免临时 runner 污染正式更新统计。
+      PASTEPLUS_DISABLE_UPDATES: '1'
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download and extract Windows portable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = '${{ inputs.release_tag }}'.Trim()
+          if (-not $tag) {
+            $tag = gh release list --repo $env:GITHUB_REPOSITORY --limit 50 --json tagName,isPrerelease,isDraft -q '[.[] | select((.tagName | startswith("windows-v")) and (.isPrerelease | not) and (.isDraft | not))][0].tagName'
+          }
+          if (-not $tag) { throw '未找到可用的 Windows 正式版 Release（windows-v*）' }
+          Write-Host "使用 Windows Release：$tag"
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+          $pkgDir = Join-Path $env:RUNNER_TEMP 'pp-promo-pkg'
+          New-Item -ItemType Directory -Force $pkgDir | Out-Null
+          gh release download $tag --repo $env:GITHUB_REPOSITORY --pattern '*-x64-Portable.zip' -D $pkgDir
+          if ($LASTEXITCODE -ne 0) { throw "无法下载 $tag 的 Portable.zip" }
+
+          $zip = Get-ChildItem $pkgDir -Filter '*-x64-Portable.zip' | Select-Object -First 1
+          if (-not $zip) { throw "下载目录中未找到 Portable.zip" }
+          Write-Host "便携包：$($zip.Name) ($([Math]::Round($zip.Length / 1MB, 2)) MB)"
+
+          # 解压到干净目录 C:\PastePlus，便于直接运行并拍摄简洁的便携版目录图。
+          $portableDir = 'C:\PastePlus'
+          if (Test-Path $portableDir) { Remove-Item $portableDir -Recurse -Force }
+          New-Item -ItemType Directory -Force $portableDir | Out-Null
+          Expand-Archive -Path $zip.FullName -DestinationPath $portableDir -Force
+
+          Write-Host "解压目录内容："
+          Get-ChildItem $portableDir | Format-Table Name, Length, LastWriteTime -AutoSize
+
+          $exe = Join-Path $portableDir 'PastePlus.exe'
+          if (-not (Test-Path $exe)) {
+            $found = Get-ChildItem $portableDir -Recurse -Filter 'PastePlus.exe' | Select-Object -First 1
+            if (-not $found) { throw "解压目录中未找到 PastePlus.exe" }
+            $exe = $found.FullName
+          }
+          Write-Host "定位可执行文件：$exe"
+          "PORTABLE_DIR=$portableDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "PORTABLE_EXE=$exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Capture Windows promo snapshots
+        run: |
+          $dataDir = Join-Path $env:RUNNER_TEMP 'pp-promo-data'
+          $outDir = Join-Path $env:RUNNER_TEMP 'windows-promo-snapshots'
+          if (Test-Path $dataDir) { Remove-Item $dataDir -Recurse -Force }
+          New-Item -ItemType Directory -Force $dataDir | Out-Null
+          New-Item -ItemType Directory -Force $outDir | Out-Null
+
+          # 将 PastePlus 数据目录指向独立隔离路径，保持便携版目录本身干净整洁。
+          New-Item -Path 'HKCU:\Software\PastePlus' -Force | Out-Null
+          Set-ItemProperty -Path 'HKCU:\Software\PastePlus' -Name 'DataDirectory' -Value $dataDir -Type String
+
+          pwsh -NoProfile -STA -File scripts/ci/promo-snapshots.ps1 `
+            -Exe $env:PORTABLE_EXE `
+            -PortableDir $env:PORTABLE_DIR `
+            -Data $dataDir `
+            -Out $outDir `
+            -ReleaseTag $env:RELEASE_TAG
+
+      - name: Upload promo snapshots artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-promo-snapshots
+          path: ${{ runner.temp }}/windows-promo-snapshots/
+          if-no-files-found: warn
+          retention-days: 14
