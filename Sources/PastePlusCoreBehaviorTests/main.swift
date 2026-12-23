@@ -28,6 +28,10 @@ struct PastePlusCoreBehaviorTests {
             try SyncVectors.write(noisePath: CommandLine.arguments[index + 1], to: CommandLine.arguments[index + 2])
             return
         }
+        if let index = CommandLine.arguments.firstIndex(of: "--sync-interop"), CommandLine.arguments.count > index + 1 {
+            try await SyncInteropTests.runAll(program: CommandLine.arguments[index + 1])
+            return
+        }
         try await SyncBehaviorTests.runAll()
         if CommandLine.arguments.contains("--sync") { return }
         try urlTextIsClassifiedAsLink()

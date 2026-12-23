@@ -58,7 +58,7 @@ public sealed class SyncLocalClip
         {
             case SyncClipKind.Files:
                 manifest = new SyncFileManifest(content.Files);
-                if (manifest.TotalSize <= SyncProtocol.InlineBudget) inlineFiles = manifest.Read(0, (int)manifest.TotalSize);
+                if (manifest.TotalSize <= SyncProtocol.InlineBudget) manifest.Read(0, inlineFiles = new byte[manifest.TotalSize]);
                 if (manifest.Items.Count > 0) fingerprint = SyncFingerprint.Files(manifest.Items);
                 break;
             case SyncClipKind.Image when content.Image is { } image:

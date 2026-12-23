@@ -139,7 +139,7 @@ public class SyncVectorTests
         foreach (var vector in All("chunks"))
         {
             var blob = Value(vector.GetProperty("blob"), SyncJson.Wire.SyncBlobReference);
-            var plain = SyncBlobCipher.Open(vector.GetProperty("sealed").GetBytesFromBase64(), vector.GetProperty("index").GetInt32(), blob);
+            var plain = SyncBlobCipher.OpenInPlace(vector.GetProperty("sealed").GetBytesFromBase64(), vector.GetProperty("index").GetInt32(), blob).ToArray();
             Assert.Equal(Hex(vector, "plain"), plain);
         }
     }

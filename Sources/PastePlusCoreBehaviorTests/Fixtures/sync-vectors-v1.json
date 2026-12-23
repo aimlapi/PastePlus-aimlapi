@@ -90,8 +90,19 @@
       },
       "index" : 1,
       "plain" : "30313233343536373839",
-      "sealed" : "5nAvjOW7dhc4iZHFvP8Cwbms3LWwdKkQDCYMEWDapt3wbbDGw/Q=",
+      "sealed" : "wPkQCQmTZIzCi0SyAqSvbwls1MqYmw8js+8UaUDGQONGU3pg3pA=",
       "writer" : "swift"
+    },
+    {
+      "blob" : {
+        "id" : "00112233445566ff",
+        "key" : "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=",
+        "size" : 1048586
+      },
+      "index" : 1,
+      "plain" : "39383736353433323130",
+      "sealed" : "oDCl2cJmm79elEbYtVhLVsVRedtCLMZtvzcetCkV3vKOqFbCXPg=",
+      "writer" : "csharp"
     }
   ],
   "endpoints" : [
@@ -173,7 +184,7 @@
       },
       "key" : "400edcaa2c32ae657cb4f16d8a14ecdb231fea47e013837739ab60f7a9f6a79b",
       "meta" : "{\"type\":\"test\"}",
-      "sealed" : "UFBFMQAAAFp7ImZyb20iOiJhMWIyYzNkNGU1ZjYwNzE4IiwiayI6ImE1YmU2OWJkODIyZThlZWYiLCJtaWQiOiIwMDAwMDAwMDAwMDAwMDAwIiwidG8iOiIqIiwidiI6MX33bbn29vCUAVk/wv3UAcP/G9Tc8jlLvhujU3JKSv0zkFgDs60nR+qLT0sJPNnpvX4BGHRjOiNY6VxwWdlLawNELYEfmi52bc9+SYulOcqCa+78JQPDhu7yjt4eB6H1zN1dco+Bydk5eFT9VVQ0g7EnkgrpaCvQjP2dBIjS2uL+PvuWkvmYRprRPRYt9FKfQL4bdNMLiT4Cwcr/U6gE919Sn3Erf4Jxta15RMnxkfygoTs0bcoMA/cfz8YmuYdx61D7S9FJz4Rv2Pz3e28rZ+xvyOJGBpUwZzpNH7sCS94FrZdb1fm8mpqrcbFMLc5bjSe1SCWGukwGGPch04vi9kqxnt8RqylBrMRUsce4Fuwga9ZR7iQVIL9REw+Q/g==",
+      "sealed" : "UFBFMQAAAFp7ImZyb20iOiJhMWIyYzNkNGU1ZjYwNzE4IiwiayI6ImE1YmU2OWJkODIyZThlZWYiLCJtaWQiOiIwMDAwMDAwMDAwMDAwMDAwIiwidG8iOiIqIiwidiI6MX2gVAjEBpCKkxWlrmQWrAXhwurn8lQXq2C9v7lVlIbotWw5QXDCf6W4RphRFzXneaEsXcI170VAy9awlp55UkFijc/D9b7R25DoiBRiWZyhMxEclUH9H6TDQZJf21+oIMZj3Wyabsm/zjGWzPG6rHSyZAREwHZFwXUYq4mp+fbW8fu+iZKaDZp9ORc/1JyI9r7ZYbFuuFcjyApMpCD97/Y2sNkv4GAXxQMkH3vuN1pTesEtYhrX+96l/3ktrfxJ1JNlhiPEtnFyZHXz1C//5UbEpG3PdVAWpnKjLPleHHF+eQA6oZn9R5zUJMOMMn0WfvJg8iOUP2KM5/vu/MyPg6pi9s/PevOPbf6ifO/TgsYSmXmq6v81K04ZRij+4A==",
       "writer" : "swift"
     },
     {
@@ -187,7 +198,7 @@
       },
       "key" : "400edcaa2c32ae657cb4f16d8a14ecdb231fea47e013837739ab60f7a9f6a79b",
       "meta" : "{\"type\":\"test\"}",
-      "sealed" : "UFBFMQAAAGl7ImZyb20iOiJhMWIyYzNkNGU1ZjYwNzE4IiwiayI6ImE1YmU2OWJkODIyZThlZWYiLCJtaWQiOiIwMDAwMDAwMDAwMDAwMDAxIiwidG8iOiIxMTIyMzM0NDU1NjY3Nzg4IiwidiI6MX2LMhHo5SShMFaV1BOUciFy+Yf5SGBez+85rSZdwaqD1N+Q+JMlcx7cMLiMUTnbTvdc1vq4OokgZiflq/SGbh/enec/AabJ6AtQHQLJQHzYrGHlIdOVDsBQMYm7O2s346azHXkclqQ61CU6BJgmEm62QQKB5uVrKuIe3JBGvO0J6x6ecx0xGvQqq17Cg0IZ3dUuIAoaQo569VZixxzDxC0oYA8JzOoYFMx4MPfC8v2syJTMzhKUmXeQTfacvlJxsn3ba8n6wHWzKly/ClxCNTOYZXxdIJqLBgXbaNdHBd79E3Fo4/kKa9jvvfIFmi2aGpO/DLDSMVXAiA65SgaPDleLxqoPPtJQCgL7tDmaoKU3c5MGD1wS9/FHOOQeIg==",
+      "sealed" : "UFBFMQAAAGl7ImZyb20iOiJhMWIyYzNkNGU1ZjYwNzE4IiwiayI6ImE1YmU2OWJkODIyZThlZWYiLCJtaWQiOiIwMDAwMDAwMDAwMDAwMDAxIiwidG8iOiIxMTIyMzM0NDU1NjY3Nzg4IiwidiI6MX2ycyy4ktjE+z9mOSvZzHpojX0mmZl5nzPEAeg8LrZpVH9yi3ptnxy769fLmbx0Fz+hQWOLpeZQ8JGA0Ok+cO3PpNphDWGfyhNJQn4gLREZqAQ5fN5ivUH5pPzY7Y9SjzkO+ygipZCrKBp35FI1drRULyTNSoYYOtfJceg5h5WYQvOjpl0cZZAqPrS4OP/yyEsvbAiofUmcVMcWC1mYPRyfmah0+9+mOVmH4d6KM3o/i7GSURcQ9efeT3X8wcjWszXYeeY7PEokOrh26OzNIE4eB72TY6aAXE34AvXnoRDpv1Zrp5oVk8aA8vCB7Yt6M6BjTJBPLOGhcE7JVWKupO+g0h4gW1TX9xzoENyeobXTIGzVpQ0K4yrhZyOnXg==",
       "writer" : "swift"
     },
     {
@@ -201,8 +212,50 @@
       },
       "key" : "400edcaa2c32ae657cb4f16d8a14ecdb231fea47e013837739ab60f7a9f6a79b",
       "meta" : "{\"type\":\"test\"}",
-      "sealed" : "UFBFMQAAAGl7ImZyb20iOiJhMWIyYzNkNGU1ZjYwNzE4IiwiayI6ImE1YmU2OWJkODIyZThlZWYiLCJtaWQiOiIwMDAwMDAwMDAwMDAwMDAyIiwidG8iOiIxMTIyMzM0NDU1NjY3Nzg4IiwidiI6MX0SniP8ZL7Vjlc/BYS9tWq1YKYJKW53KENypOIDbhxeb/KabgRhv42kEmtvynkOiq4JQv813y4cC5+5/JOxWQPfGE9FlyLethZR7vslAWAsDbfyeB++x/BKJU4bMrBq3QXyk+5c+jKokVv4kBe8p/RgoKLZwqyLpRj9VQ3RMgtXk9/YhTaO8UHcEYOrr8l0kM47GA+Xnv5ABF2c5GHkL1r+9HWVkP0BcRNV//KwtoYG8Ppp6cmTyPrBOV2dusz+H3i0dBONtgF/hb8k0vPPaNizNnCcwxsjIO8I4JFLqpdtyhho+aEfmsbZG76rJtF18zhK0nTZ3MHS1vDtlAQPzrwUbWs5MK6A61PoErdSwROui6oRTW2AhtBsbBinsQ==",
+      "sealed" : "UFBFMQAAAGl7ImZyb20iOiJhMWIyYzNkNGU1ZjYwNzE4IiwiayI6ImE1YmU2OWJkODIyZThlZWYiLCJtaWQiOiIwMDAwMDAwMDAwMDAwMDAyIiwidG8iOiIxMTIyMzM0NDU1NjY3Nzg4IiwidiI6MX1wJzMOmXDgGNZzMapoMdGiAWKqBQjSZ5yRpktjUMBJdhAS/T9wNyJ+o1ybSNLSdf2iRCvWz/RzAywiamrXbck74He7Vp1uhb8d3dowQHs4Q3eGhB4j5gZaoGXPf1ooK47Jhuil9FPXWOC05382u/+RIoTfDCaaWSyof8wgq5d+BxdEc+/zpmhpqsnTVujqzz7K88lumtv4KpiWkxztowxeGcN9Pwk3CutMDPUfOo+d84CDKDgzYCDPDnD6HJF0gcx3xy1WimkMTYpKnwk8soLZt1mWVPNNAAB9ha9ErbIk/0twnGrIrTxBr9iFvD5jJc+gN0dYkUf5dFLCMHCzfjKmYXwgjJKKEdG5iohyQrhTgz4cow/uPP2XAdHODg==",
       "writer" : "swift"
+    },
+    {
+      "body" : "",
+      "header" : {
+        "from" : "1122334455667788",
+        "k" : "a5be69bd822e8eef",
+        "mid" : "1000000000000000",
+        "to" : "*",
+        "v" : 1
+      },
+      "key" : "400edcaa2c32ae657cb4f16d8a14ecdb231fea47e013837739ab60f7a9f6a79b",
+      "meta" : "{\"type\":\"test\"}",
+      "sealed" : "UFBFMQAAAFp7InYiOjEsImsiOiJhNWJlNjliZDgyMmU4ZWVmIiwiZnJvbSI6IjExMjIzMzQ0NTU2Njc3ODgiLCJ0byI6IioiLCJtaWQiOiIxMDAwMDAwMDAwMDAwMDAwIn3aBoAE+GS5qKvESXHpnoa6AJSzqXPr69GKNhfSczkH5ieKwJ78nhyTn0tUBOjfbP1PSsL7PJVdQxJ4m3nhwkM2nYaVmBNXehQFzOYjxBwkzO9W82ZPzDIP39205afrDmSlMh0KolgDU9iJmLv9FkfURY5nSFywR3zR/7RTN9SjXuk1/+/8Wq9LDRfd/0wTdPprRuLb7IrjHRgzwbKTE8n9Q4Ud3/zD/LegNBJp5ztCu9CZ9sWfIbvP+lSolvWGufHUx8XAlLYUHBFZVFMil++X7+2FxaQXmyaYRiJaR9XLmQfMjVaRHSJ1WXK0h3BPhRDmilHcIZRl8WUA72UcGOtWyCh9tuc4I2g37mAIZJ429xkhp81Y7r1VcCaQ5Q==",
+      "writer" : "csharp"
+    },
+    {
+      "body" : "你好，world",
+      "header" : {
+        "from" : "1122334455667788",
+        "k" : "a5be69bd822e8eef",
+        "mid" : "1000000000000001",
+        "to" : "a1b2c3d4e5f60718",
+        "v" : 1
+      },
+      "key" : "400edcaa2c32ae657cb4f16d8a14ecdb231fea47e013837739ab60f7a9f6a79b",
+      "meta" : "{\"type\":\"test\"}",
+      "sealed" : "UFBFMQAAAGl7InYiOjEsImsiOiJhNWJlNjliZDgyMmU4ZWVmIiwiZnJvbSI6IjExMjIzMzQ0NTU2Njc3ODgiLCJ0byI6ImExYjJjM2Q0ZTVmNjA3MTgiLCJtaWQiOiIxMDAwMDAwMDAwMDAwMDAxIn2oIC/kFhNKTDMrGBR5eNMyifdtqbF+K4u6YFQEN42/RbMpPEVtk0ZW92gKwRby70FlZql3calVf6Ag/JZbbiOmFf9qaCzupR3UZaCdaJjXK4IJYJTSxECNf6M+F/kMELuw7jnnW6qeZ4Y+PnuOJDywoLBw9e01Lw7nTqu2EkDvE6QwXseITDWen8mCXD+o4THtIw8cLicMSLtdVFlV31hHowRDA9RfHZHariLdOZ3aJGbY7f6UN5Xs6kiM8z2xJqd59o8oTMnz7lhY9EgfJNHSFnDjQJ1Vm3quLoGp45PIzguhPj3Z7MWt+i3dj5JNqJao73puy6GmcLVxizFi1+aSC3PoHO3j6PE4Np6SzKeUMsT0XBhhzVLnO5K0zw==",
+      "writer" : "csharp"
+    },
+    {
+      "body" : "<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n<p style=\"color:#333\">rich 富文本</p>\n",
+      "header" : {
+        "from" : "1122334455667788",
+        "k" : "a5be69bd822e8eef",
+        "mid" : "1000000000000002",
+        "to" : "a1b2c3d4e5f60718",
+        "v" : 1
+      },
+      "key" : "400edcaa2c32ae657cb4f16d8a14ecdb231fea47e013837739ab60f7a9f6a79b",
+      "meta" : "{\"type\":\"test\"}",
+      "sealed" : "UFBFMQAAAGl7InYiOjEsImsiOiJhNWJlNjliZDgyMmU4ZWVmIiwiZnJvbSI6IjExMjIzMzQ0NTU2Njc3ODgiLCJ0byI6ImExYjJjM2Q0ZTVmNjA3MTgiLCJtaWQiOiIxMDAwMDAwMDAwMDAwMDAyIn3/o2o2rfKpSWBioaNN/bdN4Nk0IPQAwaqTUARGJiYCiCTfDPMZrSJ1xb38iabGldlrcD3qm+6zhUesbyVbAww/7gfoTDn1FXAQBxQIR+2vhvVJCS+qkUTGX0O1NlcP8dl99GBRkRtwDbt5j27JcSBG+3W8iPu8t2azEDQq2c5aF686L27zsSMzlL4Rd69PYQQkzWVAKz/u2Mbo83MbqX92COagpryVk/+dZRWHGo72qr4oU/CS5XigVDrS4rrddHY9VYzTYkKBqmBPpbA8Nk2/2GmQRBEDTuVeRV462jgCYHgAbIG37o/qUrKtwaXE4oiWZEDzW0jEWd/c+kuuABGQBecWdvdU4SrnvpwEBF0MGxQQb4vV4wbkBwnZKw==",
+      "writer" : "csharp"
     }
   ],
   "fileFingerprints" : [

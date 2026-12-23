@@ -16,8 +16,8 @@ internal abstract record SyncFrame
 {
     public sealed record Envelope(ReadOnlyMemory<byte> Data) : SyncFrame;
 
-    /// <param name="Sealed">null 表示对方已经没有这份内容了。</param>
-    public sealed record Chunk(string Blob, long Index, ReadOnlyMemory<byte>? Sealed) : SyncFrame;
+    /// <param name="Frame">内容在 <see cref="SyncLink.ReceivedContent"/>，用完要归还。null 表示对方已经没有这份内容了。</param>
+    public sealed record Chunk(string Blob, long Index, SyncBuffer? Frame) : SyncFrame;
 
     public sealed record Pairing(ReadOnlyMemory<byte> Data) : SyncFrame;
 }
@@ -44,6 +44,8 @@ internal sealed class SyncLink
     }
 
     private const double ConnectTimeout = 5;
+    /// <summary>传大内容的帧，内容前面有：类型 1、编号 8、序号 4。</summary>
+    private const int ChunkHead = 13;
     private static readonly byte[] LinkTag = "PPL1"u8.ToArray();
     private static readonly byte[] PairingTag = "PPP1"u8.ToArray();
 
@@ -51,7 +53,7 @@ internal sealed class SyncLink
     private readonly SyncDeviceIdentity _identity;
     /// <summary>作为接听方时，用哪些钥匙去试对方的第一条消息。</summary>
     private readonly Func<IReadOnlyList<SyncLinkMode>>? _incomingModes;
-    private readonly Channel<byte[]> _outgoing = Channel.CreateUnbounded<byte[]>(new() { SingleReader = true });
+    private readonly Channel<SyncBuffer> _outgoing = Channel.CreateUnbounded<SyncBuffer>(new() { SingleReader = true });
     private readonly CancellationTokenSource _closed = new();
     private Socket? _socket;
     private SyncHandshake? _handshake;
@@ -219,7 +221,7 @@ internal sealed class SyncLink
 
     private SyncHandshake CreateHandshake(SyncLinkMode mode) => new(IsInitiator, mode.Key?.LinkKeys, _identity.PrivateKey);
 
-    private void ReceiveHandshake(byte[] frame)
+    private void ReceiveHandshake(ReadOnlySpan<byte> frame)
     {
         if (!IsInitiator && _handshake is null)
         {
@@ -238,16 +240,16 @@ internal sealed class SyncLink
         OnOpen?.Invoke(this);
     }
 
-    private SyncHandshake? Accept(byte[] frame)
+    private SyncHandshake? Accept(ReadOnlySpan<byte> frame)
     {
         if (frame.Length <= 4) return null;
         foreach (var candidate in _incomingModes!())
         {
-            if (!frame.AsSpan(0, 4).SequenceEqual(Tag(candidate))) continue;
+            if (!frame[..4].SequenceEqual(Tag(candidate))) continue;
             var handshake = CreateHandshake(candidate);
             try
             {
-                handshake.Read(frame.AsSpan(4));
+                handshake.Read(frame[4..]);
             }
             catch (SyncException)
             {
@@ -276,9 +278,9 @@ internal sealed class SyncLink
                     _queue.Post(() => Close(SyncError.Malformed));
                     return;
                 }
-                var body = new byte[count];
-                if (!await FillAsync(socket, body).ConfigureAwait(false)) break;
-                if (!await _queue.InvokeAsync(() => Receive(body)).ConfigureAwait(false)) return;
+                var frame = SyncBuffer.Rent((int)count);
+                if (!await FillAsync(socket, frame.Memory).ConfigureAwait(false)) break;
+                if (!await _queue.InvokeAsync(() => Receive(frame)).ConfigureAwait(false)) return;
             }
         }
         catch (Exception error) when (IsConnectionError(error))
@@ -299,7 +301,7 @@ internal sealed class SyncLink
     }
 
     /// <summary>处理一帧。返回还要不要继续收。</summary>
-    private bool Receive(byte[] body)
+    private bool Receive(SyncBuffer frame)
     {
         if (IsClosed) return false;
         LastReceived = SyncClock.Now;
@@ -307,7 +309,7 @@ internal sealed class SyncLink
         if (_isClosing) return true;
         try
         {
-            if (_session is null) ReceiveHandshake(body); else ReceiveSealed(body);
+            if (_session is null) ReceiveHandshake(frame.Span); else ReceiveSealed(frame);
         }
         catch (SyncException error)
         {
@@ -316,65 +318,102 @@ internal sealed class SyncLink
         return !IsClosed;
     }
 
-    private void ReceiveSealed(byte[] frame)
+    private void ReceiveSealed(SyncBuffer frame)
     {
-        var plain = _session!.Receiving.Open(frame);
+        var plain = _session!.Receiving.OpenInPlace(frame.Span);
         if (plain.Length == 0) throw new SyncException(SyncError.Malformed);
-        var reader = new SyncByteReader(plain.AsSpan(1));
+        var reader = new SyncByteReader(plain[1..]);
+        var content = frame.Memory[1..plain.Length];
         switch ((FrameType)plain[0])
         {
             case FrameType.Envelope:
-                OnFrame?.Invoke(this, new SyncFrame.Envelope(plain.AsMemory(1)));
+                OnFrame?.Invoke(this, new SyncFrame.Envelope(content));
                 break;
             case FrameType.Chunk:
-                OnFrame?.Invoke(this, new SyncFrame.Chunk(Convert.ToHexStringLower(reader.Take(8)), reader.U32(), plain.AsMemory(13)));
-                break;
+                // 由引擎写完之后归还。
+                OnFrame?.Invoke(this, new SyncFrame.Chunk(Convert.ToHexStringLower(reader.Take(8)), reader.U32(), frame));
+                return;
             case FrameType.MissingChunk:
-                OnFrame?.Invoke(this, new SyncFrame.Chunk(Convert.ToHexStringLower(reader.Take(8)), reader.U32(), Sealed: null));
+                OnFrame?.Invoke(this, new SyncFrame.Chunk(Convert.ToHexStringLower(reader.Take(8)), reader.U32(), Frame: null));
                 break;
             case FrameType.Ping:
-                Send(FrameType.Pong, [], []);
+                Send(FrameType.Pong, []);
                 break;
             case FrameType.Pairing:
-                OnFrame?.Invoke(this, new SyncFrame.Pairing(plain.AsMemory(1)));
+                OnFrame?.Invoke(this, new SyncFrame.Pairing(content));
                 break;
             // 以后新增的帧类型，忽略即可。
         }
+        frame.Dispose();
     }
 
-    public void SendEnvelope(byte[] envelope) => Send(FrameType.Envelope, [], envelope);
+    /// <summary>收到的一块里，仍然加密着的内容。</summary>
+    public static Span<byte> ReceivedContent(SyncBuffer frame) => frame.Span[ChunkHead..^SyncCipher.TagSize];
 
-    public void SendPairing(byte[] message) => Send(FrameType.Pairing, [], message);
+    /// <summary>发送一块要用的整帧，<see cref="ChunkContent"/> 那一段空着：读文件和两层加密都直接在里面做，不再复制。</summary>
+    public static SyncBuffer ChunkFrame(string blob, long index, int length)
+    {
+        var frame = SyncBuffer.Rent(4 + ChunkHead + length + SyncCipher.TagSize);
+        WriteChunkHead(frame.Span[4..], FrameType.Chunk, blob, index);
+        return frame;
+    }
 
-    /// <param name="data">加密好的一块；null 表示已经没有这份内容了。</param>
-    public void SendChunk(string blob, long index, byte[]? data)
+    public static Span<byte> ChunkContent(SyncBuffer frame) => frame.Span[(4 + ChunkHead)..^SyncCipher.TagSize];
+
+    private static void WriteChunkHead(Span<byte> output, FrameType type, string blob, long index)
+    {
+        output[0] = (byte)type;
+        Convert.FromHexString(blob).CopyTo(output[1..]);
+        BinaryPrimitives.WriteUInt32BigEndian(output[9..], (uint)index);
+    }
+
+    private bool CanSend => !IsClosed && !_isClosing && _session is not null;
+
+    public void SendEnvelope(byte[] envelope) => Send(FrameType.Envelope, envelope);
+
+    public void SendPairing(byte[] message) => Send(FrameType.Pairing, message);
+
+    /// <param name="frame">由 <see cref="ChunkFrame"/> 得到，发完自动归还。</param>
+    public void SendChunk(SyncBuffer frame)
+    {
+        if (CanSend) Seal(frame); else frame.Dispose();
+    }
+
+    /// <summary>告诉对方已经没有这份内容了。</summary>
+    public void SendMissingChunk(string blob, long index)
     {
         if (!SyncBytes.IsId(blob)) return;
-        Span<byte> head = stackalloc byte[12];
-        Convert.FromHexString(blob).CopyTo(head);
-        BinaryPrimitives.WriteUInt32BigEndian(head[8..], (uint)index);
-        Send(data is null ? FrameType.MissingChunk : FrameType.Chunk, head, data ?? []);
+        Span<byte> plain = stackalloc byte[ChunkHead];
+        WriteChunkHead(plain, FrameType.MissingChunk, blob, index);
+        Send(FrameType.MissingChunk, plain[1..]);
     }
 
-    private void Send(FrameType type, ReadOnlySpan<byte> head, ReadOnlySpan<byte> data)
+    private void Send(FrameType type, ReadOnlySpan<byte> data)
     {
-        if (IsClosed || _isClosing || _session is null) return;
-        // 长度、明文、校验放在同一块内存里，就地加密：大内容每块 1 MB，少复制一次是一次。
-        var plain = 1 + head.Length + data.Length;
-        var frame = new byte[4 + plain + SyncCipher.TagSize];
-        BinaryPrimitives.WriteInt32BigEndian(frame, frame.Length - 4);
-        frame[4] = (byte)type;
-        head.CopyTo(frame.AsSpan(5));
-        data.CopyTo(frame.AsSpan(5 + head.Length));
-        _session.Sending.SealInPlace(frame.AsSpan(4));
-        _outgoing.Writer.TryWrite(frame);
+        if (!CanSend) return;
+        var frame = SyncBuffer.Rent(4 + 1 + data.Length + SyncCipher.TagSize);
+        frame.Span[4] = (byte)type;
+        data.CopyTo(frame.Span[5..]);
+        Seal(frame);
+    }
+
+    /// <summary>就地加密并排队发送。</summary>
+    private void Seal(SyncBuffer frame)
+    {
+        _session!.Sending.SealInPlace(frame.Span[4..]);
+        Enqueue(frame);
     }
 
     private void Transmit(byte[] data)
     {
-        var frame = new byte[4 + data.Length];
-        BinaryPrimitives.WriteInt32BigEndian(frame, data.Length);
-        data.CopyTo(frame, 4);
+        var frame = SyncBuffer.Rent(4 + data.Length);
+        data.CopyTo(frame.Span[4..]);
+        Enqueue(frame);
+    }
+
+    private void Enqueue(SyncBuffer frame)
+    {
+        BinaryPrimitives.WriteInt32BigEndian(frame.Span, frame.Length - 4);
         _outgoing.Writer.TryWrite(frame);
     }
 
@@ -384,10 +423,11 @@ internal sealed class SyncLink
         {
             await foreach (var frame in _outgoing.Reader.ReadAllAsync(_closed.Token).ConfigureAwait(false))
             {
-                for (var rest = frame.AsMemory(); rest.Length > 0;)
+                for (var rest = frame.Memory; rest.Length > 0;)
                 {
                     rest = rest[await socket.SendAsync(rest, SocketFlags.None, _closed.Token).ConfigureAwait(false)..];
                 }
+                frame.Dispose();
             }
             socket.Shutdown(SocketShutdown.Send);
         }
@@ -407,7 +447,7 @@ internal sealed class SyncLink
         if (IsClosed || _session is null || IsAwaitingPong) return;
         IsAwaitingPong = true;
         var probe = ++_probe;
-        Send(FrameType.Ping, [], []);
+        Send(FrameType.Ping, []);
         _queue.PostDelayed(timeout, () =>
         {
             if (IsAwaitingPong && _probe == probe) Close(SyncError.TimedOut);

@@ -5,7 +5,7 @@ import PastePlusSync
 /// macOS 与 Windows 共用的对照数据。两边的测试都读同一份文件，任何一端改动破坏互通，测试立即失败。
 ///
 /// 重新生成：`swift run PastePlusCoreBehaviorTests --write-sync-vectors <Noise 公开向量> <输出文件>`。
-/// 只有协议有意改动时才应该重新生成；`writer` 为 `csharp` 的样本由 Windows 端产生，会原样保留。
+/// 只有协议有意改动时才应该重新生成；`writer` 为 `csharp` 的样本由 `windows/tools/PastePlus.SyncPeer --samples` 产生，会原样保留。
 struct SyncVectors: Codable {
     struct Noise: Codable {
         struct Message: Codable { let payload, ciphertext: String }

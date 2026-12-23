@@ -400,6 +400,7 @@ public sealed partial class SyncEngine
         // 用恢复码加入后还没找到任何设备：附近有的话隔一会儿再试一次。
         if (Vault.State.Devices.Count == 0) _transport.EvaluateServices();
         ExpireOutgoing(now);
+        SyncBuffer.Trim();
         if (now - _lastCleaning > 3600) CleanReceivedFiles();
     }
 

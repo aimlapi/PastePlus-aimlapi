@@ -6,10 +6,16 @@ namespace PastePlus.Sync;
 /// <summary>等着其他设备来取的内容：内存里的一段数据，或者磁盘上的一组文件。</summary>
 internal sealed record SyncOutgoingBlob(SyncBlobReference Reference, byte[]? Data, SyncFileManifest? Manifest)
 {
-    public byte[] SealChunk(long index)
+    /// <summary>读出并加密一块，做成可以直接发送的一帧。</summary>
+    public SyncBuffer ChunkFrame(long index)
     {
         var (start, length) = Reference.ChunkRange(index);
-        return SyncBlobCipher.Seal(Data is null ? Manifest!.Read(start, length) : Data.AsSpan((int)start, length), index, Reference);
+        var frame = SyncLink.ChunkFrame(Reference.Id, index, length + SyncCipher.Overhead);
+        var data = SyncLink.ChunkContent(frame);
+        var plain = data[SyncCipher.NonceSize..^SyncCipher.TagSize];
+        if (Data is null) Manifest!.Read(start, plain); else Data.AsSpan((int)start, length).CopyTo(plain);
+        SyncBlobCipher.SealInPlace(data, index, Reference);
+        return frame;
     }
 }
 
@@ -267,21 +273,21 @@ public sealed partial class SyncEngine
     {
         if (_outgoing.Blob(fetch.Blob) is not { } blob || fetch.Index < 0 || fetch.Index >= blob.Reference.ChunkCount)
         {
-            link.SendChunk(fetch.Blob, fetch.Index, null);
+            link.SendMissingChunk(fetch.Blob, fetch.Index);
             return;
         }
         _files.Post(() =>
         {
-            byte[]? data = null;
             try
             {
-                data = blob.SealChunk(fetch.Index);
+                var frame = blob.ChunkFrame(fetch.Index);
+                Queue.Post(() => link.SendChunk(frame));
             }
             catch (SyncException)
             {
                 // 文件在发送途中被改动或删除了，告诉对方已经没有这份内容。
+                Queue.Post(() => link.SendMissingChunk(fetch.Blob, fetch.Index));
             }
-            Queue.Post(() => link.SendChunk(fetch.Blob, fetch.Index, data));
         });
     }
 
@@ -517,13 +523,16 @@ public sealed partial class SyncEngine
     {
         var transfer = _transfers.Values.FirstOrDefault(item => item.Link == link && item.Job?.Blob.Id == chunk.Blob);
         if (transfer?.Job is not { } job || chunk.Index != transfer.NextArrival) return;
-        if (chunk.Sealed is not { } data)
+        if (chunk.Frame is not { } frame)
         {
             End(transfer, SyncTransferPhase.Failed, SyncError.SourceUnavailable);
             return;
         }
         transfer.NextArrival++;
-        OnFiles(transfer, () => job.Sink.Write(SyncBlobCipher.Open(data.Span, chunk.Index, job.Blob)), () => DidWrite(chunk.Index, job.Blob, transfer, link));
+        OnFiles(transfer, () =>
+        {
+            using (frame) job.Sink.Write(SyncBlobCipher.OpenInPlace(SyncLink.ReceivedContent(frame), chunk.Index, job.Blob));
+        }, () => DidWrite(chunk.Index, job.Blob, transfer, link));
     }
 
     private void DidWrite(long index, SyncBlobReference blob, SyncTransfer transfer, SyncLink link)

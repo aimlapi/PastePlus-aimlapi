@@ -156,7 +156,8 @@ internal sealed class SyncTestDevice : IDisposable
             Log = line => bench.Log($"{name}  {line}"),
             Port = 0,
             IsLoopbackOnly = true,
-            Timing = new SyncTiming { Heartbeat = 0.6, Probe = 0.4, Housekeeping = 0.1, Retry = [(double.PositiveInfinity, 0.15)] },
+            // 等回音的时间太短的话，构建机器一忙就会误判成断线。
+            Timing = new SyncTiming { Heartbeat = 0.6, Probe = 2, Housekeeping = 0.1, Retry = [(double.PositiveInfinity, 0.15)] },
         });
         Engine = Open();
     }

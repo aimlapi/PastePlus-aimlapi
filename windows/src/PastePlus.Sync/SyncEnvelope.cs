@@ -43,19 +43,19 @@ internal static class SyncEnvelope
         var original = content.Length;
         byte flag = 0;
         if (SyncDeflate.Compress(content) is { } compressed) (content, flag) = (compressed, 1);
-        // 按 256 字节取整，不暴露短文字的长度。
-        var plaintext = new byte[(9 + content.Length + 255) / 256 * 256];
-        plaintext[0] = flag;
-        BinaryPrimitives.WriteInt32BigEndian(plaintext.AsSpan(1), original);
-        BinaryPrimitives.WriteInt32BigEndian(plaintext.AsSpan(5), content.Length);
-        content.CopyTo(plaintext, 9);
 
         var prefix = 8 + encoded.Length;
-        var output = new byte[prefix + plaintext.Length + SyncCipher.Overhead];
+        // 按 256 字节取整，不暴露短文字的长度。
+        var output = new byte[prefix + (9 + content.Length + 255) / 256 * 256 + SyncCipher.Overhead];
         Magic.CopyTo(output);
         BinaryPrimitives.WriteInt32BigEndian(output.AsSpan(4), encoded.Length);
         encoded.CopyTo(output, 8);
-        SyncCipher.SealInto(output.AsSpan(prefix), plaintext, key, output.AsSpan(0, prefix));
+        var plaintext = output.AsSpan(prefix + SyncCipher.NonceSize);
+        plaintext[0] = flag;
+        BinaryPrimitives.WriteInt32BigEndian(plaintext[1..], original);
+        BinaryPrimitives.WriteInt32BigEndian(plaintext[5..], content.Length);
+        content.CopyTo(plaintext[9..]);
+        SyncCipher.SealInPlace(output.AsSpan(prefix), key, output.AsSpan(0, prefix));
         return output;
     }
 

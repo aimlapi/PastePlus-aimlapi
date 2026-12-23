@@ -101,23 +101,22 @@ internal sealed class SyncFileManifest
     private static long Millis(DateTime utc) => new DateTimeOffset(utc).ToUnixTimeMilliseconds();
 
     /// <summary>读取内容流里的一段。文件在发送途中被改动或删除时报错，不发送新旧混杂的内容。</summary>
-    public byte[] Read(long start, int length)
+    public void Read(long start, Span<byte> output)
     {
-        var output = new byte[length];
         var (position, filled) = (0L, 0);
-        for (var index = 0; index < Items.Count && filled < length; index++)
+        for (var index = 0; index < Items.Count && filled < output.Length; index++)
         {
             var size = Items[index].StreamSize;
             var lower = Math.Max(start, position);
-            var upper = Math.Min(start + length, position + size);
+            var upper = Math.Min(start + output.Length, position + size);
             if (lower < upper)
             {
-                ReadFile(_locations[index], Items[index], lower - position, output.AsSpan((int)(lower - start), (int)(upper - lower)));
+                ReadFile(_locations[index], Items[index], lower - position, output.Slice((int)(lower - start), (int)(upper - lower)));
                 filled += (int)(upper - lower);
             }
             position += size;
         }
-        return filled == length ? output : throw new SyncException(SyncError.SourceUnavailable);
+        if (filled < output.Length) throw new SyncException(SyncError.SourceUnavailable);
     }
 
     private static void ReadFile(string location, SyncFileItem item, long offset, Span<byte> output)

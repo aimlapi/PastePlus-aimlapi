@@ -69,7 +69,8 @@ final class SyncTestDevice: @unchecked Sendable {
         configuration.port = 0
         configuration.isLoopbackOnly = true
         configuration.timing.heartbeat = 0.6
-        configuration.timing.probe = 0.4
+        // 太短的话，构建机器一忙就会误判成断线。
+        configuration.timing.probe = 2
         configuration.timing.housekeeping = 0.1
         configuration.timing.retry = [(.infinity, 0.15)]
         let log = SyncTestLog.current

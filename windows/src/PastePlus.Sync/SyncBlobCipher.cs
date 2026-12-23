@@ -26,16 +26,15 @@ internal sealed record SyncBlobReference(string Id, long Size, byte[] Key)
 /// </summary>
 internal static class SyncBlobCipher
 {
-    public static byte[] Seal(ReadOnlySpan<byte> chunk, long index, SyncBlobReference blob)
-    {
-        if (chunk.Length != blob.ChunkRange(index).Length) throw new SyncException(SyncError.SourceUnavailable);
-        return SyncCipher.Seal(chunk, blob.Key, Associated(index, blob));
-    }
+    /// <summary>就地加密：开头留给 nonce，结尾留给校验，内容已经放在中间。</summary>
+    public static void SealInPlace(Span<byte> data, long index, SyncBlobReference blob) =>
+        SyncCipher.SealInPlace(data, blob.Key, Associated(index, blob));
 
-    public static byte[] Open(ReadOnlySpan<byte> data, long index, SyncBlobReference blob)
+    /// <summary>就地解密，返回内容所在的那一段。</summary>
+    public static Span<byte> OpenInPlace(Span<byte> data, long index, SyncBlobReference blob)
     {
         if (index < 0 || index >= blob.ChunkCount) throw new SyncException(SyncError.Malformed);
-        var chunk = SyncCipher.Open(data, blob.Key, Associated(index, blob));
+        var chunk = SyncCipher.OpenInPlace(data, blob.Key, Associated(index, blob));
         return chunk.Length == blob.ChunkRange(index).Length ? chunk : throw new SyncException(SyncError.Malformed);
     }
 
