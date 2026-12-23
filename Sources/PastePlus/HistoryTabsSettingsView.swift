@@ -126,7 +126,7 @@ struct HistoryTabsSettingsView: View {
         appState.settings.historyTabs.normalized()
     }
 
-    private func livePreviewBar(visible: [HistoryFilter]) -> some View {
+    private dynamic func livePreviewBar(visible: [HistoryFilter]) -> ViewPart<some View> { ViewPart {
         VStack(alignment: .leading, spacing: 8) {
             Text(
                 L(
@@ -187,15 +187,15 @@ struct HistoryTabsSettingsView: View {
                 corner: 10
             )
         )
-    }
+    } }
 
-    private func tabRow(
+    private dynamic func tabRow(
         _ tab: HistoryFilter,
         orderIndex: Int,
         totalCount: Int,
         tabs: HistoryTabSettings,
         visible: [HistoryFilter]
-    ) -> some View {
+    ) -> ViewPart<some View> { ViewPart {
         let isVisible = tabs.isVisible(tab)
         let visibleIndex = visible.firstIndex(of: tab)
         let isDragging = draggedTab == tab
@@ -299,7 +299,7 @@ struct HistoryTabsSettingsView: View {
                 }
             )
         )
-    }
+    } }
 
     private func statusTag(visibleIndex: Int?) -> some View {
         let isDefault = visibleIndex == 0

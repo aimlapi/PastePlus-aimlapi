@@ -49,6 +49,15 @@ The local control plane (`--control-plane`), demo data (`--demo-seed`), self-cap
 - **C#:** 4-space indentation, code-only WinUI 3 (no XAML), 100% Native AOT friendly (no reflection).
 - **Bilingual UI:** All user-facing strings must be localized in both Simplified Chinese (`zh-Hans`) and English (`en`) via `L(zh, en)`.
 
+### Keeping the macOS bundle small
+
+`Scripts/build-app.sh` compiles bundles for size; plain `swift build` keeps the default flags. Four habits keep the size down without changing behavior:
+
+- **Large view sections:** write `private dynamic var header: ViewPart<some View> { ViewPart { … } }` (see `Sources/PastePlus/ViewPart.swift`). Never write `dynamic … -> some View`: the compiler silently wraps the result in `AnyView`. Small sections stay plain `some View`.
+- **Closure-taking helpers with dozens of call sites** (such as `AppState.updateSettings`): mark them `dynamic`, otherwise the compiler clones the whole function per call site.
+- **Sorting with a closure:** use `stableSorted(by:)`, which shares one copy of the algorithm. Keep the standard `sorted(by:)` in per-frame, per-pixel, and pointer-tracking code.
+- **Hot loops:** if a per-pixel or per-frame function gets measurably slower, mark that one function `@_optimize(speed)` instead of changing the global flags.
+
 ## Testing & Commit Guidelines
 
 - Use a new branch and dedicated `git worktree` by default for new tasks and bug fixes (do not develop directly on `main`).

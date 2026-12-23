@@ -5,7 +5,7 @@ import PastePlusCore
 import SwiftUI
 
 extension SettingsPanelView {
-    var permissionSettings: some View {
+    dynamic var permissionSettings: ViewPart<some View> { ViewPart {
         VStack(alignment: .leading, spacing: 14) {
             SettingsGroup(title: L("系统授权", "System Permissions")) {
                 VStack(alignment: .leading, spacing: 10) {
@@ -129,10 +129,10 @@ extension SettingsPanelView {
                 )
             }
         }
-    }
+    } }
 
     /// 「关于与支持」页：版本与更新、帮助与反馈、诊断日志。
-    var supportSettings: some View {
+    dynamic var supportSettings: ViewPart<some View> { ViewPart {
         VStack(alignment: .leading, spacing: 20) {
             SettingsGroup(title: L("版本与更新", "Version & Updates")) {
                 SettingsRow(
@@ -283,7 +283,7 @@ extension SettingsPanelView {
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
-    }
+    } }
 
     private func supportLinkButton(_ title: String, url: URL) -> some View {
         Button {

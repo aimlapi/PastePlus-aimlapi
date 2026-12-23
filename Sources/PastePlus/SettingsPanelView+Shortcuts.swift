@@ -2,7 +2,7 @@ import PastePlusCore
 import SwiftUI
 
 extension SettingsPanelView {
-    var shortcutSettings: some View {
+    dynamic var shortcutSettings: ViewPart<some View> { ViewPart {
         let guidance = appState.settings.settingsGuidance
 
         return VStack(alignment: .leading, spacing: 20) {
@@ -128,7 +128,7 @@ extension SettingsPanelView {
                 }
             }
         }
-    }
+    } }
 
     private var inPanelShortcutsGroup: some View {
         SettingsGroup(
@@ -365,7 +365,7 @@ extension SettingsPanelView {
         }
     }
 
-    func shortcutFeedbackBanner(_ hotKeyMessage: String) -> some View {
+    dynamic func shortcutFeedbackBanner(_ hotKeyMessage: String) -> ViewPart<some View> { ViewPart {
         let isSuccess = hotKeyMessage.hasPrefix(L("快捷键已应用", "Shortcuts applied"))
             || hotKeyMessage.hasPrefix("快捷键已应用")
             || hotKeyMessage.hasPrefix("Shortcuts applied")
@@ -414,7 +414,7 @@ extension SettingsPanelView {
                 calibrationColor: PanelDesign.accentSecondary
             )
         )
-    }
+    } }
 
     private var shortcutsAdvancedCustomizedCount: Int {
         let s = appState.settings

@@ -76,7 +76,7 @@ struct FolderGridPopover: View {
         }
     }
 
-    private var header: some View {
+    private dynamic var header: ViewPart<some View> { ViewPart {
         HStack(spacing: 8) {
             Circle().fill(tint).frame(width: 10, height: 10)
             Text(group.name)
@@ -135,10 +135,10 @@ struct FolderGridPopover: View {
         }
         .frame(width: gridWidth)
         .padding(.horizontal, Self.gridInset)
-    }
+    } }
 
     @ViewBuilder
-    private var content: some View {
+    private dynamic var content: ViewPart<some View> { ViewPart {
         if !grid.isLoaded {
             ProgressView()
                 .controlSize(.small)
@@ -175,7 +175,7 @@ struct FolderGridPopover: View {
                 }
             }
         }
-    }
+    } }
 
     private func tile(_ record: ClipboardRecord) -> some View {
         let item = HistoryPanelItem.member(groupID: group.id, record: record)
@@ -266,7 +266,7 @@ private struct FolderTile: View {
     }
 
     @ViewBuilder
-    private func preview(colorInfo: HistoryRecordColorInfo?) -> some View {
+    private dynamic func preview(colorInfo: HistoryRecordColorInfo?) -> ViewPart<some View> { ViewPart {
         switch record.kind {
         case .image:
             AsyncImagePreview(path: record.imagePath, maxPixelSize: 220) { image, didLoad in
@@ -317,5 +317,5 @@ private struct FolderTile: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(7)
         }
-    }
+    } }
 }

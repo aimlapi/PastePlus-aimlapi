@@ -218,7 +218,7 @@ struct SettingsPanelView: View {
 
     // MARK: - Sidebar
 
-    private var sidebar: some View {
+    private dynamic var sidebar: ViewPart<some View> { ViewPart {
         VStack(alignment: .leading, spacing: 12) {
             sidebarSearchField
                 .padding(.horizontal, 12)
@@ -263,9 +263,9 @@ struct SettingsPanelView: View {
             }
             .ignoresSafeArea(.container, edges: .top)
         )
-    }
+    } }
 
-    private var sidebarSearchField: some View {
+    private dynamic var sidebarSearchField: ViewPart<some View> { ViewPart {
         HStack(spacing: 6) {
             Image(appSymbol: "magnifyingglass", pointSize: 11.5)
                 .foregroundStyle(isSearchFocused ? PanelDesign.accent : PanelDesign.textMuted)
@@ -328,9 +328,9 @@ struct SettingsPanelView: View {
                 corner: 7
             )
         )
-    }
+    } }
 
-    private func sidebarRow(_ section: SettingsSection) -> some View {
+    private dynamic func sidebarRow(_ section: SettingsSection) -> ViewPart<some View> { ViewPart {
         let isSelected = !isSearching && selectedSection == section
         return Button {
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.11)) {
@@ -384,7 +384,7 @@ struct SettingsPanelView: View {
         }
         .buttonStyle(.plain)
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
+    } }
 
     @ViewBuilder
     private func sidebarIndicatorDot(for section: SettingsSection) -> some View {
@@ -440,7 +440,7 @@ struct SettingsPanelView: View {
 
     // MARK: - Detail
 
-    private var detail: some View {
+    private dynamic var detail: ViewPart<some View> { ViewPart {
         let matches = isSearching ? searchMatches : []
         return ScrollViewReader { scrollProxy in
             ScrollView {
@@ -540,7 +540,7 @@ struct SettingsPanelView: View {
                 }
             }
         }
-    }
+    } }
 
     // MARK: - Lifecycle & Guidance Helpers
 

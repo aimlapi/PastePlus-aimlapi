@@ -99,7 +99,7 @@ struct HistoryInspectorPanel: View {
         .frame(maxHeight: .infinity, alignment: .top)
     }
 
-    private var todoForm: some View {
+    private dynamic var todoForm: ViewPart<some View> { ViewPart {
         HStack(alignment: .top, spacing: PanelDesign.spacingM) {
             VStack(alignment: .leading, spacing: PanelDesign.spacingXS) {
                 Text(L("标题", "Title"))
@@ -149,9 +149,9 @@ struct HistoryInspectorPanel: View {
         }
         .padding(10)
         .pasteCardSurface()
-    }
+    } }
 
-    private var qrCodeForm: some View {
+    private dynamic var qrCodeForm: ViewPart<some View> { ViewPart {
         VStack(alignment: .leading, spacing: PanelDesign.spacingXS) {
             Text(L("二维码内容", "QR Content"))
                 .font(.system(size: 11, weight: .semibold))
@@ -174,9 +174,9 @@ struct HistoryInspectorPanel: View {
         }
         .padding(10)
         .pasteCardSurface()
-    }
+    } }
 
-    private var imageOCRForm: some View {
+    private dynamic var imageOCRForm: ViewPart<some View> { ViewPart {
         let recognized = model.selectedRecord?.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return VStack(alignment: .leading, spacing: PanelDesign.spacingXS) {
             Text(L("离线识别出的图片文字", "Offline Recognized Image Text"))
@@ -200,7 +200,7 @@ struct HistoryInspectorPanel: View {
         }
         .padding(10)
         .pasteCardSurface()
-    }
+    } }
 
     private var inspectorBinding: Binding<HistoryInspectorMode> {
         Binding(

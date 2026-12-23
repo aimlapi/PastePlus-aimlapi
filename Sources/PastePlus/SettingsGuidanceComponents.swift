@@ -276,7 +276,7 @@ struct SettingsQuickStartCard: View {
         )
     }
 
-    private func shortcutChip(key: String, label: String) -> some View {
+    private dynamic func shortcutChip(key: String, label: String) -> ViewPart<some View> { ViewPart {
         HStack(spacing: 7) {
             Text(key)
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
@@ -303,9 +303,9 @@ struct SettingsQuickStartCard: View {
             PanelChromeShape(role: .control)
                 .stroke(PanelDesign.borderSubtle, lineWidth: 0.75)
         )
-    }
+    } }
 
-    private func permissionPill(title: String, granted: Bool, action: @escaping () -> Void) -> some View {
+    private dynamic func permissionPill(title: String, granted: Bool, action: @escaping () -> Void) -> ViewPart<some View> { ViewPart {
         HStack(spacing: 6) {
             Image(
                 appSymbol: granted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill",
@@ -328,7 +328,7 @@ struct SettingsQuickStartCard: View {
                     .buttonStyle(.plain)
             }
         }
-    }
+    } }
 }
 
 /// 老版本升级后展示的单行版本更新微横幅。

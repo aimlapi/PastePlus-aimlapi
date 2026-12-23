@@ -168,12 +168,12 @@ struct HistoryDeleteConfirmationDialog: View {
         return L("将删除 \(count) 条记录，删除后无法恢复。", "This will permanently delete \(count) items.")
     }
 
-    private func choiceButton(
+    private dynamic func choiceButton(
         _ title: String,
         choice: HistoryDeleteConfirmation.Choice,
         isDestructive: Bool,
         action: @escaping () -> Void
-    ) -> some View {
+    ) -> ViewPart<some View> { ViewPart {
         let isFocused = state.focusedChoice == choice
         let shape = RoundedRectangle(cornerRadius: PanelDesign.radius, style: .continuous)
         return Button(action: action) {
@@ -194,7 +194,7 @@ struct HistoryDeleteConfirmationDialog: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isFocused ? .isSelected : [])
-    }
+    } }
 }
 
 /// 与面板主题一致的勾选项：方框与文字垂直居中，整行可点。

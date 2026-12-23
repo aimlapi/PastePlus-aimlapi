@@ -402,7 +402,7 @@ struct CollagePanelView: View {
 
     // MARK: - Header
 
-    private var header: some View {
+    private dynamic var header: ViewPart<some View> { ViewPart {
         HStack(spacing: 12) {
             SettingsSegmentedPicker(
                 selection: $workspaceMode,
@@ -487,11 +487,11 @@ struct CollagePanelView: View {
                 }
             }
         }
-    }
+    } }
 
     // MARK: - Canvas
 
-    private var canvas: some View {
+    private dynamic var canvas: ViewPart<some View> { ViewPart {
         GeometryReader { geometry in
             let workArea = CGRect(
                 x: 28,
@@ -609,11 +609,11 @@ struct CollagePanelView: View {
             }
         }
         .clipped()
-    }
+    } }
 
     /// 选中格子时显示格子操作，否则显示当前进度与操作提示。
     @ViewBuilder
-    private var canvasContextBar: some View {
+    private dynamic var canvasContextBar: ViewPart<some View> { ViewPart {
         if let selectedSlotID, selectedSlotID < selectedTemplate.slots.count {
             let hasImage = slotImages[selectedSlotID] != nil
             HStack(spacing: 2) {
@@ -669,9 +669,9 @@ struct CollagePanelView: View {
             .padding(.vertical, slotImages.isEmpty ? 7 : 4)
             .collageFloatingSurface()
         }
-    }
+    } }
 
-    private var viewportZoomControls: some View {
+    private dynamic var viewportZoomControls: ViewPart<some View> { ViewPart {
         HStack(spacing: 0) {
             CollageBarButton(systemImage: "minus", help: L("缩小画布", "Zoom Out")) {
                 adjustViewportZoom(by: 1 / 1.15)
@@ -694,7 +694,7 @@ struct CollagePanelView: View {
         }
         .padding(4)
         .collageFloatingSurface()
-    }
+    } }
 
     private var viewportPanGesture: some Gesture {
         DragGesture(minimumDistance: 1)
@@ -789,7 +789,7 @@ struct CollagePanelView: View {
 
     // MARK: - Smart Long-Image Pager Canvas & Inspector
 
-    private var longPagerCanvas: some View {
+    private dynamic var longPagerCanvas: ViewPart<some View> { ViewPart {
         ZStack {
             (PanelTheme.usesNativeLiquidGlass && !reduceTransparency
                 ? NativeLiquidGlass.contentCanvasFill(
@@ -974,9 +974,9 @@ struct CollagePanelView: View {
                 .padding(.bottom, 14)
             }
         }
-    }
+    } }
 
-    private var longPagerInspector: some View {
+    private dynamic var longPagerInspector: ViewPart<some View> { ViewPart {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 CollageInspectorSection(title: L("目标比例", "Page Ratio")) {
@@ -1131,11 +1131,11 @@ struct CollagePanelView: View {
                 )
                 : PanelDesign.bgSidebar
         )
-    }
+    } }
 
     // MARK: - Inspector
 
-    private var inspector: some View {
+    private dynamic var inspector: ViewPart<some View> { ViewPart {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 CollageLayoutGridSection(
@@ -1209,10 +1209,10 @@ struct CollagePanelView: View {
                 )
                 : PanelDesign.bgSidebar
         )
-    }
+    } }
 
     @ViewBuilder
-    private var backgroundImageRow: some View {
+    private dynamic var backgroundImageRow: ViewPart<some View> { ViewPart {
         if let path = collageStyle.backgroundImagePath {
             HStack(spacing: 10) {
                 AsyncImagePreview(path: path, maxPixelSize: 120) { image, _ in
@@ -1256,7 +1256,7 @@ struct CollagePanelView: View {
                 pickBackgroundImage()
             }
         }
-    }
+    } }
 
     private func pickBackgroundImage() {
         let panel = NSOpenPanel()
@@ -3125,7 +3125,7 @@ private struct CollageSlotCell: View {
     }
 
     /// 拖动把手到另一个格子即可交换两格内容。
-    private var swapHandle: some View {
+    private dynamic var swapHandle: ViewPart<some View> { ViewPart {
         Image(appSymbol: "arrow.up.and.down.and.arrow.left.and.right", pointSize: 10)
             .foregroundStyle(.white)
             .frame(width: 22, height: 22)
@@ -3141,9 +3141,9 @@ private struct CollageSlotCell: View {
             }
             .help(L("拖到另一个格子以交换", "Drag to another slot to swap"))
             .transition(.opacity)
-    }
+    } }
 
-    private var removeButton: some View {
+    private dynamic var removeButton: ViewPart<some View> { ViewPart {
         Button(action: onRemove) {
             Image(appSymbol: "xmark", pointSize: 9)
                 .foregroundStyle(.white)
@@ -3156,9 +3156,9 @@ private struct CollageSlotCell: View {
         .padding(6)
         .help(L("移除图片", "Remove image"))
         .transition(.opacity)
-    }
+    } }
 
-    private var emptyPlaceholder: some View {
+    private dynamic var emptyPlaceholder: ViewPart<some View> { ViewPart {
         ZStack {
             (isHovering || isSelected ? PanelDesign.accent.opacity(0.06) : Color.clear)
             VStack(spacing: 6) {
@@ -3180,7 +3180,7 @@ private struct CollageSlotCell: View {
                 }
             }
         }
-    }
+    } }
 
     /// 加载失败后再提示图片缺失，保留槽位及裁剪设置。
     private var placeholderLabel: String {

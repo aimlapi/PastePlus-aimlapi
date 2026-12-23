@@ -1524,7 +1524,7 @@ struct ClotheslineRailView: View, Equatable {
         return checkedRecordIDs.contains(record.id)
     }
 
-    private func scrollingRail(sag: CGFloat, viewportWidth: CGFloat) -> some View {
+    private dynamic func scrollingRail(sag: CGFloat, viewportWidth: CGFloat) -> ViewPart<some View> { ViewPart {
         // 只有末尾几张卡片出现时才请求下一页，避免每张卡片出现都去问一次。
         let tail = Set(items.suffix(8).map(\.id))
         let slotActions = pointerTrackingActions
@@ -1606,7 +1606,7 @@ struct ClotheslineRailView: View, Equatable {
                 }
             }
         }
-    }
+    } }
 
     private func handleScrollStart() {
         scrollSwingTask?.cancel()
