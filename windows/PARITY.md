@@ -2,7 +2,7 @@
 
 基线：macOS `main` 的 `23fa47a`（0.18.9），Windows 分支 `codex/windows-tray-capture`（2026-11-16 已合并入 main）。目标为完成既定 0.5–0.9 主线及后置待办、二维码后，再做一次对齐补充；Windows x64 打包成功为当前验收标准，不代表所有 UI 和系统集成已运行验收。
 
-## 跨设备同步（2026-12-24，分支 `feat/cross-device-sync`，Beta `0.23.0-beta.1`）
+## 跨设备同步（2026-12-24，分支 `feat/cross-device-sync`，Beta `0.23.0-beta.2`）
 
 | mac 功能 | Windows |
 | --- | --- |
