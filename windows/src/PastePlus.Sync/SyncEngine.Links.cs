@@ -521,9 +521,10 @@ public sealed partial class SyncEngine
         {
             Vault.State.Reachable[id] = new SyncEndpoint(host, own.Addresses[0].Port);
         }
-        // 断线期间对方有新的复制，而且还不算久，就要过来。
+        // 断线期间对方有新的复制，而且还不算久，就要过来。本机加入之前复制的不要：只同步新内容，不传以前的。
         if (info.Latest is { Age: >= 0 } latest && _preferences.Receives && latest.Id.Device == id
-            && latest.Age <= CatchUpWindow * 1000 && _policy.IsNews(latest.Id))
+            && latest.Age <= CatchUpWindow * 1000 && latest.Age <= SyncClock.WallMillis - Vault.State.JoinedAt
+            && _policy.IsNews(latest.Id))
         {
             Send(new SyncWant(latest.Id), link);
         }

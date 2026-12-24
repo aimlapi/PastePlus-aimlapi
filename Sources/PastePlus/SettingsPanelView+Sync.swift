@@ -75,7 +75,10 @@ struct SyncSettingsView: View {
                     Text(L("在一台电脑上复制，另一台马上就能粘贴", "Copy on one computer, paste on another"))
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(PanelDesign.textPrimary)
-                    Text(L("支持 Mac 和 Windows，文字、图片和文件都可以。", "Works between Mac and Windows, with text, images and files."))
+                    Text(L(
+                        "支持 Mac 和 Windows，文字、图片和文件都可以。只同步以后新复制的内容，以前的历史不会传过去。",
+                        "Works between Mac and Windows, with text, images and files. Only new copies are synced; your existing history isn't."
+                    ))
                         .font(.system(size: 12))
                         .foregroundStyle(PanelDesign.textMuted)
                 }
@@ -285,7 +288,7 @@ struct SyncSettingsView: View {
             pairingGroup(L("添加设备", "Add Device")) {
                 HStack(spacing: 10) {
                     AppIcon(systemName: "checkmark.circle", size: .md, foregroundColor: PanelDesign.success)
-                    Text(L("已经和“\(deviceName)”连上，可以试试在那边粘贴", "Connected to “\(deviceName)”. Try pasting over there."))
+                    Text(L("已经和“\(deviceName)”连上，现在复制一次，到那边粘贴试试", "Connected to “\(deviceName)”. Copy something now, then paste it over there."))
                         .font(PanelDesign.bodyFont.weight(.medium))
                         .foregroundStyle(PanelDesign.textPrimary)
                     Spacer(minLength: 8)

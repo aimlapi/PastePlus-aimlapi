@@ -42,6 +42,7 @@ enum SyncEngineTests {
         ("changed source", changedSourceIsReported),
         ("newer copy", newerCopyWinsOverRunningTransfer),
         ("catch up", missedCopyArrivesAfterReconnecting),
+        ("late joiner", newDeviceGetsOnlyNewCopies),
         ("half-open connection", silentConnectionIsReplaced),
         ("simultaneous dialing", simultaneousDialingKeepsOneConnection),
         ("occupied port", occupiedPortIsReplaced),
@@ -828,6 +829,27 @@ enum SyncEngineTests {
             await expectConnected([a, b])
         }
         expectEqual(a.now.received.count, 1)
+    }
+
+    /// 只同步新内容：加入之前复制的，一条也不传给新设备。
+    private static func newDeviceGetsOnlyNewCopies() async throws {
+        // 先有两台在用，不然复制了也没有人可发，引擎不会留着内容。
+        let devices = try await space("甲", "乙")
+        let (a, b, c) = (devices[0], devices[1], try SyncTestDevice("丙"))
+        defer { [a, b, c].forEach { $0.shutDown() } }
+        let old = try await a.copy("丙加入之前复制的")
+        await b.expect("乙收到") { $0.clipboard == old }
+        try await Task.sleep(for: .seconds(1))
+        c.engine.start()
+        try c.engine.joinSpace(recoveryCode: a.engine.recoveryCode!)
+        c.engine.connect(to: a.endpoint)
+        await expectConnected([a, b, c])
+        // 补发走的是同一条连接，等两次新的复制都到了，要补的早该到了。
+        for text in ["加入之后的第一条", "加入之后的第二条"] {
+            let copy = try await a.copy(text)
+            await c.expect("收到\(text)") { $0.clipboard == copy }
+        }
+        expectEqual(c.now.received.map(text), ["加入之后的第一条", "加入之后的第二条"])
     }
 
     private static func silentConnectionIsReplaced() async throws {

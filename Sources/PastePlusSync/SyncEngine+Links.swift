@@ -449,9 +449,10 @@ extension SyncEngine {
         if vault.state.reachable[id] == nil, let host = link.lastingHost, let port = own.addresses.first?.port {
             vault.state.reachable[id] = SyncEndpoint(host: host, port: port)
         }
-        // 断线期间对方有新的复制，而且还不算久，就要过来。
+        // 断线期间对方有新的复制，而且还不算久，就要过来。本机加入之前复制的不要：只同步新内容，不传以前的。
         if let latest = info.latest, preferences.receives, latest.id.device == id,
-           latest.age >= 0, Double(latest.age) <= Self.catchUpWindow * 1000, policy.isNews(latest.id) {
+           latest.age >= 0, Double(latest.age) <= Self.catchUpWindow * 1000,
+           latest.age <= SyncClock.wallMillis - vault.state.joinedAt, policy.isNews(latest.id) {
             send(.want(latest.id), on: link)
         }
     }

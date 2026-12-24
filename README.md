@@ -143,7 +143,7 @@ macOS TCC ties permissions to the binary's code signature:
 - **Backup & Migration**: Quit PastePlus and copy the entire data directory (SQLite database, images, QR codes, and capture snapshots; both platforms share the same 7-table SQLite schema).
 
 **5. How does cross-device sync work, and does anything go through a server?**
-- **Off by default, no server**: nothing is sent until you add a device in **Settings → Sync**. After that, new copies go directly between your computers over the local network, or over Tailscale and similar tools when they are in different places. Everything is end-to-end encrypted, and no account is needed.
+- **Off by default, no server**: nothing is sent until you add a device in **Settings → Sync**. After that, new copies go directly between your computers over the local network, or over Tailscale and similar tools when they are in different places. Existing history isn't transferred. Everything is end-to-end encrypted, and no account is needed.
 - **What stays on this computer**: content marked confidential (such as from password managers) and anything copied while clipboard monitoring is paused. You can turn off sending and receiving separately.
 - **Can't connect?** Allow **Local Network** access on macOS and the **firewall** prompt on Windows. Guest and office Wi-Fi often block devices from reaching each other; use Tailscale there.
 

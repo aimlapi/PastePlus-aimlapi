@@ -40,6 +40,25 @@ public class SyncConnectionTests
         Assert.Single(a.Now.Received);
     }
 
+    /// <summary>只同步新内容：加入之前复制的，一条也不传给新设备。</summary>
+    [Fact]
+    public async Task NewDeviceGetsOnlyNewCopies()
+    {
+        using var bench = new SyncTestBench();
+        // 先有两台在用，不然复制了也没有人可发，引擎不会留着内容。
+        var pair = await bench.SpaceAsync(["甲", "乙"]);
+        var (a, b, c) = (pair[0], pair[1], bench.Device("丙"));
+        await b.ReceivedAsync(await a.CopyAsync("丙加入之前复制的"));
+        await Task.Delay(1000);
+        c.Engine.Start();
+        c.Join(a, a.Endpoint);
+        await bench.ConnectedAsync(a, b, c);
+        // 补发走的是同一条连接，等两次新的复制都到了，要补的早该到了。
+        await c.ReceivedAsync(await a.CopyAsync("加入之后的第一条"));
+        await c.ReceivedAsync(await a.CopyAsync("加入之后的第二条"));
+        Assert.Equal(["加入之后的第一条", "加入之后的第二条"], c.Now.Received.Select(clip => clip.Content.Text));
+    }
+
     [Fact]
     public async Task SilentConnectionIsReplaced()
     {

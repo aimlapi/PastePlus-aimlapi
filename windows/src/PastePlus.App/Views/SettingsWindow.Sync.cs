@@ -121,7 +121,8 @@ public sealed partial class SettingsWindow
             Spacing = 12, Padding = new Thickness(16),
             Children =
             {
-                new StackPanel { Spacing = 4, Children = { title, SyncText(L("支持 Mac 和 Windows，文字、图片和文件都可以。", "Works between Mac and Windows, with text, images and files.")) } },
+                new StackPanel { Spacing = 4, Children = { title, SyncText(L("支持 Mac 和 Windows，文字、图片和文件都可以。只同步以后新复制的内容，以前的历史不会传过去。",
+                    "Works between Mac and Windows, with text, images and files. Only new copies are synced; your existing history isn't.")) } },
                 Buttons(
                     ActionButton(L("从这台电脑开始", "Start with This Computer"), accent: true, _sync.CreateSpace),
                     ActionButton(L("加入已有的设备", "Join Existing Devices"), accent: false, () =>
@@ -264,7 +265,7 @@ public sealed partial class SettingsWindow
                 return BuildSyncVerification(verifying, Cancel);
             case SyncPairingState.Finished(var name):
                 return SyncPairingGroup(L("添加设备", "Add Device"), SyncLine(
-                    SyncIconText(Icons.Completed, _palette.Success, L($"已经和「{name}」连上，可以试试在那边粘贴", $"Connected to “{name}”. Try pasting over there.")), Done()));
+                    SyncIconText(Icons.Completed, _palette.Success, L($"已经和「{name}」连上，现在复制一次，到那边粘贴试试", $"Connected to “{name}”. Copy something now, then paste it over there.")), Done()));
             case SyncPairingState.Failed(var reason):
                 return SyncPairingGroup(L("没有连上", "Couldn't Connect"), SyncLine(SyncIconText(Icons.Warning, _palette.Warning, Explain(reason)), Done()));
             default:
