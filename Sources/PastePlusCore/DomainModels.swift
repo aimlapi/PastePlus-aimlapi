@@ -492,6 +492,8 @@ public struct AppSettings: Equatable, Sendable {
     public var historyLimits: ClipboardHistoryLimits
     public var isMonitoringPaused: Bool
     public var autoHidePanels: Bool
+    /// 在菜单栏（状态栏）显示 PastePlus 图标；关闭后不创建状态栏图标，仍可用历史快捷键打开面板。
+    public var showMenuBarIcon: Bool = true
     /// Compatibility accessors retained for existing UI integrations.
     public var retentionDays: Int {
         get { historyLimits.retentionDays }
@@ -771,6 +773,7 @@ public struct AppSettings: Equatable, Sendable {
         retentionDays: Int = 30,
         isMonitoringPaused: Bool = false,
         autoHidePanels: Bool = true,
+        showMenuBarIcon: Bool = true,
         maxImageBytes: Int = 10 * 1024 * 1024,
         historyLimits: ClipboardHistoryLimits? = nil,
         historyHotKey: HotKey = .historyDefault,
@@ -849,6 +852,7 @@ public struct AppSettings: Equatable, Sendable {
         )
         self.isMonitoringPaused = isMonitoringPaused
         self.autoHidePanels = autoHidePanels
+        self.showMenuBarIcon = showMenuBarIcon
         self.historyHotKey = historyHotKey
         self.quickActions = quickActions
         self.favoriteHotKey = favoriteHotKey
@@ -983,6 +987,8 @@ public struct AppSettingsChange: Equatable, Sendable {
     public var syncChanged = false
     /// 历史面板标签页顺序、显隐或待办快捷键路由配置变化。
     public var historyTabsChanged = false
+    /// 菜单栏图标显隐变化时需要创建或移除状态栏图标。
+    public var menuBarIconChanged = false
     public var appearanceChanged: Bool {
         get { themeChanged }
         set { themeChanged = newValue }
@@ -1039,6 +1045,7 @@ public struct AppSettingsChange: Equatable, Sendable {
             || previous.previousScreenshotRegionHotKey != next.previousScreenshotRegionHotKey
             || previous.nextScreenshotRegionHotKey != next.nextScreenshotRegionHotKey
         autoHideChanged = previous.autoHidePanels != next.autoHidePanels
+        menuBarIconChanged = previous.showMenuBarIcon != next.showMenuBarIcon
         themeChanged = previous.themeStyle != next.themeStyle
             || previous.themeColorSelection != next.themeColorSelection
             || previous.surfaceSolidity != next.surfaceSolidity

@@ -138,6 +138,8 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
     public var retentionDays: Int
     public var isMonitoringPaused: Bool
     public var autoHidePanels: Bool
+    /// 在菜单栏显示 PastePlus 图标；旧版本配置缺失时默认开启。
+    public var showMenuBarIcon: Bool
     public var maxImageBytes: Int
     public var historyHotKey: HotKey
     /// 新版统一规则；旧直贴字段仅供回退版本读取。
@@ -259,6 +261,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         case retentionDays
         case isMonitoringPaused
         case autoHidePanels
+        case showMenuBarIcon
         case maxImageBytes
         case historyHotKey
         case quickActions
@@ -339,6 +342,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         retentionDays = settings.retentionDays
         isMonitoringPaused = settings.isMonitoringPaused
         autoHidePanels = settings.autoHidePanels
+        showMenuBarIcon = settings.showMenuBarIcon
         maxImageBytes = settings.maxImageBytes
         historyHotKey = settings.historyHotKey
         quickActions = settings.quickActions
@@ -448,6 +452,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         let legacyRetentionDays = try container.decodeIfPresent(Int.self, forKey: .retentionDays) ?? 30
         isMonitoringPaused = try container.decodeIfPresent(Bool.self, forKey: .isMonitoringPaused) ?? false
         autoHidePanels = try container.decodeIfPresent(Bool.self, forKey: .autoHidePanels) ?? true
+        showMenuBarIcon = (try? container.decodeIfPresent(Bool.self, forKey: .showMenuBarIcon)) ?? true
         let legacyMaxImageBytes = try container.decodeIfPresent(Int.self, forKey: .maxImageBytes) ?? 10 * 1024 * 1024
         let legacyLimits = ClipboardHistoryLimits.legacy(
             retentionDays: legacyRetentionDays,
@@ -677,6 +682,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
             retentionDays: historyLimits.retentionDays,
             isMonitoringPaused: isMonitoringPaused,
             autoHidePanels: autoHidePanels,
+            showMenuBarIcon: showMenuBarIcon,
             maxImageBytes: Int(min(historyLimits.maximumImageBytes, Int64(Int.max))),
             historyLimits: historyLimits,
             historyHotKey: historyHotKey,
