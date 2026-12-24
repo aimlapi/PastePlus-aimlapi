@@ -124,7 +124,11 @@ internal sealed class SyncHudWindow : Window
         var width = (int)Math.Ceiling(CardWidth * scale);
         var height = Math.Min((int)Math.Ceiling(_cards.DesiredSize.Height * scale), area.Height);
         var margin = (int)(ScreenMargin * scale);
-        var frame = new RectInt32(area.X + area.Width - margin - width, area.Y + margin, width, height);
+        // 客户区外有一圈细框，显示后会裁掉。窗口要大出这一圈，否则卡片缺右边和底边。
+        var (left, top, clientWidth, clientHeight) = WindowHelper.ClientRectInWindow(Hwnd);
+        var frame = new RectInt32(
+            area.X + area.Width - margin - width - left, area.Y + margin - top,
+            width + AppWindow.Size.Width - clientWidth, height + AppWindow.Size.Height - clientHeight);
         if (isVisible && frame == _frame) return;
         _frame = frame;
         AppWindow.MoveAndResize(frame);

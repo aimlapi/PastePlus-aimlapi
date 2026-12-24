@@ -406,7 +406,7 @@ public sealed partial class SettingsWindow
             Spacing = 8,
             Children =
             {
-                Card(SyncInputRow(L("连不上？输入另一台的地址", "Can't connect? Enter the other address"), L("连接", "Connect"), text =>
+                Card(SyncInputRow(L("连不上？输入另一台的地址", "Can't connect? Enter its address"), L("连接", "Connect"), text =>
                 {
                     if (ParseSyncAddress(text, error) is not { } endpoint) return false;
                     _sync.Connect(endpoint);
@@ -658,7 +658,7 @@ public sealed partial class SettingsWindow
     /// <param name="submit">返回 true 表示已经处理，清空输入框。</param>
     private Grid SyncInputRow(string title, string action, Func<string, bool> submit)
     {
-        var input = new TextBox { Width = 190, PlaceholderText = L("例如 100.64.0.3", "e.g. 100.64.0.3") };
+        var input = new TextBox { Width = 160, PlaceholderText = L("例如 100.64.0.3", "e.g. 100.64.0.3") };
         AutomationProperties.SetName(input, title);
         void Submit()
         {

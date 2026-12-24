@@ -449,7 +449,7 @@ struct SyncSettingsView: View {
                 if isEnabled, sync.status.isLookingForDevices || sync.status.devices.contains(where: { $0.connection == .offline }) {
                     SettingsDivider()
                     inputRow(
-                        title: L("连不上？输入另一台的地址", "Can't connect? Enter the other address"),
+                        title: L("连不上？输入另一台的地址", "Can't connect? Enter its address"),
                         prompt: L("例如 100.64.0.3", "e.g. 100.64.0.3"), text: $manualAddress, action: L("连接", "Connect")
                     ) {
                         guard let endpoint = parse(manualAddress) else { return }
