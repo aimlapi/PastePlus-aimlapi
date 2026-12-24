@@ -407,16 +407,23 @@ public sealed partial class SyncEngine
                 }
                 else if (idle >= timing.Heartbeat && (link.Purpose == SyncLinkPurpose.Main || IsBusy(link)))
                 {
-                    link.Probe(timing.Probe);
+                    Probe(link, peer);
                 }
             }
-            if (peer.Main?.HasBeenSilent(timing.Doubt) == true) Dial(peer.Id);
+            if (peer.Main?.HasBeenSilent(timing.Doubt) == true && !peer.IsTransferring(timing.Doubt)) Dial(peer.Id);
         }
         // 用恢复码加入后还没找到任何设备：附近有的话隔一会儿再试一次。
         if (Vault.State.Devices.Count == 0) _transport.EvaluateServices();
         ExpireOutgoing(now);
         SyncBuffer.Trim();
         if (now - _lastCleaning > 3600) CleanReceivedFiles();
+    }
+
+    /// <summary>传大内容的连接上一直有数据时，不因为传消息的连接安静就当成离线。反过来不行：内容卡住了要换一条接着传。</summary>
+    private void Probe(SyncLink link, SyncPeer peer)
+    {
+        var patience = Configuration.Timing.Probe;
+        link.Probe(patience, () => peer.Main == link && peer.IsTransferring(patience));
     }
 
     private void Log(string text) => Configuration.Log(text);
@@ -456,6 +463,9 @@ internal sealed class SyncPeer(string id)
     public Dictionary<string, IReadOnlyList<SyncEndpoint>> Services { get; set; } = [];
 
     public IEnumerable<SyncLink> OpenLinks => Main is null ? Bulk : [Main, .. Bulk];
+
+    /// <summary>传大内容的连接最近收到过数据：对方还在，传消息的连接没有回音只是因为线路太挤。</summary>
+    public bool IsTransferring(double seconds) => Bulk.Exists(link => SyncClock.Now - link.LastReceived < seconds);
 
     public void Close()
     {

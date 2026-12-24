@@ -227,6 +227,7 @@ final class SyncTestCable: @unchecked Sendable {
     private var pairs: [(NWConnection, NWConnection)] = []
     private var isCut = false
     private var isFrozen = false
+    private var frozen: [NWConnection] = []
     private var bytesPerSecond: Int?
     private(set) var carried = 0
     private var snapPoints: [Int] = []
@@ -287,6 +288,9 @@ final class SyncTestCable: @unchecked Sendable {
     /// 连接都还在，但什么也传不过去。
     func freeze() { queue.sync { isFrozen = true } }
 
+    /// 只有最早拨通的那一条（传消息的）什么也传不过去，像被大内容挤住了。
+    func freezeOldest() { queue.sync { frozen = pairs.first.map { [$0.0, $0.1] } ?? [] } }
+
     func restore() {
         queue.sync {
             isCut = false
@@ -313,7 +317,7 @@ final class SyncTestCable: @unchecked Sendable {
         from.receive(minimumIncompleteLength: 1, maximumLength: bytesPerSecond == nil ? 256 << 10 : 4 << 10) { [weak self] data, _, isComplete, error in
             guard let self else { return }
             // 冻住的连接即使后来恢复，也不会再通。
-            if self.isFrozen { return }
+            if self.isFrozen || self.frozen.contains(where: { $0 === from }) { return }
             if let data, !data.isEmpty {
                 self.carried += data.count
                 if let point = self.snapPoints.first, self.carried >= point {

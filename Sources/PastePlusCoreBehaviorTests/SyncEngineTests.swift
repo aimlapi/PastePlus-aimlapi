@@ -46,6 +46,7 @@ enum SyncEngineTests {
         ("half-open connection", silentConnectionIsReplaced),
         ("quiet connection", quietConnectionIsReplacedBeforeGivingUp),
         ("slow line", slowLineIsNotMistakenForALostOne),
+        ("busy line", busyLineIsNotMistakenForALostOne),
         ("simultaneous dialing", simultaneousDialingKeepsOneConnection),
         ("occupied port", occupiedPortIsReplaced),
         ("removal", removedDeviceLosesAccess),
@@ -940,6 +941,38 @@ enum SyncEngineTests {
             }
             try await group.waitForAll()
         }
+    }
+
+    /// 线路被大内容占满时，传消息的连接会很久没有回音。内容还在收，就不算离线，也不用另拨一条来抢线路。
+    private static func busyLineIsNotMistakenForALostOne() async throws {
+        let source = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: source) }
+        let file = source.appendingPathComponent("截图.png")
+        _ = try write(2 * SyncProtocol.chunkSize + 5000, to: file)
+        let devices = try ["甲", "乙"].map {
+            try SyncTestDevice($0) {
+                $0.sharesAddresses = false
+                $0.timing.doubt = 0.5
+                $0.timing.bulkPatience = 15
+            }
+        }
+        defer { devices.forEach { $0.shutDown() } }
+        let (host, caller) = (devices[0], devices[1])
+        await host.createSpace()
+        let cable = try await SyncTestCable(to: host.endpoint)
+        defer { cable.close() }
+        cable.slowDown(to: 80 << 10)
+        try caller.engine.joinSpace(recoveryCode: host.engine.recoveryCode!)
+        caller.engine.connect(to: cable.endpoint)
+        await expectConnected(devices)
+        await expectSettled(devices)
+        func changes() -> Int { ["connected #", "closed #"].reduce(0) { $0 + SyncTestLog.current.count(of: $1) } }
+        let (before, carried) = (changes(), cable.bytesCarried)
+        let fingerprint = try await host.copy(SyncClipContent(kind: .files, files: [file]))
+        await waitUntil("开始传内容") { cable.bytesCarried > carried + 60_000 }
+        cable.freezeOldest()
+        await caller.expect("照常收完", within: 20) { $0.clipboard == fingerprint }
+        expectEqual(changes(), before, "内容还在传，却当成断线重新连接了")
     }
 
     private static func simultaneousDialingKeepsOneConnection() async throws {

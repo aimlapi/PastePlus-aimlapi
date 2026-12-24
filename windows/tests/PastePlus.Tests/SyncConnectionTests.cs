@@ -133,6 +133,34 @@ public class SyncConnectionTests
         });
     }
 
+    /// <summary>线路被大内容占满时，传消息的连接会很久没有回音。内容还在收，就不算离线，也不用另拨一条来抢线路。</summary>
+    [Fact]
+    public async Task BusyLineIsNotMistakenForALostOne()
+    {
+        using var bench = new SyncTestBench();
+        var (host, caller) = (Device("甲"), Device("乙"));
+        await host.CreateSpaceAsync();
+        var cable = bench.Cable(host.Endpoint);
+        cable.SlowDown(80 << 10);
+        caller.Join(host, cable.Endpoint);
+        await bench.ConnectedAsync(host, caller);
+        await bench.SettledAsync(host, caller);
+        var file = Path.Combine(bench.NewFolder(), "截图.png");
+        File.WriteAllBytes(file, RandomNumberGenerator.GetBytes(2 * SyncProtocol.ChunkSize + 5000));
+        var (before, carried) = (Changes(), cable.Carried);
+        var fingerprint = await host.CopyFilesAsync(file);
+        await bench.UntilAsync("开始传内容", () => cable.Carried > carried + 60_000);
+        cable.FreezeOldest();
+        await caller.ReceivedAsync(fingerprint);
+        Assert.Equal(before, Changes());
+
+        int Changes() => bench.Count("connected #") + bench.Count("closed #");
+        SyncTestDevice Device(string name) => bench.Device(name, configuration => SyncTestBench.Isolated(configuration) with
+        {
+            Timing = configuration.Timing with { Doubt = 0.5, BulkPatience = 15 },
+        });
+    }
+
     /// <summary>两台同时开机，互相拨通。两边要留下同一条，否则各自关掉对方留的那条，又得重来。</summary>
     [Fact]
     public async Task StartingTogetherKeepsOneConnection()

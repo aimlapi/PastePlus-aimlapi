@@ -33,7 +33,8 @@ final class SyncLink: @unchecked Sendable {
         case envelope = 1, chunk, missingChunk, ping, pong, pairing
     }
 
-    private static let connectTimeout: TimeInterval = 5
+    /// 走组网工具的中转、线路又差时，光是连上就要六七秒。
+    private static let connectTimeout: TimeInterval = 10
     private static let linkTag = Data("PPL1".utf8)
     private static let pairingTag = Data("PPP1".utf8)
 
@@ -335,14 +336,18 @@ final class SyncLink: @unchecked Sendable {
     func hasBeenSilent(for seconds: TimeInterval) -> Bool { pingSentAt.map { SyncClock.now - $0 >= seconds } ?? false }
 
     /// 问对方一声。`timeout` 秒内没有收到任何数据，就认为连接已经断了。
-    func probe(timeout: TimeInterval) {
+    /// - Parameter isHeardElsewhere: 对方是不是还在别的连接上说话。是的话只是线路太挤，再等一轮，断开重来只会更慢。
+    func probe(timeout: TimeInterval, unless isHeardElsewhere: @escaping @Sendable () -> Bool = { false }) {
         guard !isClosed, session != nil, pingSentAt == nil else { return }
         let sentAt = SyncClock.now
         pingSentAt = sentAt
         send(.ping, Data())
-        queue.asyncAfter(deadline: .now() + timeout) { [weak self] in
-            guard let self, self.pingSentAt == sentAt else { return }
-            self.close(.timedOut)
+        @Sendable func wait() {
+            queue.asyncAfter(deadline: .now() + timeout) { [weak self] in
+                guard let self, self.pingSentAt == sentAt else { return }
+                if isHeardElsewhere() { wait() } else { self.close(.timedOut) }
+            }
         }
+        wait()
     }
 }

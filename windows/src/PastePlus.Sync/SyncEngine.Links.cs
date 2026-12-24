@@ -48,7 +48,7 @@ public sealed partial class SyncEngine
             // 正在拨的还是换网络之前的路，等它失败太慢，重新拨。
             peer.Attempt?.Cancel();
             peer.Attempt = null;
-            peer.Main?.Probe(Configuration.Timing.Probe);
+            if (peer.Main is { } main) Probe(main, peer);
             Dial(device.Id, evenIfConnected: true);
         }
         DialManualEndpoints();

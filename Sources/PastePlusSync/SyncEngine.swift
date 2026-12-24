@@ -38,10 +38,10 @@ public final class SyncEngine: @unchecked Sendable {
     package struct Timing: Sendable {
         package var heartbeat: TimeInterval = 20
         /// 问过对方以后，最多等多久。走组网工具的中转时，丢几个包就会晚好几秒。
-        package var probe: TimeInterval = 10
+        package var probe: TimeInterval = 15
         /// 等了这么久还没有回音，就先另拨一条备用，旧的继续等。
         package var doubt: TimeInterval = 3
-        package var handshake: TimeInterval = 8
+        package var handshake: TimeInterval = 15
         package var dialStagger: TimeInterval = 0.15
         package var housekeeping: TimeInterval = 5
         /// 断开不久的设备重试得勤一些，之后逐步放慢。
@@ -418,15 +418,24 @@ public final class SyncEngine: @unchecked Sendable {
                 if link.purpose == .bulk, link.isInitiator, !isBusy(link), idle > configuration.timing.bulkIdle {
                     link.close()
                 } else if idle >= configuration.timing.heartbeat, link.purpose == .main || isBusy(link) {
-                    link.probe(timeout: configuration.timing.probe)
+                    probe(link, of: peer)
                 }
             }
-            if peer.main?.hasBeenSilent(for: configuration.timing.doubt) == true { dial(peer.id) }
+            let doubt = configuration.timing.doubt
+            if peer.main?.hasBeenSilent(for: doubt) == true, !peer.isTransferring(within: doubt) { dial(peer.id) }
         }
         // 用恢复码加入后还没找到任何设备：附近有的话隔一会儿再试一次。
         if vault.state.devices.isEmpty { transport.evaluateServices() }
         expireOutgoing(now: now)
         if now - lastCleaning > 3600 { cleanReceivedFiles() }
+    }
+
+    /// 传大内容的连接上一直有数据时，不因为传消息的连接安静就当成离线。反过来不行：内容卡住了要换一条接着传。
+    func probe(_ link: SyncLink, of peer: SyncPeer) {
+        let patience = configuration.timing.probe
+        link.probe(timeout: patience) { [weak peer, weak link] in
+            peer?.main === link && peer?.isTransferring(within: patience) == true
+        }
     }
 
     func log(_ text: String) { configuration.log(text) }
@@ -443,7 +452,8 @@ enum L10n {
 }
 
 /// 一台其他设备的连接状况。
-final class SyncPeer {
+/// 和 `SyncLink` 一样，只在引擎的串行队列上使用。
+final class SyncPeer: @unchecked Sendable {
     let id: String
     /// 传消息的连接，最多一条。
     var main: SyncLink?
@@ -462,6 +472,9 @@ final class SyncPeer {
     init(id: String) {
         self.id = id
     }
+
+    /// 传大内容的连接最近收到过数据：对方还在，传消息的连接没有回音只是因为线路太挤。
+    func isTransferring(within seconds: TimeInterval) -> Bool { bulk.contains { SyncClock.now - $0.lastReceived < seconds } }
 
     func close() {
         attempt?.cancel()

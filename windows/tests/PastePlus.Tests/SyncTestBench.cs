@@ -315,6 +315,7 @@ internal sealed class SyncTestCable : IDisposable
     private readonly Queue<long> _snapPoints = [];
     private bool _isCut;
     private bool _isFrozen;
+    private List<Socket> _frozen = [];
     private int? _bytesPerSecond;
     private long _carried;
 
@@ -383,6 +384,12 @@ internal sealed class SyncTestCable : IDisposable
     public void Freeze()
     {
         lock (_lock) _isFrozen = true;
+    }
+
+    /// <summary>只有最早拨通的那一条（传消息的）什么也传不过去，像被大内容挤住了。</summary>
+    public void FreezeOldest()
+    {
+        lock (_lock) _frozen = [.. _sockets.Take(2)];
     }
 
     public void Restore()
@@ -459,7 +466,7 @@ internal sealed class SyncTestCable : IDisposable
                 lock (_lock)
                 {
                     // 冻住的连接即使后来恢复，也不会再通。
-                    if (_isFrozen) return;
+                    if (_isFrozen || _frozen.Contains(from)) return;
                     _carried += count;
                     if (_snapPoints.TryPeek(out var point) && _carried >= point)
                     {

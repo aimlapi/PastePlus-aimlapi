@@ -44,7 +44,7 @@ extension SyncEngine {
             // 正在拨的还是换网络之前的路，等它失败太慢，重新拨。
             peer.attempt?.cancel()
             peer.attempt = nil
-            if let main = peer.main { main.probe(timeout: configuration.timing.probe) }
+            if let main = peer.main { probe(main, of: peer) }
             dial(device.id, evenIfConnected: true)
         }
         dialManualEndpoints()

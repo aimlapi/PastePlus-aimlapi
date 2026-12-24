@@ -44,7 +44,8 @@ internal sealed class SyncLink
         Pairing,
     }
 
-    private const double ConnectTimeout = 5;
+    /// <summary>走组网工具的中转、线路又差时，光是连上就要六七秒。</summary>
+    private const double ConnectTimeout = 10;
     /// <summary>传大内容的帧，内容前面有：类型 1、编号 8、序号 4。</summary>
     private const int ChunkHead = 13;
     /// <summary>不超过这个大小的帧，再慢的线路也是一下就收完。</summary>
@@ -478,15 +479,19 @@ internal sealed class SyncLink
     public bool HasBeenSilent(double seconds) => SyncClock.Now - _pingSentAt >= seconds;
 
     /// <summary>问对方一声。<paramref name="timeout"/> 秒内没有收到任何数据，就认为连接已经断了。</summary>
-    public void Probe(double timeout)
+    /// <param name="isHeardElsewhere">对方是不是还在别的连接上说话。是的话只是线路太挤，再等一轮，断开重来只会更慢。</param>
+    public void Probe(double timeout, Func<bool>? isHeardElsewhere = null)
     {
         if (IsClosed || _session is null || IsAwaitingPong) return;
         var sentAt = SyncClock.Now;
         _pingSentAt = sentAt;
         Send(FrameType.Ping, []);
-        _queue.PostDelayed(timeout, () =>
+        Wait();
+
+        void Wait() => _queue.PostDelayed(timeout, () =>
         {
-            if (_pingSentAt == sentAt) Close(SyncError.TimedOut);
+            if (_pingSentAt != sentAt) return;
+            if (isHeardElsewhere?.Invoke() == true) Wait(); else Close(SyncError.TimedOut);
         });
     }
 }
