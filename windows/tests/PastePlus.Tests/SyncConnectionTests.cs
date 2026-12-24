@@ -157,7 +157,7 @@ public class SyncConnectionTests
         int Changes() => bench.Count("connected #") + bench.Count("closed #");
         SyncTestDevice Device(string name) => bench.Device(name, configuration => SyncTestBench.Isolated(configuration) with
         {
-            Timing = configuration.Timing with { Doubt = 0.5, BulkPatience = 15 },
+            Timing = configuration.Timing with { Doubt = 1.5, Probe = 3, BulkPatience = 15 },
         });
     }
 

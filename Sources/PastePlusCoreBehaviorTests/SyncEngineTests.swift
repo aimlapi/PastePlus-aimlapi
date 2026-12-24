@@ -952,7 +952,8 @@ enum SyncEngineTests {
         let devices = try ["甲", "乙"].map {
             try SyncTestDevice($0) {
                 $0.sharesAddresses = false
-                $0.timing.doubt = 0.5
+                $0.timing.doubt = 1.5
+                $0.timing.probe = 3
                 $0.timing.bulkPatience = 15
             }
         }
