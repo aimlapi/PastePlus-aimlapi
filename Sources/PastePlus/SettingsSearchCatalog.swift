@@ -262,6 +262,15 @@ enum SettingsSearchCatalog {
                 targetID: "pause_monitoring"
             ),
             SettingsSearchEntry(
+                id: "his.keep_order_after_paste",
+                section: .history,
+                groupTitle: L("记录", "Capture"),
+                title: L("粘贴后保持原位", "Keep Position After Paste"),
+                summary: L("粘贴历史记录后不再把它移到首位，保持当前列表顺序", "Pasted history items stay in place instead of moving to the top"),
+                keywords: "order position top paste move 顺序 原位 首位 置顶 粘贴 排序",
+                targetID: "history_keep_order_on_paste"
+            ),
+            SettingsSearchEntry(
                 id: "his.image_ocr_index",
                 section: .history,
                 groupTitle: L("记录", "Capture"),
