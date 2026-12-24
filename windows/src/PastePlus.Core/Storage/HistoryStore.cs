@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using PastePlus.Core.Diagnostics;
 using PastePlus.Core.Models;
+using PastePlus.Core.Records;
 using PastePlus.Core.Search;
 using PastePlus.Core.Settings;
 
@@ -306,6 +307,29 @@ public sealed partial class HistoryStore : IDisposable
             return ReadRecords($"SELECT {RecordColumns} FROM clipboard_records WHERE kind = 'file' AND favorited_at IS NOT NULL", [])
                 .SelectMany(record => record.FilePaths)
                 .ToList();
+        }
+    }
+
+    /// <summary>数据换了位置，从其他设备收到的文件也跟着搬走了，把历史里记的路径一起改过来。</summary>
+    public void RelocateFiles(string from, string to)
+    {
+        var old = Path.TrimEndingDirectorySeparator(Path.GetFullPath(from)) + Path.DirectorySeparatorChar;
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            InTransaction(() =>
+            {
+                foreach (var record in ReadRecords($"SELECT {RecordColumns} FROM clipboard_records WHERE kind = 'file'", []))
+                {
+                    var text = string.Join('\n', record.FilePaths.Select(path =>
+                        path.StartsWith(old, StringComparison.OrdinalIgnoreCase) ? Path.Combine(to, path[old.Length..]) : path));
+                    if (text == record.Text) continue;
+                    var bytes = Encoding.UTF8.GetBytes(text);
+                    InsertOrReplace(record with { Text = text, ContentHash = ContentHasher.Hash(ClipboardKind.File, bytes) }, bytes.Length, imageBytes: 0);
+                }
+                RecordChange();
+            });
+            AfterWrite(null);
         }
     }
 

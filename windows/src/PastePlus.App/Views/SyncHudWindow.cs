@@ -1,0 +1,239 @@
+using Microsoft.UI;
+using Microsoft.UI.Text;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using PastePlus.Core.Services;
+using PastePlus.Native.Windowing;
+using PastePlus.Sync;
+using Windows.Foundation;
+using Windows.Graphics;
+using Windows.UI;
+using static PastePlus.App.Views.PanelControls;
+
+namespace PastePlus.App.Views;
+
+/// <summary>
+/// 屏幕右上角的小卡片（mac SyncHUDController 的窗口部分）：等用户决定的大文件、比较慢的传输和提示。
+/// 不抢焦点，也不出声；没有内容时隐藏。显示什么由 <see cref="SyncHud"/> 决定。
+/// </summary>
+internal sealed class SyncHudWindow : Window
+{
+    private const double CardWidth = 348;
+    private const double ScreenMargin = 12;
+    private const double ProgressWidth = CardWidth - 2 - 12 * 2;
+
+    private sealed record Card(string Key, Border Element, Action<SyncTransferStatus>? Update = null);
+
+    private readonly SyncHud _hud;
+    private readonly StackPanel _cards = new()
+    {
+        Width = CardWidth, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+    };
+    private readonly List<Card> _shown = [];
+    private Palette _palette;
+    private RectInt32 _frame;
+
+    public SyncHudWindow(SyncHud hud, Palette palette)
+    {
+        _hud = hud;
+        _palette = palette;
+        Title = L("PastePlus 同步", "PastePlus Sync");
+        _cards.RequestedTheme = palette.ElementTheme;
+        Content = new Grid { Background = Palette.Brush(Color.FromArgb(0, 0, 0, 0)), Children = { _cards } };
+
+        var presenter = OverlappedPresenter.Create();
+        presenter.SetBorderAndTitleBar(false, false);
+        presenter.IsAlwaysOnTop = true;
+        presenter.IsResizable = false;
+        AppWindow.SetPresenter(presenter);
+        WindowChrome.HideFromSwitchers(this);
+        FloatingWindow.Prepare(this);
+        WindowHelper.PreventActivation(Hwnd);
+        this.WhenClosed(() => Content = null);
+    }
+
+    private nint Hwnd => Win32Interop.GetWindowFromWindowId(AppWindow.Id);
+
+    public void ApplyTheme(Palette palette)
+    {
+        if (palette == _palette) return;
+        _palette = palette;
+        _cards.RequestedTheme = palette.ElementTheme;
+        Rebuild();
+    }
+
+    public void ApplyLanguage() => Rebuild();
+
+    private void Rebuild()
+    {
+        _shown.Clear();
+        _cards.Children.Clear();
+        Refresh();
+    }
+
+    /// <summary>让卡片和 <see cref="SyncHud"/> 里的一致。还在的卡片原样留着，否则按钮按下去还没松开就被换掉，点不中。</summary>
+    public void Refresh()
+    {
+        var count = 0;
+        foreach (var offer in _hud.Offers) Place(count++, $"offer {offer.Id}", key => OfferCard(key, offer));
+        foreach (var transfer in _hud.Transfers) Place(count++, $"transfer {transfer.Id}", key => TransferCard(key, transfer.Id)).Update?.Invoke(transfer);
+        foreach (var message in _hud.Messages) Place(count++, $"message {message.Id}", key => MessageCard(key, message));
+        while (_shown.Count > count) RemoveAt(count);
+        if (count == 0) AppWindow.Hide(); else Fit();
+    }
+
+    private Card Place(int index, string key, Func<string, Card> create)
+    {
+        var current = _shown.FindIndex(index, card => card.Key == key);
+        if (current < 0)
+        {
+            var card = create(key);
+            _shown.Insert(index, card);
+            _cards.Children.Insert(index, card.Element);
+        }
+        for (; current > index; current--) RemoveAt(index);
+        return _shown[index];
+    }
+
+    private void RemoveAt(int index)
+    {
+        _shown.RemoveAt(index);
+        _cards.Children.RemoveAt(index);
+    }
+
+    /// <summary>按内容的高度调整窗口，右上角不动。</summary>
+    private void Fit()
+    {
+        _cards.Measure(new Size(CardWidth, double.PositiveInfinity));
+        var isVisible = AppWindow.IsVisible;
+        RectInt32 area;
+        if (isVisible)
+        {
+            area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
+        }
+        else
+        {
+            var (x, y) = WindowHelper.CursorPosition();
+            area = DisplayArea.GetFromPoint(new PointInt32(x, y), DisplayAreaFallback.Nearest).WorkArea;
+            // 先挪到那块屏幕上，才能按它的缩放换算大小。
+            AppWindow.Move(new PointInt32(area.X, area.Y));
+        }
+        var scale = WindowHelper.ScaleFor(Hwnd);
+        var width = (int)Math.Ceiling(CardWidth * scale);
+        var height = Math.Min((int)Math.Ceiling(_cards.DesiredSize.Height * scale), area.Height);
+        var margin = (int)(ScreenMargin * scale);
+        var frame = new RectInt32(area.X + area.Width - margin - width, area.Y + margin, width, height);
+        if (isVisible && frame == _frame) return;
+        _frame = frame;
+        AppWindow.MoveAndResize(frame);
+        if (!isVisible) AppWindow.Show(activateWindow: false);
+        FloatingWindow.ClipToClient(this);
+    }
+
+    // ───────────── 卡片 ─────────────
+
+    private Card OfferCard(string key, SyncEvent.Offered offer) => new(key, Surface(Row(
+        SyncHud.Icon(offer.Summary), TitleText(L($"来自「{offer.DeviceName}」", $"From “{offer.DeviceName}”")), DetailText(SyncHud.Line(offer.Summary)),
+        ActionPillButton(_palette, L("接收", "Receive"), null, () => _hud.Accept(offer.Id), prominent: true),
+        CloseButton(L("忽略", "Ignore"), () => _hud.Dismiss(offer.Id)))));
+
+    private Card TransferCard(string key, SyncTimestamp id)
+    {
+        var summary = _hud.Transfers.First(transfer => transfer.Id == id).Summary;
+        var title = TitleText("");
+        var detail = DetailText("");
+        var corner = new CornerRadius(Math.Min(2, _palette.ControlCorner));
+        var fill = new Border { Height = 4, CornerRadius = corner, HorizontalAlignment = HorizontalAlignment.Left, Background = Palette.Brush(_palette.Accent) };
+        var track = new Border
+        {
+            Width = ProgressWidth, Height = 4, CornerRadius = corner, Margin = new Thickness(0, 0, 0, 12), Background = Palette.Brush(_palette.TextMuted, 0.2), Child = fill,
+        };
+        var content = new StackPanel { Children = { Row(SyncHud.Icon(summary), title, detail, CloseButton(L("取消", "Cancel"), () => _hud.Cancel(id))), track } };
+        return new Card(key, Surface(content), transfer =>
+        {
+            title.Text = transfer.Phase == SyncTransferPhase.Waiting
+                ? L($"「{transfer.DeviceName}」不在线，连上后继续", $"“{transfer.DeviceName}” is offline. Will resume when it's back.")
+                : L($"正在接收「{transfer.DeviceName}」的内容", $"Receiving from “{transfer.DeviceName}”");
+            detail.Text = SyncHud.Progress(transfer);
+            var total = Math.Max(Math.Max(transfer.Summary.Size, transfer.Completed), 1);
+            fill.Width = Math.Max(4, ProgressWidth * transfer.Completed / total);
+        });
+    }
+
+    private Card MessageCard(string key, SyncHud.Message message)
+    {
+        var close = CloseButton(L("关闭", "Close"), () => _hud.Dismiss(message));
+        FrameworkElement[] actions = message.Action is null
+            ? [close]
+            : [ActionPillButton(_palette, message.Action is SyncHudAction.OpenSettings ? L("查看", "View") : L("查看文件", "Show File"), null, () => _hud.Perform(message)), close];
+        return new Card(key, Surface(Row(message.Icon, TitleText(message.Title), message.Detail is null ? null : DetailText(message.Detail), actions)));
+    }
+
+    private TextBlock TitleText(string text)
+    {
+        var label = Label(text, 12.5, _palette.TextPrimary, FontWeights.SemiBold);
+        label.TextWrapping = TextWrapping.Wrap;
+        return label;
+    }
+
+    private TextBlock DetailText(string text)
+    {
+        var label = Label(text, 11.5, _palette.TextMuted);
+        label.TextWrapping = TextWrapping.Wrap;
+        label.MaxLines = 4;
+        return label;
+    }
+
+    private Border CloseButton(string label, Action action)
+    {
+        var button = IconButton(_palette, Icons.Close, label, action);
+        AutomationProperties.SetName(button, label);
+        return button;
+    }
+
+    private Grid Row(SyncHudIcon icon, TextBlock title, TextBlock? detail, params FrameworkElement[] actions)
+    {
+        var glyph = Glyph(GlyphOf(icon), 14, icon == SyncHudIcon.Warning ? _palette.Warning : _palette.Accent);
+        glyph.VerticalAlignment = VerticalAlignment.Center;
+        var texts = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { title } };
+        if (detail is not null) texts.Children.Add(detail);
+        var row = new Grid { ColumnSpacing = 10, Padding = new Thickness(12, 10, 8, 10) };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.Children.Add(glyph);
+        Grid.SetColumn(texts, 1);
+        row.Children.Add(texts);
+        foreach (var action in actions)
+        {
+            action.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(action, row.ColumnDefinitions.Count);
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Children.Add(action);
+        }
+        return row;
+    }
+
+    /// <summary>不加阴影：透明分层窗口里合成阴影会画成深色块。流光玻璃的卡片底色是半透明的，这里合成不透明，免得和桌面混在一起。</summary>
+    private Border Surface(UIElement content) => new()
+    {
+        CornerRadius = new CornerRadius(_palette.CardCorner),
+        Background = Palette.Brush(Palette.OpaqueComposite(_palette.BgElevated, _palette.BgBase)),
+        BorderBrush = Palette.Brush(_palette.Border),
+        BorderThickness = new Thickness(1),
+        Child = content,
+    };
+
+    private static string GlyphOf(SyncHudIcon icon) => icon switch
+    {
+        SyncHudIcon.Text => Icons.Text,
+        SyncHudIcon.Image => Icons.Image,
+        SyncHudIcon.File => Icons.Document,
+        SyncHudIcon.Device => Icons.Desktop,
+        SyncHudIcon.Done => Icons.Completed,
+        SyncHudIcon.Update => Icons.Download,
+        SyncHudIcon.Paused => Icons.Pause,
+        _ => Icons.Warning,
+    };
+}

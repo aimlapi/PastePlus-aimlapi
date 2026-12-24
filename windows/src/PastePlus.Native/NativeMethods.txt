@@ -267,3 +267,27 @@ SetProcessWorkingSetSize
 LoadLibraryEx
 FreeLibrary
 LOAD_LIBRARY_FLAGS
+
+// 跨设备同步：剪贴板是谁写的、有没有人在操作
+GetClipboardOwner
+GetLastInputInfo
+GetGUIThreadInfo
+
+// 跨设备同步：密钥文件（DPAPI）
+CryptProtectData
+CryptUnprotectData
+CRYPTPROTECT_UI_FORBIDDEN
+LocalFree
+
+// 跨设备同步：局域网发现（DNS-SD）
+DnsServiceRegister
+DnsServiceDeRegister
+DnsServiceBrowse
+DnsServiceBrowseCancel
+DnsServiceResolve
+DnsServiceResolveCancel
+DnsServiceConstructInstance
+DnsServiceFreeInstance
+DnsFree
+DNS_TYPE_PTR
+DNS_REQUEST_PENDING

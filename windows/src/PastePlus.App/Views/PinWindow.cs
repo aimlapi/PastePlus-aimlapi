@@ -1352,13 +1352,13 @@ internal sealed class PinWindow : Window
                 catch (FileNotFoundException) when (_isImage)
                 {
                     var png = await EnsurePngAsync();
-                    notice = await AgentOutboundService.SendPngToAgentAsync(png, agent, _services.CopyPng, _services.Clipboard, _services.PasteTarget, maxEdge);
+                    notice = await AgentOutboundService.SendPngToAgentAsync(png, agent, _services.Clipboard.WriteImageAsync, _services.Clipboard, _services.PasteTarget, maxEdge);
                 }
             }
             else
             {
                 var png = await EnsurePngAsync();
-                notice = await AgentOutboundService.SendPngToAgentAsync(png, agent, _services.CopyPng, _services.Clipboard, _services.PasteTarget, maxEdge);
+                notice = await AgentOutboundService.SendPngToAgentAsync(png, agent, _services.Clipboard.WriteImageAsync, _services.Clipboard, _services.PasteTarget, maxEdge);
             }
             if (_closed) return;
             _services.Notice(notice);

@@ -15,6 +15,14 @@
 - 钉图反馈提示：mac 在钉图窗口内显示轻量自动消失 HUD 胶囊，Windows 沿用系统通知（`Notifier`），同时钉图菜单额外保留与 Windows 历史卡片一致的「加入拼图」入口，且新建收藏夹浮层通过临时放开 `SetWindowRgn` 客户区并包一层纯色半透明底板显示（不在 `TransparentBackdrop` 上使用 `RoundedShadow`）。
 - HDR 抓帧判断「画面里有没有 HDR 高光」：mac 以 Display P3 抓浮点帧、按最大分量判断，没有高光就用 Quartz 原始像素；Windows 抓的是 scRGB（sRGB 原色，P3 饱和色单个通道就会超过 SDR 白），按 Rec. 709 亮度判断，没有高光时用拐点 1.0 从 scRGB 原样还原，不回落 GDI（开着 HDR 时 GDI 抓帧的色彩未验证）。阈值与面积门槛两端一致（亮度 > 1.01 倍 SDR 白、至少占整帧 0.1%）。
 - 晾衣架重开与收藏夹拖拽：重新呼出晾衣架且搜索框非空时，Windows 会自动展开悬浮工具条（因 Windows 收起胶囊不含搜索框，与 `CanCollapseToolbar` 一致，区别于 macOS 始终展示 `PanelSearchField`）；从晾衣架收藏夹弹窗（`FolderGridWindow`）拖出卡片时，弹窗通过 `WS_EX_LAYERED | WS_EX_TRANSPARENT`（`LWA_ALPHA = 64`）变淡并点击穿透。
+- 跨设备同步（协议、规则与文案和 mac 相同，见设计文档 `docs/superpowers/specs/2026-12-23-cross-device-sync-design.md`）：
+  - 密钥存成 DPAPI 加密的文件 `Sync/sync-secrets.bin`，不用凭据管理器（一条最多 2560 字节，放不下要保留 30 天的旧钥匙）。
+  - 是不是本人在这台电脑上复制：看写剪贴板的进程是否在前台、有键盘焦点或刚离开前台，以及是否正按着 Ctrl / 鼠标键；`rdpclip.exe` 等搬运工具永远不算。
+  - 收到的文件带「来自互联网」标记；Mac 发来的符号链接不还原；发送时跳过 `Thumbs.db` / `desktop.ini`。
+  - 尊重应用写的 `CanUploadToCloudClipboard = 0`，不发送。
+  - 设置页里复制版本号、邮箱、Agent 配置用的是系统剪贴板接口，会和普通复制一样入库并发送；mac 不发送。
+  - 系统只通知局域网里新出现的名字，不通知谁离开了，所以每次停留在寻找界面都会重新核对。
+  - 手动输入地址单独成一张卡片（mac 在设备列表里），设备上下线时不会打断输入。角落卡片没有阴影。
 
 
 ## 2. 后续计划
@@ -213,6 +221,13 @@
     - **命令行与 MCP**（默认关闭）：`PastePlus.exe cli …` / `PastePlus.exe mcp` 在启动界面之前处理（`AgentConsole`），经仅限当前用户的命名管道交给常驻进程（`AgentInboundHost`）。工具名和参数与 mac 相同，共 9 个；坐标是物理像素。终端里的 `pasteplus` 是放在 `%LOCALAPPDATA%\PastePlusCli` 的批处理：`pasteplus.exe` 与 `PastePlus.exe` 在 Windows 上重名，且 cmd 只在批处理里才会等图形程序结束。
     - **与 mac 的差异**：① 用户已打的马赛克会先画上再识别和发送，mac 发的是原图；② 打码动作同时带文字和矩形时两者都执行，并在有动作没找到位置时提醒用户检查；③ 管道只接受 PastePlus 自己的进程，因此没有 mac 的「允许 / 拒绝调用方」弹窗和授权列表；④ AI 正在打码时不能导出；⑤ 长截图与钉图编辑窗口里不提供 AI 助手。仍未做（非 AI 引擎类）：截屏背景框与窗口顶栏、离线聊天打码、译文覆盖原图。
     - **验证状态**：`PastePlus.Tests` 926/926（新增 58 项）；整个方案编译通过。命令行参数、标准输入和流解析已在 macOS 上用真实的 Claude Code 2.1.355 与 agy 1.6.2 跑通（读图、打码、圈按钮）；Codex 0.178.0 接受了参数，但本机配置的模型地址不通，没有拿到回复；Gemini CLI 未安装、OpenCode 需升级，均未得到回复。CI（Windows Server 2025，run 51096495852）实际运行确认：安装启动、命令行与 MCP 全部工具、中文、自动启动、拒绝其他程序直连；助手从刚加入 PATH 的 npm 外壳找到 CLI，提示词和截图都送到，标注、进度徽章、一次撤销正常；设置页外观正常。安装包比 0.21.0 大约 0.5 MB，连续截图 12 次内存不涨。踩坑：查找引擎期间输入框是收起的，这时取焦点会失败，按键会落到截图快捷键上。未验证：真实账号的 CLI 在 Windows 上登录后的调用、Windows 10、高缩放与多屏、其他主题。
+39. **跨设备同步第一期（分支 `feat/cross-device-sync`，未合并、未发布）**：同一局域网或 Tailscale 等组网里的 Mac 与 Windows 直接互传剪贴板，全程加密，不经过服务器。
+    - **分层**：`PastePlus.Sync`（协议、配对、连接、传输，纯 .NET，与 mac 的 `PastePlusSync` 逐项对应）→ `Core/Services/SyncController`（接剪贴板、历史和设置）与 `SyncHud`（角落卡片显示什么）→ `Native/Sync`（局域网发现、密钥文件、判断是谁写的剪贴板）→ `SettingsWindow.Sync.cs` 与 `SyncHudWindow.cs`。
+    - **没有加入同步的用户**：不创建引擎，不监听端口，不读密钥。
+    - **收到的文件**：放在数据文件夹的 `Sync/Received`，7 天或 2 GB 后清理，收藏了的保留。更改数据位置后由 `HistoryStore.RelocateFiles` 改写历史里的路径。
+    - **防火墙**：首次监听端口时 Windows 会询问；没有允许时这台只能主动连别人，两台都没有允许就连不上。设置页和「添加设备」旁边有说明。
+    - **检查方法**：`Scripts/test-sync-interop.sh` 让两端的核心在 Mac 上真实对连；`PastePlus.Tests` 里 `Sync*` 开头的是单元测试。
+    - **验证状态**：两端核心对连（配对、互传、断线续传、换钥匙、大文件）与单元测试通过，整个方案编译通过。**没有在 Windows 上运行过**：局域网发现、密钥文件、剪贴板读写、判断是谁写的、角落卡片与设置页外观都待核对。
 
 界面规格（字号、间距、圆角、配色、动效、交互、文案和取舍原则）整理在 [DESIGN.md](DESIGN.md)，数值来自 mac Swift 源码；
 两者不一致时以 mac 源码为准并修正 DESIGN.md。文末有 Swift ↔ C# 文件对照。

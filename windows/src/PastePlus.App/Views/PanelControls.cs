@@ -70,6 +70,12 @@ internal static class PanelControls
         public const string Ocr = "\uE7C3";
         public const string Export = "\uE72D";
         public const string Help = "\uE897";        // mac questionmark.circle（帮助与说明）
+        public const string Sync = "\uE895";        // mac arrow.triangle.2.circlepath（同步）
+        public const string Laptop = "\uE7F8";      // mac laptopcomputer（Mac 设备）
+        public const string Desktop = "\uE977";     // mac desktopcomputer（Windows 设备）
+        public const string Document = "\uE8A5";    // mac doc（收到的文件）
+        public const string Completed = "\uE930";   // mac checkmark.circle
+        public const string Pause = "\uE769";       // mac pause.circle
     }
 
     /// <summary>

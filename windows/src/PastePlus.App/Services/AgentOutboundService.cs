@@ -105,11 +105,11 @@ internal static class AgentOutboundService
             if (downscaledPng is not null)
                 await clipboard.WriteImageAsync(downscaledPng).ConfigureAwait(true);
             else
-                await history.CopyAsync(record).ConfigureAwait(true);
+                await history.WriteAsync(record).ConfigureAwait(true);
         }
         else
         {
-            await history.CopyAsync(record).ConfigureAwait(true);
+            await history.WriteAsync(record).ConfigureAwait(true);
         }
 
         if (await Task.Run(() => FindRunningWindow(agent)).ConfigureAwait(true) is { } window)

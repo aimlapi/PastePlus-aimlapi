@@ -126,4 +126,28 @@ public sealed class SyncClipboardFormatTests
         store.SetFavorite(Add(root + "丙").Id, DateTimeOffset.UtcNow);
         Assert.Equal([root + "丙", root + "乙", root + "甲"], store.FetchFavoriteFiles().Order(StringComparer.Ordinal));
     }
+
+    [Fact]
+    public void ReceivedFilesFollowTheDataFolder()
+    {
+        using var directory = new TestData.TempDirectory();
+        using var store = HistoryStore.Open(directory.File("database.sqlite3"), new ImageFileStore(directory.File("Images")), TimeProvider.System);
+        ClipboardRecord Add(params string[] paths) =>
+            store.Upsert(ClipboardRecordFactory.Create(new ClipboardPayload.Files(paths), ClipboardHistoryLimits.Default, DateTimeOffset.UtcNow), ClipboardHistoryLimits.Default)!;
+        var (old, next, outside) = (directory.File("旧"), directory.File("新"), directory.File("旧的.txt"));
+        var mixed = Add(Path.Combine(old, "Sync", "Received", "a", "甲.txt"), outside);
+        store.SetFavorite(mixed.Id, DateTimeOffset.UtcNow);
+        var untouched = Add(outside);
+
+        store.RelocateFiles(old, next);
+
+        string[] moved = [Path.Combine(next, "Sync", "Received", "a", "甲.txt"), outside];
+        var record = store.FindById(mixed.Id)!;
+        Assert.Equal(moved, record.FilePaths);
+        Assert.Equal((mixed.Preview, mixed.CreatedAt), (record.Preview, record.CreatedAt));
+        Assert.Equal(moved, store.FetchFavoriteFiles());
+        Assert.Equal(untouched, store.FindById(untouched.Id));
+        // 再次复制搬走之后的文件，仍然认得出是同一条。
+        Assert.Equal(mixed.Id, Add(moved).Id);
+    }
 }

@@ -28,17 +28,20 @@ public sealed class AppPaths
     public string Images => Path.Combine(Root, "Images");
     public string Pins => Path.Combine(Root, PastePlus.Core.Presentation.PinPersistence.PinsFolderName);
     public string Logs => Path.Combine(Root, "Logs");
+    /// <summary>跨设备同步的名单、密钥和收到的文件。</summary>
+    public string Sync => Path.Combine(Root, "Sync");
     public string LastVersionFile => Path.Combine(Root, "last-version.txt");
 
     /// <summary>
     /// 读取数据位置；设置里选过新位置时，先把数据移过去（此时数据库还没打开）。
-    /// 返回需要告诉用户的结果（移动成功或失败），没有则为 null。
+    /// 返回需要告诉用户的结果（移动成功或失败），没有则为 null；<c>MovedFrom</c> 是移动之前的位置。
     /// </summary>
-    public static (AppPaths Paths, string? Notice, Exception? MoveError) Load()
+    public static (AppPaths Paths, string? Notice, Exception? MoveError, string? MovedFrom) Load()
     {
         var current = ReadSetting(FolderLocations.DataDirectoryValue) is { Length: > 0 } configured ? configured : DefaultRoot;
         string? notice = null;
         Exception? moveError = null;
+        string? movedFrom = null;
         if (ReadSetting(FolderLocations.PendingDataDirectoryValue) is { Length: > 0 } pending)
         {
             // 先清掉待办标记：移动失败也只尝试一次，不会每次启动都卡在同一个错误上。
@@ -47,7 +50,7 @@ public sealed class AppPaths
             {
                 FolderLocations.MoveContents(current, pending);
                 WriteDataDirectory(pending);
-                current = pending;
+                (movedFrom, current) = (current, pending);
                 notice = L($"数据已移动到 {pending}", $"Data moved to {pending}");
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
@@ -67,7 +70,7 @@ public sealed class AppPaths
                 $"无法访问数据位置 {current}（{error.Message}）。如果它在移动硬盘上，请先连接该硬盘。",
                 $"Cannot access data folder {current} ({error.Message}). If it is on an external drive, connect the drive first."), error);
         }
-        return (Default, notice, moveError);
+        return (Default, notice, moveError, movedFrom);
     }
 
     /// <summary>设置里选好新位置后调用；真正的移动在下次启动、打开数据库之前进行。</summary>

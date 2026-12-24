@@ -48,7 +48,7 @@ public sealed partial class SettingsWindow : Window
         public string Title => L(TitleZh, TitleEn);
     }
 
-    // 3 组 9 分区：偏好（通用、外观、快捷键）、功能（面板、历史与存储、截图、录屏、AI 与 Agent）、系统（关于与支持）。
+    // 3 组 10 分区：偏好（通用、外观、快捷键）、功能（面板、历史与存储、同步、截图、录屏、AI 与 Agent）、系统（关于与支持）。
     // 快速操作已并入「快捷键 › 高级设置」；Windows 不需要 mac 的「权限」分区。
     private static readonly Section[] Sections =
     [
@@ -57,6 +57,7 @@ public sealed partial class SettingsWindow : Window
         new("hotkeys", SidebarGroup.Preferences, "快捷键", "Shortcuts", Icons.Keyboard),
         new("panels", SidebarGroup.Features, "面板", "Panels", Icons.Grid),
         new("storage", SidebarGroup.Features, "历史与存储", "History & Storage", Icons.Storage),
+        new("sync", SidebarGroup.Features, "同步", "Sync", Icons.Sync),
         new("screenshot", SidebarGroup.Features, "截图", "Screenshot", Icons.Image),
         new("recording", SidebarGroup.Features, "录屏", "Recording", Icons.Record),
         new("agents", SidebarGroup.Features, "AI 与 Agent", "AI & Agents", "\uE99A"),
@@ -66,6 +67,7 @@ public sealed partial class SettingsWindow : Window
     private readonly SettingsService _settings;
     private readonly HistoryService _history;
     private readonly UpdateService? _updates;
+    private readonly SyncController _sync;
     private readonly AppPaths _paths;
     private readonly Action _restartForUpdate;
     private readonly Action<string> _moveData;
@@ -89,13 +91,14 @@ public sealed partial class SettingsWindow : Window
 
     /// <param name="restartForUpdate">由 App 提供：先关闭托盘图标和数据库，再重启完成更新。</param>
     /// <param name="moveData">由 App 提供：记下新的数据位置并重启，重启后在打开数据库之前移动数据。</param>
-    public SettingsWindow(SettingsService settings, HistoryService history, UpdateService? updates, AppPaths paths, Action restartForUpdate, Action<string> moveData)
+    public SettingsWindow(SettingsService settings, HistoryService history, UpdateService? updates, SyncController sync, AppPaths paths, Action restartForUpdate, Action<string> moveData)
     {
         _restartForUpdate = restartForUpdate;
         _moveData = moveData;
         _settings = settings;
         _history = history;
         _updates = updates;
+        _sync = sync;
         _paths = paths;
         _opacityCommitDebouncer = new Debouncer(DispatcherQueue, TimeSpan.FromMilliseconds(150), CommitPendingOpacity);
         Content = _root;
@@ -594,6 +597,7 @@ public sealed partial class SettingsWindow : Window
             case "screenshot": BuildScreenshot(page); break;
             case "panels": BuildPanels(page); break;
             case "storage": BuildStorage(page); break;
+            case "sync": BuildSync(page); break;
             case "recording": BuildRecording(page); break;
             case "hotkeys": BuildHotKeys(page); break;
             case "agents": BuildAgents(page); break;

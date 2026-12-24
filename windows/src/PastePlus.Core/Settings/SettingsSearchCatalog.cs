@@ -28,7 +28,7 @@ public sealed record SettingsSearchEntry(
 }
 
 /// <summary>
-/// 设置窗口跨语言搜索目录（对齐 macOS SettingsSearchCatalog.swift，覆盖 Windows 全部 9 个分区）。
+/// 设置窗口跨语言搜索目录（对齐 macOS SettingsSearchCatalog.swift，覆盖 Windows 全部 10 个分区）。
 /// 每次访问 <see cref="Entries"/> 按当前语言实时生成，支持中英文多词不区分大小写匹配。
 /// </summary>
 public static class SettingsSearchCatalog
@@ -40,6 +40,7 @@ public static class SettingsSearchCatalog
         "hotkeys" => L("快捷键", "Shortcuts"),
         "panels" => L("面板", "Panels"),
         "storage" => L("历史与存储", "History & Storage"),
+        "sync" => L("同步", "Sync"),
         "screenshot" => L("截图", "Screenshot"),
         "recording" => L("录屏", "Recording"),
         "agents" => L("AI 与 Agent", "AI & Agents"),
@@ -316,6 +317,53 @@ public static class SettingsSearchCatalog
             Keywords: "history storage 历史 存储 disk budget mb gb memory pixels 磁盘 配额 内存 预算 图片大小 像素",
             ExpandAdvanced: true,
             TargetId: "history_disk_budget"),
+
+        // ───────────── 同步 (sync) ─────────────
+        new(
+            Id: "sync.enabled",
+            SectionId: "sync",
+            SectionTitle: SectionTitle("sync"),
+            GroupTitle: L("同步", "Sync"),
+            Title: L("在电脑之间同步剪贴板", "Sync Clipboard Between Computers"),
+            Summary: L("一台电脑上复制，另一台马上能粘贴，支持 Mac 和 Windows", "Copy on one computer and paste on another, Mac or Windows"),
+            Keywords: "sync 同步 跨设备 多端 实时 剪贴板 局域网 lan wifi tailscale zerotier 端到端 加密 mac",
+            TargetId: "sync_enabled"),
+        new(
+            Id: "sync.devices",
+            SectionId: "sync",
+            SectionTitle: SectionTitle("sync"),
+            GroupTitle: L("我的设备", "My Devices"),
+            Title: L("添加、改名或移除设备", "Add, Rename or Remove Devices"),
+            Summary: L("查看哪些设备在线，核对数字后添加新电脑", "See which devices are online and add new computers"),
+            Keywords: "device pair 设备 配对 添加 移除 改名 ip 地址 连接 防火墙 firewall",
+            TargetId: "sync_devices"),
+        new(
+            Id: "sync.send",
+            SectionId: "sync",
+            SectionTitle: SectionTitle("sync"),
+            GroupTitle: L("实时剪贴板", "Realtime Clipboard"),
+            Title: L("发送与接收剪贴板", "Send & Receive Clipboard"),
+            Summary: L("分别开关发送和接收", "Turn sending and receiving on or off separately"),
+            Keywords: "send receive 发送 接收 单向",
+            TargetId: "sync_send"),
+        new(
+            Id: "sync.limit",
+            SectionId: "sync",
+            SectionTitle: SectionTitle("sync"),
+            GroupTitle: L("实时剪贴板", "Realtime Clipboard"),
+            Title: L("自动接收的大小上限", "Receive Automatically Up To"),
+            Summary: L("更大的文件和图片会先询问", "You'll be asked before receiving anything larger"),
+            Keywords: "size limit 大文件 上限 大小 询问 下载 收到的文件",
+            TargetId: "sync_limit"),
+        new(
+            Id: "sync.recovery",
+            SectionId: "sync",
+            SectionTitle: SectionTitle("sync"),
+            GroupTitle: L("恢复码", "Recovery Code"),
+            Title: L("查看恢复码与退出同步", "Recovery Code & Leaving Sync"),
+            Summary: L("在新电脑上用恢复码直接加入", "Join from a new computer with the recovery code"),
+            Keywords: "recovery code leave 恢复码 密钥 退出",
+            TargetId: "sync_recovery"),
 
         // ───────────── 截图 (screenshot) ─────────────
         new(
