@@ -289,19 +289,31 @@ final class SyncController: ObservableObject {
 
     private func receive(_ clip: SyncIncomingClip) async {
         guard let engine else { return }
+        let isReady = await write(clip, from: engine)
+        hud.didReceive(clip, isOnClipboard: isReady)
+        record(clip)
+    }
+
+    /// - Returns: 现在能不能直接粘贴。已经有更新的复制时不写。
+    private func write(_ clip: SyncIncomingClip, from engine: SyncEngine) async -> Bool {
         let clipboard = ClipboardCoordinator.shared
-        var isReady = false
-        for _ in 0..<3 {
+        var deadline = SyncClock.now + 3
+        while SyncClock.now < deadline {
             // 本机刚刚也有复制、还没轮到处理的，先处理完，再比较哪一份更新。
             clipboard.checkNow()
             await Self.settle(sharing)
-            guard await engine.isCurrent(clip.id) else { break }
-            if clipboard.hasUnseenChange { continue }
-            isReady = write(clip)
-            break
+            let number = shareNumber
+            guard await engine.isCurrent(clip.id) else { return false }
+            if clipboard.isAboutToPaste {
+                // 正从历史粘贴：这时换掉内容，粘贴出去的就不是用户选的那条。
+                deadline = SyncClock.now + 3
+            } else if shareNumber == number, !clipboard.hasUnseenChange, write(clip) {
+                return true
+            }
+            try? await Task.sleep(for: .milliseconds(50))
         }
-        hud.didReceive(clip, isOnClipboard: isReady)
-        record(clip)
+        DiagnosticLogger.warn(.sync, "clipboard write failed")
+        return false
     }
 
     private func write(_ clip: SyncIncomingClip) -> Bool {
@@ -312,10 +324,7 @@ final class SyncController: ObservableObject {
            current.isFormatted || !isFormatted {
             return true
         }
-        guard let changeCount = clipboard.writeFromOtherDevice(ClipboardSyncContent.pasteboardItems(for: clip.content)) else {
-            DiagnosticLogger.warn(.sync, "clipboard write failed")
-            return false
-        }
+        guard let changeCount = clipboard.writeFromOtherDevice(ClipboardSyncContent.pasteboardItems(for: clip.content)) else { return false }
         current = Current(fingerprint: clip.fingerprint, changeCount: changeCount, isFormatted: isFormatted)
         return true
     }

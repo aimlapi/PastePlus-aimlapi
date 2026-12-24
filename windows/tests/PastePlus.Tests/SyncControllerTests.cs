@@ -132,6 +132,26 @@ public sealed class SyncControllerTests : IDisposable
         Assert.Equal(0, b.Read(me => me.Clipboard.BusyAttempts));
     }
 
+    /// <summary>收到内容后先读一遍本机刚复制的，读的这段时间里用户又从历史粘贴了一条。</summary>
+    [Fact]
+    public async Task PasteStartedMeanwhileIsNotInterrupted()
+    {
+        var (a, b) = await SyncDesktop.PairAsync(_bench);
+        b.Do(me =>
+        {
+            me.Clipboard.ReadDelay = TimeSpan.FromMilliseconds(300);
+            me.Clipboard.CopyElsewhere(null);
+        });
+        a.Copy("来自甲");
+        await Task.Delay(100);
+        b.Do(me => me.Clipboard.IsAboutToPaste = true);
+        await b.Until("读完", me => me.Clipboard.SeenSequence == me.Clipboard.Sequence);
+        await Task.Delay(200);
+        Assert.Equal(0, b.Read(me => me.Clipboard.ReceivedCount));
+        b.Do(me => me.Clipboard.IsAboutToPaste = false);
+        await b.ReceivedTextAsync("来自甲");
+    }
+
     [Fact]
     public async Task SameContentIsNotWrittenAgain()
     {

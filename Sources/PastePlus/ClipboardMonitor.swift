@@ -36,6 +36,7 @@ final class ClipboardCoordinator {
     /// 系统剪贴板。调试实例可以换成自己的独立剪贴板。
     let pasteboard: NSPasteboard
     private var lastChangeCount: Int
+    private var lastOwnWrite = -Double.infinity
     private var nextMaintenanceAt = Date().addingTimeInterval(24 * 60 * 60)
 
     private static let pollInterval: TimeInterval = 0.3
@@ -253,6 +254,7 @@ final class ClipboardCoordinator {
     }
 
     private func didWrite(_ written: ClipboardPayload?, policy: ClipboardWritePolicy) {
+        lastOwnWrite = SyncClock.now
         switch policy {
         case .ignore:
             lastChangeCount = pasteboard.changeCount
@@ -278,6 +280,9 @@ final class ClipboardCoordinator {
 
     /// 剪贴板变了，但还没有处理。
     var hasUnseenChange: Bool { pasteboard.changeCount != lastChangeCount }
+
+    /// PastePlus 刚写过剪贴板，多半正要粘贴出去。从写入到目标应用读走，通常几十到几百毫秒。
+    var isAboutToPaste: Bool { SyncClock.now - lastOwnWrite < 1 }
 
     /// 马上处理还没看到的变化，不等下一次轮询。
     func checkNow() { poll() }

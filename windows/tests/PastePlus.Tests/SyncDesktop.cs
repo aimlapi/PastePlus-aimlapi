@@ -87,7 +87,8 @@ internal sealed class SyncFakeClipboard : IClipboard, ISyncClipboard
     public event EventHandler? Changed;
 
     /// <summary>某个应用里复制了内容。</summary>
-    public void CopyElsewhere(ClipboardPayload payload)
+    /// <param name="payload">为 null 时是密码之类标记为机密的内容，读过才知道。</param>
+    public void CopyElsewhere(ClipboardPayload? payload)
     {
         (_foreign, Received) = (payload, null);
         Sequence += 3;

@@ -302,12 +302,17 @@ public sealed class SyncController
         // 剪贴板同一时间只能被一个程序打开，写不进去就隔一会儿再试。
         for (var deadline = SyncClock.Now + 3; SyncClock.Now < deadline; await Task.Delay(50))
         {
-            if (_clipboard.IsAboutToPaste) continue;
             // 本机刚刚也有复制、还没轮到处理的，先处理完，再比较哪一份更新。
             if (_settings.Current.IsMonitoringPaused) _clipboard.SkipUnseen(); else await SettleAsync(_history.CheckNowAsync());
             await SettleAsync(_sharing);
             var number = _shareNumber;
             if (!await engine.IsCurrentAsync(clip.Id)) return false;
+            // 正从历史粘贴：这时换掉内容，粘贴出去的就不是用户选的那条。
+            if (_clipboard.IsAboutToPaste)
+            {
+                deadline = SyncClock.Now + 3;
+                continue;
+            }
             if (_shareNumber == number && _clipboard.Sequence == _clipboard.SeenSequence && TryWrite(clip, entries)) return true;
         }
         Log.Warn("同步：剪贴板一直被占用，没有写进去");

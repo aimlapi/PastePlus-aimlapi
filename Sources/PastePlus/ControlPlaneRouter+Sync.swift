@@ -76,6 +76,12 @@ extension ControlPlaneRouter {
         }
         let params = request.params ?? [:]
         if request.method == "pasteboard.write" {
+            if params["own"]?.boolValue == true, let text = params["text"]?.stringValue {
+                // 像从历史粘贴那样，由 PastePlus 自己写。
+                return .success(id: request.id, result: .object([
+                    "ok": .bool(ClipboardCoordinator.shared.writeString(text)), "at": .double(Date().timeIntervalSince1970)
+                ]))
+            }
             var objects: [NSPasteboardWriting] = []
             if let paths = params["files"]?.arrayValue?.compactMap(\.stringValue), !paths.isEmpty {
                 objects = paths.map { NSURL(fileURLWithPath: $0) }
