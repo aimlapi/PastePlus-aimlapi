@@ -338,7 +338,9 @@ try {
     Snap '22-sync-waiting'
     Start-Peer
     Send-Peer @{ do = 'open'; directory = (Join-Path $work 'peer'); name = '办公室的电脑'; limit = 1GB; sharesAddresses = $false }
-    Send-Peer @{ do = 'pair'; port = 47823 }
+    # 正式版不理会从本机回环来的连接，所以和用户手动输入一样，用页面上写的地址。
+    $hint = Require-Element $settings '输入这台电脑的地址|enter this computer.s address' '页面上写着这台电脑的地址'
+    Send-Peer @{ do = 'pair'; host = [regex]::Match($hint.Current.Name, '\d+(\.\d+){3}').Value; port = 47823 }
     $digits = Wait-Until '另一台显示数字' { $script:peerPairing.digits }
     [void](Require-Element $settings "^$($digits.ToCharArray() -join ' ')$" "两边的数字一致：$digits")
     Snap '23-sync-digits'

@@ -81,7 +81,7 @@ async Task RunAsync(JsonObject command)
 
     string? Text(string name) => command[name]?.GetValue<string>();
     byte[]? Data(string name) => Text(name) is { } text ? Convert.FromBase64String(text) : null;
-    SyncEndpoint Endpoint() => new("127.0.0.1", command["port"]!.GetValue<ushort>());
+    SyncEndpoint Endpoint() => new(Text("host") ?? "127.0.0.1", command["port"]!.GetValue<ushort>());
 
     async Task CopyAsync()
     {
