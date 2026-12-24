@@ -61,6 +61,7 @@ struct PastePlusCoreBehaviorTests {
         try historyBudgetInputValidationIsStrict()
         try sqliteIncrementalCRUDAndMigrationRollback()
         try sqliteUpdateLastUsedPromotesRecordToFront()
+        try sqliteUpdateLastUsedPreservesOrderWhenRequested()
         try historyPanelItemsMergeGroupsIntoTimeline()
         try historyPanelItemsListTodosQRCodesAndExpandedMembers()
         historyPanelItemsHoldPlacesForUnfinishedContent()
@@ -1143,6 +1144,53 @@ struct PastePlusCoreBehaviorTests {
         expectEqual(after.records.first?.createdAt, reusedAt, "reuse bumps createdAt")
         expectEqual(after.records.first?.lastUsedAt, reusedAt, "reuse stamps lastUsedAt")
         expectEqual(after.totalCount, 2, "reuse does not duplicate the record")
+    }
+
+    /// 开启「粘贴后保持原位」时只更新最近使用时间，不改创建时间也不挪动历史顺序。
+    private static func sqliteUpdateLastUsedPreservesOrderWhenRequested() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PastePlus-sqlite-preserve-order-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = SQLiteDatabaseStore(databaseURL: directory.appendingPathComponent("database.sqlite3"))
+        try store.open()
+        defer { store.close() }
+
+        let older = ClipboardRecord.fixture(
+            kind: .text,
+            preview: "older",
+            text: "older",
+            createdAt: .constant
+        )
+        let newer = ClipboardRecord.fixture(
+            kind: .text,
+            preview: "newer",
+            text: "newer",
+            createdAt: .constant.addingTimeInterval(1)
+        )
+        let limits = ClipboardHistoryLimits(retentionDays: 0)
+        _ = try store.upsertRecord(older, limits: limits)
+        _ = try store.upsertRecord(newer, limits: limits)
+
+        let reusedAt = Date.constant.addingTimeInterval(2)
+        try store.updateLastUsed(id: older.id, date: reusedAt, preserveOrder: true)
+
+        let page = try store.fetchHistoryPage(HistoryQuery(limit: 10))
+        expectEqual(page.records.map(\.id), [newer.id, older.id], "preserveOrder keeps original history order")
+        expectEqual(page.totalCount, 2, "preserveOrder does not duplicate the record")
+        let preserved = try store.fetchRecord(id: older.id)
+        expectEqual(preserved?.createdAt, older.createdAt, "preserveOrder keeps createdAt")
+        expectEqual(preserved?.lastUsedAt, reusedAt, "preserveOrder still stamps lastUsedAt")
+
+        // 设置默认关闭（旧行为），显式开启后能随设置持久化往返；旧配置缺少该字段时为 false。
+        expectFalse(AppSettings().keepHistoryOrderAfterPaste)
+        var settings = AppSettings()
+        settings.keepHistoryOrderAfterPaste = true
+        let encoded = try JSONEncoder().encode(PersistentSettings(settings: settings))
+        let decoded = try JSONDecoder().decode(PersistentSettings.self, from: encoded).domainSettings
+        expectTrue(decoded.keepHistoryOrderAfterPaste)
+        let legacy = try JSONDecoder().decode(PersistentSettings.self, from: Data(#"{"schemaVersion":1}"#.utf8)).domainSettings
+        expectFalse(legacy.keepHistoryOrderAfterPaste)
     }
 
     private static func sqliteIncrementalCRUDAndMigrationRollback() throws {

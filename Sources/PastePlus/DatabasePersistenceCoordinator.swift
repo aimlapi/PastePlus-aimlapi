@@ -315,18 +315,23 @@ final class DatabasePersistenceCoordinator: @unchecked Sendable {
         }
     }
 
-    func updateLastUsedAsync(id: UUID, date: Date) async throws {
+    func updateLastUsedAsync(id: UUID, date: Date, preserveOrder: Bool = false) async throws {
         try await onQueue { [self] in
             guard let backend else { throw SQLiteDatabaseError.openFailed(L("持久化尚未初始化", "Persistence is not initialized")) }
             switch backend {
-            case let .sqlite(store): try store.updateLastUsed(id: id, date: date)
+            case let .sqlite(store): try store.updateLastUsed(id: id, date: date, preserveOrder: preserveOrder)
             case let .json(store):
                 var database = try currentJSON(store)
                 if let index = database.records.firstIndex(where: { $0.id == id }) {
-                    var record = database.records.remove(at: index)
-                    record.createdAt = date
-                    record.lastUsedAt = date
-                    database.records.insert(record, at: 0)
+                    if preserveOrder {
+                        // 保持列表位置与原始创建时间，只记下最近使用时间。
+                        database.records[index].lastUsedAt = date
+                    } else {
+                        var record = database.records.remove(at: index)
+                        record.createdAt = date
+                        record.lastUsedAt = date
+                        database.records.insert(record, at: 0)
+                    }
                     try store.save(database)
                     jsonDatabaseCache = database
                     jsonRevision &+= 1

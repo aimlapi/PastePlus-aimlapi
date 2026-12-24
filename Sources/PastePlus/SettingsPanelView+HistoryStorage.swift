@@ -42,6 +42,17 @@ extension SettingsPanelView {
                 SettingsDivider()
 
                 SettingsRow(
+                    title: L("粘贴后保持原位", "Keep Position After Paste"),
+                    detail: L("粘贴历史记录后不再把它移到首位，保持当前列表顺序", "Pasted history items stay in place instead of moving to the top"),
+                    isHighlighted: highlightedTargetID == "history_keep_order_on_paste"
+                ) {
+                    SettingsToggle(isOn: keepOrderAfterPasteBinding)
+                }
+                .id("history_keep_order_on_paste")
+
+                SettingsDivider()
+
+                SettingsRow(
                     title: L("图片离线文字索引", "Offline Image OCR Index"),
                     detail: L("在后台离线识别图片（含已有历史）中的文字，便于搜索与复制", "Recognizes text in images (including existing history) offline for search and copy"),
                     isHighlighted: highlightedTargetID == "history_image_ocr_index"
@@ -215,6 +226,14 @@ extension SettingsPanelView {
             appState.settings.indexClipboardImagesWithOCR
         } set: { value in
             appState.updateSettings { $0.indexClipboardImagesWithOCR = value }
+        }
+    }
+
+    private var keepOrderAfterPasteBinding: Binding<Bool> {
+        Binding {
+            appState.settings.keepHistoryOrderAfterPaste
+        } set: { value in
+            appState.updateSettings { $0.keepHistoryOrderAfterPaste = value }
         }
     }
 

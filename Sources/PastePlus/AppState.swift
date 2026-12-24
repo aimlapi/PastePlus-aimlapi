@@ -439,17 +439,27 @@ final class AppState: ObservableObject {
         guard persistenceWritesAllowed else { return }
         let date = Date()
         let recordID = record.id
+        let preserveOrder = settings.keepHistoryOrderAfterPaste
         if let index = records.firstIndex(where: { $0.id == recordID }) {
-            var updated = records.remove(at: index)
-            updated.createdAt = date
-            updated.lastUsedAt = date
-            records.insert(updated, at: activeHistoryQuery.favoritesOnly ? index : 0)
+            if preserveOrder {
+                // 保持列表原位：只记下最近使用时间，不动创建时间和顺序。
+                records[index].lastUsedAt = date
+            } else {
+                var updated = records.remove(at: index)
+                updated.createdAt = date
+                updated.lastUsedAt = date
+                records.insert(updated, at: activeHistoryQuery.favoritesOnly ? index : 0)
+            }
         }
         historyRevision &+= 1
         Task { @MainActor [weak self] in
             guard let self else { return }
             do {
-                try await self.databasePersistence.updateLastUsedAsync(id: recordID, date: date)
+                try await self.databasePersistence.updateLastUsedAsync(
+                    id: recordID,
+                    date: date,
+                    preserveOrder: preserveOrder
+                )
             } catch {
                 self.persistenceMessage = L("使用记录更新时间保存失败：\(error.localizedDescription)", "Failed to update last-used time: \(error.localizedDescription)")
             }

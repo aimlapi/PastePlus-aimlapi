@@ -511,17 +511,30 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
         try maybeBackup()
     }
 
-    public func updateLastUsed(id: UUID, date: Date) throws {
+    /// 更新最近使用时间。
+    /// 默认同时把 `created_at` 改成同一时间，使记录在按创建时间倒序的历史里回到首位；
+    /// `preserveOrder` 为真时只更新 `last_used_at`，保留原创建时间与列表位置。
+    public func updateLastUsed(id: UUID, date: Date, preserveOrder: Bool = false) throws {
         try requireOpen()
         try transaction {
-            try execute(
-                "UPDATE clipboard_records SET created_at = ?, last_used_at = ? WHERE id = ?",
-                bindings: [
-                    .double(date.timeIntervalSince1970),
-                    .double(date.timeIntervalSince1970),
-                    .text(id.uuidString)
-                ]
-            )
+            if preserveOrder {
+                try execute(
+                    "UPDATE clipboard_records SET last_used_at = ? WHERE id = ?",
+                    bindings: [
+                        .double(date.timeIntervalSince1970),
+                        .text(id.uuidString)
+                    ]
+                )
+            } else {
+                try execute(
+                    "UPDATE clipboard_records SET created_at = ?, last_used_at = ? WHERE id = ?",
+                    bindings: [
+                        .double(date.timeIntervalSince1970),
+                        .double(date.timeIntervalSince1970),
+                        .text(id.uuidString)
+                    ]
+                )
+            }
             try recordChange()
         }
         try maybeBackup()

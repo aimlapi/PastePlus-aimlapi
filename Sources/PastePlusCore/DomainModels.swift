@@ -594,6 +594,8 @@ public struct AppSettings: Equatable, Sendable {
     public var sync: SyncSettings = .default
     /// 历史面板自定义标签页顺序与显隐配置。
     public var historyTabs: HistoryTabSettings = .default
+    /// 粘贴历史记录后保持列表原位（默认关闭：粘贴后仍把该记录移到首位）。
+    public var keepHistoryOrderAfterPaste: Bool = false
     /// 待办快捷键是否在历史面板内直接打开待办标签页（仅当待办标签页可见时生效）。
     public var openTodoInHistoryPanel: Bool = false
     /// 上一次打开历史面板时所在的标签页。
@@ -819,6 +821,7 @@ public struct AppSettings: Equatable, Sendable {
         soundFeedback: SoundFeedbackSettings = .default,
         sync: SyncSettings = .default,
         historyTabs: HistoryTabSettings = .default,
+        keepHistoryOrderAfterPaste: Bool = false,
         openTodoInHistoryPanel: Bool = false,
         lastHistoryTab: HistoryFilter? = nil,
         settingsGuidance: SettingsGuidance = SettingsGuidance(),
@@ -929,6 +932,7 @@ public struct AppSettings: Equatable, Sendable {
         self.soundFeedback = soundFeedback.clamped()
         self.sync = sync
         self.historyTabs = historyTabs
+        self.keepHistoryOrderAfterPaste = keepHistoryOrderAfterPaste
         self.openTodoInHistoryPanel = openTodoInHistoryPanel
         self.lastHistoryTab = lastHistoryTab
         self.settingsGuidance = settingsGuidance

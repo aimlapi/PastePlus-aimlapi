@@ -212,6 +212,8 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
     public var sync: SyncSettings
     /// 历史面板自定义标签页配置；旧版本缺失时回落到默认全部显示。
     public var historyTabs: HistoryTabSettings
+    /// 粘贴历史记录后保持列表原位；旧版本缺失时默认关闭（粘贴后移到首位）。
+    public var keepHistoryOrderAfterPaste: Bool
     /// 待办快捷键在历史面板内打开待办标签页；旧版本缺失时默认关闭。
     public var openTodoInHistoryPanel: Bool
     /// 上次历史面板停留的标签页；旧版本缺失或未知值时为 nil。
@@ -308,6 +310,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         case soundFeedback
         case sync
         case historyTabs
+        case keepHistoryOrderAfterPaste
         case openTodoInHistoryPanel
         case lastHistoryTab
         case settingsGuidance
@@ -411,6 +414,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         sync = settings.sync
         let normalizedHistoryTabs = settings.historyTabs.normalized()
         historyTabs = normalizedHistoryTabs
+        keepHistoryOrderAfterPaste = settings.keepHistoryOrderAfterPaste
         openTodoInHistoryPanel = normalizedHistoryTabs.containsTodos ? settings.openTodoInHistoryPanel : false
         lastHistoryTab = settings.lastHistoryTab
         settingsGuidance = settings.settingsGuidance
@@ -598,6 +602,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         soundFeedback = (try? container.decodeIfPresent(SoundFeedbackSettings.self, forKey: .soundFeedback))?.clamped() ?? .default
         sync = (try? container.decodeIfPresent(SyncSettings.self, forKey: .sync)) ?? .default
         historyTabs = (try? container.decodeIfPresent(HistoryTabSettings.self, forKey: .historyTabs))?.normalized() ?? .default
+        keepHistoryOrderAfterPaste = (try? container.decodeIfPresent(Bool.self, forKey: .keepHistoryOrderAfterPaste)) ?? false
         let decodedOpenTodoInHistoryPanel = (try? container.decodeIfPresent(Bool.self, forKey: .openTodoInHistoryPanel)) ?? false
         openTodoInHistoryPanel = historyTabs.containsTodos ? decodedOpenTodoInHistoryPanel : false
         let rawLastHistoryTab = try? container.decodeIfPresent(String.self, forKey: .lastHistoryTab)
@@ -719,6 +724,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
             soundFeedback: soundFeedback.clamped(),
             sync: sync,
             historyTabs: historyTabs,
+            keepHistoryOrderAfterPaste: keepHistoryOrderAfterPaste,
             openTodoInHistoryPanel: openTodoInHistoryPanel,
             lastHistoryTab: lastHistoryTab,
             settingsGuidance: settingsGuidance,
