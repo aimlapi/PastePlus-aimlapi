@@ -228,6 +228,8 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
     public var pasteQueueNextHotKey: HotKey
     /// 将当前剪贴板去除格式后直接粘贴为纯文本的全局快捷键；旧版本缺失时默认未分配。
     public var pastePlainTextHotKey: HotKey
+    /// 打开设置窗口的全局快捷键；旧版本缺失时默认未分配。
+    public var openSettingsHotKey: HotKey
     /// 自定义 AI Agent 列表；旧版本缺失时为空。
     public var customAgentDescriptors: [AgentDescriptor]
     /// 默认外发目标 Agent ID；旧版本缺失时默认为 `claude-desktop`。
@@ -317,6 +319,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         case indexClipboardImagesWithOCR
         case pasteQueueNextHotKey
         case pastePlainTextHotKey
+        case openSettingsHotKey
         case customAgentDescriptors
         case preferredOutboundAgentID
         case agentImageMaxPixelEdge
@@ -422,6 +425,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         indexClipboardImagesWithOCR = settings.indexClipboardImagesWithOCR
         pasteQueueNextHotKey = settings.pasteQueueNextHotKey
         pastePlainTextHotKey = settings.pastePlainTextHotKey
+        openSettingsHotKey = settings.openSettingsHotKey
         customAgentDescriptors = settings.customAgentDescriptors
         preferredOutboundAgentID = settings.preferredOutboundAgentID
         agentImageMaxPixelEdge = settings.agentImageMaxPixelEdge
@@ -617,6 +621,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         indexClipboardImagesWithOCR = (try? container.decodeIfPresent(Bool.self, forKey: .indexClipboardImagesWithOCR)) ?? false
         pasteQueueNextHotKey = (try? container.decodeIfPresent(HotKey.self, forKey: .pasteQueueNextHotKey)) ?? .unset
         pastePlainTextHotKey = (try? container.decodeIfPresent(HotKey.self, forKey: .pastePlainTextHotKey)) ?? .unset
+        openSettingsHotKey = (try? container.decodeIfPresent(HotKey.self, forKey: .openSettingsHotKey)) ?? .unset
         customAgentDescriptors = container.decodeLossyArrayIfPresent(
             AgentDescriptor.self,
             forKey: .customAgentDescriptors
@@ -731,6 +736,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
             indexClipboardImagesWithOCR: indexClipboardImagesWithOCR,
             pasteQueueNextHotKey: pasteQueueNextHotKey,
             pastePlainTextHotKey: pastePlainTextHotKey,
+            openSettingsHotKey: openSettingsHotKey,
             customAgentDescriptors: customAgentDescriptors,
             preferredOutboundAgentID: preferredOutboundAgentID,
             agentImageMaxPixelEdge: agentImageMaxPixelEdge,

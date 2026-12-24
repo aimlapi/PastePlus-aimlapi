@@ -250,6 +250,7 @@ struct PastePlusCoreBehaviorTests {
         wave1TextTransformsAndPasteQueue()
         try ocrColumnsKeepSchemaVersionReadableByOlderBuilds()
         try plainTextPasteAndStripFormatting()
+        try openSettingsShortcutDefaultsPersistsAndResolvesConflicts()
         try await wave2AgentEcosystemAndWireProtocol()
         try wave3BackdropPrivacyStructuredOcrAndTranslation()
         wave4LongImagePagePlanner()
@@ -7187,6 +7188,11 @@ struct PastePlusCoreBehaviorTests {
     private static func shortcutToggleHidesVisiblePanelAndShowsHiddenPanel() {
         expectEqual(PanelShortcutTogglePolicy.action(isVisible: false), .show)
         expectEqual(PanelShortcutTogglePolicy.action(isVisible: true), .hide)
+
+        // 设置窗口：没打开或被挡住时打开并带到最前，正在使用时才收起。
+        expectEqual(PanelShortcutTogglePolicy.action(isVisible: false, isInUse: false), .show)
+        expectEqual(PanelShortcutTogglePolicy.action(isVisible: true, isInUse: false), .show)
+        expectEqual(PanelShortcutTogglePolicy.action(isVisible: true, isInUse: true), .hide)
     }
 
     private static func clipboardCardsUseUniformMetrics() {
@@ -11798,6 +11804,44 @@ extension PastePlusCoreBehaviorTests {
         expectEqual(stolen.set.pastePlainText, .unset)
         expectEqual(stolen.set.pasteQueueNext, plainHotKey)
         expectTrue(stolen.cleared.contains(.pastePlainText))
+    }
+
+    private static func openSettingsShortcutDefaultsPersistsAndResolvesConflicts() throws {
+        // 默认未分配；旧配置缺少该字段，或内容损坏时同样回到未分配。
+        expectEqual(AppSettings().openSettingsHotKey, .unset)
+        for json in [#"{"schemaVersion":1}"#, #"{"schemaVersion":1,"openSettingsHotKey":"broken"}"#] {
+            let loaded = try JSONDecoder().decode(PersistentSettings.self, from: Data(json.utf8)).domainSettings
+            expectEqual(loaded.openSettingsHotKey, .unset)
+        }
+
+        // 设置后随配置保存，并触发重新注册。
+        let shortcut = HotKey(keyCode: 43, modifierFlags: 0x0018_0000)
+        var settings = AppSettings()
+        settings.openSettingsHotKey = shortcut
+        let encoded = try JSONEncoder().encode(PersistentSettings(settings: settings))
+        let decoded = try JSONDecoder().decode(PersistentSettings.self, from: encoded).domainSettings
+        expectEqual(decoded.openSettingsHotKey, shortcut)
+        expectTrue(AppSettingsChange(previous: AppSettings(), next: settings).hotKeysChanged)
+        expectEqual(HotKeyAssignmentSet.from(settings: settings).openSettings, shortcut)
+        expectEqual(HotKeySlot.openSettings.scope, .global)
+
+        // 冲突规则与其他快捷键一致：后设置的生效，截图快捷键不会被替换。
+        let defaults = HotKeyAssignmentSet.from(settings: AppSettings())
+        let taken = HotKeyAssignmentPolicy.assign(defaults.todo, to: .openSettings, in: defaults)
+        expectEqual(taken.set.openSettings, defaults.todo)
+        expectEqual(taken.set.todo, .unset)
+        expectEqual(taken.cleared, [.todo])
+        let blocked = HotKeyAssignmentPolicy.assign(defaults.screenshot, to: .openSettings, in: defaults)
+        expectTrue(blocked.rejected)
+        expectEqual(blocked.set.openSettings, .unset)
+
+        // 配置里出现重复组合时，保留原有功能的快捷键。
+        var duplicated = defaults
+        duplicated.openSettings = defaults.history
+        let sanitized = HotKeyAssignmentPolicy.sanitizeLoaded(duplicated)
+        expectEqual(sanitized.set.history, defaults.history)
+        expectEqual(sanitized.set.openSettings, .unset)
+        expectEqual(sanitized.cleared, [.openSettings])
     }
 
     private static func wave1TextTransformsAndPasteQueue() {

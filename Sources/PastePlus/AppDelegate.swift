@@ -152,7 +152,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 onScreenshotPreset: { [weak self] preset in self?.startScreenshot(preset: preset) },
                 onPinClickThroughToggle: { ScreenshotPinBoard.shared.toggleAllClickThrough() },
                 onPasteQueueNext: { PasteQueueController.shared.pasteNext() },
-                onPastePlainText: { [weak self] in self?.performPastePlainTextHotKey() }
+                onPastePlainText: { [weak self] in self?.performPastePlainTextHotKey() },
+                onOpenSettings: { [weak self] in self?.toggleSettingsPanel() }
             )
             hotKeyManager?.onRegistrationFailure = { [weak self] message in
                 self?.appState.hotKeyMessage = message
@@ -1029,6 +1030,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showSettingsPanel() {
         ensureSettingsPanel().show()
+    }
+
+    /// 「打开设置」快捷键：没打开时打开，被挡住时带到最前，正在使用时再按一次收起。
+    private func toggleSettingsPanel() {
+        guard !screenshotController.blocksGlobalPanelActions else {
+            appState.permissionMessage = L("录制或导出中，请先结束当前任务。", "Recording or exporting in progress. Finish the current task first.")
+            return
+        }
+        menuBarDropdown?.hide()
+        guard PanelShortcutTogglePolicy.action(
+            isVisible: settingsPanel?.isVisible == true,
+            isInUse: settingsPanel?.isKeyWindow == true
+        ) == .show else {
+            settingsPanel?.hide()
+            return
+        }
+        historyPanel?.hide(reason: "settings")
+        showSettingsPanel()
     }
 
     /// 启动或切换形态后，等主线程空下来再把历史面板预先布局一遍，第一次打开就不卡。

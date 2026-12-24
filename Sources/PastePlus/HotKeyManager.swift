@@ -16,6 +16,7 @@ final class HotKeyManager {
         case recordScreenshot = 8
         case pasteQueueNext = 9
         case pastePlainText = 10
+        case openSettings = 11
 
         var diagnosticName: String {
             switch self {
@@ -29,6 +30,7 @@ final class HotKeyManager {
             case .recordScreenshot: "recordScreenshot"
             case .pasteQueueNext: "pasteQueueNext"
             case .pastePlainText: "pastePlainText"
+            case .openSettings: "openSettings"
             }
         }
     }
@@ -47,6 +49,7 @@ final class HotKeyManager {
     private let onPinClickThroughToggle: () -> Void
     private let onPasteQueueNext: () -> Void
     private let onPastePlainText: () -> Void
+    private let onOpenSettings: () -> Void
     /// Carbon 动态 ID 对应规则，避免逐个增加固定枚举。
     private var quickActionIDs: [UInt32: UUID] = [:]
     /// Carbon 动态 ID 对应截图预设。
@@ -92,7 +95,8 @@ final class HotKeyManager {
         onScreenshotPreset: @escaping (ScreenshotQuickPreset) -> Void = { _ in },
         onPinClickThroughToggle: @escaping () -> Void = {},
         onPasteQueueNext: @escaping () -> Void = {},
-        onPastePlainText: @escaping () -> Void = {}
+        onPastePlainText: @escaping () -> Void = {},
+        onOpenSettings: @escaping () -> Void = {}
     ) {
         self.assignments = assignments
         self.onHistory = onHistory
@@ -107,6 +111,7 @@ final class HotKeyManager {
         self.onPinClickThroughToggle = onPinClickThroughToggle
         self.onPasteQueueNext = onPasteQueueNext
         self.onPastePlainText = onPastePlainText
+        self.onOpenSettings = onOpenSettings
     }
 
     @discardableResult
@@ -126,7 +131,7 @@ final class HotKeyManager {
                           assignments.screenshot, assignments.ocrScreenshot,
                           assignments.translateScreenshot, assignments.recordScreenshot,
                           assignments.pinClickThroughToggle, assignments.pasteQueueNext,
-                          assignments.pastePlainText]
+                          assignments.pastePlainText, assignments.openSettings]
             + assignments.quickActions.map(\.hotKey)
             + assignments.screenshotQuickPresets.map(\.assignedHotKey)
         guard HotKeyConflictPolicy.areDistinct(globalKeys),
@@ -350,6 +355,8 @@ final class HotKeyManager {
             onPasteQueueNext()
         case .pastePlainText:
             onPastePlainText()
+        case .openSettings:
+            onOpenSettings()
         case nil:
             if let bindingID = quickActionIDs[id],
                let binding = assignments.quickActions.first(where: { $0.id == bindingID }) {
@@ -380,7 +387,8 @@ final class HotKeyManager {
             (assignments.recordScreenshot, HotKeyID.recordScreenshot.rawValue, L("区域录屏", "Screenshot Record")),
             (assignments.pinClickThroughToggle, HotKeyID.pinClickThroughToggle.rawValue, L("切换贴图穿透", "Toggle Pin Click-Through")),
             (assignments.pasteQueueNext, HotKeyID.pasteQueueNext.rawValue, L("顺序粘贴下一条", "Paste Next in Queue")),
-            (assignments.pastePlainText, HotKeyID.pastePlainText.rawValue, L("粘贴为纯文本", "Paste as Plain Text"))
+            (assignments.pastePlainText, HotKeyID.pastePlainText.rawValue, L("粘贴为纯文本", "Paste as Plain Text")),
+            (assignments.openSettings, HotKeyID.openSettings.rawValue, L("打开设置", "Open Settings"))
         ]
         let quickActions = assignments.quickActions.map { binding in
             let id = nextQuickActionID

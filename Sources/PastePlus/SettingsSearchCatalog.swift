@@ -185,6 +185,14 @@ enum SettingsSearchCatalog {
                 keywords: "plain text unformatted strip paste 纯文本 无格式 去除格式 样式 粘贴"
             ),
             SettingsSearchEntry(
+                id: "key.open_settings",
+                section: .shortcuts,
+                groupTitle: L("全局 · 待办、拼图与设置", "Global · Todos, Collage & Settings"),
+                title: L("打开设置快捷键", "Open Settings Shortcut"),
+                summary: L("在任何应用里打开设置窗口，再按一次收起", "Open the Settings window from any app; press again to close it"),
+                keywords: "open settings preferences window 打开 设置 偏好设置 窗口"
+            ),
+            SettingsSearchEntry(
                 id: "key.in_panel",
                 section: .shortcuts,
                 groupTitle: L("高级设置", "Advanced"),

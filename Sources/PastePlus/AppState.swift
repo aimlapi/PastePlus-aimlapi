@@ -923,6 +923,7 @@ final class AppState: ObservableObject {
         settings.pinClickThroughToggleHotKey = set.pinClickThroughToggle
         settings.pasteQueueNextHotKey = set.pasteQueueNext
         settings.pastePlainTextHotKey = set.pastePlainText
+        settings.openSettingsHotKey = set.openSettings
     }
 
     /// 快捷键及规则整体应用，注册或保存失败都恢复原配置。

@@ -40,6 +40,7 @@ struct SettingsPanelView: View {
     @State var pinClickThroughToggleHotKey: HotKey = .pinClickThroughToggleDefault
     @State var pasteQueueNextHotKey: HotKey = .unset
     @State var pastePlainTextHotKey: HotKey = .unset
+    @State var openSettingsHotKey: HotKey = .unset
 
     @State var selectedSection: SettingsSection = .general
     @State var accessibilityGranted = AXIsProcessTrusted()

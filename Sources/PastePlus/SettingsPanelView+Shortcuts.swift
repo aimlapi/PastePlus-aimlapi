@@ -79,7 +79,7 @@ extension SettingsPanelView {
             }
 
             SettingsGroup(
-                title: L("全局 · 待办与拼图", "Global · Todos & Collage"),
+                title: L("全局 · 待办、拼图与设置", "Global · Todos, Collage & Settings"),
                 footer: L("F1–F20 支持单键绑定，按 Delete 清空。", "F1–F20 work solo; press Delete to clear.")
             ) {
                 SettingsRow(title: L("待办面板", "Todos")) {
@@ -91,6 +91,16 @@ extension SettingsPanelView {
 
                 SettingsRow(title: L("拼图工作台", "Collage")) {
                     ShortcutRecorderView(hotKey: assignmentBinding(for: .collage))
+                        .frame(width: 170, height: 28)
+                }
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title: L("打开设置", "Open Settings"),
+                    detail: L("在任何应用里打开这个窗口，再按一次收起", "Opens this window from any app; press again to close it")
+                ) {
+                    ShortcutRecorderView(hotKey: assignmentBinding(for: .openSettings))
                         .frame(width: 170, height: 28)
                 }
             }
@@ -559,7 +569,8 @@ extension SettingsPanelView {
             screenshotColorPicker: screenshotColorPickerHotKey,
             pinClickThroughToggle: pinClickThroughToggleHotKey,
             pasteQueueNext: pasteQueueNextHotKey,
-            pastePlainText: pastePlainTextHotKey
+            pastePlainText: pastePlainTextHotKey,
+            openSettings: openSettingsHotKey
         )
     }
 
@@ -627,5 +638,6 @@ extension SettingsPanelView {
         pinClickThroughToggleHotKey = set.pinClickThroughToggle
         pasteQueueNextHotKey = set.pasteQueueNext
         pastePlainTextHotKey = set.pastePlainText
+        openSettingsHotKey = set.openSettings
     }
 }

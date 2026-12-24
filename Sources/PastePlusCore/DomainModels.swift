@@ -608,6 +608,8 @@ public struct AppSettings: Equatable, Sendable {
     public var pasteQueueNextHotKey: HotKey = .unset
     /// 将当前剪贴板去除格式后直接粘贴为纯文本的全局快捷键（默认未分配）。
     public var pastePlainTextHotKey: HotKey = .unset
+    /// 打开设置窗口的全局快捷键（默认未分配）。
+    public var openSettingsHotKey: HotKey = .unset
     /// 自定义 AI Agent 注册条目（可扩展桌面端 AI 或 CLI 工具）。
     public var customAgentDescriptors: [AgentDescriptor] = []
     /// 默认外发目标 AI Agent ID（对应 AgentRegistry 条目 ID）。
@@ -828,6 +830,7 @@ public struct AppSettings: Equatable, Sendable {
         indexClipboardImagesWithOCR: Bool = false,
         pasteQueueNextHotKey: HotKey = .unset,
         pastePlainTextHotKey: HotKey = .unset,
+        openSettingsHotKey: HotKey = .unset,
         customAgentDescriptors: [AgentDescriptor] = [],
         preferredOutboundAgentID: String = "claude-desktop",
         agentImageMaxPixelEdge: Int = 1600,
@@ -939,6 +942,7 @@ public struct AppSettings: Equatable, Sendable {
         self.indexClipboardImagesWithOCR = indexClipboardImagesWithOCR
         self.pasteQueueNextHotKey = pasteQueueNextHotKey
         self.pastePlainTextHotKey = pastePlainTextHotKey
+        self.openSettingsHotKey = openSettingsHotKey
         self.customAgentDescriptors = customAgentDescriptors
         let trimmedAgentID = preferredOutboundAgentID.trimmingCharacters(in: .whitespacesAndNewlines)
         self.preferredOutboundAgentID = trimmedAgentID.isEmpty ? "claude-desktop" : trimmedAgentID
@@ -1023,6 +1027,7 @@ public struct AppSettingsChange: Equatable, Sendable {
             || previous.pinClickThroughToggleHotKey != next.pinClickThroughToggleHotKey
             || previous.pasteQueueNextHotKey != next.pasteQueueNextHotKey
             || previous.pastePlainTextHotKey != next.pastePlainTextHotKey
+            || previous.openSettingsHotKey != next.openSettingsHotKey
             || previous.pinHotKey != next.pinHotKey
             || previous.copyHotKey != next.copyHotKey
             || previous.screenshotSaveHotKey != next.screenshotSaveHotKey
@@ -1217,6 +1222,11 @@ public enum PanelShortcutToggleAction: Equatable, Sendable {
 public enum PanelShortcutTogglePolicy {
     public static func action(isVisible: Bool) -> PanelShortcutToggleAction {
         isVisible ? .hide : .show
+    }
+
+    /// 设置这类普通层级的窗口可能被别的窗口挡住：只有正在使用时才收起，否则带到最前。
+    public static func action(isVisible: Bool, isInUse: Bool) -> PanelShortcutToggleAction {
+        action(isVisible: isVisible && isInUse)
     }
 }
 
@@ -2129,6 +2139,7 @@ public enum HotKeySlot: Equatable, Sendable {
     case pinClickThroughToggle
     case pasteQueueNext
     case pastePlainText
+    case openSettings
 
     /// Screenshot is never stolen by another slot.
     public var isProtected: Bool { self == .screenshot }
@@ -2137,7 +2148,8 @@ public enum HotKeySlot: Equatable, Sendable {
         switch self {
         case .history, .todo, .collage, .screenshot, .ocrScreenshot,
              .translateScreenshot, .recordScreenshot,
-             .quickAction, .screenshotQuickPreset, .pinClickThroughToggle, .pasteQueueNext, .pastePlainText:
+             .quickAction, .screenshotQuickPreset, .pinClickThroughToggle, .pasteQueueNext, .pastePlainText,
+             .openSettings:
             .global
         case .pin, .favorite:
             .inPanel
@@ -2173,6 +2185,7 @@ public enum HotKeySlot: Equatable, Sendable {
         case .pinClickThroughToggle: L("切换贴图穿透", "Toggle Pin Click-Through")
         case .pasteQueueNext: L("顺序粘贴下一条", "Paste Next in Queue")
         case .pastePlainText: L("粘贴为纯文本", "Paste as Plain Text")
+        case .openSettings: L("打开设置", "Open Settings")
         }
     }
 }
@@ -2203,6 +2216,7 @@ public struct HotKeyAssignmentSet: Equatable, Sendable {
     public var pinClickThroughToggle: HotKey
     public var pasteQueueNext: HotKey
     public var pastePlainText: HotKey
+    public var openSettings: HotKey
 
     public init(
         history: HotKey,
@@ -2227,7 +2241,8 @@ public struct HotKeyAssignmentSet: Equatable, Sendable {
         screenshotColorPicker: HotKey = .screenshotColorPickerDefault,
         pinClickThroughToggle: HotKey = .pinClickThroughToggleDefault,
         pasteQueueNext: HotKey = .unset,
-        pastePlainText: HotKey = .unset
+        pastePlainText: HotKey = .unset,
+        openSettings: HotKey = .unset
     ) {
         self.history = history
         self.todo = todo
@@ -2252,6 +2267,7 @@ public struct HotKeyAssignmentSet: Equatable, Sendable {
         self.pinClickThroughToggle = pinClickThroughToggle
         self.pasteQueueNext = pasteQueueNext
         self.pastePlainText = pastePlainText
+        self.openSettings = openSettings
     }
 
     public static func from(settings: AppSettings) -> HotKeyAssignmentSet {
@@ -2278,7 +2294,8 @@ public struct HotKeyAssignmentSet: Equatable, Sendable {
             screenshotColorPicker: settings.screenshotColorPickerHotKey,
             pinClickThroughToggle: settings.pinClickThroughToggleHotKey,
             pasteQueueNext: settings.pasteQueueNextHotKey,
-            pastePlainText: settings.pastePlainTextHotKey
+            pastePlainText: settings.pastePlainTextHotKey,
+            openSettings: settings.openSettingsHotKey
         )
     }
 
@@ -2295,6 +2312,7 @@ public struct HotKeyAssignmentSet: Equatable, Sendable {
             .pinClickThroughToggle,
             .pasteQueueNext,
             .pastePlainText,
+            .openSettings,
             .screenshotTranslate
         ]
     }
@@ -2326,6 +2344,7 @@ public struct HotKeyAssignmentSet: Equatable, Sendable {
         case .pinClickThroughToggle: return pinClickThroughToggle
         case .pasteQueueNext: return pasteQueueNext
         case .pastePlainText: return pastePlainText
+        case .openSettings: return openSettings
         }
     }
 
@@ -2360,6 +2379,7 @@ public struct HotKeyAssignmentSet: Equatable, Sendable {
         case .pinClickThroughToggle: pinClickThroughToggle = hotKey
         case .pasteQueueNext: pasteQueueNext = hotKey
         case .pastePlainText: pastePlainText = hotKey
+        case .openSettings: openSettings = hotKey
         }
     }
 
