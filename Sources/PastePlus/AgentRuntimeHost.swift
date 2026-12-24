@@ -1311,6 +1311,7 @@ final class AgentRuntimeHost: @unchecked Sendable {
         if let app = record.sourceApplicationName {
             dict["sourceApp"] = .string(app)
         }
+        if let device = record.sourceDevice { dict["sourceDevice"] = .string(device.name) }
         return .object(dict)
     }
 
@@ -1327,6 +1328,7 @@ final class AgentRuntimeHost: @unchecked Sendable {
         if let url = record.urlString { dict["urlString"] = .string(url) }
         if let path = record.imagePath { dict["imagePath"] = .string(path) }
         if let app = record.sourceApplicationName { dict["sourceApp"] = .string(app) }
+        if let device = record.sourceDevice { dict["sourceDevice"] = .string(device.name) }
         return .object(dict)
     }
 

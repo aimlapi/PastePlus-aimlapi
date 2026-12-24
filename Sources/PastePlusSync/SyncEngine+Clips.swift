@@ -148,13 +148,13 @@ final class SyncTransfer: @unchecked Sendable {
     fileprivate var isOver = false
     fileprivate var reportedAt: TimeInterval = 0
 
-    init(event: SyncClipEvent, draft: SyncClipDraft, peerID: String, deviceName: String, isRequested: Bool) {
+    init(event: SyncClipEvent, draft: SyncClipDraft, peerID: String, origin: SyncClipOrigin, isRequested: Bool) {
         self.event = event
         self.draft = draft
         self.peerID = peerID
         self.isRequested = isRequested
         status = SyncTransferStatus(
-            id: event.id, deviceName: deviceName, application: event.source.app, summary: draft.summary,
+            id: event.id, origin: origin, summary: draft.summary,
             completed: 0, phase: .running, isRequested: isRequested
         )
     }
@@ -189,9 +189,7 @@ extension SyncEngine {
         let decision = policy.decideLocal(
             fingerprint: clip.fingerprint, presence: clip.presence, now: clip.capturedAt, wallMillis: SyncClock.wallMillis
         )
-        let origin = currentArrival.flatMap { event in
-            event.fingerprint == clip.fingerprint ? SyncClipOrigin(deviceName: name(of: event.id.device), application: event.source.app) : nil
-        }
+        let origin = currentArrival.flatMap { $0.fingerprint == clip.fingerprint ? origin(of: $0) : nil }
         finishTransfers(of: clip.fingerprint, with: clip.content)
         guard case let .send(id) = decision else {
             log("kept a local copy: \(decision)")
@@ -209,6 +207,12 @@ extension SyncEngine {
         outgoing.add(entry)
         for peer in peers.values { if let link = peer.main { send(.clip(entry.event, body: entry.body), on: link) } }
         return .init(isSent: true, origin: origin)
+    }
+
+    private func origin(of event: SyncClipEvent) -> SyncClipOrigin {
+        SyncClipOrigin(
+            deviceID: event.id.device, deviceName: name(of: event.id.device), application: event.source.app, applicationID: event.source.id
+        )
     }
 
     /// 走组网工具时一秒可能只有几 KB，随事件一起发的话，对方要等全部收完才知道有东西来了，所以只放一个来回就能送到的。
@@ -254,7 +258,10 @@ extension SyncEngine {
         add(Format.url, content.url.map { Data($0.utf8) })
         if content.kind != .image { add(content.image?.type ?? "image/png", content.image?.data) }
         add(Format.native(.mac), content.native)
-        let event = SyncClipEvent(id: id, fingerprint: clip.fingerprint, representations: representations, source: .init(app: clip.application))
+        let event = SyncClipEvent(
+            id: id, fingerprint: clip.fingerprint, representations: representations,
+            source: .init(app: clip.application, id: clip.applicationID)
+        )
         return .init(
             event: event, body: body, sentAt: SyncClock.now, blobs: blobs.map { ($0.0, $0.1) },
             takers: Set(peers.values.filter { $0.main != nil }.map(\.id))
@@ -340,7 +347,7 @@ extension SyncEngine {
     /// - Parameter isNewest: 是不是最近的一次复制。不是的话只进历史。
     private func accept(_ event: SyncClipEvent, _ draft: SyncClipDraft, from id: String, isNewest: Bool) {
         if isNewest, draft.kind == .files { withdrawOffers(before: event.id) }
-        let transfer = SyncTransfer(event: event, draft: draft, peerID: id, deviceName: name(of: id), isRequested: false)
+        let transfer = SyncTransfer(event: event, draft: draft, peerID: id, origin: origin(of: event), isRequested: false)
         if draft.transferSize > 0, let lastLocal, lastLocal.fingerprint == event.fingerprint, draft.isCovered(by: lastLocal.content) {
             deliver(lastLocal.content, transfer)
         } else if draft.transferSize <= preferences.automaticLimit {
@@ -348,9 +355,7 @@ extension SyncEngine {
             begin(transfer)
         } else if isNewest {
             offers[event.id] = SyncPendingOffer(event: event, draft: draft, peerID: id, offeredAt: SyncClock.now)
-            emitter.yield(.offer(SyncOffer(
-                id: event.id, deviceName: name(of: id), application: event.source.app, summary: draft.summary
-            )))
+            emitter.yield(.offer(SyncOffer(id: event.id, origin: origin(of: event), summary: draft.summary)))
         }
     }
 
@@ -370,7 +375,7 @@ extension SyncEngine {
             guard let offer = self.offers[id] else { return }
             self.withdrawOffer(id)
             self.begin(SyncTransfer(
-                event: offer.event, draft: offer.draft, peerID: offer.peerID, deviceName: self.name(of: offer.peerID), isRequested: true
+                event: offer.event, draft: offer.draft, peerID: offer.peerID, origin: self.origin(of: offer.event), isRequested: true
             ))
         }
     }
@@ -617,8 +622,7 @@ extension SyncEngine {
         policy.didArrive(transfer.event.fingerprint, now: SyncClock.now)
         emitter.yield(.clip(SyncIncomingClip(
             id: transfer.event.id, fingerprint: transfer.event.fingerprint, content: content,
-            deviceID: transfer.peerID, deviceName: name(of: transfer.peerID), application: transfer.event.source.app,
-            wasRequested: transfer.isRequested
+            origin: origin(of: transfer.event), wasRequested: transfer.isRequested
         )))
         guard !transfer.jobs.isEmpty else { return }
         let isEarly = transfer.blob != nil

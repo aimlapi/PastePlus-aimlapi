@@ -221,7 +221,7 @@ private struct SyncHUDView: View {
         let _ = theme.revision
         VStack(spacing: 8) {
             ForEach(hud.offers) { offer in
-                card(offer.summary.symbol, L("来自“\(offer.deviceName)”", "From “\(offer.deviceName)”"), detail: offer.summary.line) {
+                card(offer.summary.symbol, L("来自“\(offer.origin.deviceName)”", "From “\(offer.origin.deviceName)”"), detail: offer.summary.line) {
                     Button(L("接收", "Receive")) { hud.accept(offer) }
                         .buttonStyle(SyncHUDPrimaryButtonStyle())
                     closeButton(L("忽略", "Ignore")) { hud.dismiss(offer) }
@@ -271,8 +271,8 @@ private struct SyncHUDView: View {
 
     private func title(_ transfer: SyncTransferStatus) -> String {
         transfer.phase == .waiting
-            ? L("“\(transfer.deviceName)”不在线", "“\(transfer.deviceName)” is offline")
-            : L("正在接收 · \(transfer.deviceName)", "Receiving · \(transfer.deviceName)")
+            ? L("“\(transfer.origin.deviceName)”不在线", "“\(transfer.origin.deviceName)” is offline")
+            : L("正在接收 · \(transfer.origin.deviceName)", "Receiving · \(transfer.origin.deviceName)")
     }
 
     private func progress(_ transfer: SyncTransferStatus) -> String {
@@ -334,7 +334,10 @@ private struct SyncHUDPrimaryButtonStyle: ButtonStyle {
 }
 
 private struct SyncHUDCardSurface: ViewModifier {
+    @ObservedObject private var theme = PanelThemeController.shared
+
     func body(content: Content) -> some View {
+        let _ = theme.revision
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         content
             .background(shape.fill(PanelDesign.bgElevated.opacity(0.97)).shadow(color: .black.opacity(0.18), radius: 8, y: 3))
@@ -375,5 +378,5 @@ extension SyncClipSummary {
 }
 
 private extension SyncTransferStatus {
-    var line: String { "\(deviceName) · \(summary.line)" }
+    var line: String { "\(origin.deviceName) · \(summary.line)" }
 }

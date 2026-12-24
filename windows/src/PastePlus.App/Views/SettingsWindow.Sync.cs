@@ -4,7 +4,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Shapes;
 using PastePlus.Core.Diagnostics;
 using PastePlus.Core.Presentation;
 using PastePlus.Core.Services;
@@ -20,15 +19,17 @@ namespace PastePlus.App.Views;
 /// <summary>设置 › 同步（mac SettingsPanelView+Sync.swift）：开始或加入同步、核对数字、管理设备和收发偏好。</summary>
 public sealed partial class SettingsWindow
 {
-    private const string HiddenRecoveryCode = "••••-••••-••••-••••-••••-••••-••••-••••";
-
     private bool _syncIsJoining;
     private bool _syncUsesRecoveryCode;
-    private string? _syncRenamedDevice;
+    /// <summary>正在改名、换颜色的设备。</summary>
+    private string? _syncEditedDevice;
 
-    /// <summary>页面里的一块。同步状态随时会变，所以只重建内容有变化的那几块，免得输入框丢掉焦点和还没提交的文字。</summary>
-    private sealed class SyncPart(Func<object?> state, Func<FrameworkElement> build)
+    /// <summary>
+    /// 页面里的一块。同步状态随时会变，所以只重建内容有变化的那几块，免得输入框丢掉焦点和还没提交的文字，动画也不会断。
+    /// </summary>
+    private sealed class SyncPart(Func<object?> state, Func<SyncPart, FrameworkElement> build)
     {
+        private readonly List<Action> _updates = [];
         private object? _shown;
 
         public StackPanel Host { get; } = new() { Visibility = Visibility.Collapsed };
@@ -37,41 +38,54 @@ public sealed partial class SettingsWindow
         public void Render()
         {
             var next = state();
-            if (Equals(next, _shown)) return;
-            _shown = next;
-            Host.Children.Clear();
-            if (next is not null) Host.Children.Add(build());
-            Host.Visibility = next is null ? Visibility.Collapsed : Visibility.Visible;
+            if (!Equals(next, _shown))
+            {
+                _shown = next;
+                _updates.Clear();
+                Host.Children.Clear();
+                if (next is not null) Host.Children.Add(build(this));
+                Host.Visibility = next is null ? Visibility.Collapsed : Visibility.Visible;
+            }
+            foreach (var update in _updates) update();
+        }
+
+        /// <summary>这一块建好以后，每次刷新都要做的事。</summary>
+        public void OnRefresh(Action update) => _updates.Add(update);
+
+        /// <summary>这一块里面单独重建的一小块。</summary>
+        public StackPanel Nested(Func<object?> innerState, Func<SyncPart, FrameworkElement> innerBuild)
+        {
+            var part = new SyncPart(innerState, innerBuild);
+            OnRefresh(part.Render);
+            return part.Host;
         }
     }
 
     private void BuildSync(StackPanel page)
     {
         var parts = new List<SyncPart>();
-        SyncPart? nearby = null;
+        SyncDeviceMap? map = null;
         void Render()
         {
             foreach (var part in parts) part.Render();
-            nearby?.Render();
         }
-        void Add(Func<object?> state, Func<FrameworkElement> build)
+        void Add(Func<object?> state, Func<SyncPart, FrameworkElement> build)
         {
             var part = new SyncPart(state, build);
             parts.Add(part);
             page.Children.Add(part.Host);
         }
 
-        Add(() => _sync.Failure is null && _sync.Status.Issues.Count == 0 ? null : (_sync.Failure, string.Join(",", _sync.Status.Issues)), BuildSyncProblems);
-        Add(() => _sync.Pairing is SyncPairingState.Idle ? null : (_sync.Pairing, _sync.Status.DeviceName, SyncAddresses()), BuildSyncPairing);
-        Add(() => !_sync.Status.IsConfigured && CanStartPairing ? (_syncIsJoining, _syncUsesRecoveryCode) : null, () => _syncIsJoining ? BuildSyncJoin(out nearby, Render) : BuildSyncIntroduction(Render));
-        // 开关本身不随状态重建，只更新下面的说明，否则拨动的动画会被打断。
-        TextBlock? summary = null;
-        Add(() => Configured(true), () => BuildSyncOverview(out summary));
-        Add(() => _syncRenamedDevice is { } renamed ? Configured(renamed) : Configured((_sync.Status, IsSyncOn, CanStartPairing)), () => BuildSyncDevices(Render));
-        Add(() => IsSyncOn && (_sync.Status.IsLookingForDevices || _sync.Status.Devices.Any(device => device.Connection == SyncConnection.Offline)) ? Configured(true) : null, BuildSyncManualAddress);
-        Add(() => Configured(IsSyncOn), BuildSyncClipboardOptions);
+        Add(() => _sync.Failure is null && _sync.Status.Issues.Count == 0 ? null : (_sync.Failure, string.Join(",", _sync.Status.Issues)), _ => BuildSyncProblems());
+        Add(() => _sync.Pairing is SyncPairingState.Idle ? null : (_sync.Pairing, _sync.Status.DeviceName, SyncAddresses()), _ => BuildSyncPairing());
+        Add(() => !_sync.Status.IsConfigured && CanStartPairing ? (_syncIsJoining, _syncUsesRecoveryCode) : null, part => _syncIsJoining ? BuildSyncJoin(part, Render) : BuildSyncIntroduction(Render));
+        Add(() => Configured(true), BuildSyncOverview);
+        Add(() => Configured(true), part => BuildSyncDevices(part, Render, out map));
+        Add(() => Configured(IsSyncOn), _ => BuildSyncClipboardOptions());
         // 移除设备会更换恢复码，所以设备有增减时重建这一块，免得还显示着旧的。
-        Add(() => Configured(string.Join(",", _sync.Status.Devices.Select(device => device.Id))), BuildSyncRecovery);
+        Add(() => Configured(string.Join(",", _sync.Status.Devices.Select(device => device.Id))), _ => BuildSyncRecovery());
+        Add(() => Configured(true), _ => BuildSyncLeaving());
+        BuildSyncExplanation(page);
 
         void Refresh()
         {
@@ -81,7 +95,6 @@ public sealed partial class SettingsWindow
                 _sync.BrowseForNearbyDevices(false);
             }
             Render();
-            if (summary is not null) summary.Text = SyncSummary();
         }
         EventHandler onChanged = (_, _) =>
         {
@@ -89,16 +102,21 @@ public sealed partial class SettingsWindow
             catch (Exception error) { Log.Error("刷新同步设置失败", error); }
         };
         EventHandler<AppSettings> onSettings = (_, _) => onChanged(null, EventArgs.Empty);
+        EventHandler<SyncPulse> onCarried = (_, pulse) => map?.Show(pulse);
         _sync.Changed += onChanged;
         _settings.Changed += onSettings;
+        _sync.Carried += onCarried;
+        _sync.WatchConnections(true);
         _detachPage += () =>
         {
             _sync.Changed -= onChanged;
             _settings.Changed -= onSettings;
+            _sync.Carried -= onCarried;
+            _sync.WatchConnections(false);
             // 离开这一页就不再寻找附近的设备。等待配对的窗口留着：用户多半是走到另一台电脑前去了。
             _sync.BrowseForNearbyDevices(false);
             _syncIsJoining = _syncUsesRecoveryCode = false;
-            _syncRenamedDevice = null;
+            _syncEditedDevice = null;
             if (_sync.Pairing is SyncPairingState.Finished) _sync.CancelPairing();
         };
         Refresh();
@@ -136,20 +154,18 @@ public sealed partial class SettingsWindow
         return GroupWithBadge(
             L("跨设备剪贴板", "Clipboard Across Devices"),
             // 首次监听端口时 Windows 会弹出防火墙询问，mac 没有这一步。
-            L("内容在你的电脑之间直接传送，全程加密，不经过我们的服务器。电脑要在同一个局域网里，或者都装了 Tailscale 之类的组网工具。Windows 询问是否允许 PastePlus 通过防火墙时，请选择允许。",
-              "Content goes directly between your computers, end-to-end encrypted, never through our servers. The computers need to be on the same local network, or on Tailscale or a similar VPN. If Windows asks whether to let PastePlus through the firewall, choose Allow."),
+            L("Windows 询问是否允许 PastePlus 通过防火墙时，请选择允许。", "If Windows asks whether to let PastePlus through the firewall, choose Allow."),
             showNewBadge: IsFeatureUnseen(FeatureBadgeCatalog.DeviceSyncId), help: null, content);
     }
 
-    private StackPanel BuildSyncJoin(out SyncPart nearby, Action render)
+    private StackPanel BuildSyncJoin(SyncPart part, Action render)
     {
         var error = SyncErrorText();
-        nearby = new SyncPart(() => _sync.Nearby, BuildSyncNearby);
         var page = new StackPanel { Spacing = 20 };
         page.Children.Add(Group(
             L("加入已有的设备", "Join Existing Devices"),
             L("先在已经开始同步的电脑上打开「设置 › 同步」，点「添加设备」，它就会出现在上面。", "On a computer that already syncs, open Settings › Sync and click Add Device. It will appear above."),
-            nearby.Host,
+            part.Nested(() => _sync.Nearby, _ => BuildSyncNearby()),
             SyncInputRow(L("找不到？输入它的地址", "Not listed? Enter its address"), L("连接", "Connect"), text =>
             {
                 if (ParseSyncAddress(text, error) is not { } endpoint) return false;
@@ -183,8 +199,11 @@ public sealed partial class SettingsWindow
         foreach (var device in _sync.Nearby)
         {
             if (list.Children.Count > 0) list.Children.Add(SettingsDivider());
-            list.Children.Add(SyncDeviceRow(device.Platform, isOnline: true, SyncDeviceName(device.Name),
-                ActionButton(L("连接", "Connect"), accent: true, () => _sync.PairWithNearby(device.Id))));
+            var icon = Glyph(device.Platform == SyncPlatform.Mac ? Icons.Laptop : Icons.Desktop, 15, _palette.TextSecondary);
+            var row = SyncLine(SyncIconAndText(SyncIconBox(icon), Label(device.Name, 13, _palette.TextPrimary, FontWeights.Medium)),
+                ActionButton(L("连接", "Connect"), accent: true, () => _sync.PairWithNearby(device.Id)));
+            row.Padding = new Thickness(16, 9, 16, 9);
+            list.Children.Add(row);
         }
         return list;
     }
@@ -349,9 +368,11 @@ public sealed partial class SettingsWindow
         return list;
     }
 
-    private Border BuildSyncOverview(out TextBlock summary)
+    private Border BuildSyncOverview(SyncPart part)
     {
-        summary = SyncDetail(SyncSummary());
+        // 开关本身不随状态重建，只更新下面的说明，否则拨动的动画会被打断。
+        var summary = SyncDetail("");
+        part.OnRefresh(() => summary.Text = SyncSummary());
         var row = Row(L("同步剪贴板", "Sync Clipboard"), null, Toggle(IsSyncOn, on => UpdateSync(sync => sync with { IsEnabled = on })));
         ((StackPanel)row.Children[0]).Children.Add(summary);
         var card = Card(row);
@@ -365,120 +386,120 @@ public sealed partial class SettingsWindow
     {
         if (!IsSyncOn) return L("已关闭，不会连接任何设备", "Off. No devices are connected.");
         var status = _sync.Status;
-        var online = status.Devices.Count(device => device.Connection != SyncConnection.Offline);
+        var online = status.Devices.Count(device => device.IsConnected);
         if (online > 0) return L($"已连接 {online} 台设备", online == 1 ? "1 device connected" : $"{online} devices connected");
         if (status.IsLookingForDevices) return L("正在寻找其他设备，请确认它们开着，并且也打开了同步", "Looking for your other devices. Make sure they're on and syncing.");
-        return status.Devices.Count == 0 ? L("还没有其他设备", "No other devices yet") : L("其他设备都不在线", "Other devices are offline");
+        if (status.Devices.Count == 0) return L("还没有其他设备", "No other devices yet");
+        return status.Devices.Any(device => device.Connection == SyncConnection.Connecting)
+            ? L("正在连接其他设备…", "Connecting to your other devices…") : L("其他设备都不在线", "Other devices are offline");
     }
 
-    private StackPanel BuildSyncDevices(Action render)
+    private StackPanel BuildSyncDevices(SyncPart part, Action render, out SyncDeviceMap map)
     {
-        var status = _sync.Status;
-        var add = ActionButton(L("添加设备", "Add Device"), accent: status.Devices.Count == 0 && !status.IsLookingForDevices, _sync.OpenPairingWindow);
-        add.IsEnabled = IsSyncOn && CanStartPairing;
+        var devices = new SyncDeviceMap(_palette, edit: (id, _) =>
+        {
+            _syncEditedDevice = _syncEditedDevice == id ? null : id;
+            render();
+        }, remove: device =>
+        {
+            if (MessageBoxes.Confirm(Hwnd, L($"移除「{device.Name}」？", $"Remove “{device.Name}”?"), L(
+                "它会收不到之后的内容，恢复码也会更换。已经同步到它上面的内容收不回来。",
+                "It won't receive anything new, and the recovery code will change. Content already synced to it can't be taken back."))) _sync.Remove(device.Id);
+        });
+        map = devices;
+        part.OnRefresh(() => devices.Update(_sync.Status, IsSyncOn, isWaiting: _sync.Pairing is SyncPairingState.Hosting || IsSyncOn && _sync.Status.IsLookingForDevices));
+        RepeatWhileShown(devices.Element, TimeSpan.FromSeconds(30), devices.RefreshTimes);
+
         var title = GroupHeader(L("我的设备", "My Devices"), help: L(
             "另一台连不上这台时，请在 Windows 安全中心的「防火墙和网络保护 › 允许应用通过防火墙」里勾选 PastePlus。",
             "If another computer can't reach this one, allow PastePlus in Windows Security › Firewall & network protection › Allow an app through firewall."));
-
-        var rows = new StackPanel();
-        var details = new List<(TextBlock Label, SyncDeviceStatus Device)>();
-        rows.Children.Add(SyncDeviceRow(status.DeviceId, status.DeviceName, SyncPlatform.Windows, IsSyncOn, SyncDetail(L("这台电脑", "This computer")), isSelf: true, render));
-        foreach (var device in status.Devices)
+        var add = part.Nested(() => (_sync.Status.Devices.Count == 0 && !_sync.Status.IsLookingForDevices, IsSyncOn && CanStartPairing), _ =>
         {
-            var detail = SyncDetail(Describe(device));
-            details.Add((detail, device));
-            rows.Children.Add(SettingsDivider());
-            rows.Children.Add(SyncDeviceRow(device.Id, device.Name, device.Platform, device.Connection != SyncConnection.Offline, detail, isSelf: false, render));
-        }
-        var group = new StackPanel { Spacing = 8, Children = { SyncLine(title, add), Card(rows) } };
-        // 「刚刚还连着」「5 分钟前」会随时间变化。
-        RepeatWhileShown(group, TimeSpan.FromSeconds(30), () => details.ForEach(item => item.Label.Text = Describe(item.Device)));
-        RegisterSearchTarget("sync_devices", group);
-        return group;
-    }
-
-    /// <summary>mac 把这一行放在设备列表里。这里单独成块，设备上下线时不会打断正在输入的地址。</summary>
-    private StackPanel BuildSyncManualAddress()
-    {
-        var error = SyncErrorText();
-        return new StackPanel
+            var button = ActionButton(L("添加设备", "Add Device"), accent: _sync.Status.Devices.Count == 0 && !_sync.Status.IsLookingForDevices, _sync.OpenPairingWindow);
+            button.IsEnabled = IsSyncOn && CanStartPairing;
+            return button;
+        });
+        var group = new StackPanel
         {
             Spacing = 8,
             Children =
             {
-                Card(SyncInputRow(L("连不上？输入另一台的地址", "Can't connect? Enter its address"), L("连接", "Connect"), text =>
+                SyncLine(title, add),
+                Card(new StackPanel
+                {
+                    Children =
+                    {
+                        devices.Element,
+                        part.Nested(() => _syncEditedDevice, editor => BuildSyncEditor(editor, render)),
+                        part.Nested(() => IsSyncOn && (_sync.Status.IsLookingForDevices || _sync.Status.Devices.Any(device => device.Connection == SyncConnection.Offline)) ? true : null,
+                            _ => BuildSyncManualAddress()),
+                    },
+                }),
+            },
+        };
+        RegisterSearchTarget("sync_devices", group);
+        return group;
+    }
+
+    /// <summary>改名字、换颜色的一条，出现在设备图下面。颜色点了就生效，名字按「完成」才改。</summary>
+    private StackPanel BuildSyncEditor(SyncPart part, Action render)
+    {
+        var id = _syncEditedDevice!;
+        var status = _sync.Status;
+        SyncDeviceStatus? Device() => _sync.Status.Devices.FirstOrDefault(device => device.Id == id);
+        var input = new TextBox { Text = Device()?.Name ?? status.DeviceName, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 210 };
+        AutomationProperties.SetName(input, L("设备名称", "Device Name"));
+        void Finish(bool isRenaming)
+        {
+            if (isRenaming) _sync.Rename(id, input.Text);
+            _syncEditedDevice = null;
+            render();
+        }
+        OnEnter(input, () => Finish(true));
+        input.KeyDown += (_, args) =>
+        {
+            if (args.Key != VirtualKey.Escape) return;
+            args.Handled = true;
+            Finish(false);
+        };
+        input.Loaded += (_, _) =>
+        {
+            input.Focus(FocusState.Programmatic);
+            input.SelectAll();
+        };
+        var swatches = new PaletteSwatches(_palette, SyncDeviceColor.Count, Color(), color => _sync.SetColor(id, color));
+        part.OnRefresh(() => swatches.Selected = Color());
+        int Color() => Device()?.Color ?? _sync.Status.DeviceColor;
+
+        var row = new Grid { ColumnSpacing = 14, Padding = new Thickness(16, 11, 16, 11) };
+        FrameworkElement[] cells = [input, swatches.Element, ActionButton(L("完成", "Done"), accent: true, () => Finish(true))];
+        for (var column = 0; column < cells.Length; column++)
+        {
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = column == 0 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
+            Grid.SetColumn(cells[column], column);
+            row.Children.Add(cells[column]);
+        }
+        return new StackPanel { Children = { SettingsDivider(), row } };
+    }
+
+    private StackPanel BuildSyncManualAddress()
+    {
+        var error = SyncErrorText();
+        error.Margin = new Thickness(16, 0, 16, 10);
+        return new StackPanel
+        {
+            Children =
+            {
+                SettingsDivider(),
+                SyncInputRow(L("连不上？输入另一台的地址", "Can't connect? Enter its address"), L("连接", "Connect"), text =>
                 {
                     if (ParseSyncAddress(text, error) is not { } endpoint) return false;
                     _sync.Connect(endpoint);
                     return true;
-                })),
+                }),
                 error,
             },
         };
-    }
-
-    private static string Describe(SyncDeviceStatus device)
-    {
-        switch (device.Connection)
-        {
-            case SyncConnection.Lan: return L("已连接 · 局域网", "Connected · Local network");
-            case SyncConnection.Tailscale: return L("已连接 · 通过 Tailscale", "Connected · Through Tailscale");
-            case SyncConnection.Other: return L("已连接", "Connected");
-            default:
-                if (device.LastSeen is not { } lastSeen) return L("还没有连上过", "Not connected yet");
-                var now = DateTimeOffset.UtcNow;
-                if (now - lastSeen < TimeSpan.FromMinutes(1)) return L("离线 · 刚刚还连着", "Offline · Connected moments ago");
-                var ago = TimeLabel.Format(lastSeen, now);
-                return L($"离线 · 上次连接：{ago}", $"Offline · Last connected {ago}");
-        }
-    }
-
-    private Grid SyncDeviceRow(string id, string name, SyncPlatform platform, bool isOnline, TextBlock detail, bool isSelf, Action render)
-    {
-        void StopRenaming()
-        {
-            _syncRenamedDevice = null;
-            render();
-        }
-        if (_syncRenamedDevice == id)
-        {
-            var input = new TextBox { Text = name, VerticalAlignment = VerticalAlignment.Center };
-            AutomationProperties.SetName(input, L("设备名称", "Device Name"));
-            void Finish()
-            {
-                _sync.Rename(id, input.Text);
-                StopRenaming();
-            }
-            OnEnter(input, Finish);
-            input.KeyDown += (_, args) =>
-            {
-                if (args.Key != VirtualKey.Escape) return;
-                args.Handled = true;
-                StopRenaming();
-            };
-            input.Loaded += (_, _) =>
-            {
-                input.Focus(FocusState.Programmatic);
-                input.SelectAll();
-            };
-            return SyncDeviceRow(platform, isOnline, input, ActionButton(L("完成", "Done"), accent: false, Finish));
-        }
-
-        var rename = ToolButton(_palette, Icons.Edit, L("改名", "Rename"), () =>
-        {
-            _syncRenamedDevice = id;
-            render();
-        });
-        var texts = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { SyncDeviceName(name), detail } };
-        if (isSelf) return SyncDeviceRow(platform, isOnline, texts, rename);
-        var remove = ToolButton(_palette, Icons.Delete, L("移除", "Remove"), () =>
-        {
-            if (MessageBoxes.Confirm(Hwnd, L($"移除「{name}」？", $"Remove “{name}”?"), L(
-                "它会收不到之后的内容，恢复码也会更换。已经同步到它上面的内容收不回来。",
-                "It won't receive anything new, and the recovery code will change. Content already synced to it can't be taken back."))) _sync.Remove(id);
-        });
-        remove.IsEnabled = IsSyncOn;
-        return SyncDeviceRow(platform, isOnline, texts, rename, remove);
     }
 
     private StackPanel BuildSyncClipboardOptions()
@@ -527,12 +548,12 @@ public sealed partial class SettingsWindow
 
     private StackPanel BuildSyncRecovery()
     {
-        var isShown = false;
-        var code = Label(HiddenRecoveryCode, 12.5, _palette.TextDim, FontWeights.Medium);
+        var code = Label("", 12.5, _palette.TextPrimary, FontWeights.Medium);
         code.FontFamily = new FontFamily("Cascadia Mono, Consolas");
         code.TextWrapping = TextWrapping.Wrap;
         code.IsTextSelectionEnabled = true;
-        code.VerticalAlignment = VerticalAlignment.Center;
+        code.Margin = new Thickness(16, 0, 16, 11);
+        code.Visibility = Visibility.Collapsed;
         AutomationProperties.SetName(code, L("恢复码", "Recovery Code"));
 
         Button show = null!, copy = null!;
@@ -540,11 +561,10 @@ public sealed partial class SettingsWindow
         {
             try
             {
-                var value = isShown ? null : await _sync.RecoveryCodeAsync();
-                isShown = value is not null;
-                code.Text = value ?? HiddenRecoveryCode;
-                code.Foreground = Palette.Brush(isShown ? _palette.TextPrimary : _palette.TextDim);
-                SetButtonText(show, isShown ? L("隐藏", "Hide") : L("显示", "Show"));
+                var value = code.Visibility == Visibility.Visible ? null : await _sync.RecoveryCodeAsync();
+                code.Text = value ?? "";
+                code.Visibility = value is null ? Visibility.Collapsed : Visibility.Visible;
+                SetButtonText(show, value is null ? L("显示", "Show") : L("隐藏", "Hide"));
             }
             catch (Exception error) { Log.Error("显示恢复码失败", error); }
         });
@@ -559,24 +579,69 @@ public sealed partial class SettingsWindow
             }
             catch (Exception error) { Log.Error("复制恢复码失败", error); }
         });
-        var line = SyncLine(code, Buttons(show, copy));
-        line.Padding = new Thickness(16, 9, 16, 9);
+        var row = Row(L("不核对数字也能加入", "Join Without Comparing Numbers"), L("另一台电脑不在手边时，新电脑用恢复码就能加入", "For when your other computers are out of reach"), Buttons(show, copy));
 
         var group = Group(
             L("恢复码", "Recovery Code"),
-            L("用它可以在新电脑上直接加入。拿到它的人能读到你同步的内容，请像密码一样保管。移除设备后恢复码会更换。",
-              "Use it to join from a new computer. Anyone who has it can read what you sync, so keep it like a password. It changes when you remove a device."),
-            line,
-            Row(L("退出同步", "Leave Sync"), L("只影响这台电脑，历史记录都会保留", "Only affects this computer. Your history is kept."),
-                ActionButton(L("退出…", "Leave…"), accent: false, () =>
-                {
-                    if (MessageBoxes.Confirm(Hwnd, L("退出同步？", "Leave sync?"), _sync.Status.Devices.Count == 0
-                        ? L("这是唯一的设备，退出后恢复码作废。", "This is the only device, so the recovery code will stop working.")
-                        : L("这台电脑会忘掉同步密钥和设备名单，其他设备之间照常同步。",
-                            "This computer will forget the sync key and device list. Other devices keep syncing with each other."))) _sync.LeaveSpace();
-                })));
+            L("在新电脑上打开「设置 › 同步」，依次点「加入已有的设备」「改用恢复码」，再输入它。拿到它的人能读到你同步的内容，请像密码一样保管。移除设备后恢复码会更换。",
+              "On the new computer, open Settings › Sync, click Join Existing Devices, then Use a Recovery Code, and enter it. Anyone who has it can read what you sync, so keep it like a password. It changes when you remove a device."),
+            new StackPanel { Children = { row, code } });
         RegisterSearchTarget("sync_recovery", group);
         return group;
+    }
+
+    private Border BuildSyncLeaving() => Card(
+        Row(L("退出同步", "Leave Sync"), L("只影响这台电脑，历史记录都会保留", "Only affects this computer. Your history is kept."),
+            ActionButton(L("退出…", "Leave…"), accent: false, () =>
+            {
+                if (MessageBoxes.Confirm(Hwnd, L("退出同步？", "Leave sync?"), _sync.Status.Devices.Count == 0
+                    ? L("这是唯一的设备，退出后恢复码作废。", "This is the only device, so the recovery code will stop working.")
+                    : L("这台电脑会忘掉同步密钥和设备名单，其他设备之间照常同步。",
+                        "This computer will forget the sync key and device list. Other devices keep syncing with each other."))) _sync.LeaveSpace();
+            })));
+
+    /// <summary>开始同步前后都能看到：能用哪些网络、内容经过哪里。</summary>
+    private void BuildSyncExplanation(StackPanel page)
+    {
+        var network = Group(
+            L("支持的连接方式", "Supported Connections"),
+            L("暂不支持通过服务器中转、用 iCloud 或网盘同步，也还没有手机版。", "Relay servers, iCloud or cloud drives, and phones aren't supported yet."),
+            SyncFact(Icons.Wifi, L("同一个局域网", "Same Local Network"),
+                L("连着同一个路由器就行，Wi-Fi 和网线都可以。自动找到对方，速度最快。", "Wi-Fi or cable, on the same router. Computers find each other automatically, and it's the fastest.")),
+            SyncFact(Icons.Network, L("Tailscale、ZeroTier 等组网工具", "Tailscale, ZeroTier and Similar"),
+                L("一台在家、一台在公司也能同步。两台都要登录同一个网络，第一次连接时输入对方的地址。", "Works between home and office. Both computers must be on the same network there. Enter the other one's address the first time.")));
+        var security = Group(
+            L("安全与隐私", "Security & Privacy"), null,
+            SyncFact(Icons.Arrow, L("不经过我们的服务器", "Never Through Our Servers"),
+                L("内容在你的电脑之间直接传送。我们没有同步服务器，也不保存副本，不用注册账号。", "Content goes directly between your computers. We run no sync server, keep no copies, and need no account.")),
+            SyncFact(Icons.Lock, L("端到端加密", "End-to-End Encrypted"),
+                L("只有加入同步的电脑能解开，密钥只保存在这些电脑上。", "Only computers you've added can read it. The keys stay on those computers.")),
+            SyncFact(Icons.Globe, L("用 Tailscale 时可能经过它的服务器", "Tailscale May Use Its Own Servers"),
+                L("两台电脑没法直接连上时，Tailscale 会用自己的服务器中转。经过那里的是加密后的内容，它看不到。", "If your computers can't reach each other directly, Tailscale relays through its servers. What passes through is already encrypted, so it can't be read there.")));
+        RegisterSearchTarget("sync_network", network);
+        RegisterSearchTarget("sync_security", security);
+        page.Children.Add(network);
+        page.Children.Add(security);
+    }
+
+    private Grid SyncFact(string glyph, string title, string detail)
+    {
+        var icon = SyncIconBox(Glyph(glyph, 15, _palette.TextSecondary));
+        var texts = new StackPanel { Spacing = 3, Children = { Label(title, 13, _palette.TextPrimary, FontWeights.Medium), SyncDetail(detail) } };
+        var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(16, 10, 16, 10) };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        icon.VerticalAlignment = VerticalAlignment.Top;
+        row.Children.Add(icon);
+        Grid.SetColumn(texts, 1);
+        row.Children.Add(texts);
+        return row;
+    }
+
+    private Border SyncIconBox(FontIcon icon)
+    {
+        (icon.HorizontalAlignment, icon.VerticalAlignment) = (HorizontalAlignment.Center, VerticalAlignment.Center);
+        return new Border { Width = 30, Height = 30, CornerRadius = new CornerRadius(Math.Min(8, _palette.ControlCorner)), Background = Palette.Brush(_palette.BgHighlight), Child = icon };
     }
 
     // ───────────── 小部件 ─────────────
@@ -592,13 +657,6 @@ public sealed partial class SettingsWindow
     {
         var label = Label(text, 11, _palette.TextMuted, FontWeights.Medium);
         label.TextWrapping = TextWrapping.Wrap;
-        return label;
-    }
-
-    private TextBlock SyncDeviceName(string name)
-    {
-        var label = Label(name, 13, _palette.TextPrimary, FontWeights.Medium);
-        label.VerticalAlignment = VerticalAlignment.Center;
         return label;
     }
 
@@ -690,35 +748,5 @@ public sealed partial class SettingsWindow
             timer.Start();
         };
         element.Unloaded += (_, _) => timer?.Dispose();
-    }
-
-    private Grid SyncDeviceRow(SyncPlatform platform, bool isOnline, FrameworkElement content, params FrameworkElement[] actions)
-    {
-        var icon = new Grid
-        {
-            Width = 30, Height = 30,
-            Children =
-            {
-                new Border
-                {
-                    CornerRadius = new CornerRadius(Math.Min(8, _palette.ControlCorner)), Background = Palette.Brush(_palette.BgHighlight),
-                    Child = Glyph(platform == SyncPlatform.Mac ? Icons.Laptop : Icons.Desktop, 15, _palette.TextSecondary),
-                },
-                new Ellipse
-                {
-                    Width = 10, Height = 10, Margin = new Thickness(0, 0, -3, -3), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
-                    Fill = Palette.Brush(isOnline ? _palette.Success : _palette.TextDim), Stroke = Palette.Brush(_palette.BgElevated), StrokeThickness = 1.5,
-                },
-            },
-        };
-        var line = SyncLine(content, Buttons(actions));
-        var row = new Grid { ColumnSpacing = 12, MinHeight = 48, Padding = new Thickness(16, 8, 16, 8) };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        icon.VerticalAlignment = VerticalAlignment.Center;
-        row.Children.Add(icon);
-        Grid.SetColumn(line, 1);
-        row.Children.Add(line);
-        return row;
     }
 }

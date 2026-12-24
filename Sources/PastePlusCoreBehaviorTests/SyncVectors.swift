@@ -249,7 +249,7 @@ extension SyncVectors {
 
     private static let sampleDevice = SyncDeviceRecord(
         id: "a1b2c3d4e5f60718", name: "书房的 Mac", renamedAt: 5, platform: .mac, publicKey: Data(repeating: 3, count: 32),
-        addedAt: 1, addresses: [SyncEndpoint(host: "192.168.1.5")], addressesAt: 9
+        addedAt: 1, addresses: [SyncEndpoint(host: "192.168.1.5")], addressesAt: 9, color: 4, coloredAt: 7
     )
 
     private static func messageSamples() throws -> [String] {
@@ -269,7 +269,7 @@ extension SyncVectors {
                     SyncFileItem(path: "a/run.sh", size: 3, modifiedMillis: 7, isExecutable: true, isQuarantined: true),
                     SyncFileItem(path: "a/link", link: "run.sh"),
                 ]),
-            ], source: .init(app: "Safari")
+            ], source: .init(app: "Safari", id: "com.apple.Safari")
         )
         let samples: [SyncMessage] = [
             .hello(SyncHello(device: device.id, epoch: 3, keyID: "0011223344556677", purpose: .bulk, instance: "ab")),

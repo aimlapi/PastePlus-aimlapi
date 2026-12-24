@@ -20,10 +20,10 @@ struct SyncSettingsView: View {
     @State private var inputError: String?
     @State private var showsRecoveryCode = false
     @State private var didCopyRecoveryCode = false
-    @State private var renamedDevice: String?
+    @State private var editedDevice: String?
     @State private var draftName = ""
     @State private var manualAddress = ""
-    @FocusState private var isNameFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let _ = theme.revision
@@ -35,19 +35,44 @@ struct SyncSettingsView: View {
                 devices
                 clipboardOptions
                 recovery
+                leaving
             } else if sync.pairing == .idle || isFailure(sync.pairing) {
                 if isJoining { join } else { introduction }
             }
+            explanation
         }
-        .onChange(of: isPanelVisible) { _, isVisible in
-            if !isVisible { leavePage() }
+        .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: layout)
+        .onChange(of: isPanelVisible, initial: true) { _, isVisible in
+            isVisible ? sync.watchConnections(true) : leavePage()
         }
         .onDisappear(perform: leavePage)
         .onChange(of: sync.status.isConfigured) { _, isConfigured in
             guard isConfigured else { return }
             isJoining = false
             sync.browseForNearbyDevices(false)
+            sync.watchConnections(isPanelVisible)
         }
+        #if PASTEPLUS_DEBUG_TOOLS
+        .onReceive(NotificationCenter.default.publisher(for: .debugSyncPage)) { page in
+            isJoining = page.userInfo?["joins"] as? Bool ?? false
+            showsRecoveryCode = page.userInfo?["showsRecoveryCode"] as? Bool ?? false
+            editedDevice = page.userInfo?["edits"] as? String
+            draftName = page.userInfo?["name"] as? String ?? ""
+        }
+        #endif
+    }
+
+    /// 这些一变，页面上就有一块要出现、消失或者换位置，用动画过渡。
+    private var layout: [AnyHashable] {
+        let stage = switch sync.pairing {
+        case .idle: 0
+        case .hosting: 1
+        case .connecting: 2
+        case .verifying: 3
+        case .finished: 4
+        case .failed: 5
+        }
+        return [stage, sync.status.isConfigured, isJoining, editedDevice, showsRecoveryCode, sync.status.devices.map(\.id)]
     }
 
     /// 离开这一页就不再寻找附近的设备。等待配对的窗口留着：用户多半是走到另一台电脑前去了。
@@ -55,7 +80,8 @@ struct SyncSettingsView: View {
         sync.browseForNearbyDevices(false)
         isJoining = false
         showsRecoveryCode = false
-        renamedDevice = nil
+        editedDevice = nil
+        sync.watchConnections(false)
         if case .finished = sync.pairing { sync.cancelPairing() }
     }
 
@@ -64,10 +90,6 @@ struct SyncSettingsView: View {
     private var introduction: some View {
         SettingsGroup(
             title: L("跨设备剪贴板", "Clipboard Across Devices"),
-            footer: L(
-                "内容在你的电脑之间直接传送，全程加密，不经过我们的服务器。电脑要在同一个局域网里，或者都装了 Tailscale 之类的组网工具。",
-                "Content goes directly between your computers, end-to-end encrypted, never through our servers. The computers need to be on the same local network, or on Tailscale or a similar VPN."
-            ),
             isNew: appState.settings.settingsGuidance.isFeatureUnseen(FeatureBadgeCatalog.deviceSync)
         ) {
             VStack(alignment: .leading, spacing: 12) {
@@ -121,7 +143,10 @@ struct SyncSettingsView: View {
                 ForEach(sync.nearby) { device in
                     if device.id != sync.nearby.first?.id { SettingsDivider() }
                     HStack(spacing: 12) {
-                        deviceIcon(device.platform, isOnline: true)
+                        AppIcon(
+                            systemName: device.platform == .mac ? "laptopcomputer" : "desktopcomputer", size: .lg, style: .subtleContainer
+                        )
+                        .accessibilityHidden(true)
                         Text(device.name)
                             .font(PanelDesign.bodyFont.weight(.medium))
                             .foregroundStyle(PanelDesign.textPrimary)
@@ -415,12 +440,14 @@ struct SyncSettingsView: View {
 
     private var summary: String {
         guard isEnabled else { return L("已关闭，不会连接任何设备", "Off. No devices are connected.") }
-        let online = sync.status.devices.filter { $0.connection != .offline }.count
+        let online = sync.status.devices.filter(\.connection.isConnected).count
         if online > 0 { return L("已连接 \(online) 台设备", online == 1 ? "1 device connected" : "\(online) devices connected") }
         if sync.status.isLookingForDevices {
             return L("正在寻找其他设备，请确认它们开着，并且也打开了同步", "Looking for your other devices. Make sure they're on and syncing.")
         }
-        return sync.status.devices.isEmpty ? L("还没有其他设备", "No other devices yet") : L("其他设备都不在线", "Other devices are offline")
+        if sync.status.devices.isEmpty { return L("还没有其他设备", "No other devices yet") }
+        return sync.status.devices.contains { $0.connection == .connecting }
+            ? L("正在连接其他设备…", "Connecting to your other devices…") : L("其他设备都不在线", "Other devices are offline")
     }
 
     private var devices: some View {
@@ -435,16 +462,20 @@ struct SyncSettingsView: View {
                 .disabled(!isEnabled || !(sync.pairing == .idle || isFailure(sync.pairing)))
             }
             SettingsGroup {
-                deviceRow(
-                    id: sync.status.deviceID, name: sync.status.deviceName, platform: .mac, isOnline: isEnabled,
-                    detail: { _ in L("这台电脑", "This computer") }, isSelf: true
+                SyncDeviceMap(
+                    sync: sync, isEnabled: isEnabled, editedDevice: editedDevice,
+                    onEdit: { id, name in (draftName, editedDevice) = (name, editedDevice == id ? nil : id) },
+                    onRemove: { confirmRemoval(id: $0.id, name: $0.name) }
                 )
-                ForEach(sync.status.devices) { device in
+                if let editedDevice {
                     SettingsDivider()
-                    deviceRow(
-                        id: device.id, name: device.name, platform: device.platform, isOnline: device.connection != .offline,
-                        detail: { Self.describe(device, now: $0) }, isSelf: false
+                    SyncDeviceEditor(
+                        name: $draftName, color: color(of: editedDevice),
+                        onColor: { sync.setColor($0, of: editedDevice) }, onDone: finishEditing,
+                        onCancel: { self.editedDevice = nil }
                     )
+                    .id(editedDevice)
+                    .transition(.opacity)
                 }
                 if isEnabled, sync.status.isLookingForDevices || sync.status.devices.contains(where: { $0.connection == .offline }) {
                     SettingsDivider()
@@ -463,76 +494,13 @@ struct SyncSettingsView: View {
         .id("sync_devices")
     }
 
-    private static func describe(_ device: SyncDeviceStatus, now: Date) -> String {
-        switch device.connection {
-        case .lan: return L("已连接 · 局域网", "Connected · Local network")
-        case .tailscale: return L("已连接 · 通过 Tailscale", "Connected · Through Tailscale")
-        case .other: return L("已连接", "Connected")
-        case .offline:
-            guard let lastSeen = device.lastSeen else { return L("还没有连上过", "Not connected yet") }
-            guard now.timeIntervalSince(lastSeen) > 60 else { return L("离线 · 刚刚还连着", "Offline · Connected moments ago") }
-            let formatter = RelativeDateTimeFormatter()
-            formatter.locale = AppLocalization.locale
-            let ago = formatter.localizedString(for: lastSeen, relativeTo: now)
-            return L("离线 · 上次连接：\(ago)", "Offline · Last connected \(ago)")
-        }
+    private func color(of id: String) -> Int {
+        id == sync.status.deviceID ? sync.status.deviceColor : sync.status.devices.first { $0.id == id }?.color ?? 0
     }
 
-    private func deviceIcon(_ platform: SyncPlatform, isOnline: Bool) -> some View {
-        AppIcon(systemName: platform == .mac ? "laptopcomputer" : "desktopcomputer", size: .lg, style: .subtleContainer)
-            .overlay(alignment: .bottomTrailing) {
-                Circle()
-                    .fill(isOnline ? PanelDesign.success : PanelDesign.textDim)
-                    .frame(width: 8, height: 8)
-                    .overlay(Circle().stroke(PanelDesign.settingsGroup, lineWidth: 1.5))
-                    .offset(x: 2, y: 2)
-            }
-            .accessibilityHidden(true)
-    }
-
-    private func deviceRow(
-        id: String, name: String, platform: SyncPlatform, isOnline: Bool, detail: @escaping (Date) -> String, isSelf: Bool
-    ) -> some View {
-        HStack(spacing: 12) {
-            deviceIcon(platform, isOnline: isOnline)
-            if renamedDevice == id {
-                TextField(L("设备名称", "Device Name"), text: $draftName)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($isNameFocused)
-                    .onSubmit(finishRenaming)
-                    .onExitCommand { renamedDevice = nil }
-                Button(L("完成", "Done"), action: finishRenaming)
-                    .buttonStyle(CapsuleActionButtonStyle())
-            } else {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(name)
-                        .font(PanelDesign.bodyFont.weight(.medium))
-                        .foregroundStyle(PanelDesign.textPrimary)
-                        .lineLimit(1)
-                    // 「刚刚还连着」「5 分钟前」会随时间变化。
-                    TimelineView(.periodic(from: .now, by: 30)) { context in Text(detail(context.date)) }
-                        .font(PanelDesign.captionFont)
-                        .foregroundStyle(PanelDesign.textMuted)
-                }
-                Spacer(minLength: 8)
-                PanelToolbarIconButton(systemName: "pencil", helpText: L("改名", "Rename")) {
-                    (draftName, renamedDevice) = (name, id)
-                    isNameFocused = true
-                }
-                if !isSelf {
-                    PanelToolbarIconButton(systemName: "trash", helpText: L("移除", "Remove")) { confirmRemoval(id: id, name: name) }
-                        .disabled(!isEnabled)
-                }
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .frame(minHeight: 48)
-    }
-
-    private func finishRenaming() {
-        if let renamedDevice { sync.rename(device: renamedDevice, to: draftName) }
-        renamedDevice = nil
+    private func finishEditing() {
+        if let editedDevice { sync.rename(device: editedDevice, to: draftName) }
+        editedDevice = nil
     }
 
     private func confirmRemoval(id: String, name: String) {
@@ -605,27 +573,40 @@ struct SyncSettingsView: View {
         SettingsGroup(
             title: L("恢复码", "Recovery Code"),
             footer: L(
-                "用它可以在新电脑上直接加入。拿到它的人能读到你同步的内容，请像密码一样保管。移除设备后恢复码会更换。",
-                "Use it to join from a new computer. Anyone who has it can read what you sync, so keep it like a password. It changes when you remove a device."
+                "在新电脑上打开“设置 → 同步”，依次点“加入已有的设备”“改用恢复码”，再输入它。拿到它的人能读到你同步的内容，请像密码一样保管。移除设备后恢复码会更换。",
+                "On the new computer, open Settings → Sync, click Join Existing Devices, then Use a Recovery Code, and enter it. Anyone who has it can read what you sync, so keep it like a password. It changes when you remove a device."
             )
         ) {
-            HStack(spacing: 8) {
-                Text(showsRecoveryCode ? sync.recoveryCode ?? "" : "••••-••••-••••-••••-••••-••••-••••-••••")
-                    .font(.system(size: 12.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(showsRecoveryCode ? PanelDesign.textPrimary : PanelDesign.textDim)
-                    .textSelection(.enabled)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                Spacer(minLength: 8)
-                Button(showsRecoveryCode ? L("隐藏", "Hide") : L("显示", "Show")) { showsRecoveryCode.toggle() }
-                    .buttonStyle(CapsuleActionButtonStyle())
-                Button(didCopyRecoveryCode ? L("已复制", "Copied") : L("复制", "Copy"), action: copyRecoveryCode)
-                    .buttonStyle(CapsuleActionButtonStyle())
+            VStack(alignment: .leading, spacing: 0) {
+                SettingsRow(
+                    title: L("不核对数字也能加入", "Join Without Comparing Numbers"),
+                    detail: L("另一台电脑不在手边时，新电脑用恢复码就能加入", "For when your other computers are out of reach"),
+                    isHighlighted: highlightedTargetID == "sync_recovery"
+                ) {
+                    HStack(spacing: 8) {
+                        Button(showsRecoveryCode ? L("隐藏", "Hide") : L("显示", "Show")) { showsRecoveryCode.toggle() }
+                            .buttonStyle(CapsuleActionButtonStyle())
+                        Button(didCopyRecoveryCode ? L("已复制", "Copied") : L("复制", "Copy"), action: copyRecoveryCode)
+                            .buttonStyle(CapsuleActionButtonStyle())
+                    }
+                }
+                if showsRecoveryCode {
+                    Text(sync.recoveryCode ?? "")
+                        .font(.system(size: 12.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(PanelDesign.textPrimary)
+                        .textSelection(.enabled)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 11)
+                }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 9)
             .id("sync_recovery")
-            SettingsDivider()
+        }
+    }
+
+    private var leaving: some View {
+        SettingsGroup {
             SettingsRow(
                 title: L("退出同步", "Leave Sync"),
                 detail: L("只影响这台电脑，历史记录都会保留", "Only affects this computer. Your history is kept.")
@@ -634,6 +615,65 @@ struct SyncSettingsView: View {
                     .buttonStyle(CapsuleActionButtonStyle())
             }
         }
+    }
+
+    @ViewBuilder
+    private var explanation: some View {
+        SettingsGroup(
+            title: L("支持的连接方式", "Supported Connections"),
+            footer: L(
+                "暂不支持通过服务器中转、用 iCloud 或网盘同步，也还没有手机版。",
+                "Relay servers, iCloud or cloud drives, and phones aren't supported yet."
+            )
+        ) {
+            fact(
+                "wifi", L("同一个局域网", "Same Local Network"),
+                L("连着同一个路由器就行，Wi-Fi 和网线都可以。自动找到对方，速度最快。", "Wi-Fi or cable, on the same router. Computers find each other automatically, and it's the fastest.")
+            )
+            SettingsDivider()
+            fact(
+                "point.3.connected.trianglepath.dotted", L("Tailscale、ZeroTier 等组网工具", "Tailscale, ZeroTier and Similar"),
+                L("一台在家、一台在公司也能同步。两台都要登录同一个网络，第一次连接时输入对方的地址。", "Works between home and office. Both computers must be on the same network there. Enter the other one's address the first time.")
+            )
+        }
+        .id("sync_network")
+        SettingsGroup(title: L("安全与隐私", "Security & Privacy")) {
+            fact(
+                "arrow.left.and.right", L("不经过我们的服务器", "Never Through Our Servers"),
+                L("内容在你的电脑之间直接传送。我们没有同步服务器，也不保存副本，不用注册账号。", "Content goes directly between your computers. We run no sync server, keep no copies, and need no account.")
+            )
+            SettingsDivider()
+            fact(
+                "lock", L("端到端加密", "End-to-End Encrypted"),
+                L("只有加入同步的电脑能解开，密钥只保存在这些电脑上。", "Only computers you've added can read it. The keys stay on those computers.")
+            )
+            SettingsDivider()
+            fact(
+                "globe", L("用 Tailscale 时可能经过它的服务器", "Tailscale May Use Its Own Servers"),
+                L("两台电脑没法直接连上时，Tailscale 会用自己的服务器中转。经过那里的是加密后的内容，它看不到。", "If your computers can't reach each other directly, Tailscale relays through its servers. What passes through is already encrypted, so it can't be read there.")
+            )
+        }
+        .id("sync_security")
+    }
+
+    private func fact(_ symbol: String, _ title: String, _ detail: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            AppIcon(systemName: symbol, size: .lg, style: .subtleContainer, foregroundColor: PanelDesign.textSecondary)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(PanelDesign.bodyFont.weight(.medium))
+                    .foregroundStyle(PanelDesign.textPrimary)
+                Text(detail)
+                    .font(PanelDesign.captionFont)
+                    .foregroundStyle(PanelDesign.textMuted)
+                    .lineSpacing(1.5)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .accessibilityElement(children: .combine)
     }
 
     private func copyRecoveryCode() {

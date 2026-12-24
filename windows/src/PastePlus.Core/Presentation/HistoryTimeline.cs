@@ -22,7 +22,7 @@ public sealed class HistoryTimeline
         _isSearching = needle.Length > 0;
         _waiting = [.. incoming
             .Where(item => !query.FavoritesOnly && Matches(item.Kind, query.Filter)
-                && SearchText.Matches(needle, SearchText.Normalize($"{item.Title} {item.Source}")))
+                && SearchText.Matches(needle, SearchText.Normalize($"{item.Title} {item.Source.Label}")))
             .OrderByDescending(item => item.StartedAt)];
     }
 

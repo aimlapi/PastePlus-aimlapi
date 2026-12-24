@@ -14,11 +14,11 @@ public static class RecordLabels
         _ => ColorOf(record) is null ? L("文本", "Text") : L("颜色", "Color"),
     };
 
-    /// <summary>卡片左下角的来源应用名。部分程序的文件描述就是 exe 文件名，显示时去掉 .exe。</summary>
-    public static string Source(ClipboardRecord record)
+    /// <summary>来源应用的名字，没有记录时是 null。部分程序的文件描述就是 exe 文件名，显示时去掉 .exe。</summary>
+    public static string? AppName(string? recorded)
     {
-        var name = record.SourceName?.Trim();
-        if (string.IsNullOrEmpty(name)) return L("未知来源", "Unknown");
+        var name = recorded?.Trim();
+        if (string.IsNullOrEmpty(name)) return null;
         return name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && name.Length > 4 ? name[..^4] : name;
     }
 

@@ -77,6 +77,7 @@ async Task RunAsync(JsonObject command)
         case "pair": engine!.PairAt(Endpoint()); break;
         case "confirm": engine!.ConfirmPairing(true); break;
         case "rename": engine!.Rename(Text("id")!, Text("name")!); break;
+        case "color": engine!.SetColor(Text("id")!, command["color"]!.GetValue<int>()); break;
         case "remove": engine!.Remove(Text("id")!); break;
         case "accept": engine!.AcceptOffer(SyncTimestamp.Parse(Text("id")!)!.Value); break;
         case "cancel": engine!.CancelTransfer(SyncTimestamp.Parse(Text("id")!)!.Value); break;
@@ -123,12 +124,12 @@ async Task ReadAsync(SyncEngine from)
             case SyncEvent.StatusChanged(var status):
                 Send("status", new()
                 {
-                    ["id"] = status.DeviceId, ["name"] = status.DeviceName, ["isConfigured"] = status.IsConfigured, ["port"] = status.Port,
+                    ["id"] = status.DeviceId, ["name"] = status.DeviceName, ["color"] = status.DeviceColor, ["isConfigured"] = status.IsConfigured, ["port"] = status.Port,
                     ["issues"] = new JsonArray([.. status.Issues.Select(issue => (JsonNode)issue.ToString())]),
                     ["devices"] = new JsonArray([.. status.Devices.Select(device => new JsonObject
                     {
                         ["id"] = device.Id, ["name"] = device.Name, ["platform"] = device.Platform.ToString(),
-                        ["isConnected"] = device.Connection != SyncConnection.Offline,
+                        ["color"] = device.Color, ["isConnected"] = device.IsConnected,
                     })]),
                 });
                 break;
@@ -136,7 +137,7 @@ async Task ReadAsync(SyncEngine from)
                 Send("clip", new()
                 {
                     ["id"] = clip.Id.ToString(), ["fingerprint"] = clip.Fingerprint, ["isCurrent"] = await from.IsCurrentAsync(clip.Id),
-                    ["name"] = clip.DeviceName, ["application"] = clip.Application,
+                    ["name"] = clip.Origin.DeviceName, ["application"] = clip.Origin.Application, ["applicationID"] = clip.Origin.ApplicationId,
                     ["kind"] = clip.Content.Kind.ToString().ToLowerInvariant(), ["text"] = clip.Content.Text, ["url"] = clip.Content.Url,
                     ["html"] = Base64(clip.Content.Html), ["rtf"] = Base64(clip.Content.Rtf), ["native"] = Base64(clip.Content.Native),
                     ["image"] = Base64(clip.Content.Image?.Data), ["imageType"] = clip.Content.Image?.Type,
@@ -144,7 +145,7 @@ async Task ReadAsync(SyncEngine from)
                 });
                 break;
             case SyncEvent.Offered offer:
-                Send("offer", new() { ["id"] = offer.Id.ToString(), ["name"] = offer.DeviceName, ["size"] = offer.Summary.Size });
+                Send("offer", new() { ["id"] = offer.Id.ToString(), ["name"] = offer.Origin.DeviceName, ["size"] = offer.Summary.Size });
                 break;
             case SyncEvent.TransferChanged(var transfer):
                 Send("transfer", new() { ["id"] = transfer.Id.ToString(), ["phase"] = transfer.Phase.ToString(), ["completed"] = transfer.Completed });

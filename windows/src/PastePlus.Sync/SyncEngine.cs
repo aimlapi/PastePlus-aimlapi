@@ -36,6 +36,8 @@ public sealed partial class SyncEngine
     private SyncRelayPolicy _policy;
     private SyncPreferences _preferences;
     private bool _isRunning;
+    /// <summary>用户正看着设备列表，状态要更及时。</summary>
+    private bool _isWatched;
     /// <summary>其他设备可以用来连接本机的地址，以及它们最近一次变化的时间。</summary>
     private IReadOnlyList<SyncEndpoint> _ownEndpoints = [];
     private long _ownEndpointsAt;
@@ -116,25 +118,42 @@ public sealed partial class SyncEngine
     public void Rename(string deviceId, string name)
     {
         var cleaned = CleanName(name);
-        if (cleaned.Length == 0) return;
-        Queue.Post(() =>
-        {
-            var now = SyncClock.WallMillis;
-            var devices = Vault.State.Devices;
-            if (deviceId == Vault.Identity.Id)
-            {
-                (Vault.State.Name, Vault.State.RenamedAt) = (cleaned, now);
-            }
-            else if (devices.FindIndex(device => device.Id == deviceId) is >= 0 and var index)
-            {
-                devices[index] = devices[index] with { Name = cleaned, RenamedAt = now };
-            }
-            SaveSoon();
-            BroadcastInfo();
-            _transport.RefreshAdvertisement();
-            EmitStatus();
-        });
+        if (cleaned.Length > 0) Edit(deviceId, device => device with { Name = cleaned, RenamedAt = SyncClock.WallMillis });
     }
+
+    /// <summary>给设备换一种颜色，所有设备上都跟着变。</summary>
+    public void SetColor(string deviceId, int color) => Edit(deviceId, device => device with { Color = color, ColoredAt = SyncClock.WallMillis });
+
+    private void Edit(string deviceId, Func<SyncDeviceRecord, SyncDeviceRecord> change) => Queue.Post(() =>
+    {
+        var devices = Vault.State.Devices;
+        if (deviceId == Vault.Identity.Id)
+        {
+            Vault.State.DescribeItselfAs(change(SelfRecord));
+        }
+        else if (devices.FindIndex(device => device.Id == deviceId) is >= 0 and var index)
+        {
+            devices[index] = change(devices[index]);
+        }
+        SaveSoon();
+        BroadcastInfo();
+        _transport.RefreshAdvertisement();
+        EmitStatus();
+    });
+
+    /// <summary>设备列表正显示在屏幕上：马上问一遍各台设备还在不在，不在的试着连一次，之后也问得更勤。</summary>
+    public void WatchConnections(bool isWatched) => Queue.Post(() =>
+    {
+        if (_isWatched == isWatched) return;
+        _isWatched = isWatched;
+        if (!isWatched || !_isRunning) return;
+        foreach (var device in Vault.State.Devices.ToList())
+        {
+            var peer = Peer(device.Id);
+            if (peer.Main is { } main) Probe(main, peer); else Dial(device.Id);
+        }
+        DialManualEndpoints();
+    });
 
     /// <summary>移除设备并更换空间密钥。恢复码会随之改变。</summary>
     public void Remove(string deviceId) => Queue.Post(() => RotateKey(deviceId));
@@ -188,7 +207,7 @@ public sealed partial class SyncEngine
 
     private SyncDeviceRecord SelfRecord => new(
         Vault.Identity.Id, Vault.State.Name, Vault.State.RenamedAt, SyncPlatform.Windows,
-        Vault.Identity.PublicKey, Vault.State.JoinedAt, _ownEndpoints, _ownEndpointsAt);
+        Vault.Identity.PublicKey, Vault.State.JoinedAt, _ownEndpoints, _ownEndpointsAt, Vault.State.Color, Vault.State.ColoredAt);
 
     internal void NetworkDidChange()
     {
@@ -212,6 +231,22 @@ public sealed partial class SyncEngine
 
     private string NameOf(string id) => Record(id)?.Name ?? UnknownDevice;
 
+    private Dictionary<string, int> Colors() => SyncDeviceColor.Assign([SelfRecord, .. Vault.State.Devices]);
+
+    private SyncConnection ConnectionTo(string id)
+    {
+        if (!_isRunning || !_peers.TryGetValue(id, out var peer)) return SyncConnection.Offline;
+        var timing = Configuration.Timing;
+        if (peer.Main is { } main)
+        {
+            // 问它没有回音，还不能算断线，但也别说还连着。线路慢时晚几秒很正常，所以多等一会儿再改口。
+            var isInDoubt = main.HasBeenSilent(timing.Doubt * 2) && !peer.IsTransferring(timing.Probe);
+            return isInDoubt ? SyncConnection.Connecting : SyncAddress.Route(main.RemoteHost ?? "");
+        }
+        if (peer.SaidGoodbye) return SyncConnection.Stopped;
+        return SyncClock.Now - peer.LostAt < timing.Reconnecting ? SyncConnection.Connecting : SyncConnection.Offline;
+    }
+
     internal SyncPeer Peer(string id)
     {
         if (!_peers.TryGetValue(id, out var peer)) _peers[id] = peer = new SyncPeer(id);
@@ -232,10 +267,11 @@ public sealed partial class SyncEngine
             var index = state.Devices.FindIndex(device => device.Id == record.Id);
             if (record.Id == Vault.Identity.Id)
             {
-                // 在另一台设备上给本机改了名。
-                if (record.RenamedAt <= state.RenamedAt) continue;
-                (state.Name, state.RenamedAt) = (record.Name, record.RenamedAt);
-                hasChanged = true;
+                // 在另一台设备上给本机改了名、换了颜色。
+                var before = SelfRecord;
+                var own = before.Merge(record, out _);
+                state.DescribeItselfAs(own);
+                hasChanged |= (own.Name, own.Color) != (before.Name, before.Color);
             }
             else if (index >= 0)
             {
@@ -253,6 +289,11 @@ public sealed partial class SyncEngine
         foreach (var id in removed.Take(256).Where(id => id != from && id != Vault.Identity.Id && !state.Removed.Contains(id)).ToList())
         {
             Drop(id);
+            hasChanged = true;
+        }
+        if (SyncDeviceColor.Settle(SelfRecord, state.Devices) is { } settled)
+        {
+            state.DescribeItselfAs(settled);
             hasChanged = true;
         }
         foreach (var name in joined) Emit(new SyncEvent.Notice(SyncNoticeKind.DeviceJoined, name));
@@ -310,16 +351,16 @@ public sealed partial class SyncEngine
 
     internal void EmitStatus()
     {
+        var colors = Colors();
         var status = new SyncStatus(
-            Vault.IsConfigured, _isRunning, Vault.IsConfigured && Vault.State.Epoch == 0, Vault.Identity.Id, Vault.State.Name,
+            Vault.IsConfigured, _isRunning, Vault.IsConfigured && Vault.State.Epoch == 0, Vault.Identity.Id, Vault.State.Name, colors[Vault.Identity.Id],
             [.. Vault.State.Devices.Select(Describe)], [.. _issues], _transport.Port, [.. _ownEndpoints.Select(endpoint => endpoint.Host)]);
         if (status.Equals(_lastStatus)) return;
         _lastStatus = status;
         Emit(new SyncEvent.StatusChanged(status));
 
         SyncDeviceStatus Describe(SyncDeviceRecord record) => new(
-            record.Id, record.Name, record.Platform,
-            _peers.GetValueOrDefault(record.Id)?.Main is { } link ? SyncAddress.Route(link.RemoteHost ?? "") : SyncConnection.Offline,
+            record.Id, record.Name, colors[record.Id], record.Platform, ConnectionTo(record.Id),
             Vault.State.LastSeen.TryGetValue(record.Id, out var seen) ? DateTimeOffset.FromUnixTimeMilliseconds(seen) : null);
     }
 
@@ -400,6 +441,7 @@ public sealed partial class SyncEngine
     {
         var now = SyncClock.Now;
         var timing = Configuration.Timing;
+        var heartbeat = _isWatched ? Math.Min(timing.WatchedHeartbeat, timing.Heartbeat) : timing.Heartbeat;
         foreach (var peer in _peers.Values.ToList())
         {
             foreach (var link in peer.OpenLinks.ToList())
@@ -409,7 +451,7 @@ public sealed partial class SyncEngine
                 {
                     link.Close();
                 }
-                else if (idle >= timing.Heartbeat && (link.Purpose == SyncLinkPurpose.Main || IsBusy(link)))
+                else if (idle >= heartbeat && (link.Purpose == SyncLinkPurpose.Main || IsBusy(link)))
                 {
                     Probe(link, peer);
                 }
@@ -426,6 +468,8 @@ public sealed partial class SyncEngine
         ExpireOutgoing(now);
         SyncBuffer.Trim();
         if (now - _lastCleaning > 3600) CleanReceivedFiles();
+        // 「正在连接」和「离线」的分界只看过了多久，没有别的事情会来提醒。
+        EmitStatus();
     }
 
     /// <summary>

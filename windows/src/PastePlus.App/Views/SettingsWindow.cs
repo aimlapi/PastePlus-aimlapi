@@ -499,7 +499,7 @@ public sealed partial class SettingsWindow : Window
             Grid.SetColumn(dot, 2);
             content.Children.Add(dot);
         }
-        else if (section.Key == "agents")
+        else if (section.Key is "agents" or "sync")
         {
             var beta = NewBadgePill("BETA");
             Grid.SetColumn(beta, 2);
@@ -583,7 +583,7 @@ public sealed partial class SettingsWindow : Window
         var page = new StackPanel { Spacing = 20, MaxWidth = 640, HorizontalAlignment = HorizontalAlignment.Stretch };
         var heading = Label(section.Title, 22, _palette.TextPrimary, FontWeights.SemiBold);
         heading.Margin = new Thickness(0, 0, 0, 2);
-        if (section.Key == "agents")
+        if (section.Key is "agents" or "sync")
         {
             var beta = NewBadgePill("BETA");
             beta.VerticalAlignment = VerticalAlignment.Center;

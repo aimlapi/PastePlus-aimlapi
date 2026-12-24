@@ -24,8 +24,9 @@ internal sealed class IncomingCard : IPanelCard
     private readonly TextBlock _age;
     private readonly TextBlock _amount;
     private readonly TextBlock _outlook;
+    private readonly SourceBadge _source;
 
-    public IncomingCard(IncomingTransfer transfer, DateTimeOffset now, Palette palette, bool hanging)
+    public IncomingCard(IncomingTransfer transfer, DateTimeOffset now, Palette palette, SyncController? sync, bool hanging)
     {
         Transfer = transfer;
         var item = transfer.Item;
@@ -54,14 +55,8 @@ internal sealed class IncomingCard : IPanelCard
             Children = { _ring.Element, name, new StackPanel { Children = { _amount, _outlook } } },
         };
 
-        var device = Glyph(Icons.Desktop, 10, palette.TextDim);
-        var source = Label(item.Source, 10, palette.TextDim, FontWeights.Medium);
-        var footer = new Grid { ColumnSpacing = 4 };
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        Grid.SetColumn(source, 1);
-        footer.Children.Add(device);
-        footer.Children.Add(source);
+        _source = new SourceBadge(item.Source, sync, palette.TextDim, FontWeights.Medium);
+        var footer = _source.Element;
 
         // 悬挂时夹子压在卡片顶部，内容从夹子下沿开始。
         var content = new Grid { Padding = new Thickness(12, hanging ? 10 + ClotheslineLayout.PegClearance - 9 : 10, 12, 10) };
@@ -99,7 +94,7 @@ internal sealed class IncomingCard : IPanelCard
             BorderThickness = new Thickness(1),
             Child = layout,
         };
-        AutomationProperties.SetName(Element, L($"正在接收，{item.Title}，来自 {item.Source}", $"Receiving {item.Title} from {item.Source}"));
+        AutomationProperties.SetName(Element, L($"正在接收，{item.Title}，来自 {item.Source.Label}", $"Receiving {item.Title} from {item.Source.Label}"));
         RefreshTime(now);
 
         static TextBlock Centered(string text, double size, Windows.UI.Color color)
@@ -122,6 +117,7 @@ internal sealed class IncomingCard : IPanelCard
     public void RefreshTime(DateTimeOffset now)
     {
         _age.Text = TimeLabel.Format(Transfer.Item.StartedAt, now);
+        _source.Refresh();
         Refresh();
     }
 
@@ -141,12 +137,14 @@ internal sealed class IncomingCard : IPanelCard
 internal sealed class IncomingTrayItem
 {
     private readonly IncomingTransfer _transfer;
+    private readonly SyncController _sync;
     private readonly Action _refresh;
     private readonly ToolTip _tip = new();
 
-    private IncomingTrayItem(IncomingTransfer transfer, Border element, Action refresh)
+    private IncomingTrayItem(IncomingTransfer transfer, SyncController sync, Border element, Action refresh)
     {
         _transfer = transfer;
+        _sync = sync;
         _refresh = refresh;
         Element = element;
         ToolTipService.SetToolTip(element, _tip);
@@ -160,13 +158,13 @@ internal sealed class IncomingTrayItem
         _refresh();
         var text = string.Join('\n', new[]
         {
-            $"{_transfer.Title} {_transfer.Item.Title}", _transfer.Item.Source, SyncHud.Amount(_transfer.Status), SyncHud.Outlook(_transfer.Status),
+            $"{_transfer.Title} {_transfer.Item.Title}", _sync.Devices.Label(_transfer.Item.Source), SyncHud.Amount(_transfer.Status), SyncHud.Outlook(_transfer.Status),
         }.OfType<string>());
         _tip.Content = text;
         AutomationProperties.SetName(Element, text);
     }
 
-    public static IncomingTrayItem Row(IncomingTransfer transfer, Palette palette)
+    public static IncomingTrayItem Row(IncomingTransfer transfer, Palette palette, SyncController sync)
     {
         var item = transfer.Item;
         var kind = Glyph(item.Kind switch
@@ -175,10 +173,11 @@ internal sealed class IncomingTrayItem
             ClipboardKind.File => Icons.Document,
             _ => Icons.Text,
         }, 13, palette.TextDim);
+        var source = new SourceBadge(item.Source, sync, palette.TextMuted);
         var texts = new StackPanel
         {
             Spacing = 4, VerticalAlignment = VerticalAlignment.Center,
-            Children = { Label(item.Title, 13, palette.TextMuted), Label(item.Source, 10, palette.TextMuted) },
+            Children = { Label(item.Title, 13, palette.TextMuted), source.Element },
         };
         var state = Label("", 10, palette.TextMuted, FontWeights.Medium);
         var row = new Grid { ColumnSpacing = 8, Padding = new Thickness(10) };
@@ -199,17 +198,18 @@ internal sealed class IncomingTrayItem
             Height = 2, VerticalAlignment = VerticalAlignment.Bottom, Background = Palette.Brush(palette.TextMuted, 0.2), ColumnDefinitions = { done, left },
             Children = { new Border { Background = Palette.Brush(palette.Accent) } },
         };
-        return new IncomingTrayItem(transfer, Surface(new Grid { Children = { row, progress } }, palette, palette.ControlCorner), () =>
+        return new IncomingTrayItem(transfer, sync, Surface(new Grid { Children = { row, progress } }, palette, palette.ControlCorner), () =>
         {
             var fraction = SyncHud.Fraction(transfer.Status);
             done.Width = new GridLength(fraction, GridUnitType.Star);
             left.Width = new GridLength(1 - fraction, GridUnitType.Star);
             state.Text = $"{transfer.Title} {transfer.Percent}";
+            source.Refresh();
         });
     }
 
     /// <param name="side">不含描边的边长，和旁边的图片卡片一样大。</param>
-    public static IncomingTrayItem Tile(IncomingTransfer transfer, Palette palette, double side)
+    public static IncomingTrayItem Tile(IncomingTransfer transfer, Palette palette, SyncController sync, double side)
     {
         var ring = new TransferRing(palette, 44);
         ring.Element.VerticalAlignment = VerticalAlignment.Center;
@@ -218,7 +218,7 @@ internal sealed class IncomingTrayItem
         badge.VerticalAlignment = VerticalAlignment.Top;
         badge.Margin = new Thickness(0, 8, 8, 0);
         var content = new Grid { Width = side, Height = side, Children = { ring.Element, badge } };
-        return new IncomingTrayItem(transfer, Surface(content, palette, palette.CardCorner), () => ring.Show(transfer));
+        return new IncomingTrayItem(transfer, sync, Surface(content, palette, palette.CardCorner), () => ring.Show(transfer));
     }
 
     /// <summary>和托盘里其他条目同样的底色和描边。</summary>

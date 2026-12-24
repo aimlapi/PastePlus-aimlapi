@@ -6,7 +6,7 @@ namespace PastePlus.Core.Services;
 /// <summary>正在从其他设备接收、先在历史里占着位置的一份内容。只在界面线程上使用。</summary>
 public sealed class IncomingTransfer
 {
-    internal IncomingTransfer(SyncTransferStatus status, string source)
+    internal IncomingTransfer(SyncTransferStatus status)
     {
         var kind = status.Summary.Kind switch
         {
@@ -14,7 +14,7 @@ public sealed class IncomingTransfer
             SyncClipKind.Image => ClipboardKind.Image,
             _ => ClipboardKind.File,
         };
-        Item = new IncomingHistoryItem(kind, SyncHud.Label(status.Summary), source, DateTimeOffset.UtcNow);
+        Item = new IncomingHistoryItem(kind, SyncHud.Label(status.Summary), SyncController.Source(status.Origin), DateTimeOffset.UtcNow);
         Status = status;
     }
 

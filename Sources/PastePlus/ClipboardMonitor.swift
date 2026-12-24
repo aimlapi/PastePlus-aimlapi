@@ -28,15 +28,18 @@ final class ClipboardCoordinator {
     /// Tasks retaining image Data.
     private struct PendingIngestion: Sendable {
         let payload: ClipboardPayload
-        let sourceApplicationName: String?
-        let sourceApplicationBundleIdentifier: String?
+        let source: ClipboardSource
         let playsSound: Bool
         /// 内容其实来自哪台设备，见 `SyncController.share`。
-        var origin: Task<String?, Never>?
+        var origin: Task<ClipboardSource?, Never>?
     }
     private var pendingIngestion: PendingIngestion?
     /// 系统剪贴板。调试实例可以换成自己的独立剪贴板。
     let pasteboard: NSPasteboard
+    #if PASTEPLUS_DEBUG_TOOLS
+    /// 独立剪贴板上的复制不经过真实的应用，来源由调试命令指定。
+    static var debugSource: (name: String?, bundleIdentifier: String?)?
+    #endif
     private var lastChangeCount: Int
     private var lastOwnWrite = -Double.infinity
     /// 最近一次从历史粘贴等只在本机使用的写入。
@@ -266,15 +269,14 @@ final class ClipboardCoordinator {
             if let written, SyncController.shared.tracksClipboard { localWrite = (written, lastChangeCount) }
         case .share:
             lastChangeCount = pasteboard.changeCount
-            if let written { share(written, application: "PastePlus", presence: .acting) }
+            if let written { share(written, source: .pastePlus, presence: .acting) }
         case let .ingestOnce(payload):
             lastChangeCount = pasteboard.changeCount
             // 截图、识字、翻译都由用户发起，但出结果可能已经是几秒之后。
-            share(payload, application: "PastePlus", presence: .acting)
+            share(payload, source: .pastePlus, presence: .acting)
             enqueueClipboardPayload(
                 payload,
-                sourceApplicationName: "PastePlus",
-                sourceApplicationBundleIdentifier: Bundle.main.bundleIdentifier,
+                source: .pastePlus,
                 playsSound: false
             )
         case .observeNormally:
@@ -350,14 +352,14 @@ final class ClipboardCoordinator {
     /// 把本机的复制交给其他设备。`payload` 必须就是剪贴板上现在的内容。
     /// - Returns: 内容其实来自哪台设备，见 `SyncController.share`。
     @discardableResult
-    private func share(_ payload: ClipboardPayload, application: String?, presence: SyncPresence? = nil) -> Task<String?, Never>? {
+    private func share(_ payload: ClipboardPayload, source: ClipboardSource, presence: SyncPresence? = nil) -> Task<ClipboardSource?, Never>? {
         guard SyncController.shared.tracksClipboard else { return nil }
         let isFromElsewhere = pasteboard.availableType(from: [Self.remoteClipboardType]) != nil
         return SyncController.shared.share(
             ClipboardSyncContent.outgoing(payload, from: pasteboard),
             changeCount: lastChangeCount,
             presence: presence ?? (isFromElsewhere ? .away : Self.presence()),
-            application: application
+            source: source
         )
     }
 
@@ -370,14 +372,10 @@ final class ClipboardCoordinator {
         sourceApplicationBundleIdentifier: String?,
         playsSound: Bool
     ) {
-        let origin = share(shared ?? payload, application: sourceApplicationName)
-        enqueueClipboardPayload(
-            payload,
-            sourceApplicationName: sourceApplicationName,
-            sourceApplicationBundleIdentifier: sourceApplicationBundleIdentifier,
-            playsSound: playsSound,
-            origin: origin
+        let source = ClipboardSource(
+            applicationName: sourceApplicationName, applicationBundleIdentifier: sourceApplicationBundleIdentifier
         )
+        enqueueClipboardPayload(payload, source: source, playsSound: playsSound, origin: share(shared ?? payload, source: source))
     }
 
     // MARK: - 轮询
@@ -400,8 +398,11 @@ final class ClipboardCoordinator {
 
         let sourceApplication = NSWorkspace.shared.frontmostApplication
         let sourceIsPastePlus = sourceApplication?.bundleIdentifier == Bundle.main.bundleIdentifier
-        let sourceName = sourceIsPastePlus ? nil : sourceApplication?.localizedName
-        let sourceBundleIdentifier = sourceIsPastePlus ? nil : sourceApplication?.bundleIdentifier
+        var sourceName = sourceIsPastePlus ? nil : sourceApplication?.localizedName
+        var sourceBundleIdentifier = sourceIsPastePlus ? nil : sourceApplication?.bundleIdentifier
+        #if PASTEPLUS_DEBUG_TOOLS
+        if let source = Self.debugSource { (sourceName, sourceBundleIdentifier) = source }
+        #endif
 
         let imageLimit = appState.settings.historyLimits.maximumImageBytes
         let pasteboardItems = pasteboard.pasteboardItems ?? []
@@ -673,15 +674,13 @@ final class ClipboardCoordinator {
 
     private func enqueueClipboardPayload(
         _ payload: ClipboardPayload,
-        sourceApplicationName: String?,
-        sourceApplicationBundleIdentifier: String?,
+        source: ClipboardSource,
         playsSound: Bool,
-        origin: Task<String?, Never>? = nil
+        origin: Task<ClipboardSource?, Never>? = nil
     ) {
         let pending = PendingIngestion(
             payload: payload,
-            sourceApplicationName: sourceApplicationName,
-            sourceApplicationBundleIdentifier: sourceApplicationBundleIdentifier,
+            source: source,
             playsSound: playsSound,
             origin: origin
         )
@@ -710,8 +709,7 @@ final class ClipboardCoordinator {
                 let origin = await SyncController.settle(item.origin)
                 let inserted = await appState.insertClipboardPayload(
                     item.payload,
-                    sourceApplicationName: origin ?? item.sourceApplicationName,
-                    sourceApplicationBundleIdentifier: origin == nil ? item.sourceApplicationBundleIdentifier : nil
+                    source: origin ?? item.source
                 )
                 if item.playsSound, inserted != nil {
                     SoundFeedbackManager.shared.play(.clipboardCopy)

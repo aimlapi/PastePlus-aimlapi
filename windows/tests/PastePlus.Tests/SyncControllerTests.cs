@@ -31,7 +31,7 @@ public sealed class SyncControllerTests : IDisposable
         Assert.Equal("https://example.com/\0", Encoding.Unicode.GetString(b.Read(me => me.Clipboard.Data("UniformResourceLocatorW"))!));
         await b.Until("记进历史", me => me.Records.Count == 1);
         var record = b.Records[0];
-        Assert.Equal(("甲 · 记事本", true), (record.SourceName, record.HasRichText));
+        Assert.Equal(("甲 · 记事本", "记事本", true), (record.Source.Label, record.SourceName, record.HasRichText));
     }
 
     [Fact]
@@ -170,7 +170,7 @@ public sealed class SyncControllerTests : IDisposable
         await b.ReceivedTextAsync("不一样的");
         Assert.Equal((1, 0), (b.Read(me => me.Clipboard.ReceivedCount), a.Read(me => me.Clipboard.ReceivedCount)));
         await b.Until("记进历史", me => me.Records.Count == 2);
-        Assert.Equal([("不一样的", "甲 · 记事本"), ("一样的", "记事本")], b.Records.Select(record => (record.Text, record.SourceName)));
+        Assert.Equal([("不一样的", "甲 · 记事本"), ("一样的", "记事本")], b.Records.Select(record => (record.Text, record.Source.Label)));
     }
 
     // ───────────── 别的工具也在搬运剪贴板 ─────────────
@@ -186,7 +186,7 @@ public sealed class SyncControllerTests : IDisposable
         b.Application = null;
         b.Copy("来自甲");
         await b.Until("又记了一次", me => me.Records[0].CreatedAt > receivedAt);
-        Assert.Equal("甲 · 记事本", Assert.Single(b.Records).SourceName);
+        Assert.Equal("甲 · 记事本", Assert.Single(b.Records).Source.Label);
 
         b.Copy("乙自己复制的");
         await a.ReceivedTextAsync("乙自己复制的");
@@ -207,12 +207,12 @@ public sealed class SyncControllerTests : IDisposable
         b.Application = null;
         b.Copy("以前复制的");
         await b.Until("乙处理完", me => me.Records[0].Text == "以前复制的");
-        Assert.Equal("甲 · 记事本", b.Records[0].SourceName);
+        Assert.Equal("甲 · 记事本", b.Records[0].Source.Label);
 
         b.Copy("乙自己复制的");
         await a.ReceivedTextAsync("乙自己复制的");
         Assert.Equal(1, a.Read(me => me.Clipboard.ReceivedCount));
-        Assert.Equal("记事本", a.Records.Single(record => record.Text == "以前复制的").SourceName);
+        Assert.Equal("记事本", a.Records.Single(record => record.Text == "以前复制的").Source.Label);
     }
 
     // ───────────── 还没传完的内容 ─────────────
@@ -237,7 +237,7 @@ public sealed class SyncControllerTests : IDisposable
         var (_, b, file) = await StartSlowTransferAsync();
         await b.Until("先占着位置", me => me.Controller.Incoming.Count == 1);
         var item = b.Read(me => me.Controller.Incoming[0].Item);
-        Assert.Equal((ClipboardKind.File, "演示.mp4", "甲 · 记事本"), (item.Kind, item.Title, item.Source));
+        Assert.Equal((ClipboardKind.File, "演示.mp4", "甲 · 记事本"), (item.Kind, item.Title, item.Source.Label));
         Assert.Empty(b.Records);
 
         b.Copy("乙这时候复制的");
@@ -246,7 +246,7 @@ public sealed class SyncControllerTests : IDisposable
             Assert.Single(me.Entries, entry => entry.Incoming == item || entry.Record?.Id == item.Id);
             return me.Controller.Incoming.Count == 0;
         });
-        Assert.Equal([(ClipboardKind.Text, "记事本"), (ClipboardKind.File, "甲 · 记事本")], b.Records.Select(record => (record.Kind, record.SourceName)));
+        Assert.Equal([(ClipboardKind.Text, "记事本"), (ClipboardKind.File, "甲 · 记事本")], b.Records.Select(record => (record.Kind, record.Source.Label)));
         var record = b.Records[1];
         Assert.Equal((item.Id, item.StartedAt.ToUnixTimeMilliseconds()), (record.Id, record.CreatedAt.ToUnixTimeMilliseconds()));
         Assert.Equal(await File.ReadAllBytesAsync(file), await File.ReadAllBytesAsync(Assert.Single(record.FilePaths)));
@@ -296,10 +296,10 @@ public sealed class SyncControllerTests : IDisposable
         var (a, b) = await SyncDesktop.PairAsync(_bench);
         a.Settings.Update(settings => settings with { Sync = settings.Sync with { IsEnabled = false } });
         await a.Until("停止", me => !me.Controller.Status.IsRunning);
-        await b.Until("对方离线", me => me.Controller.Status.Devices.All(device => device.Connection == SyncConnection.Offline));
+        await b.Until("对方离线", me => me.Controller.Status.Devices.All(device => !device.IsConnected));
         Assert.False(a.Read(me => me.Clipboard.ReadsFormats));
         a.Settings.Update(settings => settings with { Sync = settings.Sync with { IsEnabled = true } });
-        await a.Until("重新连上", me => me.Controller.Status.Devices.Any(device => device.Connection != SyncConnection.Offline));
+        await a.Until("重新连上", me => me.Controller.Status.Devices.Any(device => device.IsConnected));
         a.Copy("又能用了");
         await b.ReceivedTextAsync("又能用了");
     }

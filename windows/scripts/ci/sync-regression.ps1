@@ -176,6 +176,19 @@ function Require-Element([string] $inWindow, [string] $named, [string] $message,
     return $element
 }
 
+# 「改名、换颜色」每台设备一个：最左边的是这台电脑，最右边的是另一台。
+function Open-DeviceEditor([switch] $Peer) {
+    [void](Require-Element $settings '^(改名、换颜色|Rename or Change Color)$' '设备可以改名、换颜色')
+    $byProcess = New-Object System.Windows.Automation.PropertyCondition($UIA::ProcessIdProperty, $script:app.Id)
+    $buttons = @($UIA::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $byProcess) | Where-Object { $_.Current.Name -match $settings } | ForEach-Object {
+        $_.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+    } | Where-Object { $_.Current.Name -match '^(改名、换颜色|Rename or Change Color)$' -and $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button } |
+        Sort-Object { $_.Current.BoundingRectangle.X })
+    $button = if ($Peer) { $buttons[-1] } else { $buttons[0] }
+    $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Wait-Briefly 500
+}
+
 function Press([string] $named) {
     $button = Find-Element $settings $named -Button
     if ($null -eq $button) { Fail "设置页里没有按钮 $named" }
@@ -386,6 +399,22 @@ try {
     [void](Require-Element $settings '已经和「办公室的电脑」连上|Connected to “办公室的电脑”' '配对完成')
     Snap '24-sync-connected'
     Press '^(好|OK)$'
+
+    # 改名、换颜色，另一台也跟着变
+    Open-DeviceEditor
+    $name = Require-Element $settings '^(设备名称|Device Name)$' '这台电脑可以改名'
+    $name.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('书房的电脑')
+    Press '^(完成|Done)$'
+    [void](Wait-Until '另一台看到新名字' { $script:peerStatus.devices[0].name -eq '书房的电脑' })
+    Assert ($script:peerStatus.color -ne $script:peerStatus.devices[0].color) '两台设备的颜色不一样'
+    Open-DeviceEditor -Peer
+    # 7 种颜色在「完成」左边：圆点宽 24，间隔 8，离按钮 14。点第 4 种。
+    $done = (Find-Element $settings '^(完成|Done)$' -Button).Current.BoundingRectangle
+    $scale = [System.Drawing.Graphics]::FromHwnd([IntPtr]::Zero).DpiX / 96
+    [SyncInput]::Click([int]($done.X - (14 + 24 * 7 + 8 * 6 - 32 * 3 - 12) * $scale), [int]($done.Y + $done.Height / 2))
+    [void](Wait-Until '另一台换了颜色' { $script:peerStatus.color -eq 3 })
+    Snap '24-sync-edit'
+    Press '^(完成|Done)$'
     Scroll-Page -120
     Snap '25-sync-page-bottom'
 
@@ -489,7 +518,7 @@ try {
 
     # 9. 另一台离开又回来；这台重启后自动连上
     Send-Peer @{ do = 'stop' }
-    [void](Require-Element $settings '离线|offline' '另一台离开后显示离线')
+    [void](Require-Element $settings '那边关了同步|Sync is off there' '另一台退出后写明原因')
     Scroll-Page 120
     Snap '29-sync-offline'
     Send-Peer @{ do = 'start' }
@@ -567,12 +596,12 @@ try {
     # 11. 历史和日志
     $rows = @(python -I -X utf8 -c @"
 import sqlite3, sys
-for row in sqlite3.connect(sys.argv[1]).execute('SELECT source_name, kind, preview FROM clipboard_records WHERE created_at >= ? ORDER BY created_at', (float(sys.argv[2]),)):
+for row in sqlite3.connect(sys.argv[1]).execute('''SELECT source_device_name || ' · ' || source_name, kind, preview FROM clipboard_records WHERE created_at >= ? ORDER BY created_at''', (float(sys.argv[2]),)):
     print(*(' '.join(str(value).split()) for value in row), sep=' | ')
 "@ (Join-Path $Data 'database.sqlite3') (([DateTimeOffset]$started).ToUnixTimeMilliseconds() / 1000))
     $fromPeer = @($rows -like '办公室的电脑 · 测试应用 |*').Count
     if ($fromPeer -ne $script:peerCopies -or $rows.Count -ne $script:peerCopies + $script:copies) { $rows | ForEach-Object { Write-Host "    $_" } }
-    Assert ($fromPeer -eq $script:peerCopies) "收到的 $($script:peerCopies) 份都记进了历史，来源是另一台（$fromPeer 条）"
+    Assert ($fromPeer -eq $script:peerCopies) "收到的 $($script:peerCopies) 份都记进了历史，写明了设备和应用（$fromPeer 条）"
     Assert ($rows.Count -eq $script:peerCopies + $script:copies) "两台一共复制 $($script:peerCopies + $script:copies) 次，历史没有多记（$($rows.Count) 条）"
     Assert-Alive
     $log = Read-AppLog

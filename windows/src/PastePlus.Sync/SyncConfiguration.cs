@@ -46,6 +46,10 @@ internal sealed record SyncTiming
     public double Housekeeping { get; init; } = 5;
     /// <summary>断开不久的设备重试得勤一些，之后逐步放慢。</summary>
     public IReadOnlyList<(double Within, double Delay)> Retry { get; init; } = [(20, 1.5), (120, 5), (600, 15), (double.PositiveInfinity, 60)];
+    /// <summary>断开以后这么久还没连回来，就不再说「正在连接」，改说「离线」。</summary>
+    public double Reconnecting { get; init; } = 20;
+    /// <summary>用户正看着设备列表时，隔多久问一次对方还在不在。</summary>
+    public double WatchedHeartbeat { get; init; } = 5;
     public double BulkIdle { get; init; } = 60;
     /// <summary>等专门传大内容的连接，最多等多久。</summary>
     public double BulkPatience { get; init; } = 5;

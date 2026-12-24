@@ -67,7 +67,7 @@ internal sealed class TrayWindow : Window
     private readonly List<ClipboardRecord?> _itemRecords = [];
     private readonly HashSet<Guid> _loadedIds = [];
     /// <summary>列表里的相对时间（文本行的说明、图片卡片），复用列表时只刷新它们。</summary>
-    private readonly List<(TextBlock Label, ClipboardRecord Record)> _timeLabels = [];
+    private readonly List<(SourceBadge Label, ClipboardRecord Record)> _timeLabels = [];
     private readonly List<HistoryCard> _imageCards = [];
     /// <summary>还没传完的内容。只能看，不在 <see cref="_items"/> 里，键盘选择会跳过。</summary>
     private readonly List<IncomingTrayItem> _incoming = [];
@@ -119,6 +119,7 @@ internal sealed class TrayWindow : Window
     private DateTimeOffset _openedAt;
     private readonly EventHandler _changed;
     private readonly EventHandler _incomingProgressed;
+    private readonly EventHandler _devicesChanged;
 
     public TrayWindow(HistoryService history, SettingsService settings, IPasteTarget pasteTarget, HistoryStore store, Func<byte[], Task> copyImage, Func<HistoryTab?>? lastHistoryTab = null, Func<bool>? hasClickThroughPins = null, Action? disableAllClickThrough = null, Func<bool>? hasRecentlyClosedPin = null, Func<Task>? reopenClosedPin = null, CollectionExportService? collectionExport = null, WindowsClipboard? clipboard = null, SyncController? sync = null)
     {
@@ -174,10 +175,15 @@ internal sealed class TrayWindow : Window
         {
             if (AppWindow.IsVisible) RefreshIncoming();
         };
+        _devicesChanged = (_, _) =>
+        {
+            if (AppWindow.IsVisible) RefreshTimes();
+        };
         if (_sync is not null)
         {
             _sync.IncomingChanged += _changed;
             _sync.IncomingProgressed += _incomingProgressed;
+            _sync.DevicesChanged += _devicesChanged;
         }
     }
 
@@ -189,6 +195,7 @@ internal sealed class TrayWindow : Window
         {
             _sync.IncomingChanged -= _changed;
             _sync.IncomingProgressed -= _incomingProgressed;
+            _sync.DevicesChanged -= _devicesChanged;
         }
         AppWindow.Closing -= _closing;
         Activated -= _activated;
@@ -737,13 +744,19 @@ internal sealed class TrayWindow : Window
     private void ReuseList()
     {
         UpdateCollectingBanner();
-        var now = DateTimeOffset.Now;
-        foreach (var (label, record) in _timeLabels) label.Text = $"{RecordLabels.Source(record)} · {TimeLabel.Format(record.CreatedAt, now)}";
-        foreach (var card in _imageCards) card.RefreshTime(now);
-        RefreshIncoming();
+        RefreshTimes();
         _selected = 0;
         _scroller.ChangeView(null, 0, null, disableAnimation: true);
         UpdateSelection(scroll: false);
+    }
+
+    /// <summary>刷新各条的相对时间，以及来源设备的名字和颜色。</summary>
+    private void RefreshTimes()
+    {
+        var now = DateTimeOffset.Now;
+        foreach (var (label, record) in _timeLabels) label.Refresh(TimeLabel.Format(record.CreatedAt, now));
+        foreach (var card in _imageCards) card.RefreshTime(now);
+        RefreshIncoming();
     }
 
     /// <summary>滚到底部附近时加载下一页；新页仍填不满窗口时，布局完成后会继续加载。</summary>
@@ -776,7 +789,7 @@ internal sealed class TrayWindow : Window
 
     private void AppendIncoming(IncomingTransfer transfer)
     {
-        var item = _tab == HistoryTab.Image ? IncomingTrayItem.Tile(transfer, _palette, ImageTileSide) : IncomingTrayItem.Row(transfer, _palette);
+        var item = _tab == HistoryTab.Image ? IncomingTrayItem.Tile(transfer, _palette, _sync!, ImageTileSide) : IncomingTrayItem.Row(transfer, _palette, _sync!);
         item.Element.ContextRequested += (_, args) => ShowContextMenu(item.Element, args, items => items.Add(MenuItem(L("取消接收", "Stop Receiving"), Icons.Close, () =>
         {
             _sync?.CancelTransfer(transfer);
@@ -812,7 +825,7 @@ internal sealed class TrayWindow : Window
             if (!_loadedIds.Add(record.Id)) continue;
             if (_tab == HistoryTab.Image)
             {
-                var card = new HistoryCard(record, _history.ImageFilePath(record), now, _palette, scale: Math.Max(0.5, WindowHelper.ScaleFor(Hwnd)));
+                var card = new HistoryCard(record, _history.ImageFilePath(record), now, _palette, _sync, scale: Math.Max(0.5, WindowHelper.ScaleFor(Hwnd)));
                 card.Element.Width = card.Element.Height = ImageTileSide;
                 _imageCards.Add(card);
                 var host = new Grid();
@@ -850,9 +863,9 @@ internal sealed class TrayWindow : Window
                 var textStack = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
                 var titleText = string.IsNullOrWhiteSpace(record.Preview) ? RecordLabels.KindTitle(record) : record.Preview;
                 textStack.Children.Add(Label(titleText, 12.5, _palette.TextPrimary, FontWeights.Medium));
-                var detail = Label($"{RecordLabels.Source(record)} · {TimeLabel.Format(record.CreatedAt, now)}", 10, _palette.TextMuted);
+                var detail = new SourceBadge(record.Source, _sync, _palette.TextMuted, time: TimeLabel.Format(record.CreatedAt, now));
                 _timeLabels.Add((detail, record));
-                textStack.Children.Add(detail);
+                textStack.Children.Add(detail.Element);
 
                 var row = new Grid { ColumnSpacing = 8 };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -877,19 +890,19 @@ internal sealed class TrayWindow : Window
                 preview.MaxLines = 2;
                 preview.TextWrapping = TextWrapping.Wrap;
                 content.Children.Add(preview);
-                var detail = Label($"{RecordLabels.Source(record)} · {TimeLabel.Format(record.CreatedAt, now)}", 10, _palette.TextMuted);
+                var detail = new SourceBadge(record.Source, _sync, _palette.TextMuted, time: TimeLabel.Format(record.CreatedAt, now));
                 _timeLabels.Add((detail, record));
                 var formatting = ClipboardTextFormattingInfo.For(record);
                 if (formatting.BadgeTitle is { } badgeTitle)
                 {
                     var meta = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
                     meta.Children.Add(HistoryCard.BuildFormattingBadge(formatting, badgeTitle, _palette));
-                    meta.Children.Add(detail);
+                    meta.Children.Add(detail.Element);
                     content.Children.Add(meta);
                 }
                 else
                 {
-                    content.Children.Add(detail);
+                    content.Children.Add(detail.Element);
                 }
                 var colors = ColorIndexesFor(record.Id);
                 if (colors.Length > 0)

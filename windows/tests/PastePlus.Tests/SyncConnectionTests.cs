@@ -12,7 +12,7 @@ public class SyncConnectionTests
         using var bench = new SyncTestBench();
         var (a, b, cable) = await bench.CabledPairAsync();
         cable.Cut();
-        await a.Until("发现乙离线", now => now.Device("乙")?.Connection == SyncConnection.Offline);
+        await a.Until("发现乙离线", now => now.Device("乙")?.IsConnected == false);
         await a.CopyAsync("第一条");
         var last = await a.CopyAsync("第二条");
         cable.Restore();
@@ -21,7 +21,7 @@ public class SyncConnectionTests
 
         // 两边在断开期间各复制了一次：后复制的赢，两边一致。
         cable.Cut();
-        await b.Until("发现甲离线", now => now.Device("甲")?.Connection == SyncConnection.Offline);
+        await b.Until("发现甲离线", now => now.Device("甲")?.IsConnected == false);
         await a.CopyAsync("甲先复制");
         await Task.Delay(5);
         var newest = await b.CopyAsync("乙后复制");
@@ -67,8 +67,8 @@ public class SyncConnectionTests
         var (a, b, cable) = await bench.CabledPairAsync();
         // 拔掉网线那种断法：系统不会告诉任何一方。
         cable.Freeze();
-        await b.Until("靠心跳发现断线", now => now.Device("甲")?.Connection == SyncConnection.Offline);
-        await a.Until("另一边也发现", now => now.Device("乙")?.Connection == SyncConnection.Offline);
+        await b.Until("靠心跳发现断线", now => now.Device("甲")?.IsConnected == false);
+        await a.Until("另一边也发现", now => now.Device("乙")?.IsConnected == false);
         cable.Restore();
         await bench.ConnectedAsync(a, b);
         await b.ReceivedAsync(await a.CopyAsync("恢复之后"));

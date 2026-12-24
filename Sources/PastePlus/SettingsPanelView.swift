@@ -772,7 +772,7 @@ enum SettingsSection: CaseIterable, Identifiable {
     }
 
     var isBeta: Bool {
-        self == .agents
+        self == .agents || self == .sync
     }
 
     var systemImage: String {

@@ -21,10 +21,9 @@ internal sealed class GroupEditorView
     private readonly Action _cancel;
     private readonly TextBox _nameBox;
     private readonly CheckBox _collectsBox;
-    private readonly List<Border> _swatches = [];
+    private readonly PaletteSwatches _swatches;
     private Border _confirmButton = null!;
     private Grid _confirmHost = null!;
-    private int _colorIndex;
     private readonly bool _isNew;
 
     public GroupEditorView(
@@ -41,7 +40,6 @@ internal sealed class GroupEditorView
     {
         _palette = palette;
         _isNew = isNew;
-        _colorIndex = ClipboardGroupPalette.Normalize(initialColorIndex);
         _confirm = confirm;
         _cancel = cancel;
 
@@ -94,15 +92,7 @@ internal sealed class GroupEditorView
             }
         };
 
-        var colorsRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        for (var i = 0; i < ClipboardGroupPalette.Count; i++)
-        {
-            var index = i;
-            var swatch = ColorSwatch(index);
-            _swatches.Add(swatch);
-            colorsRow.Children.Add(swatch);
-        }
-        PaintSwatches();
+        _swatches = new PaletteSwatches(palette, ClipboardGroupPalette.Count, ClipboardGroupPalette.Normalize(initialColorIndex));
 
         _collectsBox = new CheckBox
         {
@@ -117,7 +107,7 @@ internal sealed class GroupEditorView
         var layout = new StackPanel { Spacing = 10, Padding = new Thickness(12) };
         layout.Children.Add(header);
         layout.Children.Add(_nameBox);
-        layout.Children.Add(colorsRow);
+        layout.Children.Add(_swatches.Element);
         layout.Children.Add(_collectsBox);
 
         Card = new Border
@@ -182,45 +172,6 @@ internal sealed class GroupEditorView
         return false;
     }
 
-    private Border ColorSwatch(int index)
-    {
-        var color = Palette.GroupColor(index);
-        var circle = new Ellipse
-        {
-            Width = 18,
-            Height = 18,
-            Fill = Palette.Brush(color),
-        };
-        var ring = new Border
-        {
-            Width = 24,
-            Height = 24,
-            CornerRadius = new CornerRadius(12),
-            BorderThickness = new Thickness(2),
-            Child = circle,
-        };
-        ring.Tapped += (_, e) =>
-        {
-            e.Handled = true;
-            _colorIndex = index;
-            PaintSwatches();
-        };
-        var name = IsEnglish ? ClipboardGroupPalette.Names[index] : $"{ClipboardGroupPalette.Names[index]}色";
-        ToolTipService.SetToolTip(ring, name);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ring, name);
-        return ring;
-    }
-
-    private void PaintSwatches()
-    {
-        for (var i = 0; i < _swatches.Count; i++)
-        {
-            _swatches[i].BorderBrush = i == _colorIndex
-                ? Palette.Brush(_palette.TextPrimary, 0.9)
-                : Palette.Brush(Color.FromArgb(0, 0, 0, 0));
-        }
-    }
-
     private bool CanConfirm => !string.IsNullOrWhiteSpace(_nameBox.Text);
 
     private void UpdateConfirmButton()
@@ -233,6 +184,6 @@ internal sealed class GroupEditorView
     private void TryConfirm()
     {
         if (!CanConfirm) return;
-        _confirm(_nameBox.Text.Trim(), _colorIndex, _collectsBox.IsChecked == true);
+        _confirm(_nameBox.Text.Trim(), _swatches.Selected, _collectsBox.IsChecked == true);
     }
 }

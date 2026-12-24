@@ -7,13 +7,12 @@ public struct IncomingHistoryItem: Identifiable, Equatable, Sendable {
     public let kind: ClipboardKind
     /// 文件名。文字和图片传完之前看不到内容，写成「一张图片」这样。
     public let title: String
-    /// 「设备名 · 应用名」。
-    public let source: String
+    public let source: ClipboardSource
     public let startedAt: Date
     /// 传完后存进历史的那条记录。
     public var recordID: UUID?
 
-    public init(id: UUID = UUID(), kind: ClipboardKind, title: String, source: String, startedAt: Date = Date(), recordID: UUID? = nil) {
+    public init(id: UUID = UUID(), kind: ClipboardKind, title: String, source: ClipboardSource, startedAt: Date = Date(), recordID: UUID? = nil) {
         self.id = id
         self.kind = kind
         self.title = title
@@ -30,7 +29,7 @@ public struct IncomingHistoryItem: Identifiable, Equatable, Sendable {
         case .image: kind == .image
         case .favorites, .todos, .qrCodes: false
         }
-        return matchesFilter && (query.isEmpty || FuzzySearch.matches(query, in: FuzzySearch.normalize("\(title) \(source)")))
+        return matchesFilter && (query.isEmpty || FuzzySearch.matches(query, in: FuzzySearch.normalize("\(title) \(source.label)")))
     }
 }
 

@@ -1,3 +1,5 @@
+using PastePlus.Core.Records;
+
 namespace PastePlus.Core.Models;
 
 public enum ClipboardKind
@@ -45,6 +47,8 @@ public sealed record ClipboardRecord
     public string? SourceName { get; init; }
     /// <summary>来源应用的唯一标识：Windows 上是 exe 完整路径。</summary>
     public string? SourceBundle { get; init; }
+    /// <summary>从其他设备同步过来的，是在哪台设备上复制的。</summary>
+    public SourceDevice? SourceDevice { get; init; }
     public required string ContentHash { get; init; }
     public required DateTimeOffset CreatedAt { get; init; }
     public DateTimeOffset? LastUsedAt { get; init; }
@@ -55,6 +59,12 @@ public sealed record ClipboardRecord
     public DateTimeOffset? OcrIndexedAt { get; init; }
     /// <summary>复制时系统剪贴板是否同时包含富文本格式（HTML / RTF）。</summary>
     public bool HasRichText { get; init; }
+
+    public SourceApp Source
+    {
+        get => new(SourceName, SourceBundle, SourceDevice);
+        init => (SourceName, SourceBundle, SourceDevice) = (value.Name, value.Identifier, value.Device);
+    }
 
     public bool IsFavorite => FavoritedAt is not null;
     public string[] FilePaths => Kind == ClipboardKind.File ? (Text ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries) : [];

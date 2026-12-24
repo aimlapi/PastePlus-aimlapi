@@ -117,6 +117,7 @@ public sealed partial class HistoryWindow : Window
     private bool _destroying;
     private readonly EventHandler _historyChanged;
     private readonly EventHandler _incomingProgressed;
+    private readonly EventHandler _devicesChanged;
 
     public HistoryWindow(
         HistoryService history,
@@ -176,10 +177,16 @@ public sealed partial class HistoryWindow : Window
             if (!IsPanelVisible) return;
             foreach (var card in _items.OfType<IncomingCard>()) card.Refresh();
         };
+        _devicesChanged = (_, _) =>
+        {
+            if (!IsPanelVisible) return;
+            foreach (var item in _items) item.RefreshTime(DateTimeOffset.Now);
+        };
         if (_sync is not null)
         {
             _sync.IncomingChanged += _historyChanged;
             _sync.IncomingProgressed += _incomingProgressed;
+            _sync.DevicesChanged += _devicesChanged;
         }
 
         ConfigureWindow();
@@ -243,6 +250,7 @@ public sealed partial class HistoryWindow : Window
         {
             _sync.IncomingChanged -= _historyChanged;
             _sync.IncomingProgressed -= _incomingProgressed;
+            _sync.DevicesChanged -= _devicesChanged;
         }
         if (_closing is not null) AppWindow.Closing -= _closing;
         if (_activated is not null) Activated -= _activated;
@@ -1508,7 +1516,7 @@ public sealed partial class HistoryWindow : Window
 
     private void AppendIncoming(IncomingTransfer transfer, DateTimeOffset now)
     {
-        var card = new IncomingCard(transfer, now, _palette, hanging: _clothesline);
+        var card = new IncomingCard(transfer, now, _palette, _sync, hanging: _clothesline);
         card.Element.Tapped += (_, e) =>
         {
             e.Handled = true;
@@ -1531,7 +1539,7 @@ public sealed partial class HistoryWindow : Window
         else
         {
             if (card is not null && _slotCache.Remove(record.Id, out var oldSlot)) oldSlot.Dispose();
-            card = new HistoryCard(record, _history.ImageFilePath(record), now, _palette, hanging: _clothesline, scale: _scale);
+            card = new HistoryCard(record, _history.ImageFilePath(record), now, _palette, _sync, hanging: _clothesline, scale: _scale);
             var created = card;
             card.Element.Tapped += (_, e) =>
             {

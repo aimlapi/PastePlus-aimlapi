@@ -40,6 +40,35 @@ public enum ClipboardPayload: Equatable, Sendable {
     case files([String])
 }
 
+/// 一份内容是在哪里复制的。
+public struct ClipboardSource: Equatable, Sendable {
+    /// 从其他设备同步过来的，是在哪台设备上复制的。
+    public struct Device: Codable, Equatable, Sendable {
+        public var id: String
+        /// 收到内容时那台设备的名字。它以后改了名、或者被移除了，也还认得出来。
+        public var name: String
+
+        public init(id: String, name: String) {
+            self.id = id
+            self.name = name
+        }
+    }
+
+    public var applicationName: String?
+    public var applicationBundleIdentifier: String?
+    /// 在本机复制的是 nil。
+    public var device: Device?
+
+    public init(applicationName: String? = nil, applicationBundleIdentifier: String? = nil, device: Device? = nil) {
+        self.applicationName = applicationName
+        self.applicationBundleIdentifier = applicationBundleIdentifier
+        self.device = device
+    }
+
+    /// 「设备名 · 应用名」，用在说明文字和搜索里。
+    public var label: String { [device?.name, applicationName].compactMap(\.self).joined(separator: " · ") }
+}
+
 public struct ClipboardRecord: Identifiable, Equatable, Sendable {
     public var id: UUID
     public var kind: ClipboardKind
@@ -49,6 +78,7 @@ public struct ClipboardRecord: Identifiable, Equatable, Sendable {
     public var imagePath: String?
     public var sourceApplicationName: String?
     public var sourceApplicationBundleIdentifier: String?
+    public var sourceDevice: ClipboardSource.Device?
     public var contentHash: String
     public var createdAt: Date
     public var lastUsedAt: Date?
@@ -63,6 +93,19 @@ public struct ClipboardRecord: Identifiable, Equatable, Sendable {
 
     public var isFavorite: Bool { favoritedAt != nil }
 
+    public var source: ClipboardSource {
+        get {
+            ClipboardSource(
+                applicationName: sourceApplicationName, applicationBundleIdentifier: sourceApplicationBundleIdentifier, device: sourceDevice
+            )
+        }
+        set {
+            sourceApplicationName = newValue.applicationName
+            sourceApplicationBundleIdentifier = newValue.applicationBundleIdentifier
+            sourceDevice = newValue.device
+        }
+    }
+
     public init(
         id: UUID = UUID(),
         kind: ClipboardKind,
@@ -72,6 +115,7 @@ public struct ClipboardRecord: Identifiable, Equatable, Sendable {
         imagePath: String? = nil,
         sourceApplicationName: String? = nil,
         sourceApplicationBundleIdentifier: String? = nil,
+        sourceDevice: ClipboardSource.Device? = nil,
         contentHash: String,
         createdAt: Date,
         lastUsedAt: Date? = nil,
@@ -88,6 +132,7 @@ public struct ClipboardRecord: Identifiable, Equatable, Sendable {
         self.imagePath = imagePath
         self.sourceApplicationName = sourceApplicationName
         self.sourceApplicationBundleIdentifier = sourceApplicationBundleIdentifier
+        self.sourceDevice = sourceDevice
         self.contentHash = contentHash
         self.createdAt = createdAt
         self.lastUsedAt = lastUsedAt
@@ -106,6 +151,7 @@ public struct ClipboardRecord: Identifiable, Equatable, Sendable {
         imagePath: String? = nil,
         sourceApplicationName: String? = nil,
         sourceApplicationBundleIdentifier: String? = nil,
+        sourceDevice: ClipboardSource.Device? = nil,
         contentHash: String? = nil,
         createdAt: Date,
         lastUsedAt: Date? = nil,
@@ -123,6 +169,7 @@ public struct ClipboardRecord: Identifiable, Equatable, Sendable {
             imagePath: imagePath,
             sourceApplicationName: sourceApplicationName,
             sourceApplicationBundleIdentifier: sourceApplicationBundleIdentifier,
+            sourceDevice: sourceDevice,
             contentHash: contentHash ?? "\(kind.rawValue):\(preview):\(text ?? ""):\(urlString ?? ""):\(imagePath ?? "")",
             createdAt: createdAt,
             lastUsedAt: lastUsedAt,

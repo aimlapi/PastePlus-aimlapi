@@ -11,7 +11,7 @@ public class SyncMembershipTests
     private static IEnumerable<string> Names(SyncTestDevice device) => device.Status.Devices.Select(other => other.Name);
 
     private static Task OfflineAsync(SyncTestDevice device, string other) =>
-        device.Until($"{other}离线", now => now.Device(other)?.Connection == SyncConnection.Offline);
+        device.Until($"{other}离线", now => now.Device(other)?.IsConnected == false);
 
     [Fact]
     public async Task RemovedDeviceLosesAccess()

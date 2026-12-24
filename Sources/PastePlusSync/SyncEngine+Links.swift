@@ -48,6 +48,7 @@ extension SyncEngine {
             dial(device.id, evenIfConnected: true)
         }
         dialManualEndpoints()
+        emitStatus()
     }
 
     func scheduleDial(_ id: String, after delay: TimeInterval) {

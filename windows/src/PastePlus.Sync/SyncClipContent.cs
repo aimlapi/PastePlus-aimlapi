@@ -82,13 +82,13 @@ public sealed class SyncLocalClip
 public sealed record SyncPublication(bool IsSent = false, SyncClipOrigin? Origin = null);
 
 /// <summary>一份内容最初是在哪台设备、哪个应用里复制的。</summary>
-public sealed record SyncClipOrigin(string DeviceName, string? Application);
+/// <param name="ApplicationId">应用的 Bundle ID，只有在 Mac 上复制的才有。</param>
+public sealed record SyncClipOrigin(string DeviceId, string DeviceName, string? Application, string? ApplicationId = null);
 
 /// <summary>从其他设备收到、已经完整的一次复制。</summary>
 /// <param name="WasRequested">由用户点了「接收」才传的大内容。</param>
 public sealed record SyncIncomingClip(
-    SyncTimestamp Id, string Fingerprint, SyncClipContent Content,
-    string DeviceId, string DeviceName, string? Application, bool WasRequested);
+    SyncTimestamp Id, string Fingerprint, SyncClipContent Content, SyncClipOrigin Origin, bool WasRequested);
 
 public static class SyncClock
 {

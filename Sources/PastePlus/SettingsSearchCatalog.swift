@@ -338,9 +338,9 @@ enum SettingsSearchCatalog {
                 id: "sync.devices",
                 section: .sync,
                 groupTitle: L("我的设备", "My Devices"),
-                title: L("添加、改名或移除设备", "Add, Rename or Remove Devices"),
+                title: L("添加、改名或移除设备，设置颜色", "Add, Rename, Color or Remove Devices"),
                 summary: L("查看哪些设备在线，核对数字后添加新电脑", "See which devices are online and add new computers"),
-                keywords: "device pair 设备 配对 添加 移除 改名 ip 地址 连接",
+                keywords: "device pair color 设备 配对 添加 移除 改名 颜色 ip 地址 连接",
                 targetID: "sync_devices"
             ),
             SettingsSearchEntry(
@@ -369,6 +369,24 @@ enum SettingsSearchCatalog {
                 summary: L("在新电脑上用恢复码直接加入", "Join from a new computer with the recovery code"),
                 keywords: "recovery code leave 恢复码 密钥 退出",
                 targetID: "sync_recovery"
+            ),
+            SettingsSearchEntry(
+                id: "sync.network",
+                section: .sync,
+                groupTitle: L("支持的连接方式", "Supported Connections"),
+                title: L("可以用哪些网络同步", "Networks You Can Sync Over"),
+                summary: L("同一个局域网，或 Tailscale、ZeroTier 等组网工具", "The same local network, or Tailscale, ZeroTier and similar"),
+                keywords: "network vpn wireguard 局域网 wifi tailscale zerotier 组网 异地 icloud 网盘 手机",
+                targetID: "sync_network"
+            ),
+            SettingsSearchEntry(
+                id: "sync.security",
+                section: .sync,
+                groupTitle: L("安全与隐私", "Security & Privacy"),
+                title: L("同步的内容会经过哪里", "Where Synced Content Goes"),
+                summary: L("电脑之间直接传送，端到端加密，不经过我们的服务器", "Directly between your computers, end-to-end encrypted"),
+                keywords: "security privacy encryption server 安全 隐私 加密 服务器 中转 账号",
+                targetID: "sync_security"
             ),
 
             // MARK: - Screenshot

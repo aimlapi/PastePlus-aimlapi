@@ -31,6 +31,8 @@ enum SyncEngineTests {
         ("strangers", strangersGetNothing),
         ("recovery code", recoveryCodeJoinsEveryDevice),
         ("indirect devices", changesReachIndirectDevices),
+        ("colors", devicesAgreeOnColors),
+        ("states", connectionStatesAreAccurate),
         ("forged copies", forgedCopiesAreIgnored),
         ("broken messages", brokenMessagesAreHarmless),
         ("content", everyKindOfContentArrivesIntact),
@@ -332,6 +334,75 @@ enum SyncEngineTests {
         expectEqual((try? SyncSpaceKey(recoveryCode: "0000-0000")) == nil, true)
     }
 
+    /// 甲用测试应用复制的内容，在别的设备上看到的来源。
+    private static func origin(_ device: SyncTestDevice) -> SyncClipOrigin {
+        SyncClipOrigin(
+            deviceID: device.status.deviceID, deviceName: device.name, application: "测试应用", applicationID: "com.example.test"
+        )
+    }
+
+    /// 每台设备上看到的颜色都一样，也都不重复。
+    private static func devicesAgreeOnColors() async throws {
+        let devices = try await space("甲", "乙", "丙")
+        defer { devices.forEach { $0.shutDown() } }
+        let ids = devices.map(\.status.deviceID)
+        func colors(_ status: SyncStatus) -> [Int?] {
+            ids.map { id in id == status.deviceID ? status.deviceColor : status.devices.first { $0.id == id }?.color }
+        }
+        func expectColors(_ wanted: [Int], _ what: String, line: Int = #line) async {
+            for device in devices where device.status.isConfigured {
+                await device.expect(what, line: line) { colors($0.status) == wanted }
+            }
+        }
+        // 乙和丙同时加入，各自挑颜色，不能挑到同一种。
+        await waitUntil("各分到一种颜色，大家看到的一样") {
+            let seen = Set(devices.map { colors($0.status) })
+            return seen.count == 1 && Set(seen.first!).count == 3
+        }
+        let first = devices[0].status.deviceColor
+        // 在甲上给丙换，丙自己也跟着换；编号不像话的，也落在可选的范围里。
+        devices[0].engine.setColor(5, of: ids[2])
+        for device in devices { await device.expect("看到丙的新颜色") { colors($0.status)[2] == 5 } }
+        devices[1].engine.setColor(-1, of: ids[1])
+        await expectColors([first, 6, 5], "看到新颜色")
+
+        // 移除甲以后，剩下的不会跟着换颜色。
+        devices[1].engine.remove(device: ids[0])
+        for device in devices.dropFirst() {
+            await device.expect("甲不在名单里") { $0.status.devices.count == 1 }
+            expectEqual(Array(colors(device.status).dropFirst()), [6, 5])
+        }
+        try await devices[2].restart()
+        expectEqual(devices[2].status.deviceColor, 5)
+    }
+
+    private static func connectionStatesAreAccurate() async throws {
+        let a = try SyncTestDevice("甲") { $0.sharesAddresses = false }
+        let b = try SyncTestDevice("乙") {
+            $0.sharesAddresses = false
+            $0.timing.reconnecting = 1
+        }
+        defer { [a, b].forEach { $0.shutDown() } }
+        await a.createSpace()
+        let cable = try await SyncTestCable(to: a.endpoint)
+        defer { cable.close() }
+        try b.engine.joinSpace(recoveryCode: a.engine.recoveryCode!)
+        b.engine.connect(to: cable.endpoint)
+        await expectConnected([a, b])
+        let lost = SyncClock.now
+        cable.cut()
+        await b.expect("先说正在连接") { $0.status.devices.first?.connection == .connecting }
+        await b.expect("连不回来才说离线") { $0.status.devices.first?.connection == .offline }
+        expectTrue(SyncClock.now - lost >= 1)
+        cable.restore()
+        await expectConnected([a, b])
+
+        // 主动退出的会告诉对方，不用等。
+        a.engine.stop()
+        await b.expect("知道甲退出了") { $0.status.devices.first?.connection == .stopped }
+        expectEqual(a.status.devices.first?.connection, .offline)
+    }
+
     /// 乙和丙连不到彼此，只能靠甲转告。
     private static func changesReachIndirectDevices() async throws {
         let devices = try ["甲", "乙", "丙"].map { try SyncTestDevice($0) { $0.sharesAddresses = false } }
@@ -347,7 +418,7 @@ enum SyncEngineTests {
             await expectConnected([a, device])
             await device.expect("已经找到了") { !$0.status.isLookingForDevices }
         }
-        await b.expect("知道有丙") { $0.status.devices.contains { $0.name == "丙" && $0.connection == .offline } }
+        await b.expect("知道有丙") { $0.status.devices.contains { $0.name == "丙" && !$0.connection.isConnected } }
         c.engine.rename(device: c.status.deviceID, to: "客厅 Mac")
         await b.expect("看到丙的新名字") { $0.status.devices.contains { $0.name == "客厅 Mac" } }
         b.engine.remove(device: c.status.deviceID)
@@ -366,7 +437,7 @@ enum SyncEngineTests {
         try c.send(.hello(SyncHello(device: c.identity.id, epoch: 1, keyID: key.keyID, purpose: .main, instance: "raw")), key: key)
         let record = SyncDeviceRecord(id: c.identity.id, name: "丙", renamedAt: 1, platform: .mac, publicKey: c.identity.publicKey, addedAt: 1)
         try c.send(.info(SyncInfo(devices: [record], removed: [], clock: nil, latest: nil)), key: key)
-        await a.expect("丙连上了") { $0.status.devices.contains { $0.name == "丙" && $0.connection != .offline } }
+        await a.expect("丙连上了") { $0.status.devices.contains { $0.name == "丙" && $0.connection.isConnected } }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         // 同一条送来两次，也只算一次。
         for (device, text) in [(b.status.deviceID, "冒充乙发的"), (c.identity.id, "丙自己复制的"), (c.identity.id, "丙自己复制的")] {
@@ -500,8 +571,7 @@ enum SyncEngineTests {
         expectTrue(delays.sorted()[15] < 0.25, "一次复制花了 \(delays.sorted()[15]) 秒")
         expectEqual(a.now.received.count, 15)
         expectEqual(b.now.received.count, 15)
-        expectEqual(b.now.received[0].deviceName, "甲")
-        expectEqual(b.now.received[0].application, "测试应用")
+        expectEqual(b.now.received[0].origin, origin(a))
 
         let html = Data("<b>加粗</b> 和链接".utf8), rtf = Data(#"{\rtf1 hello}"#.utf8)
         try await a.copy(SyncClipContent(kind: .text, text: "加粗 和链接", html: html, rtf: rtf, url: "https://example.com/?q=1", native: Data([1, 2, 3])))
@@ -600,7 +670,7 @@ enum SyncEngineTests {
         expectEqual(offer.summary, b.now.offers[0].summary)
         expectEqual(offer.summary.size, 6 << 20)
         expectEqual(offer.summary.kind, .files(names: ["影片.mov"], count: 1))
-        expectEqual(offer.deviceName, "甲")
+        expectEqual(offer.origin, origin(a))
         try await Task.sleep(for: .milliseconds(100))
         expectTrue(b.now.transfers.isEmpty, "没点之前不能开始传")
 
@@ -923,7 +993,7 @@ enum SyncEngineTests {
             try? FileManager.default.removeItem(at: source)
         }
         let (a, b) = (devices[0], devices[1])
-        let origin = SyncClipOrigin(deviceName: "甲", application: "测试应用")
+        let origin = origin(a)
         func expectIgnored(_ count: Int, line: Int = #line) async {
             await waitUntil("甲认出剪贴板上已经有了", line: line) { SyncTestLog.current.count(of: "already on the clipboard") == count }
         }
@@ -984,9 +1054,9 @@ enum SyncEngineTests {
         let fingerprint = try await a.copy(picture)
         await b.expect("传到一半") { ($0.transfers.last?.completed ?? 0) > 0 }
         let (start, carried) = (SyncClock.now, cable.bytesCarried)
-        expectEqual(try await b.capture(picture, after: 60).publication.origin, SyncClipOrigin(deviceName: "甲", application: "测试应用"))
+        expectEqual(try await b.capture(picture, after: 60).publication.origin, origin(a))
         await b.expect("算作收完") { $0.received.count == 1 && $0.transfers.last?.phase == .finished }
-        expectEqual(b.now.received[0].deviceName, "甲")
+        expectEqual(b.now.received[0].origin, origin(a))
         expectEqual(b.now.received[0].fingerprint, fingerprint)
         expectTrue(SyncClock.now - start < 1)
         try await Task.sleep(for: .milliseconds(300))
@@ -1001,7 +1071,7 @@ enum SyncEngineTests {
         try c.send(.hello(SyncHello(device: c.identity.id, epoch: 1, keyID: key.keyID, purpose: .main, instance: "raw")), key: key)
         let record = SyncDeviceRecord(id: c.identity.id, name: "丙", renamedAt: 1, platform: .mac, publicKey: c.identity.publicKey, addedAt: 1)
         try c.send(.info(SyncInfo(devices: [record], removed: [], clock: nil, latest: nil)), key: key)
-        await b.expect("丙连上了") { $0.status.devices.contains { $0.name == "丙" && $0.connection != .offline } }
+        await b.expect("丙连上了") { $0.status.devices.contains { $0.name == "丙" && $0.connection.isConnected } }
         let copiedAt = Int64(Date().timeIntervalSince1970 * 1000) - 500
         let early = noise(600, 400)
         let first = try await b.capture(early)
@@ -1012,11 +1082,11 @@ enum SyncEngineTests {
             representations: [SyncRepresentation(type: "image/png", blob: SyncBlobReference(size: Int64(early.image!.data.count)))],
             source: .init(app: "截图")
         ), body: Data()), key: key)
-        await b.expect("来源改成丙") { $0.received.last?.deviceName == "丙" }
+        await b.expect("来源改成丙") { $0.received.last?.origin.deviceName == "丙" }
         expectEqual(b.now.received.last?.content.image, early.image)
         expectEqual(b.now.clipboard, first.fingerprint)
         // 之后再搬来一次，也知道是丙的。
-        expectEqual(try await b.capture(early, after: 60).publication.origin, SyncClipOrigin(deviceName: "丙", application: "截图"))
+        expectEqual(try await b.capture(early, after: 60).publication.origin, SyncClipOrigin(deviceID: c.identity.id, deviceName: "丙", application: "截图"))
     }
 
     // MARK: - 断线
@@ -1033,7 +1103,7 @@ enum SyncEngineTests {
         await expectConnected([a, b])
 
         cable.cut()
-        await a.expect("发现乙离线") { $0.status.devices.first?.connection == .offline }
+        await a.expect("发现乙离线") { $0.status.devices.first?.connection.isConnected == false }
         try await a.copy("第一条")
         let last = try await a.copy("第二条")
         cable.restore()
@@ -1042,7 +1112,7 @@ enum SyncEngineTests {
 
         // 两边在断开期间各复制了一次：后复制的赢，两边一致。
         cable.cut()
-        await b.expect("发现甲离线") { $0.status.devices.first?.connection == .offline }
+        await b.expect("发现甲离线") { $0.status.devices.first?.connection.isConnected == false }
         try await a.copy("甲先复制")
         try await Task.sleep(for: .milliseconds(5))
         let newest = try await b.copy("乙后复制")
@@ -1094,8 +1164,8 @@ enum SyncEngineTests {
         await expectConnected([a, b])
         // 拔掉网线那种断法：系统不会告诉任何一方。
         cable.freeze()
-        await b.expect("靠心跳发现断线") { $0.status.devices.first?.connection == .offline }
-        await a.expect("另一边也发现") { $0.status.devices.first?.connection == .offline }
+        await b.expect("靠心跳发现断线") { $0.status.devices.first?.connection.isConnected == false }
+        await a.expect("另一边也发现") { $0.status.devices.first?.connection.isConnected == false }
         cable.restore()
         await expectConnected([a, b])
         let fingerprint = try await a.copy("恢复之后")
@@ -1296,9 +1366,9 @@ enum SyncEngineTests {
         let oldCode = a.engine.recoveryCode!
         // 甲移除丙的时候，乙不在线。
         b.engine.stop()
-        await a.expect("乙离线") { $0.status.devices.first { $0.name == "乙" }?.connection == .offline }
+        await a.expect("乙离线") { $0.status.devices.first { $0.name == "乙" }?.connection.isConnected == false }
         c.engine.stop()
-        await a.expect("丙离线") { $0.status.devices.first { $0.name == "丙" }?.connection == .offline }
+        await a.expect("丙离线") { $0.status.devices.first { $0.name == "丙" }?.connection.isConnected == false }
         a.engine.remove(device: c.status.deviceID)
         await a.expect("名单更新") { $0.status.devices.map(\.name) == ["乙"] }
         a.engine.stop()
@@ -1329,7 +1399,7 @@ enum SyncEngineTests {
         let (a, b, c, d) = (devices[0], devices[1], devices[2], devices[3])
         // 甲、乙互相看不见的时候，一个移除了丙，一个移除了丁。
         b.engine.stop()
-        await a.expect("乙离线") { $0.status.devices.first { $0.name == "乙" }?.connection == .offline }
+        await a.expect("乙离线") { $0.status.devices.first { $0.name == "乙" }?.connection.isConnected == false }
         a.engine.remove(device: c.status.deviceID)
         await a.expect("甲移除了丙") { $0.status.devices.count == 2 }
         a.engine.stop()
@@ -1471,7 +1541,7 @@ enum SyncEngineTests {
 
         // 关闭以后其他设备立刻知道；再打开自动连回来。
         b.engine.stop()
-        await a.expect("乙离线") { $0.status.devices.first?.connection == .offline }
+        await a.expect("乙离线") { $0.status.devices.first?.connection.isConnected == false }
         b.engine.start()
         await expectConnected(devices)
     }

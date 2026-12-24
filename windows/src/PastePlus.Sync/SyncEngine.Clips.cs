@@ -97,7 +97,7 @@ internal sealed class SyncTransferSink(SyncFileReceiver? receiver, long size = 0
 }
 
 /// <summary>正在从另一台设备取的一次复制。</summary>
-internal sealed class SyncTransfer(SyncClipEvent clip, SyncClipDraft draft, string peerId, string deviceName, bool isRequested)
+internal sealed class SyncTransfer(SyncClipEvent clip, SyncClipDraft draft, string peerId, SyncClipOrigin origin, bool isRequested)
 {
     public sealed record PendingBlob(SyncBlobReference Blob, SyncClipDraft.Part Part, SyncTransferSink Sink);
 
@@ -109,7 +109,7 @@ internal sealed class SyncTransfer(SyncClipEvent clip, SyncClipDraft draft, stri
     public bool IsRequested { get; } = isRequested;
 
     public SyncTransferStatus Status { get; set; } = new(
-        clip.Id, deviceName, clip.Source.App, draft.Summary, Completed: 0, BytesPerSecond: null, SyncTransferPhase.Running, Failure: null, isRequested);
+        clip.Id, origin, draft.Summary, Completed: 0, BytesPerSecond: null, SyncTransferPhase.Running, Failure: null, isRequested);
 
     /// <summary>不大，不值得为它另开一条连接。</summary>
     public bool IsSmall => Draft.TransferSize <= 64 << 10;
@@ -165,13 +165,14 @@ public sealed partial class SyncEngine
     /// <summary>写入剪贴板之前问一声：这次复制还是最新的吗？取大内容要花时间，这期间可能又有了新的复制。</summary>
     public Task<bool> IsCurrentAsync(SyncTimestamp id) => Queue.InvokeAsync(() => _policy.IsCurrent(id));
 
+    private SyncClipOrigin OriginOf(SyncClipEvent clip) => new(clip.Id.Device, NameOf(clip.Id.Device), clip.Source.App, clip.Source.Id);
+
     private SyncPublication Send(SyncLocalClip clip)
     {
         if (!_isRunning) return new SyncPublication();
         _lastLocal = clip.Content.Kind == SyncClipKind.Files ? null : clip;
         var decision = _policy.DecideLocal(clip.Fingerprint, clip.Presence, clip.CapturedAt, SyncClock.WallMillis, out var reason);
-        var origin = _currentArrival is { } arrival && arrival.Fingerprint == clip.Fingerprint
-            ? new SyncClipOrigin(NameOf(arrival.Id.Device), arrival.Source.App) : null;
+        var origin = _currentArrival is { } arrival && arrival.Fingerprint == clip.Fingerprint ? OriginOf(arrival) : null;
         FinishTransfers(clip.Fingerprint, clip.Content);
         if (decision is not { } id)
         {
@@ -347,7 +348,7 @@ public sealed partial class SyncEngine
     private void Accept(SyncClipEvent clip, SyncClipDraft draft, string id, bool isNewest)
     {
         if (isNewest && draft.Kind == SyncClipKind.Files) WithdrawOffers(clip.Id);
-        var transfer = new SyncTransfer(clip, draft, id, NameOf(id), isRequested: false);
+        var transfer = new SyncTransfer(clip, draft, id, OriginOf(clip), isRequested: false);
         if (draft.TransferSize > 0 && _lastLocal is { } local && local.Fingerprint == clip.Fingerprint && draft.IsCoveredBy(local.Content))
         {
             Deliver(local.Content, transfer);
@@ -360,7 +361,7 @@ public sealed partial class SyncEngine
         else if (isNewest)
         {
             _offers[clip.Id] = (clip, draft, id, SyncClock.Now);
-            Emit(new SyncEvent.Offered(clip.Id, NameOf(id), clip.Source.App, draft.Summary));
+            Emit(new SyncEvent.Offered(clip.Id, OriginOf(clip), draft.Summary));
         }
     }
 
@@ -380,7 +381,7 @@ public sealed partial class SyncEngine
     {
         if (!_offers.TryGetValue(id, out var offer)) return;
         WithdrawOffer(id);
-        Begin(new SyncTransfer(offer.Event, offer.Draft, offer.PeerId, NameOf(offer.PeerId), isRequested: true));
+        Begin(new SyncTransfer(offer.Event, offer.Draft, offer.PeerId, OriginOf(offer.Event), isRequested: true));
     });
 
     public void DismissOffer(SyncTimestamp id) => Queue.Post(() => WithdrawOffer(id));
@@ -641,7 +642,7 @@ public sealed partial class SyncEngine
         _transfers.Remove(transfer.Event.Id);
         _policy.DidArrive(transfer.Event.Fingerprint, SyncClock.Now);
         Emit(new SyncEvent.ClipReceived(new SyncIncomingClip(
-            transfer.Event.Id, transfer.Event.Fingerprint, content, transfer.PeerId, NameOf(transfer.PeerId), transfer.Event.Source.App, transfer.IsRequested)));
+            transfer.Event.Id, transfer.Event.Fingerprint, content, OriginOf(transfer.Event), transfer.IsRequested)));
         if (transfer.Jobs.Count == 0) return;
         var isEarly = transfer.Job is not null;
         Report(transfer, SyncTransferPhase.Finished);

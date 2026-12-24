@@ -224,7 +224,7 @@ public class SyncPairingTests
             await bench.ConnectedAsync(a, device);
             await device.Until("已经找到了", now => !now.Status.IsLookingForDevices);
         }
-        await b.Until("知道有丙", now => now.Device("丙")?.Connection == SyncConnection.Offline);
+        await b.Until("知道有丙", now => now.Device("丙")?.IsConnected == false);
         c.Engine.Rename(c.Id, "客厅 Mac");
         await b.Until("看到丙的新名字", now => now.Device("客厅 Mac") is not null);
         b.Engine.Remove(c.Id);
@@ -244,7 +244,7 @@ public class SyncPairingTests
         using var c = await SyncRawPeer.ConnectAsync(a.Endpoint, key);
         await c.SendAsync(new SyncHello(c.Identity.Id, 1, key.KeyId, SyncLinkPurpose.Main, "raw"), key);
         await c.SendAsync(new SyncInfo([new SyncDeviceRecord(c.Identity.Id, "丙", 1, SyncPlatform.Mac, c.Identity.PublicKey, 1, [], 0)], []), key);
-        await a.Until("丙连上了", now => now.Device("丙") is { Connection: not SyncConnection.Offline });
+        await a.Until("丙连上了", now => now.Device("丙")?.IsConnected == true);
         var now = SyncClock.WallMillis;
         // 同一条送来两次，也只算一次。
         foreach (var (device, text) in new[] { (b.Id, "冒充乙发的"), (c.Identity.Id, "丙自己复制的"), (c.Identity.Id, "丙自己复制的") })

@@ -29,5 +29,14 @@ public abstract record ClipboardPayload
 /// <param name="Html">UTF-8 编码的网页内容，不带 Windows 剪贴板要的文件头，见 <see cref="ClipboardHtml"/>。</param>
 public sealed record ClipboardTextFormats(byte[]? Html, byte[]? Rtf, string? Url);
 
-/// <summary>内容来源应用。</summary>
-public sealed record SourceApp(string? Name, string? Identifier);
+/// <summary>内容是在哪里复制的：哪个应用；从其他设备同步过来的，还有哪台设备。</summary>
+/// <param name="Identifier">应用的唯一标识：Windows 上是 exe 完整路径，从 Mac 来的是 Bundle ID。</param>
+/// <param name="Device">在本机复制的是 null。</param>
+public sealed record SourceApp(string? Name, string? Identifier, SourceDevice? Device = null)
+{
+    /// <summary>“设备名 · 应用名”，用在说明文字和搜索里。</summary>
+    public string Label => string.Join(" · ", new[] { Device?.Name, Name }.Where(text => !string.IsNullOrWhiteSpace(text)));
+}
+
+/// <param name="Name">收到内容时那台设备的名字。它以后改了名、或者被移除了，也还认得出来。</param>
+public sealed record SourceDevice(string Id, string Name);

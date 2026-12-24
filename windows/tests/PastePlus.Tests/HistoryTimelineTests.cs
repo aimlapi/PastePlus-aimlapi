@@ -19,7 +19,7 @@ public sealed class HistoryTimelineTests
         ClipboardRecordFactory.Create(new ClipboardPayload.Text(text), ClipboardHistoryLimits.Default, Start.AddSeconds(seconds));
 
     private static IncomingHistoryItem Incoming(ClipboardKind kind, string title, int seconds) =>
-        new(kind, title, "MacBook Air · 访达", Start.AddSeconds(seconds));
+        new(kind, title, new SourceApp("访达", "com.apple.finder", new SourceDevice("mac", "MacBook Air")), Start.AddSeconds(seconds));
 
     private static IEnumerable<object?> Items(IEnumerable<HistoryEntry> entries) => entries.Select(entry => (object?)entry.Record ?? entry.Incoming);
 

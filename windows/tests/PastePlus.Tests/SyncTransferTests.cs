@@ -37,7 +37,7 @@ public class SyncTransferTests
         // 本机回环上应当是几毫秒，留足余量给繁忙的构建机器。
         Assert.InRange(delays.Order().ElementAt(15), 0, 0.25);
         Assert.Equal((15, 15), (a.Now.Received.Count, b.Now.Received.Count));
-        Assert.Equal(("甲", "测试应用"), (b.Now.Received[0].DeviceName, b.Now.Received[0].Application));
+        Assert.Equal(("甲", "测试应用"), (b.Now.Received[0].Origin.DeviceName, b.Now.Received[0].Origin.Application));
 
         var (html, rtf) = ("<b>加粗</b> 和链接"u8.ToArray(), @"{\rtf1 hello}"u8.ToArray());
         await a.CopyAsync(new SyncClipContent
@@ -129,7 +129,7 @@ public class SyncTransferTests
         await a.CopyFilesAsync(movie);
         await b.Until("出现卡片", now => now.Offers.Count == 1);
         var offer = b.Now.Offers[0];
-        Assert.Equal((SyncClipKind.Files, 6 * Megabyte, 1, "甲"), (offer.Summary.Kind, offer.Summary.Size, offer.Summary.Count, offer.DeviceName));
+        Assert.Equal((SyncClipKind.Files, 6 * Megabyte, 1, "甲"), (offer.Summary.Kind, offer.Summary.Size, offer.Summary.Count, offer.Origin.DeviceName));
         Assert.Equal(["影片.mov"], offer.Summary.Names);
         await Task.Delay(100);
         Assert.Empty(b.Now.Transfers);
@@ -405,7 +405,7 @@ public class SyncTransferTests
             Assert.True(carried.IsSent);
             await IgnoredAsync(index * 2 + 1);
             // 历史里仍然写最初复制的那台设备。
-            Assert.Equal(new SyncClipOrigin("甲", "测试应用"), carried.Origin);
+            Assert.Equal(new SyncClipOrigin(a.Id, "甲", "测试应用"), carried.Origin);
             // 甲自己又从历史里粘贴了一条，没有发给别人，也被搬到了乙。
             var pasted = new SyncClipContent { Kind = SyncClipKind.Text, Text = $"从历史粘贴 {index}" };
             a.Put(SyncFingerprint.Text(pasted.Text));
@@ -437,9 +437,9 @@ public class SyncTransferTests
         var fingerprint = await a.CopyAsync(picture);
         await b.Until("传到一半", now => now.Transfers.LastOrDefault()?.Completed > 0);
         var (start, before) = (SyncClock.Now, cable.Carried);
-        Assert.Equal(new SyncClipOrigin("甲", "测试应用"), (await b.CaptureAsync(picture, after: 60)).Publication.Origin);
+        Assert.Equal(new SyncClipOrigin(a.Id, "甲", "测试应用"), (await b.CaptureAsync(picture, after: 60)).Publication.Origin);
         await b.Until("算作收完", now => now.Received.Count == 1 && now.Transfers[^1].Phase == SyncTransferPhase.Finished);
-        Assert.Equal(("甲", fingerprint), (b.Now.Received[0].DeviceName, b.Now.Received[0].Fingerprint));
+        Assert.Equal(("甲", fingerprint), (b.Now.Received[0].Origin.DeviceName, b.Now.Received[0].Fingerprint));
         Assert.InRange(SyncClock.Now - start, 0, 1);
         await Task.Delay(300);
         Assert.InRange(cable.Carried - before, 0, picture.Image!.Data.Length / 2);
@@ -451,17 +451,17 @@ public class SyncTransferTests
         using var c = await SyncRawPeer.ConnectAsync(b.Endpoint, key);
         await c.SendAsync(new SyncHello(c.Identity.Id, 1, key.KeyId, SyncLinkPurpose.Main, "raw"), key);
         await c.SendAsync(new SyncInfo([new SyncDeviceRecord(c.Identity.Id, "丙", 1, SyncPlatform.Mac, c.Identity.PublicKey, 1, [], 1)], []), key);
-        await b.Until("丙连上了", now => now.Device("丙")?.Connection is not (null or SyncConnection.Offline));
+        await b.Until("丙连上了", now => now.Device("丙")?.IsConnected == true);
         var copiedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 500;
         var early = Noise(700_000);
         var (print, first) = await b.CaptureAsync(early);
         Assert.Equal(new SyncPublication(IsSent: true), first);
         await c.SendAsync(new SyncClipMessage(new SyncClipEvent(
             new SyncTimestamp(copiedAt, 0, c.Identity.Id), print,
-            [new SyncRepresentation("image/png", Blob: SyncBlobReference.Create(early.Image!.Data.Length))], new SyncClipSource("截图")), []), key);
-        await b.Until("来源改成丙", now => now.Received[^1].DeviceName == "丙");
+            [new SyncRepresentation("image/png", Blob: SyncBlobReference.Create(early.Image!.Data.Length))], new SyncClipSource("截图", "com.apple.screencaptureui")), []), key);
+        await b.Until("来源改成丙", now => now.Received[^1].Origin.DeviceName == "丙");
         Assert.Equal((early.Image.Data, print), (b.Now.Received[^1].Content.Image!.Data, b.Now.Clipboard));
         // 之后再搬来一次，也知道是丙的。
-        Assert.Equal(new SyncClipOrigin("丙", "截图"), (await b.CaptureAsync(early, after: 60)).Publication.Origin);
+        Assert.Equal(new SyncClipOrigin(c.Identity.Id, "丙", "截图", "com.apple.screencaptureui"), (await b.CaptureAsync(early, after: 60)).Publication.Origin);
     }
 }

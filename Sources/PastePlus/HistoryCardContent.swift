@@ -202,7 +202,7 @@ struct HistoryCardContent: View {
 
     private var footer: some View {
         HStack(spacing: 6) {
-            SourceApplicationBadge(record: record)
+            SourceApplicationBadge(source: record.source)
             Spacer(minLength: 4)
             Text(record.panelCharacterCountText)
                 .lineLimit(1)

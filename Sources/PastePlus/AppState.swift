@@ -335,8 +335,7 @@ final class AppState: ObservableObject {
     @discardableResult
     func insertClipboardPayload(
         _ payload: ClipboardPayload,
-        sourceApplicationName: String? = nil,
-        sourceApplicationBundleIdentifier: String? = nil,
+        source: ClipboardSource = ClipboardSource(),
         replacing item: IncomingHistoryItem? = nil
     ) async -> ClipboardRecord? {
         guard persistenceWritesAllowed else { return nil }
@@ -352,8 +351,7 @@ final class AppState: ObservableObject {
                         }
                     }
                     var record = try ClipboardRecordFactory.record(from: payload, limits: limits)
-                    record.sourceApplicationName = sourceApplicationName
-                    record.sourceApplicationBundleIdentifier = sourceApplicationBundleIdentifier
+                    record.source = source
                     // 留在原来的位置上，不因为传得久就跑到后来的复制前面。
                     if let item { (record.id, record.createdAt) = (item.id, item.startedAt) }
                     if case let .image(data, _, pasteboardData) = payload {

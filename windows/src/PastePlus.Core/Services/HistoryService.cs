@@ -13,10 +13,10 @@ namespace PastePlus.Core.Services;
 public sealed record LocalCopy(ClipboardPayload Payload, SourceApp? Source, bool IsOwn)
 {
     /// <summary>
-    /// 内容其实是别的设备复制、被远程桌面之类的工具搬到这里来的话，是那台设备的“设备名 · 应用名”。
+    /// 内容其实是别的设备复制、被远程桌面之类的工具搬到这里来的话，是在那台设备上的来源。
     /// 由处理 <see cref="HistoryService.Copied"/> 的一方填写。
     /// </summary>
-    public Task<string?>? Origin { get; set; }
+    public Task<SourceApp?>? Origin { get; set; }
 }
 
 /// <summary>
@@ -433,12 +433,11 @@ public sealed class HistoryService : IAsyncDisposable
     }
 
     /// <summary>把其他设备发来的内容记进历史。暂停监听时不记录。</summary>
-    /// <param name="source">来源的显示名称，例如“客厅的 Mac · Safari”。</param>
     /// <param name="replacing">这条记录在历史里占着位置的卡片。</param>
-    public Task<ClipboardRecord?> RecordReceivedAsync(ClipboardPayload payload, string source, IncomingHistoryItem? replacing = null) =>
+    public Task<ClipboardRecord?> RecordReceivedAsync(ClipboardPayload payload, SourceApp source, IncomingHistoryItem? replacing = null) =>
         _settings.Current.IsMonitoringPaused
             ? Task.FromResult<ClipboardRecord?>(null)
-            : Task.Run(() => IngestAsync(payload, new SourceApp(source, null), replacing: replacing));
+            : Task.Run(() => IngestAsync(payload, source, replacing: replacing));
 
     /// <summary>收藏的记录引用的全部文件；暂时读不出来时返回 null。</summary>
     public IReadOnlyList<string>? FavoriteFiles()
@@ -476,7 +475,7 @@ public sealed class HistoryService : IAsyncDisposable
                 var copy = new LocalCopy(payload, source, IsOwn: false);
                 Copied?.Invoke(this, copy);
                 // 远程桌面之类的工具把别的电脑上复制的内容搬到这里时，正在用的应用并不是来源。
-                if (await OriginAsync(copy) is { } origin) record = record with { SourceName = origin, SourceBundle = null };
+                if (await OriginAsync(copy) is { } origin) record = record with { Source = origin };
             }
             var imagePayload = payload as ClipboardPayload.Image;
             var imageBytes = imagePayload?.Png;
@@ -503,7 +502,7 @@ public sealed class HistoryService : IAsyncDisposable
     }
 
     /// <summary>问清楚要先算指纹，通常几毫秒；文件在网络盘上时可能很久没有回应，最多等一秒。</summary>
-    private static async Task<string?> OriginAsync(LocalCopy copy)
+    private static async Task<SourceApp?> OriginAsync(LocalCopy copy)
     {
         if (copy.Origin is not { } origin) return null;
         await Task.WhenAny(origin, Task.Delay(1000));

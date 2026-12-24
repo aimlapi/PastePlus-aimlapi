@@ -44,6 +44,8 @@ public sealed class SyncController
     /// <summary>正在接收的内容，包括刚开始、还没在历史里占位的。</summary>
     private readonly Dictionary<SyncTimestamp, IncomingTransfer> _receiving = [];
     private readonly List<IncomingTransfer> _incoming = [];
+    private readonly Dictionary<string, double> _lastPulses = [];
+    private bool _isWatched;
 
     /// <param name="directory">状态文件和收到的文件放在这里。</param>
     /// <param name="configure">给出设备名、密钥保存处等系统相关的配置，在后台线程上调用。</param>
@@ -77,6 +79,15 @@ public sealed class SyncController
 
     /// <summary>上面几项有变化，设置页需要刷新。</summary>
     public event EventHandler? Changed;
+
+    /// <summary>各台设备现在的名字和颜色。有变化时换成新的对象。</summary>
+    public SyncDevices Devices { get; private set; } = SyncDevices.None;
+
+    /// <summary>有设备改了名字或颜色，历史卡片需要刷新。</summary>
+    public event EventHandler? DevicesChanged;
+
+    /// <summary>有一份内容正在两台设备之间走。</summary>
+    public event EventHandler<SyncPulse>? Carried;
 
     /// <summary>还没传完、在历史里占着位置的内容。</summary>
     public IReadOnlyList<IncomingTransfer> Incoming => _incoming;
@@ -143,6 +154,7 @@ public sealed class SyncController
                     _engine = engine;
                     Failure = null;
                     Listen(engine);
+                    if (_isWatched) engine.WatchConnections(true);
                     NotifyChanged();
                 }
             }
@@ -206,6 +218,7 @@ public sealed class SyncController
             case SyncEvent.StatusChanged changed:
                 Status = changed.Status;
                 UpdateFormats();
+                UpdateDevices();
                 NotifyChanged();
                 break;
             case SyncEvent.PairingChanged changed:
@@ -225,6 +238,14 @@ public sealed class SyncController
                 break;
             case SyncEvent.Notice notice: Show(notice); break;
         }
+    }
+
+    private void UpdateDevices()
+    {
+        var devices = new SyncDevices(Status);
+        if (devices.Equals(Devices)) return;
+        Devices = devices;
+        DevicesChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private void NotifyChanged() => Changed?.Invoke(this, EventArgs.Empty);
@@ -267,7 +288,7 @@ public sealed class SyncController
     private bool TracksClipboard => _engine is not null && Status.IsRunning && Status.Devices.Count > 0;
 
     private bool IsLive =>
-        TracksClipboard && Settings.SendsClipboard && Status.Devices.Any(device => device.Connection != SyncConnection.Offline);
+        TracksClipboard && Settings.SendsClipboard && Status.Devices.Any(device => device.IsConnected);
 
     private void UpdateFormats() => _clipboard.ReadsFormats = TracksClipboard && Settings.SendsClipboard;
 
@@ -291,10 +312,10 @@ public sealed class SyncController
         if (_engine is not null) copy.Origin = OnUiThread(() => ShareAsync(copy));
     }
 
-    /// <returns>内容其实是别的设备复制的话，是那台设备的“设备名 · 应用名”。</returns>
-    private Task<string?> ShareAsync(LocalCopy copy)
+    /// <returns>内容其实是别的设备复制的话，是在那台设备上的来源。</returns>
+    private Task<SourceApp?> ShareAsync(LocalCopy copy)
     {
-        var skipped = Task.FromResult<string?>(null);
+        var skipped = Task.FromResult<SourceApp?>(null);
         if (!TracksClipboard || _engine is not { } engine || copy.Payload.IsLocalOnly) return skipped;
         var sequence = copy.IsOwn ? _clipboard.SeenSequence : copy.Payload.Sequence;
         // 读内容的这段时间里剪贴板又换了：那一份自己会来，这份已经过时。
@@ -309,7 +330,7 @@ public sealed class SyncController
         return sharing;
     }
 
-    private async Task<string?> ShareAsync(SyncEngine engine, LocalCopy copy, Change change, int number, Task previous)
+    private async Task<SourceApp?> ShareAsync(SyncEngine engine, LocalCopy copy, Change change, int number, Task previous)
     {
         SyncLocalClip? clip;
         try
@@ -327,11 +348,17 @@ public sealed class SyncController
         if (clip is null || number <= _publishedNumber) return null;
         _publishedNumber = number;
         _current = new Current(clip.Fingerprint, change.Sequence, clip.Content.Html is not null || clip.Content.Rtf is not null);
-        return (await engine.PublishAsync(clip)).Origin is { } origin ? Source(origin.DeviceName, origin.Application) : null;
+        var publication = await engine.PublishAsync(clip);
+        if (publication.IsSent)
+        {
+            foreach (var device in Status.Devices.Where(device => device.IsConnected)) Carried?.Invoke(this, new SyncPulse(device.Id, IsOutgoing: true));
+        }
+        return publication.Origin is { } origin ? Source(origin) : null;
     }
 
     /// <summary>历史里记录来源的写法。</summary>
-    private static string Source(string device, string? application) => string.IsNullOrEmpty(application) ? device : $"{device} · {application}";
+    internal static SourceApp Source(SyncClipOrigin origin) =>
+        new(origin.Application, origin.ApplicationId, new SourceDevice(origin.DeviceId, origin.DeviceName));
 
     /// <summary>剪贴板上现在是不是这份内容。</summary>
     private async Task<bool> HoldsAsync(string fingerprint)
@@ -370,6 +397,7 @@ public sealed class SyncController
 
     private async Task ReceiveAsync(SyncEngine engine, SyncIncomingClip clip)
     {
+        Pulse(clip.Origin.DeviceId);
         var payload = await ClipboardSyncContent.IncomingAsync(clip.Content, _platform.ToPngAsync);
         var isReady = payload is not null && await WriteAsync(engine, clip, payload);
         Hud.DidReceive(clip, isReady);
@@ -409,13 +437,13 @@ public sealed class SyncController
         return true;
     }
 
-    /// <summary>记进本机历史，来源写成“设备名 · 应用名”。一条一条来，保持先后顺序。</summary>
+    /// <summary>记进本机历史，来源是那台设备和当时在用的应用。一条一条来，保持先后顺序。</summary>
     private async Task RecordAsync(Task previous, SyncIncomingClip clip, ClipboardPayload? payload)
     {
         var transfer = _receiving.GetValueOrDefault(clip.Id);
         if (transfer is not null) transfer.HasArrived = true;
         await previous;
-        if (payload is not null) await _history.RecordReceivedAsync(payload, Source(clip.DeviceName, clip.Application), transfer?.Item);
+        if (payload is not null) await _history.RecordReceivedAsync(payload, Source(clip.Origin), transfer?.Item);
         Forget(clip.Id);
     }
 
@@ -427,6 +455,7 @@ public sealed class SyncController
         switch (status.Phase)
         {
             case SyncTransferPhase.Running or SyncTransferPhase.Waiting:
+                if (status.Phase == SyncTransferPhase.Running) Pulse(status.Origin.DeviceId);
                 if (_receiving.TryGetValue(status.Id, out var transfer))
                 {
                     transfer.Status = status;
@@ -434,7 +463,7 @@ public sealed class SyncController
                 }
                 else if (!_settings.Current.IsMonitoringPaused)
                 {
-                    _receiving[status.Id] = transfer = new IncomingTransfer(status, Source(status.DeviceName, status.Application));
+                    _receiving[status.Id] = transfer = new IncomingTransfer(status);
                     ListLater(transfer);
                 }
                 break;
@@ -442,6 +471,15 @@ public sealed class SyncController
                 Forget(status.Id);
                 break;
         }
+    }
+
+    /// <summary>大内容传着的时候进度一秒报告好几次，设置页里的点隔一会儿走一趟就够了。</summary>
+    private void Pulse(string device)
+    {
+        var now = SyncClock.Now;
+        if (now - _lastPulses.GetValueOrDefault(device, double.NegativeInfinity) < 0.9) return;
+        _lastPulses[device] = now;
+        Carried?.Invoke(this, new SyncPulse(device, IsOutgoing: false));
     }
 
     /// <summary>一眨眼就传完的不占位，免得闪一下。</summary>
@@ -503,6 +541,15 @@ public sealed class SyncController
     public void Connect(SyncEndpoint endpoint) => _engine?.Connect(endpoint);
 
     public void Rename(string deviceId, string name) => _engine?.Rename(deviceId, name);
+
+    public void SetColor(string deviceId, int color) => _engine?.SetColor(deviceId, color);
+
+    /// <summary>设备列表显示在屏幕上时，让引擎更及时地更新连接状态。</summary>
+    public void WatchConnections(bool isWatched)
+    {
+        _isWatched = isWatched;
+        _engine?.WatchConnections(isWatched);
+    }
 
     public void Remove(string deviceId) => _engine?.Remove(deviceId);
 

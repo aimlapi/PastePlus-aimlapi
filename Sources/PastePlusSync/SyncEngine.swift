@@ -50,6 +50,10 @@ public final class SyncEngine: @unchecked Sendable {
         package var housekeeping: TimeInterval = 5
         /// 断开不久的设备重试得勤一些，之后逐步放慢。
         package var retry: [(within: TimeInterval, delay: TimeInterval)] = [(20, 1.5), (120, 5), (600, 15), (.infinity, 60)]
+        /// 断开以后这么久还没连回来，就不再说「正在连接」，改说「离线」。
+        package var reconnecting: TimeInterval = 20
+        /// 用户正看着设备列表时，隔多久问一次对方还在不在。
+        package var watchedHeartbeat: TimeInterval = 5
         package var bulkIdle: TimeInterval = 60
         /// 等专门传大内容的连接，最多等多久。
         package var bulkPatience: TimeInterval = 5
@@ -75,6 +79,8 @@ public final class SyncEngine: @unchecked Sendable {
     var policy: SyncRelayPolicy
     var preferences: SyncPreferences
     var isRunning = false
+    /// 用户正看着设备列表，状态要更及时。
+    private var isWatched = false
     var peers: [String: SyncPeer] = [:]
     var links: [Int: SyncLink] = [:]
     /// 用户手动输入、还不知道对应哪台设备的地址。
@@ -174,18 +180,41 @@ public final class SyncEngine: @unchecked Sendable {
     public func rename(device id: String, to name: String) {
         let name = Self.cleanName(name)
         guard !name.isEmpty else { return }
+        edit(id) { ($0.name, $0.renamedAt) = (name, SyncClock.wallMillis) }
+    }
+
+    /// 给设备换一种颜色，所有设备上都跟着变。
+    public func setColor(_ color: Int, of id: String) {
+        edit(id) { ($0.color, $0.coloredAt) = (color, SyncClock.wallMillis) }
+    }
+
+    private func edit(_ id: String, _ change: @escaping @Sendable (inout SyncDeviceRecord) -> Void) {
         queue.async {
-            let now = SyncClock.wallMillis
             if id == self.vault.identity.id {
-                (self.vault.state.name, self.vault.state.renamedAt) = (name, now)
+                var own = self.selfRecord
+                change(&own)
+                self.vault.state.describeItself(as: own)
             } else if let index = self.vault.state.devices.firstIndex(where: { $0.id == id }) {
-                self.vault.state.devices[index].name = name
-                self.vault.state.devices[index].renamedAt = now
+                change(&self.vault.state.devices[index])
             }
             self.saveSoon()
             self.broadcastInfo()
             self.transport.refreshAdvertisement()
             self.emitStatus()
+        }
+    }
+
+    /// 设备列表正显示在屏幕上：马上问一遍各台设备还在不在，不在的试着连一次，之后也问得更勤。
+    public func watchConnections(_ isWatched: Bool) {
+        queue.async {
+            guard self.isWatched != isWatched else { return }
+            self.isWatched = isWatched
+            guard isWatched, self.isRunning else { return }
+            for device in self.vault.state.devices {
+                let peer = self.peer(device.id)
+                if let main = peer.main { self.probe(main, of: peer) } else { self.dial(device.id) }
+            }
+            self.dialManualEndpoints()
         }
     }
 
@@ -243,7 +272,8 @@ public final class SyncEngine: @unchecked Sendable {
     var selfRecord: SyncDeviceRecord {
         SyncDeviceRecord(
             id: vault.identity.id, name: vault.state.name, renamedAt: vault.state.renamedAt, platform: .mac,
-            publicKey: vault.identity.publicKey, addedAt: vault.state.joinedAt, addresses: ownEndpoints, addressesAt: ownEndpointsAt
+            publicKey: vault.identity.publicKey, addedAt: vault.state.joinedAt, addresses: ownEndpoints, addressesAt: ownEndpointsAt,
+            color: vault.state.color, coloredAt: vault.state.coloredAt
         )
     }
 
@@ -262,6 +292,20 @@ public final class SyncEngine: @unchecked Sendable {
 
     func name(of id: String) -> String { record(id)?.name ?? L10n.unknownDevice }
 
+    private var colors: [String: Int] { SyncDeviceColor.assign(to: [selfRecord] + vault.state.devices) }
+
+    private func connection(to id: String) -> SyncDeviceStatus.Connection {
+        guard isRunning, let peer = peers[id] else { return .offline }
+        let timing = configuration.timing
+        if let main = peer.main {
+            // 问它没有回音，还不能算断线，但也别说还连着。线路慢时晚几秒很正常，所以多等一会儿再改口。
+            let isInDoubt = main.hasBeenSilent(for: timing.doubt * 2) && !peer.isTransferring(within: timing.probe)
+            return isInDoubt ? .connecting : SyncAddress.route(to: main.remoteHost ?? "")
+        }
+        if peer.saidGoodbye { return .stopped }
+        return SyncClock.now - peer.lostAt < timing.reconnecting ? .connecting : .offline
+    }
+
     func peer(_ id: String) -> SyncPeer {
         if let peer = peers[id] { return peer }
         let peer = SyncPeer(id: id)
@@ -275,10 +319,12 @@ public final class SyncEngine: @unchecked Sendable {
         var hasChanged = false
         for record in devices.prefix(64) where record.isValid {
             if record.id == vault.identity.id {
-                // 在另一台设备上给本机改了名。
-                guard record.renamedAt > vault.state.renamedAt else { continue }
-                (vault.state.name, vault.state.renamedAt) = (record.name, record.renamedAt)
-                hasChanged = true
+                // 在另一台设备上给本机改了名、换了颜色。
+                let before = selfRecord
+                var own = before
+                _ = own.merge(record)
+                vault.state.describeItself(as: own)
+                if (own.name, own.color) != (before.name, before.color) { hasChanged = true }
             } else if let index = vault.state.devices.firstIndex(where: { $0.id == record.id }) {
                 if vault.state.devices[index].merge(record) { hasChanged = true }
             } else if !vault.state.removed.contains(record.id) {
@@ -290,6 +336,10 @@ public final class SyncEngine: @unchecked Sendable {
         }
         for id in removed.prefix(256) where id != peerID && id != vault.identity.id && !vault.state.removed.contains(id) {
             drop(device: id)
+            hasChanged = true
+        }
+        if let settled = SyncDeviceColor.settle(selfRecord, among: vault.state.devices) {
+            vault.state.describeItself(as: settled)
             hasChanged = true
         }
         for name in joined { emitter.yield(.notice(.deviceJoined(name: name))) }
@@ -347,13 +397,15 @@ public final class SyncEngine: @unchecked Sendable {
         status.isLookingForDevices = vault.isConfigured && vault.state.epoch == 0
         status.deviceID = vault.identity.id
         status.deviceName = vault.state.name
+        let colors = colors
+        status.deviceColor = colors[vault.identity.id] ?? 0
         status.issues = issues
         status.port = transport.port
         status.addresses = ownEndpoints.map(\.host)
         status.devices = vault.state.devices.map { record in
             SyncDeviceStatus(
-                id: record.id, name: record.name, platform: record.platform,
-                connection: peers[record.id]?.main.map { SyncAddress.route(to: $0.remoteHost ?? "") } ?? .offline,
+                id: record.id, name: record.name, color: colors[record.id] ?? 0, platform: record.platform,
+                connection: connection(to: record.id),
                 lastSeen: vault.state.lastSeen[record.id].map { Date(timeIntervalSince1970: Double($0) / 1000) }
             )
         }
@@ -425,12 +477,13 @@ public final class SyncEngine: @unchecked Sendable {
 
     private func keepHouse() {
         let now = SyncClock.now
+        let heartbeat = isWatched ? min(configuration.timing.watchedHeartbeat, configuration.timing.heartbeat) : configuration.timing.heartbeat
         for peer in peers.values {
             for link in peer.bulk + [peer.main].compactMap(\.self) {
                 let idle = now - link.lastReceived
                 if link.purpose == .bulk, link.isInitiator, !isBusy(link), idle > configuration.timing.bulkIdle {
                     link.close()
-                } else if idle >= configuration.timing.heartbeat, link.purpose == .main || isBusy(link) {
+                } else if idle >= heartbeat, link.purpose == .main || isBusy(link) {
                     probe(link, of: peer)
                 }
             }
@@ -443,6 +496,8 @@ public final class SyncEngine: @unchecked Sendable {
         if vault.state.devices.isEmpty { transport.evaluateServices() }
         expireOutgoing(now: now)
         if now - lastCleaning > 3600 { cleanReceivedFiles() }
+        // 「正在连接」和「离线」的分界只看过了多久，没有别的事情会来提醒。
+        emitStatus()
     }
 
     /// 传大内容的连接上一直有数据时，不因为传消息的连接安静就当成离线。反过来不行：内容卡住了要换一条接着传。

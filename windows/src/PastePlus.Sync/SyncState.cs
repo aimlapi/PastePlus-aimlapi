@@ -21,6 +21,8 @@ internal sealed class SyncState
     public int Version { get; set; } = 1;
     public string Name { get; set; } = "";
     public long RenamedAt { get; set; }
+    public long? Color { get; set; }
+    public long? ColoredAt { get; set; }
     /// <summary>这份状态属于哪台电脑。整个用户目录被搬到新电脑时，靠它发现并换一个新身份。</summary>
     public string Host { get; set; } = "";
     /// <summary>第几代空间密钥；用恢复码加入、还没连上任何设备时为 0。</summary>
@@ -34,6 +36,10 @@ internal sealed class SyncState
     /// <summary>每台设备上次连通的地址，下次先试它。</summary>
     public Dictionary<string, SyncEndpoint> Reachable { get; set; } = [];
     public Dictionary<string, long> LastSeen { get; set; } = [];
+
+    /// <summary>本机的名字和颜色改了。</summary>
+    public void DescribeItselfAs(SyncDeviceRecord own) =>
+        (Name, RenamedAt, Color, ColoredAt) = (own.Name, own.RenamedAt, own.Color, own.ColoredAt);
 }
 
 /// <summary>读写本机状态。只在引擎的队列上使用。</summary>
@@ -103,6 +109,7 @@ internal sealed class SyncVault
         Space = null;
         _retired.Clear();
         Identity = SyncDeviceIdentity.Create();
+        // 颜色也忘掉：下次加入的可能是另一组设备，要重新分一种没人用的。
         State = new SyncState { Name = State.Name, RenamedAt = State.RenamedAt, Host = State.Host, Latest = State.Latest };
         _hasUnsavedSecrets = true;
     }

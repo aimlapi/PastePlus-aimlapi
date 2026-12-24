@@ -8,13 +8,21 @@ public sealed record SyncPreferences(bool Sends = true, bool Receives = true, lo
 public enum SyncConnection
 {
     Offline,
+    /// <summary>那台设备说过它要停了：退出了应用，或者关了同步。</summary>
+    Stopped,
+    /// <summary>刚断开不久，正在重新连；或者刚才还连着，现在问它没有回音。</summary>
+    Connecting,
     Lan,
     Tailscale,
     /// <summary>连着，但说不准走的是哪种网络，例如别的组网工具。</summary>
     Other,
 }
 
-public sealed record SyncDeviceStatus(string Id, string Name, SyncPlatform Platform, SyncConnection Connection, DateTimeOffset? LastSeen);
+/// <param name="Color">颜色的编号。没有选过的，是自动分到的那一种。</param>
+public sealed record SyncDeviceStatus(string Id, string Name, int Color, SyncPlatform Platform, SyncConnection Connection, DateTimeOffset? LastSeen)
+{
+    public bool IsConnected => Connection is SyncConnection.Lan or SyncConnection.Tailscale or SyncConnection.Other;
+}
 
 /// <summary>需要用户处理的问题，一直显示到解决为止。</summary>
 public enum SyncIssue
@@ -36,17 +44,18 @@ public sealed record SyncStatus(
     bool IsLookingForDevices,
     string DeviceId,
     string DeviceName,
+    int DeviceColor,
     IReadOnlyList<SyncDeviceStatus> Devices,
     IReadOnlyList<SyncIssue> Issues,
     int? Port,
     IReadOnlyList<string> Addresses)
 {
-    public static readonly SyncStatus Empty = new(false, false, false, "", "", [], [], null, []);
+    public static readonly SyncStatus Empty = new(false, false, false, "", "", 0, [], [], null, []);
 
     /// <summary>记录类型默认按引用比较列表，这里要比较内容，没有变化就不通知界面。</summary>
     public bool Equals(SyncStatus? other) => other is not null
-        && (IsConfigured, IsRunning, IsLookingForDevices, DeviceId, DeviceName, Port)
-            == (other.IsConfigured, other.IsRunning, other.IsLookingForDevices, other.DeviceId, other.DeviceName, other.Port)
+        && (IsConfigured, IsRunning, IsLookingForDevices, DeviceId, DeviceName, DeviceColor, Port)
+            == (other.IsConfigured, other.IsRunning, other.IsLookingForDevices, other.DeviceId, other.DeviceName, other.DeviceColor, other.Port)
         && Devices.SequenceEqual(other.Devices) && Issues.SequenceEqual(other.Issues) && Addresses.SequenceEqual(other.Addresses);
 
     public override int GetHashCode() => HashCode.Combine(DeviceId, IsConfigured, IsRunning, Devices.Count);
@@ -81,7 +90,7 @@ public enum SyncTransferPhase
 /// <param name="Failure">失败的原因，只在 <see cref="SyncTransferPhase.Failed"/> 时有。</param>
 /// <param name="IsRequested">由用户点了「接收」。</param>
 public sealed record SyncTransferStatus(
-    SyncTimestamp Id, string DeviceName, string? Application, SyncClipSummary Summary, long Completed, long? BytesPerSecond,
+    SyncTimestamp Id, SyncClipOrigin Origin, SyncClipSummary Summary, long Completed, long? BytesPerSecond,
     SyncTransferPhase Phase, SyncError? Failure, bool IsRequested);
 
 /// <summary>正在等待配对的设备。</summary>
@@ -124,7 +133,7 @@ public abstract record SyncEvent
     public sealed record ClipReceived(SyncIncomingClip Clip) : SyncEvent;
 
     /// <summary>太大、没有自动接收的内容，等用户决定。</summary>
-    public sealed record Offered(SyncTimestamp Id, string DeviceName, string? Application, SyncClipSummary Summary) : SyncEvent;
+    public sealed record Offered(SyncTimestamp Id, SyncClipOrigin Origin, SyncClipSummary Summary) : SyncEvent;
 
     /// <summary>有了更新的复制，或内容已经开始接收，之前的卡片可以收起。</summary>
     public sealed record OfferWithdrawn(SyncTimestamp Id) : SyncEvent;

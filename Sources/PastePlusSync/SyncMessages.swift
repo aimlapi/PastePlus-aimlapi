@@ -135,6 +135,9 @@ public struct SyncDeviceRecord: Codable, Equatable, Sendable, Identifiable {
     public var name: String
     /// 改名的时间，两边不一致时以较新的为准。
     var renamedAt: Int64
+    /// 颜色的编号和选定的时间，规则和名字一样。早期版本没有这两项。
+    var color: Int?
+    var coloredAt: Int64?
     public var platform: SyncPlatform
     let publicKey: Data
     public var addedAt: Int64
@@ -143,16 +146,19 @@ public struct SyncDeviceRecord: Codable, Equatable, Sendable, Identifiable {
     var addressesAt: Int64
 
     enum CodingKeys: String, CodingKey {
-        case id, name, renamedAt, platform = "os", publicKey = "pub", addedAt, addresses = "addrs", addressesAt = "addrsAt"
+        case id, name, renamedAt, color, coloredAt = "colorAt"
+        case platform = "os", publicKey = "pub", addedAt, addresses = "addrs", addressesAt = "addrsAt"
     }
 
     package init(
         id: String, name: String, renamedAt: Int64, platform: SyncPlatform, publicKey: Data,
-        addedAt: Int64, addresses: [SyncEndpoint] = [], addressesAt: Int64 = 0
+        addedAt: Int64, addresses: [SyncEndpoint] = [], addressesAt: Int64 = 0, color: Int? = nil, coloredAt: Int64? = nil
     ) {
         self.id = id
         self.name = name
         self.renamedAt = renamedAt
+        self.color = color
+        self.coloredAt = coloredAt
         self.platform = platform
         self.publicKey = publicKey
         self.addedAt = addedAt
@@ -165,15 +171,16 @@ public struct SyncDeviceRecord: Codable, Equatable, Sendable, Identifiable {
             && name.count <= 128 && platform.rawValue.count <= 32 && addresses.count <= 64
     }
 
-    /// 合并另一台设备手里的同一条记录：名字和地址各取较新的。
+    /// 合并另一台设备手里的同一条记录：名字、颜色和地址各取较新的。
     /// - Returns: 内容有没有变化。只有时间变了不算，不值得再转告别人。
     mutating func merge(_ other: SyncDeviceRecord) -> Bool {
         guard other.id == id, other.publicKey == publicKey else { return false }
-        let before = (name, addresses)
+        let before = (name, color, addresses)
         if other.renamedAt > renamedAt { (name, renamedAt) = (other.name, other.renamedAt) }
+        if other.coloredAt ?? 0 > coloredAt ?? 0 { (color, coloredAt) = (other.color, other.coloredAt) }
         if other.addressesAt > addressesAt { (addresses, addressesAt) = (other.addresses, other.addressesAt) }
         addedAt = min(addedAt, other.addedAt)
-        return before != (name, addresses)
+        return before != (name, color, addresses)
     }
 }
 
@@ -206,9 +213,12 @@ package struct SyncRekey: Codable, Equatable, Sendable {
 package struct SyncClipEvent: Codable, Equatable, Sendable {
     package struct Source: Codable, Equatable, Sendable {
         package var app: String?
+        /// Mac 应用的 Bundle ID。对方也装了这个应用的话，就能显示它的图标。
+        package var id: String?
 
-        package init(app: String?) {
+        package init(app: String?, id: String? = nil) {
             self.app = app
+            self.id = id
         }
     }
 

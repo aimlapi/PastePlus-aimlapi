@@ -96,6 +96,7 @@ internal sealed record SyncUnknownMessage : SyncMessage;
 /// <summary>名单里的一台设备。</summary>
 /// <param name="RenamedAt">改名的时间，两边不一致时以较新的为准。</param>
 /// <param name="AddressesAt">地址是什么时候由这台设备自己报告的。</param>
+/// <param name="Color">颜色的编号，规则和名字一样，以较新的为准。早期版本没有这一项。</param>
 internal sealed record SyncDeviceRecord(
     string Id,
     string Name,
@@ -104,7 +105,9 @@ internal sealed record SyncDeviceRecord(
     [property: JsonPropertyName("pub")] byte[] PublicKey,
     long AddedAt,
     [property: JsonPropertyName("addrs")] IReadOnlyList<SyncEndpoint> Addresses,
-    [property: JsonPropertyName("addrsAt")] long AddressesAt)
+    [property: JsonPropertyName("addrsAt")] long AddressesAt,
+    long? Color = null,
+    [property: JsonPropertyName("colorAt")] long? ColoredAt = null)
 {
     [JsonIgnore]
     public bool IsValid => SyncBytes.IsId(Id) && PublicKey.Length == 32 && Name.Length > 0
@@ -112,7 +115,7 @@ internal sealed record SyncDeviceRecord(
         && new StringInfo(Name).LengthInTextElements <= 128 && Platform.Value.Length <= 32 && Addresses.Count <= 64;
 
     /// <summary>
-    /// 合并另一台设备手里的同一条记录：名字和地址各取较新的。
+    /// 合并另一台设备手里的同一条记录：名字、颜色和地址各取较新的。
     /// <paramref name="hasChanged"/>：内容有没有变化。只有时间变了不算，不值得再转告别人。
     /// </summary>
     public SyncDeviceRecord Merge(SyncDeviceRecord other, out bool hasChanged)
@@ -121,8 +124,9 @@ internal sealed record SyncDeviceRecord(
         if (other.Id != Id || !other.PublicKey.AsSpan().SequenceEqual(PublicKey)) return this;
         var merged = this with { AddedAt = Math.Min(AddedAt, other.AddedAt) };
         if (other.RenamedAt > RenamedAt) merged = merged with { Name = other.Name, RenamedAt = other.RenamedAt };
+        if ((other.ColoredAt ?? 0) > (ColoredAt ?? 0)) merged = merged with { Color = other.Color, ColoredAt = other.ColoredAt };
         if (other.AddressesAt > AddressesAt) merged = merged with { Addresses = other.Addresses, AddressesAt = other.AddressesAt };
-        hasChanged = merged.Name != Name || !merged.Addresses.SequenceEqual(Addresses);
+        hasChanged = merged.Name != Name || merged.Color != Color || !merged.Addresses.SequenceEqual(Addresses);
         return merged;
     }
 }
@@ -134,7 +138,8 @@ internal sealed record SyncClipEvent(
     [property: JsonPropertyName("reps")] IReadOnlyList<SyncRepresentation> Representations,
     [property: JsonPropertyName("src")] SyncClipSource Source);
 
-internal sealed record SyncClipSource(string? App = null);
+/// <param name="Id">Mac 应用的 Bundle ID。对方也装了这个应用的话，就能显示它的图标。</param>
+internal sealed record SyncClipSource(string? App = null, string? Id = null);
 
 /// <param name="Length">随事件一起发送时的长度，内容按顺序放在正文里。</param>
 /// <param name="Files">只有文件才有：清单里的内容按顺序首尾相接，就是 <paramref name="Blob"/>。</param>

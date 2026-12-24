@@ -13,6 +13,7 @@ public struct PersistentClipboardRecord: Codable, Equatable, Sendable {
     public var imagePath: String?
     public var sourceApplicationName: String?
     public var sourceApplicationBundleIdentifier: String?
+    public var sourceDevice: ClipboardSource.Device?
     public var contentHash: String
     public var createdAt: Date
     public var lastUsedAt: Date?
@@ -31,6 +32,7 @@ public struct PersistentClipboardRecord: Codable, Equatable, Sendable {
         imagePath = record.imagePath
         sourceApplicationName = record.sourceApplicationName
         sourceApplicationBundleIdentifier = record.sourceApplicationBundleIdentifier
+        sourceDevice = record.sourceDevice
         contentHash = record.contentHash
         createdAt = record.createdAt
         lastUsedAt = record.lastUsedAt
@@ -50,6 +52,7 @@ public struct PersistentClipboardRecord: Codable, Equatable, Sendable {
             imagePath: imagePath,
             sourceApplicationName: sourceApplicationName,
             sourceApplicationBundleIdentifier: sourceApplicationBundleIdentifier,
+            sourceDevice: sourceDevice,
             contentHash: contentHash,
             createdAt: createdAt,
             lastUsedAt: lastUsedAt,

@@ -550,7 +550,7 @@ final class ControlPlaneRouter {
                     guard let preview = SecretRedactor.searchResultPreview(
                         fullText: record.text ?? record.urlString ?? record.preview,
                         query: queryText,
-                        sourceApplicationName: record.sourceApplicationName
+                        sourceApplicationName: record.source.label
                     ) else {
                         continue
                     }
@@ -560,6 +560,8 @@ final class ControlPlaneRouter {
                         "preview": .string(preview.text),
                         "redacted": .bool(preview.didRedact),
                         "sourceApp": .string(record.sourceApplicationName ?? ""),
+                        "sourceBundle": .string(record.sourceApplicationBundleIdentifier ?? ""),
+                        "sourceDevice": .string(record.sourceDevice?.name ?? ""),
                         "isFavorite": .bool(record.isFavorite)
                     ]))
                     if items.count >= limit {

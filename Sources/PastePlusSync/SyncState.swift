@@ -26,6 +26,8 @@ struct SyncState: Codable {
     var version = 1
     var name: String
     var renamedAt: Int64
+    var color: Int?
+    var coloredAt: Int64?
     /// 这份状态属于哪台电脑。迁移助理会把它连同密钥一起搬到新电脑，靠它发现并换一个新身份。
     var host: String
     /// 第几代空间密钥；用恢复码加入、还没连上任何设备时为 0。
@@ -39,6 +41,11 @@ struct SyncState: Codable {
     /// 每台设备上次连通的地址，下次先试它。
     var reachable: [String: SyncEndpoint] = [:]
     var lastSeen: [String: Int64] = [:]
+
+    /// 本机的名字和颜色改了。
+    mutating func describeItself(as own: SyncDeviceRecord) {
+        (name, renamedAt, color, coloredAt) = (own.name, own.renamedAt, own.color, own.coloredAt)
+    }
 }
 
 /// 读写本机状态。只在引擎的队列上使用。
@@ -102,6 +109,7 @@ final class SyncVault {
         space = nil
         retired = []
         identity = SyncDeviceIdentity()
+        // 颜色也忘掉：下次加入的可能是另一组设备，要重新分一种没人用的。
         state = SyncState(name: state.name, renamedAt: state.renamedAt, host: state.host, latest: state.latest)
         hasUnsavedSecrets = true
     }

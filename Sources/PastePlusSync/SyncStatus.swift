@@ -18,14 +18,27 @@ public struct SyncPreferences: Sendable, Equatable {
 public struct SyncDeviceStatus: Sendable, Equatable, Identifiable {
     public enum Connection: Sendable, Equatable {
         case offline
+        /// 那台设备说过它要停了：退出了应用，或者关了同步。
+        case stopped
+        /// 刚断开不久，正在重新连；或者刚才还连着，现在问它没有回音。
+        case connecting
         case lan
         case tailscale
         /// 连着，但说不准走的是哪种网络，例如别的组网工具。
         case other
+
+        public var isConnected: Bool {
+            switch self {
+            case .lan, .tailscale, .other: true
+            case .offline, .stopped, .connecting: false
+            }
+        }
     }
 
     public let id: String
     public var name: String
+    /// 颜色的编号。没有选过的，是自动分到的那一种。
+    public var color: Int
     public var platform: SyncPlatform
     public var connection: Connection
     public var lastSeen: Date?
@@ -51,6 +64,7 @@ public struct SyncStatus: Sendable, Equatable {
     public var isLookingForDevices = false
     public var deviceID = ""
     public var deviceName = ""
+    public var deviceColor = 0
     public var devices: [SyncDeviceStatus] = []
     public var issues: [SyncIssue] = []
     public var port: UInt16?
@@ -83,8 +97,7 @@ public struct SyncClipSummary: Sendable, Equatable {
 /// 太大、没有自动接收的内容，等用户决定。
 public struct SyncOffer: Sendable, Equatable, Identifiable {
     public let id: SyncTimestamp
-    public let deviceName: String
-    public let application: String?
+    public let origin: SyncClipOrigin
     public let summary: SyncClipSummary
 }
 
@@ -99,8 +112,7 @@ public struct SyncTransferStatus: Sendable, Equatable, Identifiable {
     }
 
     public let id: SyncTimestamp
-    public let deviceName: String
-    public let application: String?
+    public let origin: SyncClipOrigin
     public let summary: SyncClipSummary
     public var completed: Int64
     /// 最近的速度。刚开始、或者没在传的时候说不准，是 nil。

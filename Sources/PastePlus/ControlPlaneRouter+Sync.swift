@@ -43,6 +43,15 @@ extension ControlPlaneRouter {
         case "sync.rename":
             guard let id = params["device"]?.stringValue, let name = params["name"]?.stringValue else { return missing("device/name") }
             sync.rename(device: id, to: name)
+        case "sync.color":
+            guard let id = params["device"]?.stringValue, let color = params["color"]?.intValue else { return missing("device/color") }
+            sync.setColor(color, of: id)
+        case "sync.page":
+            // 代替点按，把设置页切到某个样子，用来截图。
+            NotificationCenter.default.post(name: .debugSyncPage, object: nil, userInfo: [
+                "joins": params["joins"]?.boolValue ?? false, "showsRecoveryCode": params["showsRecoveryCode"]?.boolValue ?? false,
+                "edits": params["edits"]?.stringValue as Any, "name": params["name"]?.stringValue ?? ""
+            ])
         case "sync.remove":
             guard let id = params["device"]?.stringValue else { return missing("device") }
             sync.remove(device: id)
@@ -94,6 +103,7 @@ extension ControlPlaneRouter {
                 if let text = params["text"]?.stringValue { item.setString(text, forType: .string) }
                 objects = [item]
             }
+            ClipboardCoordinator.debugSource = params["application"]?.stringValue.map { ($0, params["applicationID"]?.stringValue) }
             pasteboard.clearContents()
             let ok = pasteboard.writeObjects(objects)
             return .success(id: request.id, result: .object([
@@ -125,24 +135,28 @@ extension ControlPlaneRouter {
             "live": .bool(sync.isLive),
             "deviceID": .string(status.deviceID),
             "deviceName": .string(status.deviceName),
+            "deviceColor": .int(Int64(status.deviceColor)),
             "port": status.port.map { .int(Int64($0)) } ?? .null,
             "addresses": .array(status.addresses.map { .string($0) }),
             "issues": .array(status.issues.map { .string("\($0)") }),
             "devices": .array(status.devices.map { device in
                 .object([
                     "id": .string(device.id), "name": .string(device.name), "platform": .string(device.platform.rawValue),
-                    "connection": .string("\(device.connection)")
+                    "connection": .string("\(device.connection)"), "color": .int(Int64(device.color))
                 ])
             }),
             "pairing": .string("\(sync.pairing)"),
             "recoveryCode": sync.recoveryCode.map { .string($0) } ?? .null,
             "failure": sync.failure.map { .string($0) } ?? .null,
-            "offers": .array(sync.hud.offers.map { .string("\($0.deviceName): \($0.summary.line)") }),
-            "transfers": .array(sync.hud.transfers.map { .string("\($0.deviceName): \($0.summary.line) \($0.completed) \($0.phase)") }),
+            "offers": .array(sync.hud.offers.map { .string("\($0.origin.source.label): \($0.summary.line)") }),
+            "transfers": .array(sync.hud.transfers.map { .string("\($0.origin.source.label): \($0.summary.line) \($0.completed) \($0.phase)") }),
             "messages": .array(sync.hud.messages.map { .string([$0.title, $0.detail].compactMap(\.self).joined(separator: " | ")) }),
             "received": sync.receivedDirectory.map { .string($0.path) } ?? .null,
             "changedAt": .double(ClipboardCoordinator.shared.debugLastRemoteWrite?.timeIntervalSince1970 ?? 0)
         ])
     }
+}
+extension Notification.Name {
+    static let debugSyncPage = Notification.Name("PastePlusDebugSyncPage")
 }
 #endif

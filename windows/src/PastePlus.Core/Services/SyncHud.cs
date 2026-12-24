@@ -128,7 +128,7 @@ public sealed class SyncHud(Func<double> secondsSinceInput, Action<TimeSpan, Act
                 Finish(id);
                 Show(
                     L("没有收完", "Couldn't finish receiving"),
-                    $"{transfer.DeviceName} · {Line(transfer.Summary)}\n{Explain(transfer.Failure)}", SyncHudIcon.Warning);
+                    $"{transfer.Origin.DeviceName} · {Line(transfer.Summary)}\n{Explain(transfer.Failure)}", SyncHudIcon.Warning);
                 break;
         }
     }

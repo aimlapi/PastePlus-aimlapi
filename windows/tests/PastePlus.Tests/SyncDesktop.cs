@@ -250,7 +250,7 @@ internal sealed class SyncDesktop : IDisposable, IForegroundApp, IPasteTarget, I
         b.Do(me => me.Controller.JoinSpace(code!, address));
         foreach (var desktop in new[] { a, b })
         {
-            await desktop.Until("连上另一台", me => me.Controller.Status.Devices.Any(device => device.Connection != SyncConnection.Offline));
+            await desktop.Until("连上另一台", me => me.Controller.Status.Devices.Any(device => device.IsConnected));
         }
         return (a, b);
     }

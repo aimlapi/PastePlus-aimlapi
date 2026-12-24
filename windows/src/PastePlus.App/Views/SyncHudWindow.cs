@@ -142,7 +142,7 @@ internal sealed class SyncHudWindow : Window
     // ───────────── 卡片 ─────────────
 
     private Card OfferCard(string key, SyncEvent.Offered offer) => new(key, Surface(Row(
-        SyncHud.Icon(offer.Summary), TitleText(L($"来自「{offer.DeviceName}」", $"From “{offer.DeviceName}”")), DetailText(SyncHud.Line(offer.Summary)),
+        SyncHud.Icon(offer.Summary), TitleText(L($"来自「{offer.Origin.DeviceName}」", $"From “{offer.Origin.DeviceName}”")), DetailText(SyncHud.Line(offer.Summary)),
         ActionPillButton(_palette, L("接收", "Receive"), null, () => _hud.Accept(offer.Id), prominent: true),
         CloseButton(L("忽略", "Ignore"), () => _hud.Dismiss(offer.Id)))));
 
@@ -165,8 +165,8 @@ internal sealed class SyncHudWindow : Window
         return new Card(key, Surface(content), transfer =>
         {
             title.Text = transfer.Phase == SyncTransferPhase.Waiting
-                ? L($"「{transfer.DeviceName}」不在线", $"“{transfer.DeviceName}” is offline")
-                : L($"正在接收 · {transfer.DeviceName}", $"Receiving · {transfer.DeviceName}");
+                ? L($"「{transfer.Origin.DeviceName}」不在线", $"“{transfer.Origin.DeviceName}” is offline")
+                : L($"正在接收 · {transfer.Origin.DeviceName}", $"Receiving · {transfer.Origin.DeviceName}");
             detail.Text = SyncHud.Progress(transfer);
             fill.Width = Math.Max(4, ProgressWidth * SyncHud.Fraction(transfer));
         });

@@ -28,10 +28,10 @@ public sealed class SyncHudTests
     private static SyncTimestamp Id(long millis) => new(millis, 0, "a1b2c3d4e5f60718");
 
     private static SyncTransferStatus Transfer(long id, SyncTransferPhase phase, bool isRequested = false, SyncError? failure = null, long? speed = null) =>
-        new(Id(id), "书房的 Mac", "访达", new SyncClipSummary(SyncClipKind.Files, 3_000_000, ["报告.pdf"], 1), 1_000_000, speed, phase, failure, isRequested);
+        new(Id(id), new SyncClipOrigin("x", "书房的 Mac", "访达"), new SyncClipSummary(SyncClipKind.Files, 3_000_000, ["报告.pdf"], 1), 1_000_000, speed, phase, failure, isRequested);
 
     private static SyncIncomingClip Clip(long id, params string[] files) =>
-        new(Id(id), "f", new SyncClipContent { Kind = files.Length > 0 ? SyncClipKind.Files : SyncClipKind.Text, Files = files }, "x", "书房的 Mac", null, false);
+        new(Id(id), "f", new SyncClipContent { Kind = files.Length > 0 ? SyncClipKind.Files : SyncClipKind.Text, Files = files }, new SyncClipOrigin("x", "书房的 Mac", null), false);
 
     [Fact]
     public void QuickTransfersStayInvisible()
@@ -126,7 +126,7 @@ public sealed class SyncHudTests
         _hud.Dismissed += id => calls.Add($"dismiss {id.Millis}");
         foreach (var id in new long[] { 1, 2, 3 })
         {
-            _hud.Add(new SyncEvent.Offered(Id(id), "书房的 Mac", null, new SyncClipSummary(SyncClipKind.Files, 1, ["a"], 1)));
+            _hud.Add(new SyncEvent.Offered(Id(id), new SyncClipOrigin("x", "书房的 Mac", null), new SyncClipSummary(SyncClipKind.Files, 1, ["a"], 1)));
         }
         _hud.Accept(Id(1));
         _hud.Dismiss(Id(2));

@@ -12,13 +12,13 @@ final class IncomingTransfer: ObservableObject {
     /// 已经到齐，正在写进历史。
     var hasArrived = false
 
-    init(_ status: SyncTransferStatus, source: String) {
+    init(_ status: SyncTransferStatus) {
         let kind: ClipboardKind = switch status.summary.kind {
         case .text: .text
         case .image: .image
         case .files: .file
         }
-        item = IncomingHistoryItem(kind: kind, title: status.summary.label, source: source)
+        item = IncomingHistoryItem(kind: kind, title: status.summary.label, source: status.origin.source)
         self.status = status
     }
 
@@ -71,16 +71,11 @@ struct IncomingCardContent: View {
             .lineLimit(1)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            HStack(spacing: 4) {
-                Image(appSymbol: "laptopcomputer", pointSize: 10)
-                    .frame(width: 13, height: 13)
-                Text(transfer.item.source)
-                    .lineLimit(1)
-            }
-            .font(.system(size: 10, weight: .medium))
-            .foregroundStyle(PanelDesign.textDim)
-            .padding(.top, 4)
-            .padding(.bottom, 10)
+            SourceApplicationBadge(source: transfer.item.source)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(PanelDesign.textDim)
+                .padding(.top, 4)
+                .padding(.bottom, 10)
         }
         .padding(.horizontal, 12)
     }
@@ -180,7 +175,7 @@ private extension View {
     @MainActor
     func incomingHelp(_ transfer: IncomingTransfer) -> some View {
         let text = [
-            "\(transfer.title) \(transfer.item.title)", transfer.item.source, transfer.status.amount, transfer.status.outlook,
+            "\(transfer.title) \(transfer.item.title)", SyncDeviceDirectory.shared.label(for: transfer.item.source), transfer.status.amount, transfer.status.outlook,
         ].compactMap(\.self).joined(separator: "\n")
         return contentShape(Rectangle())
             .help(text)

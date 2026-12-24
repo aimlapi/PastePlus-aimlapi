@@ -95,6 +95,7 @@ final class SyncTestDevice: @unchecked Sendable {
         configuration.timing.probe = 2
         configuration.timing.housekeeping = 0.1
         configuration.timing.retry = [(.infinity, 0.15)]
+        configuration.timing.reconnecting = 0.5
         let log = SyncTestLog.current
         configuration.log = { log.add("\(name)  \($0)") }
         configuration.isOnClipboard = { [clipboard] fingerprint in clipboard.withLock { $0 == fingerprint } }
@@ -151,7 +152,7 @@ final class SyncTestDevice: @unchecked Sendable {
 
     func isConnected(to other: SyncTestDevice) -> Bool {
         let id = other.status.deviceID
-        return status.devices.contains { $0.id == id && $0.connection != .offline }
+        return status.devices.contains { $0.id == id && $0.connection.isConnected }
     }
 
     func start() async {
@@ -210,7 +211,9 @@ final class SyncTestDevice: @unchecked Sendable {
     func capture(
         _ content: SyncClipContent, presence: SyncPresence = .acting, after delay: TimeInterval = 0
     ) async throws -> (fingerprint: String, publication: SyncPublication) {
-        let clip = try SyncLocalClip.prepare(content, presence: presence, capturedAt: SyncClock.now + delay, application: "测试应用")!
+        let clip = try SyncLocalClip.prepare(
+            content, presence: presence, capturedAt: SyncClock.now + delay, application: "测试应用", applicationID: "com.example.test"
+        )!
         clipboard.withLock { $0 = clip.fingerprint }
         let publication = await engine.publish(clip)
         // 先后按毫秒比较。真实的人不可能在一毫秒内换一台电脑再复制一次。

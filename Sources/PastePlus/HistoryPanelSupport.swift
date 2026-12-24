@@ -271,9 +271,10 @@ actor SourceApplicationIconCache {
     }
 }
 
-/// 记录来源应用徽标，两种形态共用。
+/// 内容的来源，两种形态共用：在哪个应用里复制的；来自其他设备时，前面有那台设备颜色的圆点。
 struct SourceApplicationBadge: View {
-    var record: ClipboardRecord
+    var source: ClipboardSource
+    @ObservedObject private var directory = SyncDeviceDirectory.shared
     @Environment(\.isPanelVisible) private var isPanelVisible
     /// 异步加载来源图标，绘制时只读取已完成的结果。
     @State private var icon: NSImage?
@@ -282,32 +283,44 @@ struct SourceApplicationBadge: View {
 
     /// 异步结果，或者内存缓存里已有的图标。
     private var resolvedIcon: NSImage? {
-        guard let bundleIdentifier = record.sourceApplicationBundleIdentifier else { return nil }
+        guard let bundleIdentifier = source.applicationBundleIdentifier else { return nil }
         if loadedBundleIdentifier == bundleIdentifier, let icon { return icon }
         return SourceApplicationIconCache.cachedIcon(for: bundleIdentifier)
     }
 
+    /// 应用的名字。那台设备没说是哪个应用时，写设备的名字。
+    private var name: String {
+        source.applicationName ?? source.device.map(directory.name(of:)) ?? L("未知来源", "Unknown")
+    }
+
     var body: some View {
+        let label = directory.label(for: source)
         HStack(spacing: 4) {
+            if let device = source.device {
+                SyncDeviceDot(color: directory.color(of: device))
+            }
             if isPanelVisible, let icon = resolvedIcon {
                 Image(nsImage: icon)
                     .resizable()
                     .frame(width: 13, height: 13)
-            } else {
+            } else if source.device == nil {
+                // 另一台设备上的应用这里可能没装，拿不到图标，那就只写名字。
                 Image(appSymbol: "app")
                     .frame(width: 13, height: 13)
             }
-            Text(record.sourceApplicationName ?? L("未知来源", "Unknown"))
+            Text(name)
                 .lineLimit(1)
         }
-        .help(record.sourceApplicationName ?? L("未记录来源应用", "Source app not recorded"))
-        .task(id: isPanelVisible ? record.sourceApplicationBundleIdentifier : nil) {
+        .help(label.isEmpty ? L("未记录来源应用", "Source app not recorded") : label)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label.isEmpty ? name : label)
+        .task(id: isPanelVisible ? source.applicationBundleIdentifier : nil) {
             guard !Task.isCancelled else { return }
             if icon != nil {
                 icon = nil
                 loadedBundleIdentifier = nil
             }
-            guard isPanelVisible, let bundleIdentifier = record.sourceApplicationBundleIdentifier else { return }
+            guard isPanelVisible, let bundleIdentifier = source.applicationBundleIdentifier else { return }
             // 内存里已有就不必再走一趟 actor。
             guard SourceApplicationIconCache.cachedIcon(for: bundleIdentifier) == nil else { return }
             let image = await SourceApplicationIconCache.shared.icon(for: bundleIdentifier)
@@ -321,5 +334,12 @@ struct SourceApplicationBadge: View {
                 loadedBundleIdentifier = nil
             }
         }
+    }
+}
+
+extension ClipboardSource {
+    /// 截图、取色这类由 PastePlus 自己产生的内容。
+    static var pastePlus: ClipboardSource {
+        ClipboardSource(applicationName: "PastePlus", applicationBundleIdentifier: Bundle.main.bundleIdentifier)
     }
 }

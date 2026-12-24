@@ -50,6 +50,8 @@ public struct SyncLocalClip: Sendable {
     /// 发现这次复制时的单调时钟，见 `SyncClock.now`。
     public var capturedAt: TimeInterval
     public var application: String?
+    /// 上面那个应用的 Bundle ID。
+    public var applicationID: String?
     package var files: SyncFileManifest?
     /// 很小的文件直接随事件发送，省掉一次来回。
     package var inlineFiles: Data?
@@ -57,7 +59,7 @@ public struct SyncLocalClip: Sendable {
     /// 计算指纹、列出文件夹里的内容，可能要几十毫秒，在后台调用。
     /// 返回 nil 表示没有能同步的内容；文件太多时抛出 `.tooLarge`。
     public static func prepare(
-        _ content: SyncClipContent, presence: SyncPresence, capturedAt: TimeInterval, application: String?
+        _ content: SyncClipContent, presence: SyncPresence, capturedAt: TimeInterval, application: String?, applicationID: String? = nil
     ) throws -> SyncLocalClip? {
         var manifest: SyncFileManifest?
         var inlineFiles: Data?
@@ -76,7 +78,7 @@ public struct SyncLocalClip: Sendable {
         guard let fingerprint else { return nil }
         return SyncLocalClip(
             content: content, fingerprint: fingerprint, presence: presence,
-            capturedAt: capturedAt, application: application, files: manifest, inlineFiles: inlineFiles
+            capturedAt: capturedAt, application: application, applicationID: applicationID, files: manifest, inlineFiles: inlineFiles
         )
     }
 }
@@ -91,12 +93,17 @@ public struct SyncPublication: Sendable, Equatable {
 
 /// 一份内容最初是在哪台设备、哪个应用里复制的。
 public struct SyncClipOrigin: Sendable, Equatable {
+    public let deviceID: String
     public let deviceName: String
     public let application: String?
+    /// 应用的 Bundle ID，只有在 Mac 上复制的才有。
+    public let applicationID: String?
 
-    package init(deviceName: String, application: String?) {
+    package init(deviceID: String, deviceName: String, application: String?, applicationID: String? = nil) {
+        self.deviceID = deviceID
         self.deviceName = deviceName
         self.application = application
+        self.applicationID = applicationID
     }
 }
 
@@ -114,9 +121,7 @@ public struct SyncIncomingClip: Sendable {
     public let id: SyncTimestamp
     public let fingerprint: String
     public let content: SyncClipContent
-    public let deviceID: String
-    public let deviceName: String
-    public let application: String?
+    public let origin: SyncClipOrigin
     /// 由用户点了「接收」才传的大内容。
     public let wasRequested: Bool
 }

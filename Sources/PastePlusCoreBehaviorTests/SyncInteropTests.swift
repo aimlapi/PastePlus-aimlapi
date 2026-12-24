@@ -3,15 +3,16 @@ import PastePlusSync
 
 /// Windows 版的同步核心，跑在单独的进程里，用逐行的 JSON 操控。见 windows/tools/PastePlus.SyncPeer。
 final class SyncWindowsPeer: @unchecked Sendable {
-    struct Device: Decodable { let id, name, platform: String; let isConnected: Bool }
+    struct Device: Decodable { let id, name, platform: String; let color: Int; let isConnected: Bool }
 
     /// 各种事件共用一个类型，没有的字段就是空的。
     struct Event: Decodable {
         let event: String
-        var id, name, text, state, digits, phase, fingerprint, kind, url, imageType, application, reason: String?
+        var id, name, text, state, digits, phase, fingerprint, kind, url, imageType, application, applicationID, reason: String?
         var html, rtf, native, image: Data?
         var isConfigured, isCurrent, isSent: Bool?
         var port: UInt16?
+        var color: Int?
         var issues, files: [String]?
         var devices: [Device]?
         var size, completed, memory: Int64?
@@ -171,7 +172,7 @@ enum SyncInteropTests {
 
     private static func expectConnected(_ mac: SyncTestDevice, _ pc: SyncWindowsPeer, line: Int = #line) async {
         await waitUntil("\(mac.name) 与 \(pc.name) 互相连上", line: line) {
-            pc.now.isConnected(to: mac.status.deviceID) && mac.status.devices.contains { $0.id == pc.id && $0.connection != .offline }
+            pc.now.isConnected(to: mac.status.deviceID) && mac.status.devices.contains { $0.id == pc.id && $0.connection.isConnected }
         }
     }
 
@@ -238,7 +239,7 @@ enum SyncInteropTests {
 
             // 两边各重启一次，不用再配对。
             pc.run("restart")
-            await mac.expect("PC 离线") { $0.status.devices.first?.connection == .offline }
+            await mac.expect("PC 离线") { $0.status.devices.first?.connection.isConnected == false }
             await expectConnected(mac, pc)
             // 测试里每次重启都换端口。两边手里都只剩旧端口的话，谁也找不到谁。
             await waitUntil("Mac 记下了 PC 的新端口") { mac.hasSaved("\(pc.endpoint.port)") }
@@ -270,7 +271,9 @@ enum SyncInteropTests {
         }
         expectEqual(pc.now.clips.last?.name, "Mac")
         expectEqual(pc.now.clips.last?.application, "测试应用")
-        expectEqual(mac.now.received.last?.application, "测试应用")
+        expectEqual(pc.now.clips.last?.applicationID, "com.example.test")
+        expectNil(mac.now.received.last?.origin.applicationID)
+        expectEqual(mac.now.received.last?.origin.application, "测试应用")
 
         // 富文本各种格式都要在；私有格式只在相同系统之间发送。
         let html = Data("<b>加粗</b> 和链接".utf8), rtf = Data(#"{\rtf1 hello}"#.utf8)
@@ -406,7 +409,7 @@ enum SyncInteropTests {
 
             // 拔掉网线那种断法：系统不会告诉任何一方，靠心跳发现。
             cable.freeze()
-            await mac.expect("发现断线") { $0.status.devices.first?.connection == .offline }
+            await mac.expect("发现断线") { $0.status.devices.first?.connection.isConnected == false }
             await pc.expect("发现断线") { !$0.isConnected(to: mac.status.deviceID) }
             // 断开期间两边各复制了一次，后复制的赢。
             try await mac.copy("较早")
@@ -546,6 +549,19 @@ enum SyncInteropTests {
             await waitUntil("都看到新名字") {
                 second.status.deviceName == "客厅的 Mac 📺" && mac.status.devices.contains { $0.name == "客厅的 Mac 📺" }
             }
+            // 颜色两边看到的一样，各自在对方那里改也生效。
+            func color(_ id: String) -> [Int?] { [mac.status.devices.first { $0.id == id }?.color, pc.now.status?.devices?.first { $0.id == id }?.color] }
+            await waitUntil("颜色一样，各不相同") {
+                let known = color(second.status.deviceID)
+                return known == [second.status.deviceColor, second.status.deviceColor]
+                    && mac.status.devices.first { $0.id == pc.id }?.color == pc.now.status?.color
+                    && Set([mac.status.deviceColor, second.status.deviceColor, pc.now.status?.color]).count == 3
+            }
+            pc.run("color", ["id": second.status.deviceID, "color": 6])
+            await waitUntil("Mac 换成新颜色") { second.status.deviceColor == 6 && color(second.status.deviceID) == [6, 6] }
+            mac.engine.setColor(5, of: pc.id)
+            await waitUntil("PC 换成新颜色") { pc.now.status?.color == 5 }
+
             if removerIsMac { mac.engine.remove(device: second.status.deviceID) } else { pc.run("remove", ["id": second.status.deviceID]) }
             await second.expect("得知被移除") { !$0.status.isConfigured && $0.status.issues == [.removed] }
             var code: String?

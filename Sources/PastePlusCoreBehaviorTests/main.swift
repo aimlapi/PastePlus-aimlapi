@@ -7693,7 +7693,10 @@ extension PastePlusCoreBehaviorTests {
         let newest = ClipboardRecord.fixture(kind: .text, preview: "newest", createdAt: .constant.addingTimeInterval(30))
         let oldest = ClipboardRecord.fixture(kind: .text, preview: "oldest", createdAt: .constant.addingTimeInterval(10))
         func incoming(_ title: String, _ kind: ClipboardKind, at offset: TimeInterval) -> IncomingHistoryItem {
-            IncomingHistoryItem(kind: kind, title: title, source: "MacBook Air · 访达", startedAt: .constant.addingTimeInterval(offset))
+            IncomingHistoryItem(
+                kind: kind, title: title, source: ClipboardSource(applicationName: "访达", device: .init(id: "a1", name: "MacBook Air")),
+                startedAt: .constant.addingTimeInterval(offset)
+            )
         }
         var movie = incoming("演示.mp4", .file, at: 20)
         let picture = incoming("一张图片", .image, at: 40)
@@ -7732,23 +7735,37 @@ extension PastePlusCoreBehaviorTests {
         try store.open()
         defer { store.close() }
         let limits = ClipboardHistoryLimits(retentionDays: 0)
-        func copy(source: String?, bundle: String? = nil, after offset: TimeInterval) throws -> ClipboardRecord? {
+        let air = ClipboardSource.Device(id: "a1", name: "MacBook Air")
+        func copy(source: String?, bundle: String? = nil, device: ClipboardSource.Device? = nil, after offset: TimeInterval) throws -> ClipboardRecord? {
             var record = ClipboardRecord.fixture(kind: .text, preview: "同一份", text: "同一份", contentHash: "same", createdAt: .constant.addingTimeInterval(offset))
-            record.sourceApplicationName = source
-            record.sourceApplicationBundleIdentifier = bundle
+            record.source = ClipboardSource(applicationName: source, applicationBundleIdentifier: bundle, device: device)
             _ = try store.upsertRecord(record, limits: limits)
             return try store.fetchHistoryPage(HistoryQuery(limit: 10)).records.first
         }
-        expectEqual(try copy(source: "MacBook Air · 微信", after: 10)?.sourceApplicationName, "MacBook Air · 微信")
+        let wechat = ClipboardSource(applicationName: "微信", applicationBundleIdentifier: "com.tencent.xinWeChat", device: air)
+        expectEqual(try copy(source: "微信", bundle: "com.tencent.xinWeChat", device: air, after: 10)?.source, wechat)
         // 同一份内容又被别的工具写进剪贴板一次，这时在用的是 PastePlus 自己，看不出来源。
         let unknown = try copy(source: nil, after: 20)
-        expectEqual(unknown?.sourceApplicationName, "MacBook Air · 微信", "an unknown source must not erase a known one")
+        expectEqual(unknown?.source, wechat, "an unknown source must not erase a known one")
         expectEqual(unknown?.createdAt, .constant.addingTimeInterval(20))
         // 传完的内容按复制的时间入库。这期间又复制过同一份的话，不能把它往回挪。
         let late = try copy(source: "备忘录", bundle: "com.apple.Notes", after: 5)
         expectEqual(late?.createdAt, .constant.addingTimeInterval(20), "a late arrival must not move a newer copy back")
-        expectEqual(late?.sourceApplicationBundleIdentifier, "com.apple.Notes")
-        expectEqual(try copy(source: "MacBook Air · 微信", after: 30)?.sourceApplicationBundleIdentifier, nil, "a known source replaces the old one entirely")
+        expectEqual(late?.source, ClipboardSource(applicationName: "备忘录", applicationBundleIdentifier: "com.apple.Notes"))
+        // 那台设备没说是哪个应用，也不能留着上一次的应用。
+        expectEqual(try copy(source: nil, device: air, after: 30)?.source, ClipboardSource(device: air), "a known source replaces the old one entirely")
+
+        func search(_ query: String) throws -> Int { try store.fetchHistoryPage(HistoryQuery(query: query, limit: 10)).records.count }
+        expectEqual(try search("macbook"), 1, "records can be found by the device they came from")
+        _ = try copy(source: "微信", device: air, after: 40)
+        expectEqual(try search("微信"), 1)
+        expectEqual(try search("macbook"), 1)
+        expectEqual(try search("air · 微"), 1, "the label shown in the tooltip is searchable")
+        let record = try store.fetchHistoryPage(HistoryQuery(limit: 1)).records[0]
+        expectEqual(FuzzySearch.filter([record], query: "macbook").count, 1)
+        let group = ClipboardGroup(name: "组", colorIndex: 0, createdAt: .constant)
+        try store.createGroup(group, recordIDs: [record.id])
+        expectEqual(try store.fetchGroups().first?.previewRecords.first?.source, record.source)
     }
 
     static func clipboardGroupPaletteRotatesAndNamesGroups() throws {

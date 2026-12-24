@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import CryptoKit
 import IOKit
 import PastePlusCore
@@ -20,6 +21,10 @@ final class SyncController: ObservableObject {
 
     let hud = SyncHUDController()
 
+    /// 有内容正在设备之间走，设置页里的连线据此画出来。
+    let pulses = PassthroughSubject<SyncPulse, Never>()
+    private var lastPulses: [String: TimeInterval] = [:]
+
     /// 剪贴板上现在这份内容的指纹。
     private struct Current {
         let fingerprint: String
@@ -31,7 +36,7 @@ final class SyncController: ObservableObject {
     private var engine: SyncEngine?
     private var opening: Task<SyncEngine, Error>?
     private var current: Current?
-    private var sharing: Task<String?, Never>?
+    private var sharing: Task<ClipboardSource?, Never>?
     private var shareNumber = 0
     private var publishedNumber = 0
     private var recording: Task<Void, Never>?
@@ -153,6 +158,7 @@ final class SyncController: ObservableObject {
         switch event {
         case let .status(status):
             self.status = status
+            SyncDeviceDirectory.shared.update(status)
             updateActivity()
         case let .pairing(state): pairing = state
         case let .nearby(devices): nearby = devices
@@ -168,7 +174,7 @@ final class SyncController: ObservableObject {
 
     /// 有设备连着时不让系统把后台应用的计时器和网络放慢（App Nap），但不妨碍电脑睡眠。
     private func updateActivity() {
-        let isConnected = status.devices.contains { $0.connection != .offline }
+        let isConnected = status.devices.contains { $0.connection.isConnected || $0.connection == .connecting }
         if isConnected, activity == nil {
             activity = ProcessInfo.processInfo.beginActivity(
                 options: .userInitiatedAllowingIdleSystemSleep, reason: "Realtime clipboard sync"
@@ -218,7 +224,7 @@ final class SyncController: ObservableObject {
 
     /// 有设备正等着接收。
     var isLive: Bool {
-        status.isRunning && settings.sendsClipboard && status.devices.contains { $0.connection != .offline }
+        status.isRunning && settings.sendsClipboard && status.devices.contains { $0.connection.isConnected }
     }
 
     #if PASTEPLUS_DEBUG_TOOLS
@@ -226,18 +232,21 @@ final class SyncController: ObservableObject {
     var debugPresence: SyncPresence?
     #endif
 
-    /// - Returns: 内容其实是别的设备复制、被其他工具搬到这里来的话，是那台设备的「设备名 · 应用名」。
-    func share(_ content: SyncClipContent, changeCount: Int, presence: SyncPresence, application: String?) -> Task<String?, Never>? {
+    /// - Returns: 内容其实是别的设备复制、被其他工具搬到这里来的话，是在那台设备上的来源。
+    func share(
+        _ content: SyncClipContent, changeCount: Int, presence: SyncPresence, source: ClipboardSource
+    ) -> Task<ClipboardSource?, Never>? {
         guard let engine else { return nil }
         let capturedAt = SyncClock.now
         shareNumber += 1
         let (number, previous) = (shareNumber, sharing)
         let preparing = Task.detached(priority: .userInitiated) {
             try SyncLocalClip.prepare(
-                ClipboardSyncContent.prepared(content), presence: presence, capturedAt: capturedAt, application: application
+                ClipboardSyncContent.prepared(content), presence: presence, capturedAt: capturedAt,
+                application: source.applicationName, applicationID: source.applicationBundleIdentifier
             )
         }
-        let task = Task<String?, Never> {
+        let task = Task<ClipboardSource?, Never> {
             let clip: SyncLocalClip?
             do {
                 clip = try await preparing.value
@@ -252,15 +261,14 @@ final class SyncController: ObservableObject {
             current = Current(
                 fingerprint: clip.fingerprint, changeCount: changeCount, isFormatted: content.html != nil || content.rtf != nil
             )
-            return await engine.publish(clip).origin.map { Self.source(device: $0.deviceName, application: $0.application) }
+            let publication = await engine.publish(clip)
+            if publication.isSent {
+                for device in status.devices where device.connection.isConnected { pulses.send(SyncPulse(deviceID: device.id, isOutgoing: true)) }
+            }
+            return publication.origin?.source
         }
         sharing = task
         return task
-    }
-
-    /// 历史里记录来源的写法。
-    private static func source(device: String, application: String?) -> String {
-        [device, application].compactMap(\.self).joined(separator: " · ")
     }
 
     /// 剪贴板上现在是不是这份内容。
@@ -288,7 +296,7 @@ final class SyncController: ObservableObject {
     }
 
     /// 等前面的处理完，但最多等一秒：读文件时系统可能弹出授权框，没人理会时不能让后面的一直卡着。
-    static func settle(_ task: Task<String?, Never>?) async -> String? {
+    static func settle(_ task: Task<ClipboardSource?, Never>?) async -> ClipboardSource? {
         guard let task else { return nil }
         let waiter = Waiter()
         return await withCheckedContinuation { continuation in
@@ -303,9 +311,9 @@ final class SyncController: ObservableObject {
 
     @MainActor
     private final class Waiter {
-        var continuation: CheckedContinuation<String?, Never>?
+        var continuation: CheckedContinuation<ClipboardSource?, Never>?
 
-        func finish(_ value: String?) {
+        func finish(_ value: ClipboardSource?) {
             continuation?.resume(returning: value)
             continuation = nil
         }
@@ -315,6 +323,7 @@ final class SyncController: ObservableObject {
 
     private func receive(_ clip: SyncIncomingClip) async {
         guard let engine else { return }
+        pulse(from: clip.origin.deviceID)
         let isReady = await write(clip, from: engine)
         hud.didReceive(clip, isOnClipboard: isReady)
         record(clip)
@@ -355,18 +364,17 @@ final class SyncController: ObservableObject {
         return true
     }
 
-    /// 记进本机历史，来源写成「设备名 · 应用名」。一条一条来，不和本机的复制抢位置。
+    /// 记进本机历史，来源是那台设备和当时在用的应用。一条一条来，不和本机的复制抢位置。
     private func record(_ clip: SyncIncomingClip) {
         guard let appState, !appState.settings.isMonitoringPaused, let payload = ClipboardSyncContent.payload(for: clip.content) else {
             return forget(clip.id)
         }
-        let source = Self.source(device: clip.deviceName, application: clip.application)
         let transfer = incoming[clip.id]
         transfer?.hasArrived = true
         let previous = recording
         recording = Task {
             await previous?.value
-            let saved = await appState.insertClipboardPayload(payload, sourceApplicationName: source, replacing: transfer?.item)
+            let saved = await appState.insertClipboardPayload(payload, source: clip.origin.source, replacing: transfer?.item)
             guard transfer != nil else { return }
             Task {
                 // 下拉面板稍后才读到这条记录，占位的卡片多留一会儿，中间不出现空档。
@@ -382,12 +390,13 @@ final class SyncController: ObservableObject {
     private func follow(_ status: SyncTransferStatus) {
         switch status.phase {
         case .running, .waiting:
+            if status.phase == .running { pulse(from: status.origin.deviceID) }
             if let transfer = incoming[status.id] {
                 transfer.status = status
                 return
             }
             guard let appState, !appState.settings.isMonitoringPaused else { return }
-            let transfer = IncomingTransfer(status, source: Self.source(device: status.deviceName, application: status.application))
+            let transfer = IncomingTransfer(status)
             incoming[status.id] = transfer
             Task {
                 // 一眨眼就传完的不占位，免得闪一下。
@@ -397,6 +406,14 @@ final class SyncController: ObservableObject {
         case .finished: break
         case .cancelled, .failed: forget(status.id)
         }
+    }
+
+    /// 大内容传着的时候进度一秒报告好几次，点隔一会儿走一趟就够了。
+    private func pulse(from device: String) {
+        let now = SyncClock.now
+        guard now - (lastPulses[device] ?? 0) > 0.9 else { return }
+        lastPulses[device] = now
+        pulses.send(SyncPulse(deviceID: device, isOutgoing: false))
     }
 
     private func forget(_ id: SyncTimestamp) {
@@ -440,6 +457,10 @@ final class SyncController: ObservableObject {
     func connect(to endpoint: SyncEndpoint) { engine?.connect(to: endpoint) }
 
     func rename(device id: String, to name: String) { engine?.rename(device: id, to: name) }
+
+    func setColor(_ color: Int, of id: String) { engine?.setColor(color, of: id) }
+
+    func watchConnections(_ isWatched: Bool) { engine?.watchConnections(isWatched) }
 
     func remove(device id: String) { engine?.remove(device: id) }
 

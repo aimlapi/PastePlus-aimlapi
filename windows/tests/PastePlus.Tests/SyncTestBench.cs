@@ -169,7 +169,7 @@ internal sealed class SyncTestDevice : IDisposable
             IsLoopbackOnly = true,
             IsOnClipboard = fingerprint => Task.FromResult(Now.Clipboard == fingerprint),
             // 等回音的时间太短的话，构建机器一忙就会误判成断线。
-            Timing = new SyncTiming { Heartbeat = 0.6, Probe = 2, Housekeeping = 0.1, Retry = [(double.PositiveInfinity, 0.15)] },
+            Timing = new SyncTiming { Heartbeat = 0.6, Probe = 2, Housekeeping = 0.1, Retry = [(double.PositiveInfinity, 0.15)], Reconnecting = 0.5 },
         });
         Engine = Open();
     }
@@ -203,7 +203,7 @@ internal sealed class SyncTestDevice : IDisposable
     }
 
     public bool IsConnectedTo(SyncTestDevice other) =>
-        Status.Devices.Any(device => device.Id == other.Id && device.Connection != SyncConnection.Offline);
+        Status.Devices.Any(device => device.Id == other.Id && device.IsConnected);
 
     private SyncEngine Open()
     {

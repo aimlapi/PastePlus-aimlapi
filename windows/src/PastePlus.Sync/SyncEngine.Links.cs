@@ -52,6 +52,7 @@ public sealed partial class SyncEngine
             Dial(device.Id, evenIfConnected: true);
         }
         DialManualEndpoints();
+        EmitStatus();
     }
 
     private void ScheduleDial(string id, double delay)

@@ -1458,8 +1458,7 @@ final class ScreenshotCaptureController: ObservableObject {
                 if let capturedAppState {
                     persistedRecord = await capturedAppState.insertClipboardPayload(
                         .image(data: data, fileExtension: "png"),
-                        sourceApplicationName: "PastePlus",
-                        sourceApplicationBundleIdentifier: Bundle.main.bundleIdentifier
+                        source: .pastePlus
                     )
                 } else {
                     persistedRecord = nil
@@ -1760,8 +1759,7 @@ final class ScreenshotCaptureController: ObservableObject {
             if let appState = self.appState {
                 persistedRecord = await appState.insertClipboardPayload(
                     .image(data: data, fileExtension: "png"),
-                    sourceApplicationName: "PastePlus",
-                    sourceApplicationBundleIdentifier: Bundle.main.bundleIdentifier
+                    source: .pastePlus
                 )
                 if persistedRecord == nil {
                     DiagnosticLogger.warn(.screenshot, "pin history ingest skipped")
