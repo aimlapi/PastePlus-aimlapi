@@ -23,7 +23,11 @@ public static class DibConverter
         if (bitCount > 32 || colorsUsed < 0) return null;
 
         // BITMAPINFOHEADER（40 字节）使用 BI_BITFIELDS 时，三个颜色掩码跟在头后面；V4/V5 头已经包含掩码。
-        var masksSize = headerSize == 40 && compression == BiBitfields ? 12 : 0;
+        // 但剪贴板里只有 CF_BITMAP 时，系统自动转出来的 CF_DIBV5 会在头后面再放一份掩码，不跳过的话整张图会错开 3 个像素。
+        var hasMasksAfterHeader = compression == BiBitfields && (headerSize == 40
+            || headerSize >= 52 && dib.Length - headerSize >= 12
+                && dib[40..52].ContainsAnyExcept((byte)0) && dib.Slice(headerSize, 12).SequenceEqual(dib[40..52]));
+        var masksSize = hasMasksAfterHeader ? 12 : 0;
         // 用 long 计算：位图头来自其他程序，颜色数过大时 int 乘法会溢出成看似合法的偏移。
         long colorTableEntries = colorsUsed > 0 ? colorsUsed : bitCount <= 8 ? 1 << bitCount : 0;
         var pixelOffset = FileHeaderSize + headerSize + masksSize + colorTableEntries * 4;
