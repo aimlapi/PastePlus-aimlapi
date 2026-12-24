@@ -45,6 +45,7 @@ internal static class SyncJson
     {
         try
         {
+            if (HasEmptyItem(data)) throw new SyncException(SyncError.Malformed);
             return JsonSerializer.Deserialize(data, info) ?? throw new SyncException(SyncError.Malformed);
         }
         // 不成对的 \uD800 之类会抛 InvalidOperationException，不是 JsonException。
@@ -52,6 +53,17 @@ internal static class SyncJson
         {
             throw new SyncException(SyncError.Malformed);
         }
+    }
+
+    /// <summary>列表里有没有空值。系统自带的检查只管字段，不管列表里的每一项。</summary>
+    private static bool HasEmptyItem(ReadOnlySpan<byte> data)
+    {
+        var reader = new Utf8JsonReader(data);
+        for (var previous = JsonTokenType.None; reader.Read(); previous = reader.TokenType)
+        {
+            if (reader.TokenType == JsonTokenType.Null && previous != JsonTokenType.PropertyName) return true;
+        }
+        return false;
     }
 
     public static string Name(SyncRejection reason) => reason switch

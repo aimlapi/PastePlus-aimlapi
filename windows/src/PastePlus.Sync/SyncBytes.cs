@@ -114,4 +114,7 @@ public static class SyncProtocol
 
     /// <summary>一次复制里文件和文件夹的数量上限。</summary>
     public const int MaximumFileItems = 2000;
+
+    /// <summary>第几代空间密钥的上限。没有人会换上百万次钥匙，超出的一定是坏数据。</summary>
+    internal const int MaximumEpoch = 1_000_000;
 }

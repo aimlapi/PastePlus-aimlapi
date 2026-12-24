@@ -304,12 +304,13 @@ final class SyncTestCable: @unchecked Sendable {
 
 /// 直接按协议收发的一方，可以在任何一步不守规矩。
 struct SyncRawPeer {
-    let identity = SyncDeviceIdentity()
+    let identity: SyncDeviceIdentity
     private let connection: NWConnection
     private(set) var session: SyncHandshake.Session
 
     /// 给出恢复码就作为已经加入的设备连接，否则请求配对。
-    init(to endpoint: SyncEndpoint, key: SyncSpaceKey? = nil) async throws {
+    init(to endpoint: SyncEndpoint, key: SyncSpaceKey? = nil, identity: SyncDeviceIdentity = SyncDeviceIdentity()) async throws {
+        self.identity = identity
         connection = NWConnection(host: NWEndpoint.Host(endpoint.host), port: NWEndpoint.Port(rawValue: endpoint.port)!, using: .tcp)
         connection.start(queue: DispatchQueue(label: "sync-raw-peer"))
         var handshake = SyncHandshake(initiator: true, mode: key.map { .link($0.linkKeys) } ?? .pairing, staticKey: identity.privateKey)
@@ -326,8 +327,18 @@ struct SyncRawPeer {
 
     mutating func send(_ message: SyncMessage, key: SyncSpaceKey) throws {
         let (meta, body) = try message.encoded()
+        try send(meta: meta, body: body, key: key)
+    }
+
+    mutating func send(meta: Data, body: Data = Data(), key: SyncSpaceKey) throws {
         let envelope = try SyncEnvelope.seal(header: .init(k: key.keyID, from: identity.id), meta: meta, body: body, key: key.envelopeKey)
         Self.transmit(try session.sending.seal(Data([1]) + envelope), on: connection)
+    }
+
+    /// 把收到的都丢掉，直到对方断开。
+    func waitUntilClosed() async {
+        while await Self.frame(on: connection) != nil {}
+        connection.cancel()
     }
 
     /// 对方断开时返回 nil。

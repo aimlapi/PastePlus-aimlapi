@@ -297,7 +297,7 @@ extension SyncEngine {
     }
 
     private func join(_ session: SyncPairingSession, _ space: SyncRekey?) {
-        guard let space, let key = SyncSpaceKey(seed: space.seed),
+        guard let space, let key = SyncSpaceKey(seed: space.seed), SyncProtocol.epochs.contains(space.epoch),
               let host = space.devices.first(where: { $0.publicKey == session.link.remotePublicKey }), space.devices.allSatisfy(\.isValid)
         else { return session.link.close(.malformed) }
         send(.init(step: .done), session)

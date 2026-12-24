@@ -245,7 +245,7 @@ extension SyncEngine {
             if hello.instance != instance { renewIdentity() }
             return
         }
-        guard Data(syncHex: hello.device)?.count == 8 else { return link.close(.malformed) }
+        guard Data(syncHex: hello.device)?.count == 8, SyncProtocol.epochs.contains(hello.epoch) else { return link.close(.malformed) }
         let known = record(hello.device)
         guard link.peerID == nil || link.peerID == hello.device, known == nil || known?.publicKey == link.remotePublicKey else {
             return link.close(.authenticationFailed)
@@ -444,7 +444,7 @@ extension SyncEngine {
         }
         if let clock = info.clock { policy.observe(clock) }
         merge(devices: info.devices, removed: info.removed, from: id)
-        if vault.state.reachable[id] == nil, let host = link.remoteHost, let port = own.addresses.first?.port {
+        if vault.state.reachable[id] == nil, let host = link.lastingHost, let port = own.addresses.first?.port {
             vault.state.reachable[id] = SyncEndpoint(host: host, port: port)
         }
         // 断线期间对方有新的复制，而且还不算久，就要过来。
@@ -465,7 +465,9 @@ extension SyncEngine {
         // 只听名单里的设备的；它的身份已经由握手证明。
         guard let id = link.peerID, record(id) != nil else { return link.close(.authenticationFailed) }
         guard rekey.epoch > vault.state.epoch else { return }
-        guard let key = SyncSpaceKey(seed: rekey.seed), !rekey.removed.contains(vault.identity.id) else { return link.close(.malformed) }
+        guard let key = SyncSpaceKey(seed: rekey.seed), SyncProtocol.epochs.contains(rekey.epoch), !rekey.removed.contains(vault.identity.id) else {
+            return link.close(.malformed)
+        }
         do {
             try vault.adopt(key, epoch: rekey.epoch, now: SyncClock.wallMillis)
         } catch {

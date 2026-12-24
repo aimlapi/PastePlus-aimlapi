@@ -459,13 +459,13 @@ internal sealed class SyncRawPeer : IDisposable
     private readonly Socket _socket = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
     private SyncHandshake.Session _session = null!;
 
-    public SyncDeviceIdentity Identity { get; } = SyncDeviceIdentity.Create();
+    public required SyncDeviceIdentity Identity { get; init; }
     public byte[] Transcript => _session.Transcript;
 
     /// <summary>给出钥匙就作为已经加入的设备连接，否则请求配对。</summary>
-    public static async Task<SyncRawPeer> ConnectAsync(SyncEndpoint endpoint, SyncSpaceKey? key = null)
+    public static async Task<SyncRawPeer> ConnectAsync(SyncEndpoint endpoint, SyncSpaceKey? key = null, SyncDeviceIdentity? identity = null)
     {
-        var peer = new SyncRawPeer();
+        var peer = new SyncRawPeer { Identity = identity ?? SyncDeviceIdentity.Create() };
         await peer._socket.ConnectAsync(IPAddress.Parse(endpoint.Host), endpoint.Port);
         var handshake = new SyncHandshake(initiator: true, key?.LinkKeys, peer.Identity.PrivateKey);
         await peer.TransmitAsync([.. key is null ? "PPP1"u8 : "PPL1"u8, .. handshake.Write()]);
@@ -481,7 +481,18 @@ internal sealed class SyncRawPeer : IDisposable
     public Task SendAsync(SyncMessage message, SyncSpaceKey key)
     {
         var (meta, body) = message.Encode();
+        return SendAsync(meta, body, key);
+    }
+
+    public Task SendAsync(byte[] meta, byte[] body, SyncSpaceKey key)
+    {
         return TransmitAsync(_session.Sending.Seal([1, .. SyncEnvelope.Seal(SyncEnvelopeHeader.Create(key.KeyId, Identity.Id), meta, body, key.EnvelopeKey)]));
+    }
+
+    /// <summary>把收到的都丢掉，直到对方断开。</summary>
+    public async Task UntilClosedAsync()
+    {
+        while (await FrameAsync() is not null) { }
     }
 
     /// <summary>对方断开时返回 null。</summary>

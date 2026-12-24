@@ -281,7 +281,8 @@ public sealed partial class SyncEngine
     private void Join(SyncPairingSession session, SyncRekey space)
     {
         var host = space.Devices.FirstOrDefault(device => device.PublicKey.AsSpan().SequenceEqual(session.Link.RemotePublicKey));
-        if (SyncSpaceKey.FromSeed(space.Seed) is not { } key || host is null || !space.Devices.All(device => device.IsValid))
+        if (SyncSpaceKey.FromSeed(space.Seed) is not { } key || space.Epoch is < 0 or > SyncProtocol.MaximumEpoch
+            || host is null || !space.Devices.All(device => device.IsValid))
         {
             throw new SyncException(SyncError.Malformed);
         }

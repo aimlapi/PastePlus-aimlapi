@@ -145,4 +145,6 @@ public enum SyncProtocol {
     package static let maximumMessage = 8 << 20
     /// 一次复制里文件和文件夹的数量上限。
     public static let maximumFileItems = 2000
+    /// 第几代空间密钥。没有人会换上百万次钥匙，超出的一定是坏数据。
+    package static let epochs = 0...1_000_000
 }

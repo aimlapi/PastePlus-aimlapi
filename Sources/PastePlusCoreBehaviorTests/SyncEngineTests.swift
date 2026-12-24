@@ -32,6 +32,7 @@ enum SyncEngineTests {
         ("recovery code", recoveryCodeJoinsEveryDevice),
         ("indirect devices", changesReachIndirectDevices),
         ("forged copies", forgedCopiesAreIgnored),
+        ("broken messages", brokenMessagesAreHarmless),
         ("content", everyKindOfContentArrivesIntact),
         ("files", foldersArriveIntact),
         ("received files", oldReceivedFilesAreCleaned),
@@ -320,6 +321,106 @@ enum SyncEngineTests {
         await a.expect("收到丙自己的") { $0.clipboard == "丙自己复制的" }
         try await Task.sleep(for: .milliseconds(100))
         expectEqual(a.now.received.compactMap(text), ["丙自己复制的"])
+    }
+
+    /// 已经配对的设备发来残缺或离谱的消息（版本不同、程序出错），最多断开这条连接，不能让应用闪退，也不能影响之后的复制。
+    private static func brokenMessagesAreHarmless() async throws {
+        let a = try SyncTestDevice("甲") { $0.preferences.automaticLimit = 1 << 20 }
+        defer { a.shutDown() }
+        await a.createSpace()
+        let identity = SyncDeviceIdentity()
+        let id = SyncTimestamp(millis: 1_766_500_000_000, counter: 0, device: identity.id)
+        let record = SyncDeviceRecord(
+            id: identity.id, name: "丙", renamedAt: 1, platform: .windows, publicKey: identity.publicKey, addedAt: 1,
+            addresses: [SyncEndpoint(host: "127.0.0.1", port: 1)], addressesAt: 1
+        )
+        let blob = SyncBlobReference(size: 9)
+        let clip = SyncClipEvent(id: id, fingerprint: "坏", representations: [
+            SyncRepresentation(type: SyncRepresentation.Format.text, length: 1), SyncRepresentation(type: "image/png", blob: blob),
+            SyncRepresentation(type: SyncRepresentation.Format.files, blob: SyncBlobReference(size: 3), files: [
+                SyncFileItem(path: "a", isDirectory: true), SyncFileItem(path: "a/b", size: 3, modifiedMillis: 7),
+            ]),
+        ], source: .init(app: "应用"))
+        func hello(_ key: SyncSpaceKey) -> SyncMessage {
+            .hello(SyncHello(device: identity.id, epoch: 1, keyID: key.keyID, purpose: .main, instance: "raw"))
+        }
+        let info = SyncMessage.info(SyncInfo(devices: [record], removed: ["ffffffffffffffff"], clock: id, latest: .init(id: id, age: 5)))
+        let samples: [(SyncMessage, Data)] = [
+            (info, Data()), (.clip(clip, body: Data()), Data("x".utf8)), (.want(id), Data()), (.fetch(SyncFetch(blob: blob.id, index: 0)), Data()),
+            (.rekey(SyncRekey(epoch: 2, seed: SyncSpaceKey().seed, devices: [record], removed: [])), Data()),
+            (hello(SyncSpaceKey()), Data()), (.ack(id), Data()), (.bye(.stopped), Data()),
+        ]
+
+        var peer: SyncRawPeer?
+        let isClosed = OSAllocatedUnfairLock(initialState: true)
+        var (sent, copies) = (0, 0)
+        for (sample, body) in samples {
+            for broken in damaged(try JSONSerialization.jsonObject(with: sample.encoded().meta)) {
+                guard var meta = broken as? [String: Any] else { continue }
+                // 编号不能重复，否则会被当成同一次复制跳过。
+                sent += 1
+                if meta["id"] as? String == id.description { meta["id"] = SyncTimestamp(millis: id.millis + Int64(sent), counter: 0, device: identity.id).description }
+                if !a.status.isConfigured { await a.createSpace() }
+                let key = try SyncSpaceKey(recoveryCode: a.engine.recoveryCode!)
+                if peer == nil || isClosed.withLock({ $0 }) {
+                    peer = try await SyncRawPeer(to: a.endpoint, key: key, identity: identity)
+                    isClosed.withLock { $0 = false }
+                    let current = peer!
+                    Task {
+                        await current.waitUntilClosed()
+                        isClosed.withLock { $0 = true }
+                    }
+                    try peer!.send(hello(key), key: key)
+                    try peer!.send(info, key: key)
+                }
+                try peer!.send(meta: JSONSerialization.data(withJSONObject: meta), body: body, key: key)
+                let text = "完好的第 \(sent) 条"
+                try peer!.send(.clip(SyncClipEvent(
+                    id: SyncTimestamp(millis: id.millis + 100_000 + Int64(sent), counter: 0, device: identity.id), fingerprint: text,
+                    representations: [SyncRepresentation(type: SyncRepresentation.Format.text, length: text.utf8.count)], source: .init(app: nil)
+                ), body: Data(text.utf8)), key: key)
+                await waitUntil("处理完第 \(sent) 条：\(meta)") { isClosed.withLock { $0 } || a.now.received.contains { $0.fingerprint == text } }
+                if a.now.received.last?.fingerprint == text { copies += 1 }
+                for offer in a.now.offers.suffix(1) { a.engine.acceptOffer(offer.id) }
+                if a.status.isConfigured, sent % 50 == 0 { a.engine.remove(device: "0011223344556677") }
+            }
+        }
+        expectTrue(sent > 300 && copies > 100, "共 \(sent) 条，其中 \(copies) 条之后照常收到复制")
+
+        let b = try SyncTestDevice("乙")
+        defer { b.shutDown() }
+        if !a.status.isConfigured { await a.createSpace() }
+        try b.engine.joinSpace(recoveryCode: a.engine.recoveryCode!)
+        b.engine.connect(to: a.endpoint)
+        await expectConnected([a, b])
+        let fingerprint = try await a.copy("一切正常")
+        await b.expect("照常收到") { $0.clipboard == fingerprint }
+    }
+
+    /// 把一段 JSON 里的每一处都改坏：去掉、置空、换类型、换成离谱的数。
+    private static func damaged(_ value: Any) -> [Any] {
+        var results: [Any] = [NSNull(), "x", "", -1, Int64.max, Int64.min, 1.5, true, [Any](), [NSNull()], [String: Any]()]
+        if let object = value as? [String: Any] {
+            for (key, inner) in object.sorted(by: { $0.key < $1.key }) {
+                var copy = object
+                copy[key] = nil
+                results.append(copy)
+                for other in damaged(inner) {
+                    copy[key] = other
+                    results.append(copy)
+                }
+            }
+        } else if let list = value as? [Any] {
+            results.append(list + list)
+            for index in list.indices {
+                for other in damaged(list[index]) {
+                    var copy = list
+                    copy[index] = other
+                    results.append(copy)
+                }
+            }
+        }
+        return results
     }
 
     // MARK: - 内容

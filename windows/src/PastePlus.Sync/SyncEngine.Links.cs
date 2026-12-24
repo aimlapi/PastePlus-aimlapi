@@ -285,7 +285,7 @@ public sealed partial class SyncEngine
             if (hello.Instance != _instance) RenewIdentity();
             return;
         }
-        if (!SyncBytes.IsId(hello.Device))
+        if (!SyncBytes.IsId(hello.Device) || hello.Epoch is < 0 or > SyncProtocol.MaximumEpoch)
         {
             link.Close(SyncError.Malformed);
             return;
@@ -516,7 +516,7 @@ public sealed partial class SyncEngine
         }
         if (info.Clock is { } clock) _policy.Observe(clock);
         Merge(info.Devices, info.Removed, id);
-        if (!Vault.State.Reachable.ContainsKey(id) && link.RemoteHost is { } host && own.Addresses.Count > 0)
+        if (!Vault.State.Reachable.ContainsKey(id) && link.LastingHost is { } host && own.Addresses.Count > 0)
         {
             Vault.State.Reachable[id] = new SyncEndpoint(host, own.Addresses[0].Port);
         }
@@ -542,7 +542,7 @@ public sealed partial class SyncEngine
             return;
         }
         if (rekey.Epoch <= Vault.State.Epoch) return;
-        if (SyncSpaceKey.FromSeed(rekey.Seed) is not { } key || rekey.Removed.Contains(Vault.Identity.Id))
+        if (SyncSpaceKey.FromSeed(rekey.Seed) is not { } key || rekey.Epoch > SyncProtocol.MaximumEpoch || rekey.Removed.Contains(Vault.Identity.Id))
         {
             link.Close(SyncError.Malformed);
             return;

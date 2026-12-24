@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.ExceptionServices;
 using System.Threading.Channels;
 
 namespace PastePlus.Sync;
@@ -104,7 +105,10 @@ internal sealed class SyncLink
     /// <summary>对方的 IP，不带网卡后缀。</summary>
     public string? RemoteHost { get; private set; }
 
-    /// <summary>拨通的地址，下次可以直接用。IPv6 的链路本地地址离开网卡名就没有意义，不记。</summary>
+    /// <summary>下次还能直接用的 IP。IPv6 的链路本地地址离开网卡名就没有意义，不记。</summary>
+    public string? LastingHost => RemoteHost?.StartsWith("fe80", StringComparison.OrdinalIgnoreCase) == true ? null : RemoteHost;
+
+    /// <summary>拨通的地址，下次可以直接用。</summary>
     public SyncEndpoint? RemoteEndpoint { get; private set; }
 
     // MARK: 生命周期
@@ -163,7 +167,7 @@ internal sealed class SyncLink
             Configure(socket);
             var remote = (IPEndPoint)socket.RemoteEndPoint!;
             RemoteHost = SyncAddress.Host(remote.Address);
-            if (IsInitiator && !remote.Address.IsIPv6LinkLocal) RemoteEndpoint = new SyncEndpoint(RemoteHost, (ushort)remote.Port);
+            if (IsInitiator && LastingHost is { } host) RemoteEndpoint = new SyncEndpoint(host, (ushort)remote.Port);
         }
         catch (Exception error) when (IsConnectionError(error))
         {
@@ -285,6 +289,15 @@ internal sealed class SyncLink
         }
         catch (Exception error) when (IsConnectionError(error))
         {
+        }
+        catch (Exception error)
+        {
+            // 程序自己的错误：断开重连，不能让连接就这么挂着；再交给队列记进日志。
+            _queue.Post(() =>
+            {
+                Close(SyncError.Malformed);
+                ExceptionDispatchInfo.Throw(error);
+            });
         }
         _queue.Post(() => Close());
     }

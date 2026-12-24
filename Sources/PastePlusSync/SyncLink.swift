@@ -108,9 +108,12 @@ final class SyncLink: @unchecked Sendable {
     /// 对方的 IP，不带网卡后缀。
     var remoteHost: String? { Self.host(of: remote) }
 
-    /// 拨通的地址，下次可以直接用。链路本地地址离开网卡名就没有意义，不记。
+    /// 下次还能直接用的 IP。IPv6 的链路本地地址离开网卡名就没有意义，不记。
+    var lastingHost: String? { remoteHost.flatMap { $0.lowercased().hasPrefix("fe80") ? nil : $0 } }
+
+    /// 拨通的地址，下次可以直接用。
     var remoteEndpoint: SyncEndpoint? {
-        guard isInitiator, let host = remoteHost, !host.lowercased().hasPrefix("fe80"), case let .hostPort(_, port) = remote else { return nil }
+        guard isInitiator, let host = lastingHost, case let .hostPort(_, port) = remote else { return nil }
         return SyncEndpoint(host: host, port: port.rawValue)
     }
 
@@ -271,8 +274,9 @@ final class SyncLink: @unchecked Sendable {
     func send(pairing message: Data) { send(.pairing, message) }
 
     func send(chunk sealed: Data?, blob: String, index: Int) {
-        guard var head = Data(syncHex: blob), head.count == 8 else { return }
-        head.appendBigEndian(UInt32(index))
+        // 编号和序号是对方给的，可能不像话。
+        guard var head = Data(syncHex: blob), head.count == 8, let index = UInt32(exactly: index) else { return }
+        head.appendBigEndian(index)
         if let sealed { send(.chunk, head + sealed) } else { send(.missingChunk, head) }
     }
 
