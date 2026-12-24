@@ -29,6 +29,13 @@ internal sealed class SyncTestBench : IDisposable
         return device;
     }
 
+    public SyncDesktop Desktop(string name, ISyncSecretStore? secrets = null)
+    {
+        var desktop = new SyncDesktop(this, name, secrets);
+        _items.Add(desktop);
+        return desktop;
+    }
+
     public SyncTestCable Cable(SyncEndpoint target)
     {
         var cable = new SyncTestCable(target);
@@ -125,9 +132,9 @@ internal sealed class SyncTestDevice : IDisposable
     public sealed record Snapshot(
         SyncStatus Status, SyncPairingState Pairing, string? Clipboard,
         ImmutableList<SyncIncomingClip> Received, ImmutableList<SyncEvent.Offered> Offers, ImmutableList<SyncTimestamp> Withdrawn,
-        ImmutableList<SyncTransferStatus> Transfers, ImmutableList<SyncEvent.Notice> Notices)
+        ImmutableList<SyncTransferStatus> Transfers, ImmutableList<SyncEvent.Notice> Notices, IReadOnlyList<SyncNearbyDevice> Nearby)
     {
-        public static readonly Snapshot Empty = new(SyncStatus.Empty, new SyncPairingState.Idle(), null, [], [], [], [], []);
+        public static readonly Snapshot Empty = new(SyncStatus.Empty, new SyncPairingState.Idle(), null, [], [], [], [], [], []);
 
         /// <summary>名单里叫这个名字的设备。</summary>
         public SyncDeviceStatus? Device(string name) => Status.Devices.FirstOrDefault(device => device.Name == name);
@@ -198,6 +205,7 @@ internal sealed class SyncTestDevice : IDisposable
                 SyncEvent.Offered offer => now with { Offers = now.Offers.Add(offer) },
                 SyncEvent.OfferWithdrawn(var id) => now with { Withdrawn = now.Withdrawn.Add(id) },
                 SyncEvent.TransferChanged(var transfer) => now with { Transfers = now.Transfers.Add(transfer) },
+                SyncEvent.NearbyChanged(var devices) => now with { Nearby = devices },
                 SyncEvent.ClipReceived(var clip) => now with { Received = now.Received.Add(clip), Clipboard = isCurrent ? clip.Fingerprint : now.Clipboard },
                 _ => now,
             });

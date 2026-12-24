@@ -297,6 +297,18 @@ public sealed partial class HistoryStore : IDisposable
         }
     }
 
+    /// <summary>收藏的记录引用的全部文件。一次读完，不分页：清理文件时漏掉一个就会误删。</summary>
+    public IReadOnlyList<string> FetchFavoriteFiles()
+    {
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            return ReadRecords($"SELECT {RecordColumns} FROM clipboard_records WHERE kind = 'file' AND favorited_at IS NOT NULL", [])
+                .SelectMany(record => record.FilePaths)
+                .ToList();
+        }
+    }
+
     public IReadOnlyList<ClipboardRecord> FetchUnindexedImages(int limit)
     {
         lock (_gate)

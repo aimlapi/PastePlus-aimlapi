@@ -49,7 +49,7 @@ internal sealed class SyncVault
 
     public SyncVault(string directory, ISyncSecretStore secrets, string name, string host, long now)
     {
-        _file = Path.Combine(directory, "sync-state.json");
+        _file = Path.Combine(directory, SyncEngine.StateFileName);
         _secrets = secrets;
         Directory.CreateDirectory(directory);
         State = Load(_file) ?? new SyncState { Name = name, RenamedAt = now, Host = host };

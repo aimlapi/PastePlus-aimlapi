@@ -11,6 +11,9 @@ namespace PastePlus.Sync;
 /// </summary>
 public sealed partial class SyncEngine
 {
+    /// <summary>数据目录里的状态文件。用过同步才会有它，应用据此决定启动时要不要打开引擎。</summary>
+    public const string StateFileName = "sync-state.json";
+
     /// <summary>断线期间的复制，超过这个时间就不再补写。</summary>
     internal const double CatchUpWindow = 600;
 
@@ -372,6 +375,9 @@ public sealed partial class SyncEngine
 
     /// <summary>测试用：现在还开着的连接数。</summary>
     internal int OpenLinkCount => Queue.Invoke(() => _links.Values.Count(link => !link.IsClosed));
+
+    /// <summary>测试用：到现在为止拨出和接听过的连接数。</summary>
+    internal int TotalLinkCount => Queue.Invoke(() => _nextLinkNumber);
 
     private int MakeLinkNumber() => ++_nextLinkNumber;
 

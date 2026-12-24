@@ -8,6 +8,10 @@ using PastePlus.Core.Storage;
 
 namespace PastePlus.Core.Services;
 
+/// <summary>本机的一次复制。</summary>
+/// <param name="IsOwn">由 PastePlus 写进剪贴板：截图、识字、从历史复制等。</param>
+public sealed record LocalCopy(ClipboardPayload Payload, SourceApp? Source, bool IsOwn);
+
 /// <summary>
 /// 剪贴板历史的应用服务：监听剪贴板入库、查询、复制、粘贴、删除。
 /// 只依赖平台接口，不直接调用 Win32，因此可以在任何系统上测试。
@@ -25,7 +29,9 @@ public sealed class HistoryService : IAsyncDisposable
     private readonly IPasteTarget _pasteTarget;
     private readonly TimeProvider _clock;
     // Channel 是线程安全的生产者/消费者队列：剪贴板事件只往里放信号，由一个后台循环串行入库。
-    private readonly Channel<SourceApp?> _changes = Channel.CreateUnbounded<SourceApp?>(new() { SingleReader = true });
+    private readonly Channel<SourceApp?> _changes = Channel.CreateUnbounded<SourceApp?>();
+    // 后台循环和 CheckNowAsync 不能同时读剪贴板。
+    private readonly SemaphoreSlim _ingesting = new(1, 1);
     private readonly CancellationTokenSource _shutdown = new();
     private readonly Lock _collectingGate = new();
     private Guid? _collectingGroupId;
@@ -59,6 +65,12 @@ public sealed class HistoryService : IAsyncDisposable
 
     /// <summary>粘贴操作成功向目标窗口发送粘贴指令后触发（排除仅复制未粘贴的情况）。</summary>
     public event EventHandler<ClipboardRecord>? PasteCompleted;
+
+    /// <summary>
+    /// 本机刚复制了一份内容，还没有入库，可能在任意线程上触发。跨设备同步由此得知要发送什么。
+    /// 暂停监听、敏感内容、超出上限，以及从历史粘贴这类只在本机使用的写入都不触发。
+    /// </summary>
+    public event EventHandler<LocalCopy>? Copied;
 
     private long _version;
 
@@ -97,12 +109,17 @@ public sealed class HistoryService : IAsyncDisposable
     public string? ImageFilePath(ClipboardRecord record) =>
         record.ImagePath is null ? null : _images.Resolve(record.ImagePath);
 
-    public async Task CopyAsync(ClipboardRecord record)
+    /// <summary>用户在历史里复制一条记录：写进剪贴板，不重复入库，但让其他设备也能粘贴。</summary>
+    public async Task CopyAsync(ClipboardRecord record) => ReportOwnCopy(await WriteAsync(record));
+
+    /// <summary>只写进本机剪贴板，用于从历史粘贴、发给本机的 Agent，不发给其他设备。</summary>
+    public async Task<ClipboardPayload> WriteAsync(ClipboardRecord record)
     {
         if (record.Kind == ClipboardKind.File)
         {
             if (record.FilePaths.Any(path => !File.Exists(path) && !Directory.Exists(path))) throw new FileNotFoundException(L("文件已不存在", "File no longer exists"));
             _clipboard.WriteFiles(record.FilePaths);
+            return new ClipboardPayload.Files(record.FilePaths);
         }
         else if (record.Kind == ClipboardKind.Image)
         {
@@ -117,7 +134,7 @@ public sealed class HistoryService : IAsyncDisposable
                     try
                     {
                         await _clipboard.WriteImageSnapshotAsync(snapshot, previewPng);
-                        return;
+                        return new ClipboardPayload.Image(previewPng, snapshot);
                     }
                     catch (Exception error)
                     {
@@ -126,11 +143,24 @@ public sealed class HistoryService : IAsyncDisposable
                 }
             }
             await _clipboard.WriteImageAsync(previewPng);
+            return new ClipboardPayload.Image(previewPng);
         }
         else
         {
-            _clipboard.WriteText(record.Text ?? record.UrlString ?? record.Preview);
+            var text = record.Text ?? record.UrlString ?? record.Preview;
+            _clipboard.WriteText(text);
+            return new ClipboardPayload.Text(text);
         }
+    }
+
+    /// <summary>截图、识字、从历史复制等都由用户发起，算作一次复制。</summary>
+    private void ReportOwnCopy(ClipboardPayload payload) => Copied?.Invoke(this, new LocalCopy(payload, PastePlusSource, IsOwn: true));
+
+    /// <summary>复制二维码、贴图：不记进历史，但让其他设备也能粘贴。</summary>
+    public async Task CopyUnrecordedImageAsync(byte[] png)
+    {
+        await _clipboard.WriteImageAsync(png);
+        ReportOwnCopy(new ClipboardPayload.Image(png));
     }
 
     /// <summary>PastePlus 自己复制的内容（截图、拼图、识别出的文字、取色值）在历史里的来源。</summary>
@@ -142,8 +172,10 @@ public sealed class HistoryService : IAsyncDisposable
     /// </summary>
     public async Task CopyImageAsync(byte[] png)
     {
+        var payload = new ClipboardPayload.Image(png);
         await _clipboard.WriteImageAsync(png);
-        await Task.Run(() => IngestAsync(new ClipboardPayload.Image(png), PastePlusSource));
+        ReportOwnCopy(payload);
+        await Task.Run(() => IngestAsync(payload, PastePlusSource));
     }
 
     /// <summary>
@@ -158,8 +190,10 @@ public sealed class HistoryService : IAsyncDisposable
     public async Task CopyTextAsync(string text)
     {
         if (text.Length == 0) return;
+        var payload = new ClipboardPayload.Text(text);
         _clipboard.WriteText(text);
-        await Task.Run(() => IngestAsync(new ClipboardPayload.Text(text), PastePlusSource));
+        ReportOwnCopy(payload);
+        await Task.Run(() => IngestAsync(payload, PastePlusSource));
     }
 
     /// <summary>外部 Agent 写入文字或文件：写入剪贴板后显式入库，返回历史记录；超出上限没有入库时返回 null。</summary>
@@ -171,13 +205,14 @@ public sealed class HistoryService : IAsyncDisposable
             case ClipboardPayload.Files files: _clipboard.WriteFiles(files.Paths); break;
             default: throw new ArgumentException("只支持文字和文件", nameof(payload));
         }
+        ReportOwnCopy(payload);
         return await Task.Run(() => IngestAsync(payload, PastePlusSource));
     }
 
     /// <summary>写入剪贴板后粘贴到 <paramref name="target"/>，成功后把记录移到最前。</summary>
     public async Task<PasteOutcome> PasteAsync(ClipboardRecord record, WindowHandle target)
     {
-        await CopyAsync(record);
+        await WriteAsync(record);
         var outcome = target.IsEmpty ? PasteOutcome.CopiedOnly : await _pasteTarget.PasteIntoAsync(target);
         _store.MarkUsed(record.Id, _clock.GetUtcNow());
         NotifyChanged();
@@ -348,15 +383,66 @@ public sealed class HistoryService : IAsyncDisposable
             while (await _changes.Reader.WaitToReadAsync(cancellation))
             {
                 await Task.Delay(Debounce, _clock, cancellation);
-                // 防抖：只处理这段时间内最后一次变化。
-                SourceApp? source = null;
-                while (_changes.Reader.TryRead(out var latest)) source = latest;
-                await IngestCurrentAsync(source);
+                await _ingesting.WaitAsync(cancellation);
+                try
+                {
+                    // 防抖：只处理这段时间内最后一次变化。已经被 CheckNowAsync 处理过的不会再读到。
+                    if (TakePendingChange(out var source)) await IngestCurrentAsync(source);
+                }
+                finally
+                {
+                    _ingesting.Release();
+                }
             }
         }
         catch (OperationCanceledException)
         {
             // 正常退出
+        }
+    }
+
+    private bool TakePendingChange(out SourceApp? source)
+    {
+        source = null;
+        var isPending = false;
+        while (_changes.Reader.TryRead(out var latest)) (source, isPending) = (latest, true);
+        return isPending;
+    }
+
+    /// <summary>马上处理还没看到的复制，不等防抖。要把其他设备的内容写进剪贴板之前调用，免得盖掉用户刚复制的。</summary>
+    public async Task CheckNowAsync()
+    {
+        await _ingesting.WaitAsync(_shutdown.Token);
+        try
+        {
+            // 通知可能还排在界面线程的消息队列里，这时来源就用现在的前台应用。
+            if (!TakePendingChange(out var source)) source = _foreground.Current();
+            await IngestCurrentAsync(source);
+        }
+        finally
+        {
+            _ingesting.Release();
+        }
+    }
+
+    /// <summary>把其他设备发来的内容记进历史。暂停监听时不记录。</summary>
+    /// <param name="source">来源的显示名称，例如“客厅的 Mac · Safari”。</param>
+    public Task<ClipboardRecord?> RecordReceivedAsync(ClipboardPayload payload, string source) =>
+        _settings.Current.IsMonitoringPaused
+            ? Task.FromResult<ClipboardRecord?>(null)
+            : Task.Run(() => IngestAsync(payload, new SourceApp(source, null)));
+
+    /// <summary>收藏的记录引用的全部文件；暂时读不出来时返回 null。</summary>
+    public IReadOnlyList<string>? FavoriteFiles()
+    {
+        try
+        {
+            return _store.FetchFavoriteFiles();
+        }
+        catch (Exception error)
+        {
+            Log.Error("读取收藏的文件失败", error);
+            return null;
         }
     }
 
@@ -372,7 +458,9 @@ public sealed class HistoryService : IAsyncDisposable
             payload ??= await _clipboard.ReadAsync(settings.HistoryLimits);
             if (payload is null) return null;
 
+            // 超出上限的内容在这里就被拒绝，不入库，也不发给其他设备。
             var record = ClipboardRecordFactory.Create(payload, settings.HistoryLimits, _clock.GetUtcNow(), source);
+            if (isExternalCapture) Copied?.Invoke(this, new LocalCopy(payload, source, IsOwn: false));
             var imagePayload = payload as ClipboardPayload.Image;
             var imageBytes = imagePayload?.Png;
             var rawSnapshot = imagePayload?.RawSnapshot is { Length: > 0 } s ? s : null;

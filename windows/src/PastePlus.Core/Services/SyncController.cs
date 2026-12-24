@@ -1,0 +1,397 @@
+using PastePlus.Core.Diagnostics;
+using PastePlus.Core.Platform;
+using PastePlus.Core.Records;
+using PastePlus.Core.Settings;
+using PastePlus.Sync;
+
+namespace PastePlus.Core.Services;
+
+/// <summary>
+/// 把同步引擎接到应用上：剪贴板、历史、设置页和屏幕角落的提示都通过它。对应 mac 的 SyncController。
+/// 没有开始同步的用户不会创建引擎：不读密钥、不监听端口，也不会引出防火墙的询问。
+/// </summary>
+/// <remarks>在界面线程上创建，全部成员也只在界面线程上使用。</remarks>
+public sealed class SyncController
+{
+    /// <summary>剪贴板上现在这份内容。</summary>
+    private sealed record Current(string Fingerprint, uint Sequence, bool IsFormatted);
+
+    /// <summary>最近一次剪贴板变化的那一刻。读内容要等几十毫秒以后，那时再看人在做什么就晚了。</summary>
+    private sealed record Change(uint Sequence, double At, SyncPresence Presence);
+
+    private readonly SettingsService _settings;
+    private readonly HistoryService _history;
+    private readonly ISyncClipboard _clipboard;
+    private readonly ISyncPlatform _platform;
+    private readonly string _directory;
+    private readonly Func<string, SyncConfiguration> _configure;
+    private readonly SynchronizationContext _ui;
+    private readonly int _uiThread = Environment.CurrentManagedThreadId;
+
+    private SyncEngine? _engine;
+    private Task<SyncEngine>? _opening;
+    private bool _isShutDown;
+    private Current? _current;
+    private Change? _change;
+    private Task _sharing = Task.CompletedTask;
+    private int _shareNumber;
+    private int _publishedNumber;
+    private Task _recording = Task.CompletedTask;
+
+    /// <param name="directory">状态文件和收到的文件放在这里。</param>
+    /// <param name="configure">给出设备名、密钥保存处等系统相关的配置，在后台线程上调用。</param>
+    public SyncController(
+        SettingsService settings, HistoryService history, ISyncClipboard clipboard, ISyncPlatform platform,
+        string directory, Func<string, SyncConfiguration> configure)
+    {
+        _settings = settings;
+        _history = history;
+        _clipboard = clipboard;
+        _platform = platform;
+        _directory = directory;
+        _configure = configure;
+        _ui = SynchronizationContext.Current ?? throw new InvalidOperationException("必须在界面线程上创建");
+        clipboard.Changed += OnClipboardChanged;
+        history.Copied += OnCopied;
+        Hud.Accepted += id => _engine?.AcceptOffer(id);
+        Hud.Dismissed += id => _engine?.DismissOffer(id);
+        Hud.Cancelled += id => _engine?.CancelTransfer(id);
+    }
+
+    public SyncHud Hud { get; } = new();
+    public SyncStatus Status { get; private set; } = SyncStatus.Empty;
+    public SyncPairingState Pairing { get; private set; } = new SyncPairingState.Idle();
+    public IReadOnlyList<SyncNearbyDevice> Nearby { get; private set; } = [];
+
+    /// <summary>同步打不开的原因，例如密钥文件读不出来。</summary>
+    public string? Failure { get; private set; }
+
+    /// <summary>上面几项有变化，设置页需要刷新。</summary>
+    public event EventHandler? Changed;
+
+    // ───────────── 启停 ─────────────
+
+    private SyncSettings Settings => _settings.Current.Sync;
+
+    private SyncPreferences Preferences => new(Settings.SendsClipboard, Settings.ReceivesClipboard, (long)Settings.AutomaticLimitMB << 20);
+
+    /// <summary>启动应用时调用。以前加入过同步空间才会打开引擎。</summary>
+    public void Start()
+    {
+        if (!File.Exists(Path.Combine(_directory, SyncEngine.StateFileName))) return;
+        WithEngine(engine =>
+        {
+            if (Settings.IsEnabled) engine.Start();
+        });
+    }
+
+    public void SettingsDidChange()
+    {
+        UpdateFormats();
+        if (_engine is not { } engine) return;
+        engine.Update(Preferences);
+        if (Settings.IsEnabled) engine.Start(); else engine.Stop();
+    }
+
+    /// <summary>电脑从睡眠唤醒或解锁后调用。</summary>
+    public void RefreshConnections() => _engine?.RefreshConnections();
+
+    /// <summary>退出应用前调用，等状态写完才返回。</summary>
+    public void ShutDown()
+    {
+        _isShutDown = true;
+        _clipboard.Changed -= OnClipboardChanged;
+        _history.Copied -= OnCopied;
+        _engine?.Stop();
+        _engine = null;
+    }
+
+    /// <summary>引擎要读写磁盘上的密钥和名单，所以放在后台打开。</summary>
+    private async void WithEngine(Action<SyncEngine> action)
+    {
+        try
+        {
+            if (_engine is null)
+            {
+                var configuration = Preferences;
+                var engine = await (_opening ??= Task.Run(() => Open(configuration)));
+                if (_isShutDown) return;
+                if (_engine is null)
+                {
+                    _engine = engine;
+                    Failure = null;
+                    Listen(engine);
+                    NotifyChanged();
+                }
+            }
+            action(_engine);
+        }
+        catch (Exception error)
+        {
+            _opening = null;
+            Failure = error.Message;
+            Log.Error("同步：引擎打不开", error);
+            NotifyChanged();
+        }
+    }
+
+    private SyncEngine Open(SyncPreferences preferences) => new(_configure(_directory) with
+    {
+        Preferences = preferences,
+        Log = message => Log.Info($"同步：{message}"),
+        FilesToKeep = () => Task.Run(_history.FavoriteFiles),
+    });
+
+    // ───────────── 引擎的消息 ─────────────
+
+    private async void Listen(SyncEngine engine)
+    {
+        await foreach (var message in engine.Events.ReadAllAsync())
+        {
+            if (_isShutDown) return;
+            try { await HandleAsync(engine, message); }
+            catch (Exception error) { Log.Error($"同步：处理 {message.GetType().Name} 失败", error); }
+        }
+    }
+
+    private async Task HandleAsync(SyncEngine engine, SyncEvent message)
+    {
+        switch (message)
+        {
+            case SyncEvent.StatusChanged changed:
+                Status = changed.Status;
+                UpdateFormats();
+                NotifyChanged();
+                break;
+            case SyncEvent.PairingChanged changed:
+                Pairing = changed.State;
+                NotifyChanged();
+                break;
+            case SyncEvent.NearbyChanged changed:
+                Nearby = changed.Devices;
+                NotifyChanged();
+                break;
+            case SyncEvent.ClipReceived received: await ReceiveAsync(engine, received.Clip); break;
+            case SyncEvent.Offered offer: Hud.Add(offer); break;
+            case SyncEvent.OfferWithdrawn withdrawn: Hud.RemoveOffer(withdrawn.Id); break;
+            case SyncEvent.TransferChanged changed: Hud.Update(changed.Transfer); break;
+            case SyncEvent.Notice notice: Show(notice); break;
+        }
+    }
+
+    private void NotifyChanged() => Changed?.Invoke(this, EventArgs.Empty);
+
+    private void Show(SyncEvent.Notice notice)
+    {
+        var name = notice.DeviceName;
+        switch (notice.Kind)
+        {
+            case SyncNoticeKind.DeviceJoined:
+                Hud.Show(
+                    L($"「{name}」加入了同步", $"“{name}” joined sync"),
+                    L("如果不是你添加的，请在设置里移除它。", "If this wasn't you, remove it in Settings."),
+                    SyncHudIcon.Device, new SyncHudAction.OpenSettings());
+                break;
+            case SyncNoticeKind.DeviceLeft:
+                Hud.Show(L($"「{name}」退出了同步", $"“{name}” left sync"), null, SyncHudIcon.Device);
+                break;
+            case SyncNoticeKind.AnotherToolIsCarrying:
+                Hud.Show(
+                    L("还有别的工具在同步剪贴板", "Another tool is also syncing the clipboard"),
+                    L("远程桌面、虚拟机等和 PastePlus 同时开着时，可能用旧内容盖掉新内容，建议只留一个。",
+                        "Remote desktop, virtual machines and similar tools can overwrite newer content. Keep only one."),
+                    SyncHudIcon.Warning);
+                break;
+            case SyncNoticeKind.SendingPaused:
+                Hud.Show(L("剪贴板变化太频繁，暂停发送 1 分钟", "Too many clipboard changes; sending is paused for 1 minute"), null, SyncHudIcon.Paused);
+                break;
+            case SyncNoticeKind.PeerNeedsUpgrade:
+                Hud.Show(
+                    L($"「{name}」的 PastePlus 版本不同，请更新到最新版", $"“{name}” runs a different PastePlus version. Please update."),
+                    null, SyncHudIcon.Update);
+                break;
+        }
+    }
+
+    // ───────────── 发出本机的复制 ─────────────
+
+    /// <summary>是否要把本机的复制告诉引擎。关闭了「发送」时也要告诉，引擎靠它判断先后。</summary>
+    private bool TracksClipboard => _engine is not null && Status.IsRunning && Status.Devices.Count > 0;
+
+    private bool IsLive =>
+        TracksClipboard && Settings.SendsClipboard && Status.Devices.Any(device => device.Connection != SyncConnection.Offline);
+
+    private void UpdateFormats() => _clipboard.ReadsFormats = TracksClipboard && Settings.SendsClipboard;
+
+    private void OnClipboardChanged(object? sender, EventArgs e)
+    {
+        if (TracksClipboard) _change = CurrentChange();
+    }
+
+    private Change CurrentChange() => new(_clipboard.Sequence, SyncClock.Now, _platform.Activity().Presence());
+
+    private void OnCopied(object? sender, LocalCopy copy)
+    {
+        if (Environment.CurrentManagedThreadId == _uiThread) Share(copy);
+        else _ui.Post(_ => Share(copy), null);
+    }
+
+    private void Share(LocalCopy copy)
+    {
+        if (!TracksClipboard || _engine is not { } engine || copy.Payload.IsLocalOnly) return;
+        var sequence = copy.IsOwn ? _clipboard.SeenSequence : copy.Payload.Sequence;
+        // 读内容的这段时间里剪贴板又换了：那一份自己会来，这份已经过时。
+        if (sequence != _clipboard.SeenSequence) return;
+        // 截图、识字都由用户发起，但出结果可能已经是几秒之后。
+        var change = copy.IsOwn ? new Change(sequence, SyncClock.Now, SyncPresence.Acting)
+            : _change is { } noticed && noticed.Sequence == sequence ? noticed
+            : CurrentChange();
+        _shareNumber++;
+        _sharing = ShareAsync(engine, copy, change, _shareNumber, _sharing);
+    }
+
+    private async Task ShareAsync(SyncEngine engine, LocalCopy copy, Change change, int number, Task previous)
+    {
+        SyncLocalClip? clip;
+        try
+        {
+            clip = await Task.Run(() => SyncLocalClip.Prepare(
+                ClipboardSyncContent.Outgoing(copy.Payload), change.Presence, change.At, copy.Source?.Name, _platform.Fingerprint));
+        }
+        catch (Exception error)
+        {
+            Explain(error);
+            return;
+        }
+        await SettleAsync(previous);
+        // 前面的等不及了先走：等它终于准备好，已经不是最新的，不再发。
+        if (clip is null || number <= _publishedNumber) return;
+        _publishedNumber = number;
+        _current = new Current(clip.Fingerprint, change.Sequence, clip.Content.Html is not null || clip.Content.Rtf is not null);
+        await engine.PublishAsync(clip);
+    }
+
+    private void Explain(Exception error)
+    {
+        Log.Warn($"同步：准备要发送的内容失败：{error.GetType().Name}");
+        if (!IsLive) return;
+        Hud.Show(
+            L("这次复制没有发给其他设备", "This copy wasn't sent to your other devices"),
+            error is SyncException { Error: SyncError.TooLarge }
+                ? L($"一次最多同步 {SyncProtocol.MaximumFileItems} 个文件和文件夹。", $"Up to {SyncProtocol.MaximumFileItems:N0} files and folders can be synced at once.")
+                : L("文件读不出来，可能没有访问权限。", "The files can't be read. Check access permissions."),
+            SyncHudIcon.Warning);
+    }
+
+    /// <summary>等前面的处理完，但最多等一秒：文件在网络盘上时可能很久没有回应，不能让后面的一直卡着。</summary>
+    private static Task SettleAsync(Task task) => task.IsCompleted ? Task.CompletedTask : Task.WhenAny(task, Task.Delay(1000));
+
+    // ───────────── 收到其他设备的复制 ─────────────
+
+    private async Task ReceiveAsync(SyncEngine engine, SyncIncomingClip clip)
+    {
+        var payload = await ClipboardSyncContent.IncomingAsync(clip.Content, _platform.ToPngAsync);
+        var isReady = payload is not null && await WriteAsync(engine, clip, payload);
+        Hud.DidReceive(clip, isReady);
+        if (payload is not null) _recording = RecordAsync(_recording, clip, payload);
+    }
+
+    private async Task<bool> WriteAsync(SyncEngine engine, SyncIncomingClip clip, ClipboardPayload payload)
+    {
+        var entries = await _clipboard.PrepareAsync(payload);
+        // 剪贴板同一时间只能被一个程序打开，写不进去就隔一会儿再试。
+        for (var deadline = SyncClock.Now + 3; SyncClock.Now < deadline; await Task.Delay(50))
+        {
+            if (_clipboard.IsAboutToPaste) continue;
+            // 本机刚刚也有复制、还没轮到处理的，先处理完，再比较哪一份更新。
+            if (_settings.Current.IsMonitoringPaused) _clipboard.SkipUnseen(); else await SettleAsync(_history.CheckNowAsync());
+            await SettleAsync(_sharing);
+            var number = _shareNumber;
+            if (!await engine.IsCurrentAsync(clip.Id)) return false;
+            if (_shareNumber == number && _clipboard.Sequence == _clipboard.SeenSequence && TryWrite(clip, entries)) return true;
+        }
+        Log.Warn("同步：剪贴板一直被占用，没有写进去");
+        return false;
+    }
+
+    private bool TryWrite(SyncIncomingClip clip, IReadOnlyList<ClipboardRawFormatEntry> entries)
+    {
+        var isFormatted = clip.Content.Html is not null || clip.Content.Rtf is not null;
+        // 已经是同一份内容就不动它，免得惊动其他盯着剪贴板的工具。
+        if (_current is { } current && current.Fingerprint == clip.Fingerprint && current.Sequence == _clipboard.SeenSequence
+            && (current.IsFormatted || !isFormatted)) return true;
+        if (!_clipboard.TryWrite(entries)) return false;
+        _current = new Current(clip.Fingerprint, _clipboard.SeenSequence, isFormatted);
+        return true;
+    }
+
+    /// <summary>记进本机历史，来源写成“设备名 · 应用名”。一条一条来，保持先后顺序。</summary>
+    private async Task RecordAsync(Task previous, SyncIncomingClip clip, ClipboardPayload payload)
+    {
+        await previous;
+        await _history.RecordReceivedAsync(payload, string.IsNullOrEmpty(clip.Application) ? clip.DeviceName : $"{clip.DeviceName} · {clip.Application}");
+    }
+
+    // ───────────── 设置页 ─────────────
+
+    public string? ReceivedDirectory => _engine?.ReceivedDirectory;
+
+    public Task<string?> RecoveryCodeAsync() => _engine?.RecoveryCodeAsync() ?? Task.FromResult<string?>(null);
+
+    public bool CopyRecoveryCode(string code) => _clipboard.TryWriteSecret(code);
+
+    public void CreateSpace()
+    {
+        TurnOn();
+        WithEngine(engine => engine.CreateSpace());
+    }
+
+    /// <param name="address">不在同一局域网时，另一台设备的地址。</param>
+    /// <exception cref="SyncCodeException">恢复码输入有误。</exception>
+    public void JoinSpace(string recoveryCode, SyncEndpoint? address)
+    {
+        _ = SyncSpaceKey.FromRecoveryCode(recoveryCode);
+        TurnOn();
+        WithEngine(engine =>
+        {
+            engine.JoinSpace(recoveryCode);
+            if (address is { } endpoint) engine.Connect(endpoint);
+        });
+    }
+
+    private void TurnOn()
+    {
+        if (!Settings.IsEnabled) _settings.Update(settings => settings with { Sync = settings.Sync with { IsEnabled = true } });
+    }
+
+    public void LeaveSpace() => _engine?.LeaveSpace();
+
+    public void Connect(SyncEndpoint endpoint) => _engine?.Connect(endpoint);
+
+    public void Rename(string deviceId, string name) => _engine?.Rename(deviceId, name);
+
+    public void Remove(string deviceId) => _engine?.Remove(deviceId);
+
+    public void OpenPairingWindow() => _engine?.OpenPairingWindow();
+
+    public void CancelPairing() => _engine?.CancelPairing();
+
+    public void ConfirmPairing(bool matches) => _engine?.ConfirmPairing(matches);
+
+    public void BrowseForNearbyDevices(bool isEnabled)
+    {
+        if (isEnabled || _engine is not null) WithEngine(engine => engine.BrowseForNearbyDevices(isEnabled));
+    }
+
+    public void PairWithNearby(string id)
+    {
+        TurnOn();
+        WithEngine(engine => engine.PairWithNearby(id));
+    }
+
+    public void PairAt(SyncEndpoint endpoint)
+    {
+        TurnOn();
+        WithEngine(engine => engine.PairAt(endpoint));
+    }
+}
