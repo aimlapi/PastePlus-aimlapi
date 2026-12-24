@@ -129,10 +129,9 @@ jobs:
           $root = Join-Path $env:RUNNER_TEMP 'pp-smoke'
           pwsh -NoProfile -STA -File scripts/ci/agent-regression.ps1 -Exe (Join-Path $root 'App/current/PastePlus.exe') -Data (Join-Path $root 'Data')
           if ($LASTEXITCODE -ne 0) { throw '外部 Agent 接口回归失败' }
-      # 和一台模拟的「另一台电脑」真实配对、互传。还没有在 Windows 上跑通过，先不阻塞打包。
+      # 和一台模拟的「另一台电脑」真实配对、互传。
       - name: Regression test cross-device sync
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-        continue-on-error: true
         timeout-minutes: 8
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'pp-smoke'
