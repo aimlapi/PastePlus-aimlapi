@@ -13,7 +13,9 @@ namespace PastePlus.Native.Sync;
 public sealed unsafe class ProtectedSecretStore(string file) : ISyncSecretStore
 {
     private const uint InvalidData = 13; // ERROR_INVALID_DATA：文件坏了
+    private const uint InvalidParameter = 87; // ERROR_INVALID_PARAMETER：也是文件坏了，坏在哪里决定系统返回哪一个
     private const uint BadKey = 0x80090003; // NTE_BAD_KEY
+    private const uint BadData = 0x80090005; // NTE_BAD_DATA
     private const uint BadKeyState = 0x8009000B; // NTE_BAD_KEY_STATE：换了电脑或用户
 
     public byte[]? Read()
@@ -21,7 +23,7 @@ public sealed unsafe class ProtectedSecretStore(string file) : ISyncSecretStore
         if (!File.Exists(file)) return null;
         if (Transform(File.ReadAllBytes(file), isProtecting: false, out var error) is { } data) return data;
         // 再也解不开的，当作没有保存过。其他错误可能只是一时的，不能因此换掉这台设备的身份。
-        if (error is not (InvalidData or BadKey or BadKeyState)) throw Failure(error);
+        if (error is not (InvalidData or InvalidParameter or BadKey or BadData or BadKeyState)) throw Failure(error);
         Log.Warn($"同步：密钥文件解不开（0x{error:X}），重新生成");
         return null;
     }

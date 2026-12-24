@@ -17,8 +17,7 @@ internal static class SyncChecks
         store.Write(keys); // 第二次是替换已有的文件
         require(store.Read() is { } saved && saved.AsSpan().SequenceEqual(keys), "Sync keys survive a round trip");
         require(File.ReadAllBytes(file).AsSpan().IndexOf(keys.AsSpan(0, 16)) < 0, "Sync keys are encrypted on disk");
-        File.WriteAllBytes(file, [1, 2, 3]);
-        require(store.Read() is null, "Damaged sync keys count as missing");
+        CheckDamagedKeys(file, store, require);
 
         // 左边不透明，右边半透明。指纹按 RGBA 的顺序算，颜色已经乘过透明度，两端才对得上。
         var png = await PixelImages.EncodeAsync([30, 20, 10, 255, 0, 0, 255, 51], 2, 1);
@@ -29,6 +28,40 @@ internal static class SyncChecks
         }
 
         await FindItselfAsync();
+    }
+
+    /// <summary>再也解不开的钥匙要当作没有保存过，否则每次启动都出错，同步再也打不开。系统返回什么错误取决于坏在哪里，所以每种都试。</summary>
+    private static void CheckDamagedKeys(string file, ProtectedSecretStore store, Action<bool, string> require)
+    {
+        const int MasterKeyId = 24; // DPAPI 数据里主密钥编号的位置；改掉它，等于换了一台电脑或一个用户
+        var good = File.ReadAllBytes(file);
+        (string What, byte[] Bytes)[] damaged =
+        [
+            ("a few bytes", [1, 2, 3]), ("all zeros", new byte[good.Length]), ("cut in half", good[..(good.Length / 2)]),
+            ("changed in the middle", Changed(good, good.Length / 2)), ("changed at the end", Changed(good, good.Length - 1)),
+            ("from another computer", Changed(good, MasterKeyId)),
+        ];
+        List<string> problems = [];
+        foreach (var (what, bytes) in damaged)
+        {
+            File.WriteAllBytes(file, bytes);
+            try
+            {
+                if (store.Read() is not null) problems.Add($"{what}: still readable");
+            }
+            catch (IOException error)
+            {
+                problems.Add($"{what}: {error.Message}");
+            }
+        }
+        require(problems.Count == 0, $"Damaged sync keys count as missing ({damaged.Length} kinds{string.Concat(problems.Select(problem => "; " + problem))})");
+    }
+
+    private static byte[] Changed(byte[] good, int position)
+    {
+        var bytes = (byte[])good.Clone();
+        bytes[position] ^= 0x55;
+        return bytes;
     }
 
     /// <summary>自己广播、自己寻找。runner 的网络不一定支持组播，所以找不到只作说明，不算失败；接口用错会直接崩溃。</summary>
