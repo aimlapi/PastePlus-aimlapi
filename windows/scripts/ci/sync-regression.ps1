@@ -511,8 +511,9 @@ try {
     Snap '31-sync-chinese-bottom'
 
     # 10. 慢线路上的大内容：在三种历史面板里都先占着位置，传完后换成真正的记录。默认的卡片栏放在最后，不用再改回来
-    $video = Join-Path $work '会议录像.mp4'
     foreach ($style in 'cursor', 'clothesline', 'cards') {
+        $name = "会议录像-$style"
+        $video = Join-Path $work "$name.mp4"
         Stop-App
         Set-Setting 'historyPanelStyle' $style
         [void](Wait-Until '另一台发现断开' { -not (Test-Connected) })
@@ -535,13 +536,13 @@ try {
         Wait-Briefly 800 # 等入场动画放完，不然会点偏
         if ($style -ne 'cursor') {
             Click-Element $locked
-            [void](Require-Element $panel '「会议录像.mp4」还没传完' "${style}：点一下会说明还没传完")
+            [void](Require-Element $panel "「$name.mp4」还没传完" "${style}：点一下会说明还没传完")
         }
         Snap "33-sync-locked-$style"
         Assert ([SyncInput]::GetClipboardSequenceNumber() -eq $sequence) "${style}：没传完时不动剪贴板"
         [void](Wait-Until "${style}：传完" { [SyncInput]::GetClipboardSequenceNumber() -ne $sequence } 90000)
         [void](Wait-Until "${style}：占着的位置让出来" { $null -eq (Find-Element $panel '^正在接收' 1) })
-        [void](Require-Element $panel '会议录像' "${style}：换成了真正的记录")
+        [void](Require-Element $panel $name "${style}：换成了真正的记录")
         Snap "34-sync-arrived-$style"
         $files = @(Read-Clipboard { $Clipboard::GetFileDropList() })
         Assert ((Get-FileHash -LiteralPath $files[0]).Hash -eq (Get-FileHash -LiteralPath $video).Hash) "${style}：内容一致"
