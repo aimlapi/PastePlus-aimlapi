@@ -27,6 +27,8 @@ private struct PreparedClipboardIngestion: Sendable {
 @MainActor
 final class AppState: ObservableObject {
     @Published var records: [ClipboardRecord] = []
+    /// 正在从其他设备接收、还没传完的内容，在历史里先占着位置。
+    @Published var incomingItems: [IncomingHistoryItem] = []
     @Published var todos: [TodoItem] = []
     @Published var qrCodes: [QRCodeRecord] = []
     /// 全部收藏夹的摘要，按最近更新倒序。数量不大，常驻内存。
@@ -233,8 +235,9 @@ final class AppState: ObservableObject {
     }
 
     /// 写入记录并返回去重后实际落库的规范记录（失败或同事务被预算淘汰时返回 nil）。
+    /// - Parameter item: 这条记录在历史里占着位置的卡片，列表刷新时换成它。
     @discardableResult
-    func upsertRecordReturningPersisted(_ record: ClipboardRecord) async -> ClipboardRecord? {
+    func upsertRecordReturningPersisted(_ record: ClipboardRecord, replacing item: IncomingHistoryItem? = nil) async -> ClipboardRecord? {
         guard persistenceWritesAllowed else { return nil }
         if settingsSaveTask != nil {
             needsSettingsSaveAfterRecordInsert = true
@@ -255,6 +258,7 @@ final class AppState: ObservableObject {
             finishRecordInsert()
             return nil
         }
+        if let index = incomingItems.firstIndex(where: { $0.id == item?.id }) { incomingItems[index].recordID = upsertResult.persistedRecord?.id }
         await refreshHistoryPage()
         historyRevision &+= 1
         if record.imagePath != nil || upsertResult.cleanup.recordCount > 0 {
@@ -332,7 +336,8 @@ final class AppState: ObservableObject {
     func insertClipboardPayload(
         _ payload: ClipboardPayload,
         sourceApplicationName: String? = nil,
-        sourceApplicationBundleIdentifier: String? = nil
+        sourceApplicationBundleIdentifier: String? = nil,
+        replacing item: IncomingHistoryItem? = nil
     ) async -> ClipboardRecord? {
         guard persistenceWritesAllowed else { return nil }
         let limits = settings.historyLimits
@@ -349,6 +354,8 @@ final class AppState: ObservableObject {
                     var record = try ClipboardRecordFactory.record(from: payload, limits: limits)
                     record.sourceApplicationName = sourceApplicationName
                     record.sourceApplicationBundleIdentifier = sourceApplicationBundleIdentifier
+                    // 留在原来的位置上，不因为传得久就跑到后来的复制前面。
+                    if let item { (record.id, record.createdAt) = (item.id, item.startedAt) }
                     if case let .image(data, _, pasteboardData) = payload {
                         let candidateURL = AppPaths.imagesDirectory.appendingPathComponent(
                             URL(fileURLWithPath: record.contentHash).lastPathComponent
@@ -388,7 +395,7 @@ final class AppState: ObservableObject {
                 work.cancel()
             }
             let record = prepared.record
-            let persisted = await upsertRecordReturningPersisted(record)
+            let persisted = await upsertRecordReturningPersisted(record, replacing: item)
             if persisted == nil, let path = prepared.newlyWrittenImagePath {
                 // The SQLite/JSON transaction rolled back.  Check once more before deleting in
                 // case a concurrent duplicate upsert committed the same content meanwhile.

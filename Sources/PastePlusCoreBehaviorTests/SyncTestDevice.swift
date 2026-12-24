@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import os
 import PastePlusSync
 
 /// 每一组测试各记各的日志，等不到结果时打印出来。
@@ -18,9 +19,13 @@ final class SyncTestLog: @unchecked Sendable {
     func count(of text: String) -> Int { lock.withLock { lines.count { $0.contains(text) } } }
 
     func fail(_ reason: String) -> Never {
-        let recent = lock.withLock { lines.suffix(300).joined(separator: "\n") }
-        FileHandle.standardError.write(Data("\(recent)\n".utf8))
+        dump()
         fatalError(reason)
+    }
+
+    func dump() {
+        let recent = lock.withLock { lines.suffix(300).map { $0 + "\n" }.joined() }
+        FileHandle.standardError.write(Data(recent.utf8))
     }
 }
 
@@ -67,6 +72,8 @@ final class SyncTestDevice: @unchecked Sendable {
     let secrets: SyncMemorySecrets
     let configuration: SyncEngine.Configuration
     private(set) var engine: SyncEngine
+    /// 假剪贴板。直接改它，相当于换上了一份没有交给引擎的内容，例如从历史粘贴。
+    let clipboard = OSAllocatedUnfairLock<String?>(initialState: nil)
     private let lock = NSLock()
     private var snapshot = Snapshot()
     private var reader: Task<Void, Never>?
@@ -90,6 +97,7 @@ final class SyncTestDevice: @unchecked Sendable {
         configuration.timing.retry = [(.infinity, 0.15)]
         let log = SyncTestLog.current
         configuration.log = { log.add("\(name)  \($0)") }
+        configuration.isOnClipboard = { [clipboard] fingerprint in clipboard.withLock { $0 == fingerprint } }
         configure(&configuration)
         self.configuration = configuration
         engine = try SyncEngine(configuration: configuration)
@@ -109,7 +117,7 @@ final class SyncTestDevice: @unchecked Sendable {
             let isCurrent = await engine.isCurrent(clip.id)
             return lock.withLock {
                 snapshot.received.append(clip)
-                if isCurrent { snapshot.clipboard = clip.fingerprint }
+                if isCurrent { clipboard.withLock { $0 = clip.fingerprint } }
             }
         }
         lock.withLock {
@@ -126,7 +134,13 @@ final class SyncTestDevice: @unchecked Sendable {
         }
     }
 
-    var now: Snapshot { lock.withLock { snapshot } }
+    var now: Snapshot {
+        lock.withLock {
+            var now = snapshot
+            now.clipboard = clipboard.withLock { $0 }
+            return now
+        }
+    }
     var status: SyncStatus { now.status }
     var endpoint: SyncEndpoint { SyncEndpoint(host: "127.0.0.1", port: status.port ?? 0) }
 
@@ -156,11 +170,7 @@ final class SyncTestDevice: @unchecked Sendable {
     func restart() async throws {
         engine.stop()
         reader?.cancel()
-        lock.withLock {
-            let clipboard = snapshot.clipboard
-            snapshot = Snapshot()
-            snapshot.clipboard = clipboard
-        }
+        lock.withLock { snapshot = Snapshot() }
         engine = try SyncEngine(configuration: configuration)
         listen()
         await start()
@@ -192,12 +202,20 @@ final class SyncTestDevice: @unchecked Sendable {
     /// 在这台设备上复制。返回内容指纹。
     @discardableResult
     func copy(_ content: SyncClipContent, presence: SyncPresence = .acting) async throws -> String {
-        let clip = try SyncLocalClip.prepare(content, presence: presence, capturedAt: SyncClock.now, application: "测试应用")!
-        lock.withLock { snapshot.clipboard = clip.fingerprint }
-        await engine.publish(clip)
+        try await capture(content, presence: presence).fingerprint
+    }
+
+    /// 这台设备的剪贴板上出现了新内容：用户复制的，或者别的工具搬来的。
+    /// - Parameter delay: 当作过了这么多秒才出现。防循环规则按时间判断，测试不能真的等。
+    func capture(
+        _ content: SyncClipContent, presence: SyncPresence = .acting, after delay: TimeInterval = 0
+    ) async throws -> (fingerprint: String, publication: SyncPublication) {
+        let clip = try SyncLocalClip.prepare(content, presence: presence, capturedAt: SyncClock.now + delay, application: "测试应用")!
+        clipboard.withLock { $0 = clip.fingerprint }
+        let publication = await engine.publish(clip)
         // 先后按毫秒比较。真实的人不可能在一毫秒内换一台电脑再复制一次。
         try await Task.sleep(for: .milliseconds(2))
-        return clip.fingerprint
+        return (clip.fingerprint, publication)
     }
 
     @discardableResult

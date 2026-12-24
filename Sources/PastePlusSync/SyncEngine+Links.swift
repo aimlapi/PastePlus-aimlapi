@@ -223,6 +223,7 @@ extension SyncEngine {
         // 握手已经证明了对方手里的长期密钥，认得的设备马上就知道是谁。
         link.peerID = vault.state.devices.first { $0.publicKey == link.remotePublicKey }?.id
         link.onFrame = { [weak self] link, frame in self?.receive(frame, on: link) }
+        link.onPartial = { [weak self] link, received, total in self?.receivePartial(received, of: total, on: link) }
         link.onClose = { [weak self] link, reason in self?.didClose(link, reason) }
         if link.isInitiator { sendHello(on: link) }
         queue.asyncAfter(deadline: .now() + configuration.timing.handshake) { [weak link] in

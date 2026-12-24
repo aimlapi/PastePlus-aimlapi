@@ -83,6 +83,7 @@ public enum HistoryPanelItemID: Hashable, Sendable {
     case qrCode(UUID)
     case group(UUID)
     case member(group: UUID, record: UUID)
+    case incoming(UUID)
 }
 
 /// 历史面板里的一张卡片：复制记录、待办、二维码、分组，或展开后挂在分组后面的成员。
@@ -93,6 +94,7 @@ public enum HistoryPanelItem: Identifiable, Equatable, Sendable {
     case group(ClipboardGroupSummary)
     /// 收藏夹网格里的一条记录，右键菜单多一项「移出收藏夹」。
     case member(groupID: UUID, record: ClipboardRecord)
+    case incoming(IncomingHistoryItem)
 
     public var id: HistoryPanelItemID {
         switch self {
@@ -101,14 +103,21 @@ public enum HistoryPanelItem: Identifiable, Equatable, Sendable {
         case .qrCode(let qrCode): .qrCode(qrCode.id)
         case .group(let summary): .group(summary.id)
         case .member(let groupID, let record): .member(group: groupID, record: record.id)
+        case .incoming(let item): .incoming(item.id)
         }
+    }
+
+    /// 还没传完：不能选中、粘贴和拖出。
+    public var isLocked: Bool {
+        if case .incoming = self { return true }
+        return false
     }
 
     /// 卡片对应的复制记录。只有复制记录和分组成员有，收藏、分组、转待办只作用于它。
     public var record: ClipboardRecord? {
         switch self {
         case .record(let record), .member(_, let record): record
-        case .todo, .qrCode, .group: nil
+        case .todo, .qrCode, .group, .incoming: nil
         }
     }
 
@@ -124,6 +133,7 @@ public enum HistoryPanelItem: Identifiable, Equatable, Sendable {
         case .todo(let todo): todo.id
         case .qrCode(let qrCode): qrCode.id
         case .group(let summary): summary.id
+        case .incoming(let item): item.id
         }
     }
 
@@ -153,7 +163,7 @@ public enum HistoryPanelItem: Identifiable, Equatable, Sendable {
                 contentHash: "qr:\(qrCode.id.uuidString)",
                 createdAt: qrCode.createdAt
             )
-        case .group:
+        case .group, .incoming:
             return nil
         }
     }
@@ -189,6 +199,8 @@ public enum HistoryPanelItems {
         /// 当前已加载的复制记录窗口，已按筛选和搜索排好序。
         /// 「收藏」不搜索时，数据库已经去掉了放进收藏夹的记录。
         public var records: [ClipboardRecord]
+        /// 正在从其他设备接收的内容。
+        public var incoming: [IncomingHistoryItem]
         public var groups: [ClipboardGroupSummary]
         public var todos: [TodoItem]
         public var qrCodes: [QRCodeRecord]
@@ -197,6 +209,7 @@ public enum HistoryPanelItems {
         public init(
             filter: HistoryFilter,
             records: [ClipboardRecord] = [],
+            incoming: [IncomingHistoryItem] = [],
             groups: [ClipboardGroupSummary] = [],
             todos: [TodoItem] = [],
             qrCodes: [QRCodeRecord] = [],
@@ -204,6 +217,7 @@ public enum HistoryPanelItems {
         ) {
             self.filter = filter
             self.records = records
+            self.incoming = incoming
             self.groups = groups
             self.todos = todos
             self.qrCodes = qrCodes
@@ -218,7 +232,9 @@ public enum HistoryPanelItems {
             return todoItems(input.todos, query: query)
         case .qrCodes:
             return qrCodeItems(input.qrCodes, query: query)
-        case .all, .favorites, .text, .link, .image:
+        case .favorites:
+            return favorites(input, query: query)
+        case .all, .text, .link, .image:
             return timeline(input, query: query)
         }
     }
@@ -241,13 +257,11 @@ public enum HistoryPanelItems {
 
     /// 「收藏」：收藏夹卡片按最近更新排在前面，后面是没放进收藏夹的收藏。
     /// 搜索时列出名称匹配的收藏夹，后面是全部匹配的收藏。
-    private static func timeline(_ input: Input, query: String) -> [HistoryPanelItem] {
-        let records = input.records.map(HistoryPanelItem.record)
-        guard input.filter.showsGroupCards, !input.groups.isEmpty else { return records }
+    private static func favorites(_ input: Input, query: String) -> [HistoryPanelItem] {
         let groups = matchingGroups(input.groups, query: query)
             .sorted(by: groupOrder(\.updatedAt))
             .map(HistoryPanelItem.group)
-        return groups + records
+        return groups + input.records.map(HistoryPanelItem.record)
     }
 
     private static func matchingGroups(_ groups: [ClipboardGroupSummary], query: String) -> [ClipboardGroupSummary] {

@@ -18,6 +18,9 @@ public sealed record SyncConfiguration
     /// <summary>清理收到的文件之前问一声：哪些还要留着，例如收藏了的。暂时说不准就返回 null。</summary>
     public Func<Task<IReadOnlyList<string>?>> FilesToKeep { get; init; } = () => Task.FromResult<IReadOnlyList<string>?>([]);
 
+    /// <summary>接收之前问一声：剪贴板上是不是已经有这份内容了。参数是内容指纹。不能抛异常。</summary>
+    public Func<string, Task<bool>> IsOnClipboard { get; init; } = _ => Task.FromResult(false);
+
     internal ushort Port { get; init; } = SyncProtocol.DefaultPort;
     internal SyncTiming Timing { get; init; } = new();
     /// <summary>只在测试里打开：全部走本机回环，不监听真实网卡，也不广播。</summary>
@@ -26,6 +29,8 @@ public sealed record SyncConfiguration
     internal bool DiscoversOnLoopback { get; init; }
     /// <summary>只在测试里关闭：不告诉其他设备自己的地址，让它们只能走指定的线路。</summary>
     internal bool SharesAddresses { get; init; } = true;
+    /// <summary>只在测试里指定：多大以内的内容随事件一起发。平时看线路决定。</summary>
+    internal int? InlineBudget { get; init; }
 }
 
 /// <summary>各种等待时间，单位都是秒。</summary>
@@ -44,6 +49,8 @@ internal sealed record SyncTiming
     public double BulkIdle { get; init; } = 60;
     /// <summary>等专门传大内容的连接，最多等多久。</summary>
     public double BulkPatience { get; init; } = 5;
+    /// <summary>传到一半对方离线了，最多等它多久。</summary>
+    public double TransferPatience { get; init; } = SyncEngine.ContentLifetime;
     public double PairingWindow { get; init; } = 300;
     public double ReceivedFiles { get; init; } = 7 * 24 * 3600;
 }

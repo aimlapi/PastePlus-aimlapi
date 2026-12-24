@@ -681,27 +681,41 @@ struct MenuBarDropdownView: View {
 
     // MARK: - 全部
 
+    /// 一页记录，加上正在接收、还没传完的内容。后者只能看，键盘选择会跳过它们。
+    private func listItems(_ filter: HistoryFilter, _ records: [ClipboardRecord]) -> [HistoryPanelItem] {
+        HistoryPanelItems.items(.init(filter: filter, records: records, incoming: appState.incomingItems, query: appliedQuery))
+    }
+
+    @ViewBuilder
+    private func incomingRow(_ item: IncomingHistoryItem) -> some View {
+        if let transfer = SyncController.shared.transfer(of: item) { IncomingHistoryRow(transfer: transfer) }
+    }
+
     private var allRecords: [ClipboardRecord] { pages[.all]?.records ?? [] }
 
     private var allList: some View {
-        let records = allRecords
+        let items = listItems(.all, allRecords)
         let selected = selectedItemID
         return Group {
-            if records.isEmpty {
+            if items.isEmpty {
                 pagedEmptyState(.all, icon: "doc.on.clipboard", empty: L("暂无剪贴板记录", "No clipboard items"), noMatch: L("没有匹配的记录", "No matching items"))
             } else {
                 selectionScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(records) { record in
-                            Button {
-                                pasteRecordFromPointer(record)
-                            } label: {
-                                allRow(record, isSelected: selected == record.id)
+                        ForEach(items) { item in
+                            if case let .incoming(incoming) = item {
+                                incomingRow(incoming)
+                            } else if let record = item.record {
+                                Button {
+                                    pasteRecordFromPointer(record)
+                                } label: {
+                                    allRow(record, isSelected: selected == record.id)
+                                }
+                                .buttonStyle(.plain)
+                                .id(record.id)
+                                .folderFlyout(grid: folderGrid, appState: appState, anchor: record.id)
+                                .contextMenu { recordMenu(record) }
                             }
-                            .buttonStyle(.plain)
-                            .id(record.id)
-                            .folderFlyout(grid: folderGrid, appState: appState, anchor: record.id)
-                            .contextMenu { recordMenu(record) }
                         }
                         pagingFooter(.all)
                     }
@@ -1177,24 +1191,28 @@ struct MenuBarDropdownView: View {
     private var textRecords: [ClipboardRecord] { pages[.text]?.records ?? [] }
 
     private var textList: some View {
-        let records = textRecords
+        let items = listItems(.text, textRecords)
         let selected = selectedItemID
         return Group {
-            if records.isEmpty {
+            if items.isEmpty {
                 pagedEmptyState(.text, icon: "text.alignleft", empty: L("暂无文本记录", "No text items"), noMatch: L("没有匹配的文本", "No matching text"))
             } else {
                 selectionScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(records) { record in
-                            Button {
-                                pasteRecordFromPointer(record)
-                            } label: {
-                                textRow(record, isSelected: selected == record.id)
+                        ForEach(items) { item in
+                            if case let .incoming(incoming) = item {
+                                incomingRow(incoming)
+                            } else if let record = item.record {
+                                Button {
+                                    pasteRecordFromPointer(record)
+                                } label: {
+                                    textRow(record, isSelected: selected == record.id)
+                                }
+                                .buttonStyle(.plain)
+                                .id(record.id)
+                                .folderFlyout(grid: folderGrid, appState: appState, anchor: record.id)
+                                .contextMenu { recordMenu(record) }
                             }
-                            .buttonStyle(.plain)
-                            .id(record.id)
-                            .folderFlyout(grid: folderGrid, appState: appState, anchor: record.id)
-                            .contextMenu { recordMenu(record) }
                         }
                         pagingFooter(.text)
                     }
@@ -1261,24 +1279,28 @@ struct MenuBarDropdownView: View {
     private var linkRecords: [ClipboardRecord] { pages[.link]?.records ?? [] }
 
     private var linkList: some View {
-        let records = linkRecords
+        let items = listItems(.link, linkRecords)
         let selected = selectedItemID
         return Group {
-            if records.isEmpty {
+            if items.isEmpty {
                 pagedEmptyState(.link, icon: "link", empty: L("暂无链接记录", "No link items"), noMatch: L("没有匹配的链接", "No matching links"))
             } else {
                 selectionScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(records) { record in
-                            Button {
-                                pasteRecordFromPointer(record)
-                            } label: {
-                                textRow(record, isSelected: selected == record.id)
+                        ForEach(items) { item in
+                            if case let .incoming(incoming) = item {
+                                incomingRow(incoming)
+                            } else if let record = item.record {
+                                Button {
+                                    pasteRecordFromPointer(record)
+                                } label: {
+                                    textRow(record, isSelected: selected == record.id)
+                                }
+                                .buttonStyle(.plain)
+                                .id(record.id)
+                                .folderFlyout(grid: folderGrid, appState: appState, anchor: record.id)
+                                .contextMenu { recordMenu(record) }
                             }
-                            .buttonStyle(.plain)
-                            .id(record.id)
-                            .folderFlyout(grid: folderGrid, appState: appState, anchor: record.id)
-                            .contextMenu { recordMenu(record) }
                         }
                         pagingFooter(.link)
                     }
@@ -1292,36 +1314,40 @@ struct MenuBarDropdownView: View {
     private var imageRecords: [ClipboardRecord] { pages[.image]?.records ?? [] }
 
     private var imageGrid: some View {
-        let records = imageRecords
+        let items = listItems(.image, imageRecords)
         let selected = selectedItemID
         return Group {
-            if records.isEmpty {
+            if items.isEmpty {
                 pagedEmptyState(.image, icon: "photo", empty: L("暂无图片记录", "No image items"), noMatch: L("没有匹配的图片", "No matching images"))
             } else {
                 selectionScrollView {
                     LazyVStack(spacing: 0) {
                         LazyVGrid(columns: mediaColumns, spacing: mediaSpacing) {
-                            ForEach(records) { record in
-                                Button {
-                                    onPaste(record)
-                                } label: {
-                                    // Variable aspect ratios: fixed square cell + fit (letterbox).
-                                    mediaTile(
-                                        path: record.imagePath,
-                                        missingIcon: "photo",
-                                        fit: .contain,
-                                        isSelected: selected == record.id
-                                    )
-                                    .overlay(alignment: .topTrailing) {
-                                        FolderDots(colorIndexes: appState.groupColorIndexes(for: record.id))
-                                            .padding(6)
+                            ForEach(items) { item in
+                                if case let .incoming(incoming) = item {
+                                    if let transfer = SyncController.shared.transfer(of: incoming) { IncomingHistoryTile(transfer: transfer) }
+                                } else if let record = item.record {
+                                    Button {
+                                        onPaste(record)
+                                    } label: {
+                                        // Variable aspect ratios: fixed square cell + fit (letterbox).
+                                        mediaTile(
+                                            path: record.imagePath,
+                                            missingIcon: "photo",
+                                            fit: .contain,
+                                            isSelected: selected == record.id
+                                        )
+                                        .overlay(alignment: .topTrailing) {
+                                            FolderDots(colorIndexes: appState.groupColorIndexes(for: record.id))
+                                                .padding(6)
+                                        }
                                     }
+                                    .buttonStyle(.plain)
+                                    .id(record.id)
+                                    .folderFlyout(grid: folderGrid, appState: appState, anchor: record.id)
+                                    .contextMenu { recordMenu(record) }
+                                    .accessibilityLabel(L("粘贴图片", "Paste image"))
                                 }
-                                .buttonStyle(.plain)
-                                .id(record.id)
-                                .folderFlyout(grid: folderGrid, appState: appState, anchor: record.id)
-                                .contextMenu { recordMenu(record) }
-                                .accessibilityLabel(L("粘贴图片", "Paste image"))
                             }
                         }
                         .padding(mediaPadding)

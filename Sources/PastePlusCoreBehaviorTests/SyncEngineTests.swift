@@ -40,7 +40,12 @@ enum SyncEngineTests {
         ("interrupted transfer", interruptedTransferContinues),
         ("lost connection", transferSurvivesLosingItsConnection),
         ("changed source", changedSourceIsReported),
-        ("newer copy", newerCopyWinsOverRunningTransfer),
+        ("newer copy", newerCopyDoesNotStopTheTransfer),
+        ("newest first", newestContentIsFetchedFirst),
+        ("abandoned transfer", abandonedTransferIsReported),
+        ("progress", progressMovesWithinOneBlock),
+        ("copied back", copiesDoNotComeBack),
+        ("other tools", otherToolsDoNotChangeTheOrigin),
         ("catch up", missedCopyArrivesAfterReconnecting),
         ("late joiner", newDeviceGetsOnlyNewCopies),
         ("half-open connection", silentConnectionIsReplaced),
@@ -198,7 +203,7 @@ enum SyncEngineTests {
     }
 
     private static func rejectedPairingSharesNothing() async throws {
-        let a = try SyncTestDevice("主人") { $0.timing.pairingWindow = 0.3 }
+        let a = try SyncTestDevice("主人")
         let b = try SyncTestDevice("加入方")
         defer { [a, b].forEach { $0.shutDown() } }
         await a.createSpace()
@@ -614,14 +619,20 @@ enum SyncEngineTests {
         await b.expect("第二张卡片") { $0.offers.count == 2 }
         b.engine.dismissOffer(b.now.offers[1].id)
         await b.expect("第二张卡片收起") { $0.withdrawn.count == 2 }
+        // 乙的剪贴板上还是刚才收到的影片，甲又复制了一遍：不用再问，也不用再传。
         try await a.copy(clip)
-        await b.expect("第三张卡片") { $0.offers.count == 3 }
         try await a.copy("一段文字")
         await b.expect("文字照常到达") { $0.received.count == 2 }
+        expectEqual(b.now.offers.count, 2)
+        // 剪贴板已经换成了文字，再复制影片就要问了。
+        try await a.copy(clip)
+        await b.expect("第三张卡片") { $0.offers.count == 3 }
+        try await a.copy("又一段文字")
+        await b.expect("文字照常到达") { $0.received.count == 3 }
         expectEqual(b.now.withdrawn.count, 2, "复制文字不影响等待中的文件")
         try await a.copy(SyncClipContent(kind: .files, files: [next]))
         await b.expect("新文件替换旧卡片") { $0.offers.count == 4 && $0.withdrawn.count == 3 }
-        expectEqual(b.now.received.count, 2)
+        expectEqual(b.now.received.count, 3)
     }
 
     private static func interruptedTransferContinues() async throws {
@@ -760,7 +771,8 @@ enum SyncEngineTests {
         await waitUntil("清掉临时文件") { leftovers.isEmpty || !FileManager.default.fileExists(atPath: b.directory.appendingPathComponent("Incoming/\(leftovers[0])").path) }
     }
 
-    private static func newerCopyWinsOverRunningTransfer() async throws {
+    /// 传到一半又有了新的复制：新的马上生效，旧的接着传完，只进历史。
+    private static func newerCopyDoesNotStopTheTransfer() async throws {
         let devices = try await space("甲", "乙") { $0.preferences.automaticLimit = 8 << 30 }
         let source = try temporaryFolder()
         defer {
@@ -768,19 +780,20 @@ enum SyncEngineTests {
             try? FileManager.default.removeItem(at: source)
         }
         let (a, b) = (devices[0], devices[1])
-        // 自动接收的内容传到一半，乙自己又复制了别的：停止传输，剪贴板保持乙的内容。
-        try await a.copy(SyncClipContent(kind: .files, files: [sparse("大文件.bin", 3 << 30, in: source)]))
-        await b.expect("开始传") { ($0.transfers.last?.completed ?? 0) > 0 }
-        // 传大文件的同时，小内容照样马上能到。
-        let start = SyncClock.now
-        let mine = try await b.copy("乙自己复制的")
-        await a.expect("甲也换成乙的内容") { $0.clipboard == mine }
-        expectTrue(SyncClock.now - start < 1, "大文件堵住了小消息")
-        await b.expect("自动传输取消") { $0.transfers.last?.phase == .cancelled }
-        expectEqual(b.now.clipboard, mine)
-        expectTrue(b.now.received.isEmpty)
+        // 甲复制了视频，还没传完就截了一张图；或者乙自己又复制了别的。
+        for (index, other) in [a, b].enumerated() {
+            let movie = try await a.copy(SyncClipContent(kind: .files, files: [sparse("视频 \(index).mp4", 300 << 20, in: source)]))
+            await b.expect("开始传") { $0.transfers.last.map { $0.phase == .running && $0.completed > 0 } ?? false }
+            // 传大文件的同时，小内容照样马上能到。
+            let start = SyncClock.now
+            let newest = try await other.copy("传输途中的新复制 \(index)")
+            await (other === a ? b : a).expect("新复制马上生效") { $0.clipboard == newest }
+            expectTrue(SyncClock.now - start < 1, "大文件堵住了小消息")
+            await b.expect("视频照样传完") { $0.received.contains { $0.fingerprint == movie } }
+            expectEqual(b.now.clipboard, newest, "旧内容不能盖掉新复制")
+        }
 
-        // 用户点了「接收」的，有了新的复制也继续传，传完只进历史，不覆盖剪贴板。
+        // 用户点了「接收」的也一样。
         b.engine.update(preferences: SyncPreferences(automaticLimit: 0))
         try await a.copy(SyncClipContent(kind: .files, files: [sparse("用户要的.bin", 300 << 20, in: source)]))
         await b.expect("出现卡片") { $0.offers.count == 1 }
@@ -790,6 +803,220 @@ enum SyncEngineTests {
         await b.expect("新复制立刻生效") { $0.clipboard == newest }
         await b.expect("文件传完") { $0.received.contains { $0.wasRequested } }
         expectEqual(b.now.clipboard, newest)
+        expectFalse(b.now.transfers.contains { $0.phase == .cancelled })
+    }
+
+    /// 慢线路上连着复制好几份大内容：后复制的先传，先复制的随后传完，一份也不少。
+    private static func newestContentIsFetchedFirst() async throws {
+        let (a, b) = (try SyncTestDevice("甲") {
+            $0.sharesAddresses = false
+            $0.inlineBudget = 1 << 10
+        }, try SyncTestDevice("乙") { $0.sharesAddresses = false })
+        let source = try temporaryFolder()
+        defer {
+            [a, b].forEach { $0.shutDown() }
+            try? FileManager.default.removeItem(at: source)
+        }
+        await a.createSpace()
+        let cable = try await SyncTestCable(to: a.endpoint)
+        defer { cable.close() }
+        try b.engine.joinSpace(recoveryCode: a.engine.recoveryCode!)
+        b.engine.connect(to: cable.endpoint)
+        await expectConnected([a, b])
+        await expectSettled([a, b])
+        // 传一块要一秒多，下面几次复制都赶在第一块传完之前。
+        cable.slowDown(to: 200 << 10)
+
+        let movie = source.appendingPathComponent("视频.mp4")
+        let content = try write(2 * SyncProtocol.chunkSize, to: movie)
+        let pictures = (0..<3).map { _ in noise(160, 180) }
+        var expected = [try await a.copy(SyncClipContent(kind: .files, files: [movie]))]
+        await b.expect("开始传") { ($0.transfers.last?.completed ?? 0) > 0 }
+        for picture in pictures { expected.insert(try await a.copy(picture), at: 0) }
+        // 之后又复制了很多小内容，来源那边也不能把没传完的忘了。
+        for index in 0..<10 { try await a.copy("第 \(index) 段文字") }
+        await b.expect("全部传完", within: 30) { $0.received.count { $0.content.kind != .text } == 4 }
+        expectEqual(b.now.received.filter { $0.content.kind != .text }.map(\.fingerprint), expected)
+        expectEqual(try Data(contentsOf: b.now.received.last!.content.files[0]), content)
+        expectFalse(b.now.transfers.contains { ![.running, .finished].contains($0.phase) })
+    }
+
+    /// 走中转线路时一块要传几十秒，整块到了才动的话，看起来就像卡住了。
+    private static func progressMovesWithinOneBlock() async throws {
+        let (a, b) = (try SyncTestDevice("甲") {
+            $0.sharesAddresses = false
+            $0.inlineBudget = 1 << 10
+        }, try SyncTestDevice("乙") { $0.sharesAddresses = false })
+        let source = try temporaryFolder()
+        defer {
+            [a, b].forEach { $0.shutDown() }
+            try? FileManager.default.removeItem(at: source)
+        }
+        await a.createSpace()
+        let cable = try await SyncTestCable(to: a.endpoint)
+        defer { cable.close() }
+        try b.engine.joinSpace(recoveryCode: a.engine.recoveryCode!)
+        b.engine.connect(to: cable.endpoint)
+        await expectConnected([a, b])
+        await expectSettled([a, b])
+        cable.slowDown(to: 60 << 10)
+        for size in [200, 40] {
+            let file = source.appendingPathComponent("\(size).bin")
+            let content = try write(size << 10, to: file)
+            let before = b.now.transfers.count
+            try await a.copy(SyncClipContent(kind: .files, files: [file]))
+            await b.expect("传完") { $0.transfers.count > before && $0.transfers.last?.phase == .finished }
+            let steps = b.now.transfers.dropFirst(before).map(\.completed)
+            expectEqual(steps, steps.sorted(), "进度不能往回走")
+            expectEqual(steps.last, Int64(content.count))
+            // 机器忙的时候会少报几次，但不能只有开头和结尾。
+            expectTrue(Set(steps).count > (size == 200 ? 5 : 2), "进度要一直在动：\(steps)")
+            await b.expect("交给应用") { $0.received.last?.content.files.first?.lastPathComponent == file.lastPathComponent }
+        }
+    }
+
+    /// 传不完的要有个说法：对方一直不回来就报告没有收完，对方被移除就不再等。
+    private static func abandonedTransferIsReported() async throws {
+        let source = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: source) }
+        for removesPeer in [false, true] {
+            let devices = try ["甲", "乙"].map {
+                try SyncTestDevice($0) {
+                    $0.sharesAddresses = false
+                    $0.preferences.automaticLimit = 1 << 30
+                    $0.timing.transferPatience = removesPeer ? 60 : 0.5
+                }
+            }
+            defer { devices.forEach { $0.shutDown() } }
+            let (a, b) = (devices[0], devices[1])
+            await a.createSpace()
+            let cable = try await SyncTestCable(to: a.endpoint)
+            defer { cable.close() }
+            try b.engine.joinSpace(recoveryCode: a.engine.recoveryCode!)
+            b.engine.connect(to: cable.endpoint)
+            await expectConnected(devices)
+            await expectSettled(devices)
+            try await a.copy(SyncClipContent(kind: .files, files: [sparse("半途而废 \(removesPeer).bin", 300 << 20, in: source)]))
+            await b.expect("开始传") { $0.transfers.last.map { $0.phase == .running && $0.completed > 0 } ?? false }
+            cable.cut()
+            await b.expect("等对方回来") { $0.transfers.last?.phase == .waiting }
+            if removesPeer { b.engine.remove(device: a.status.deviceID) }
+            await b.expect("给出结果") { $0.transfers.last?.phase == (removesPeer ? .cancelled : .failed(.timedOut)) }
+            expectTrue(b.now.received.isEmpty)
+        }
+    }
+
+    private static func noise(_ width: Int, _ height: Int) -> SyncClipContent {
+        SyncClipContent(kind: .image, image: .init(type: "image/png", data: SyncBehaviorTests.encode(SyncBehaviorTests.noiseImage(width: width, height: height), .png)))
+    }
+
+    /// 远程桌面之类的工具把甲复制的内容搬到了乙，过了很久才搬到，用户又正好在点鼠标：看起来就像在乙上又复制了一次。
+    /// 甲的剪贴板上本来就是这份内容，不能提示「收到了」，也不能把它重新传一遍。
+    private static func copiesDoNotComeBack() async throws {
+        let devices = try await space("甲", "乙") {
+            $0.inlineBudget = 1 << 10
+            $0.preferences.automaticLimit = 1 << 20
+        }
+        let source = try temporaryFolder()
+        defer {
+            devices.forEach { $0.shutDown() }
+            try? FileManager.default.removeItem(at: source)
+        }
+        let (a, b) = (devices[0], devices[1])
+        let origin = SyncClipOrigin(deviceName: "甲", application: "测试应用")
+        func expectIgnored(_ count: Int, line: Int = #line) async {
+            await waitUntil("甲认出剪贴板上已经有了", line: line) { SyncTestLog.current.count(of: "already on the clipboard") == count }
+        }
+        let contents = [
+            SyncClipContent(kind: .text, text: "一小段文字"), noise(200, 100),
+            SyncClipContent(kind: .files, files: [try sparse("大文件.bin", 2 << 20, in: source)]),
+        ]
+        for (index, content) in contents.enumerated() {
+            let fingerprint = try await a.copy(content)
+            if content.kind == .files {
+                await b.expect("出现卡片") { $0.offers.count == 1 }
+            } else {
+                await b.expect("收到") { $0.clipboard == fingerprint && $0.received.count == index * 2 + 1 }
+            }
+            let carried = try await b.capture(content, after: 3600)
+            expectTrue(carried.publication.isSent)
+            await expectIgnored(index * 2 + 1)
+            // 历史里仍然写最初复制的那台设备。
+            expectEqual(carried.publication.origin, origin)
+            // 甲自己又从历史里粘贴了一条，没有发给别人，也被搬到了乙。
+            let pasted = SyncClipContent(kind: .text, text: "从历史粘贴 \(index)")
+            a.clipboard.withLock { $0 = SyncFingerprint.text(pasted.text!) }
+            expectNil(try await b.capture(pasted).publication.origin)
+            await expectIgnored(index * 2 + 2)
+            // 真正的新复制照常能到，并且排在前面那几份后面。
+            let next = try await b.copy("乙的新复制 \(index)")
+            await a.expect("收到乙的新复制") { $0.clipboard == next }
+            expectEqual(a.now.received.compactMap(text), (0...index).map { "乙的新复制 \($0)" })
+            expectTrue(a.now.offers.isEmpty)
+            expectTrue(a.now.transfers.isEmpty)
+            let last = try await a.copy("甲的新复制 \(index)")
+            await b.expect("甲的新复制") { $0.clipboard == last }
+        }
+    }
+
+    /// 别的工具比我们快：内容已经到了乙，来源仍然要写甲，也不用再传一遍。
+    private static func otherToolsDoNotChangeTheOrigin() async throws {
+        func device(_ name: String) throws -> SyncTestDevice {
+            try SyncTestDevice(name) {
+                $0.sharesAddresses = false
+                // 下面的「丙」不会应答，不能因此把它当成断线。
+                $0.timing.probe = 60
+            }
+        }
+        let (a, b) = (try device("甲"), try device("乙"))
+        defer { [a, b].forEach { $0.shutDown() } }
+        await a.createSpace()
+        let cable = try await SyncTestCable(to: a.endpoint)
+        defer { cable.close() }
+        try b.engine.joinSpace(recoveryCode: a.engine.recoveryCode!)
+        b.engine.connect(to: cable.endpoint)
+        await expectConnected([a, b])
+        await expectSettled([a, b])
+        cable.slowDown(to: 200 << 10)
+
+        // 正在传的时候就搬到了：马上算收完，剩下的不用再传。
+        let picture = noise(900, 700)
+        let fingerprint = try await a.copy(picture)
+        await b.expect("传到一半") { ($0.transfers.last?.completed ?? 0) > 0 }
+        let (start, carried) = (SyncClock.now, cable.bytesCarried)
+        expectEqual(try await b.capture(picture, after: 60).publication.origin, SyncClipOrigin(deviceName: "甲", application: "测试应用"))
+        await b.expect("算作收完") { $0.received.count == 1 && $0.transfers.last?.phase == .finished }
+        expectEqual(b.now.received[0].deviceName, "甲")
+        expectEqual(b.now.received[0].fingerprint, fingerprint)
+        expectTrue(SyncClock.now - start < 1)
+        try await Task.sleep(for: .milliseconds(300))
+        expectTrue(cable.bytesCarried - carried < picture.image!.data.count / 2, "剩下的不该再传")
+        let next = try await b.copy("乙的新复制")
+        await a.expect("收到乙的新复制") { $0.clipboard == next }
+        expectEqual(a.now.received.count, 1)
+
+        // 连消息都还没到，内容就先搬到了，被当成了乙自己的复制。
+        let key = try SyncSpaceKey(recoveryCode: a.engine.recoveryCode!)
+        var c = try await SyncRawPeer(to: b.endpoint, key: key)
+        try c.send(.hello(SyncHello(device: c.identity.id, epoch: 1, keyID: key.keyID, purpose: .main, instance: "raw")), key: key)
+        let record = SyncDeviceRecord(id: c.identity.id, name: "丙", renamedAt: 1, platform: .mac, publicKey: c.identity.publicKey, addedAt: 1)
+        try c.send(.info(SyncInfo(devices: [record], removed: [], clock: nil, latest: nil)), key: key)
+        await b.expect("丙连上了") { $0.status.devices.contains { $0.name == "丙" && $0.connection != .offline } }
+        let copiedAt = Int64(Date().timeIntervalSince1970 * 1000) - 500
+        let early = noise(600, 400)
+        let first = try await b.capture(early)
+        expectTrue(first.publication.isSent)
+        expectNil(first.publication.origin)
+        try c.send(.clip(SyncClipEvent(
+            id: SyncTimestamp(millis: copiedAt, counter: 0, device: c.identity.id), fingerprint: first.fingerprint,
+            representations: [SyncRepresentation(type: "image/png", blob: SyncBlobReference(size: Int64(early.image!.data.count)))],
+            source: .init(app: "截图")
+        ), body: Data()), key: key)
+        await b.expect("来源改成丙") { $0.received.last?.deviceName == "丙" }
+        expectEqual(b.now.received.last?.content.image, early.image)
+        expectEqual(b.now.clipboard, first.fingerprint)
+        // 之后再搬来一次，也知道是丙的。
+        expectEqual(try await b.capture(early, after: 60).publication.origin, SyncClipOrigin(deviceName: "丙", application: "截图"))
     }
 
     // MARK: - 断线
@@ -915,7 +1142,9 @@ enum SyncEngineTests {
                     let devices = try names.map { name in
                         try SyncTestDevice(String(name)) {
                             $0.sharesAddresses = false
-                            $0.timing.bulkIdle = 2
+                            // 都比传一块要用的时间短一点；再短的话，构建机器一忙就会误判。
+                            $0.timing.bulkIdle = 4
+                            $0.timing.probe = 4
                             $0.timing.bulkPatience = hasOwnLink ? 15 : 0.1
                         }
                     }
@@ -924,17 +1153,17 @@ enum SyncEngineTests {
                     await host.createSpace()
                     let cable = try await SyncTestCable(to: host.endpoint)
                     defer { cable.close() }
-                    cable.slowDown(to: 80 << 10)
+                    cable.slowDown(to: 56 << 10)
                     try caller.engine.joinSpace(recoveryCode: host.engine.recoveryCode!)
                     caller.engine.connect(to: cable.endpoint)
                     await expectConnected(devices)
                     await expectSettled(devices)
-                    if !hasOwnLink { cable.slowDown(to: 80 << 10, redials: false) }
+                    if !hasOwnLink { cable.slowDown(to: 56 << 10, redials: false) }
                     func closed() -> Int { names.reduce(0) { $0 + SyncTestLog.current.count(of: "\($1)  closed #") } }
                     let before = closed()
                     let (from, to) = callerSends ? (caller, host) : (host, caller)
                     let fingerprint = try await from.copy(SyncClipContent(kind: .files, files: [file]))
-                    await to.expect("在慢线路上传完", within: 20) { $0.clipboard == fingerprint }
+                    await to.expect("在慢线路上传完", within: 30) { $0.clipboard == fingerprint }
                     expectEqual(try Data(contentsOf: to.now.received[0].content.files[0]), content)
                     expectEqual(closed(), before, "\(names)：还在传的连接被断开了")
                 }
@@ -1232,6 +1461,7 @@ enum SyncEngineTests {
         b.engine.update(preferences: SyncPreferences(receives: false))
         a.engine.update(preferences: SyncPreferences())
         try await a.copy("乙不接收")
+        await waitUntil("乙看到了，但是没有接收") { SyncTestLog.current.contains("receiving is off") }
         let fingerprint = try await b.copy("乙仍然可以发送")
         await a.expect("收到") { $0.clipboard == fingerprint }
         b.engine.update(preferences: SyncPreferences())

@@ -93,6 +93,7 @@ public sealed class SyncClipboardFormatTests
     [InlineData(1, null, false, false, SyncPresence.Present)]
     // 远程桌面在后台搬来的，哪怕正按着 Ctrl 也不算在这里复制。
     [InlineData(0, "RdpClip.exe", false, true, SyncPresence.Away)]
+    [InlineData(0, "GameViewerServer.exe", false, true, SyncPresence.Away)]
     // 正在远程桌面的窗口里复制。
     [InlineData(0, "mstsc.exe", true, true, SyncPresence.Acting)]
     public void PresenceFollowsWhoWroteTheClipboard(double idle, string? writer, bool inUse, bool pressing, SyncPresence expected) =>

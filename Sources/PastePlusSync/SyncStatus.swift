@@ -19,8 +19,9 @@ public struct SyncDeviceStatus: Sendable, Equatable, Identifiable {
     public enum Connection: Sendable, Equatable {
         case offline
         case lan
-        /// Tailscale 及同类组网工具。
-        case overlay
+        case tailscale
+        /// 连着，但说不准走的是哪种网络，例如别的组网工具。
+        case other
     }
 
     public let id: String
@@ -99,8 +100,11 @@ public struct SyncTransferStatus: Sendable, Equatable, Identifiable {
 
     public let id: SyncTimestamp
     public let deviceName: String
+    public let application: String?
     public let summary: SyncClipSummary
     public var completed: Int64
+    /// 最近的速度。刚开始、或者没在传的时候说不准，是 nil。
+    public var bytesPerSecond: Int64?
     public var phase: Phase
     /// 由用户点了「接收」。
     public let isRequested: Bool

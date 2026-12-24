@@ -23,6 +23,8 @@ internal sealed class SyncHudWindow : Window
     private const double CardWidth = 348;
     private const double ScreenMargin = 12;
     private const double ProgressWidth = CardWidth - 2 - 12 * 2;
+    /// <summary>最多同时显示几份正在传的内容，再多只写个数。</summary>
+    private const int MaximumTransfers = 3;
 
     private sealed record Card(string Key, Border Element, Action<SyncTransferStatus>? Update = null);
 
@@ -78,7 +80,8 @@ internal sealed class SyncHudWindow : Window
     {
         var count = 0;
         foreach (var offer in _hud.Offers) Place(count++, $"offer {offer.Id}", key => OfferCard(key, offer));
-        foreach (var transfer in _hud.Transfers) Place(count++, $"transfer {transfer.Id}", key => TransferCard(key, transfer.Id)).Update?.Invoke(transfer);
+        foreach (var transfer in _hud.Transfers.TakeLast(MaximumTransfers)) Place(count++, $"transfer {transfer.Id}", key => TransferCard(key, transfer)).Update?.Invoke(transfer);
+        if (_hud.Transfers.Count - MaximumTransfers is > 0 and var more) Place(count++, $"more {more}", key => MoreCard(key, more));
         foreach (var message in _hud.Messages) Place(count++, $"message {message.Id}", key => MessageCard(key, message));
         while (_shown.Count > count) RemoveAt(count);
         if (count == 0) AppWindow.Hide(); else Fit();
@@ -143,9 +146,9 @@ internal sealed class SyncHudWindow : Window
         ActionPillButton(_palette, L("接收", "Receive"), null, () => _hud.Accept(offer.Id), prominent: true),
         CloseButton(L("忽略", "Ignore"), () => _hud.Dismiss(offer.Id)))));
 
-    private Card TransferCard(string key, SyncTimestamp id)
+    private Card TransferCard(string key, SyncTransferStatus first)
     {
-        var summary = _hud.Transfers.First(transfer => transfer.Id == id).Summary;
+        var id = first.Id;
         var title = TitleText("");
         var detail = DetailText("");
         var corner = new CornerRadius(Math.Min(2, _palette.ControlCorner));
@@ -154,16 +157,26 @@ internal sealed class SyncHudWindow : Window
         {
             Width = ProgressWidth, Height = 4, CornerRadius = corner, Margin = new Thickness(0, 0, 0, 12), Background = Palette.Brush(_palette.TextMuted, 0.2), Child = fill,
         };
-        var content = new StackPanel { Children = { Row(SyncHud.Icon(summary), title, detail, CloseButton(L("取消", "Cancel"), () => _hud.Cancel(id))), track } };
+        var row = Row(
+            SyncHud.Icon(first.Summary), title, detail,
+            ActionPillButton(_palette, L("取消", "Cancel"), null, () => _hud.Cancel(id)),
+            CloseButton(L("收起，继续在后台接收", "Hide and keep receiving"), () => _hud.Hide(id)));
+        var content = new StackPanel { Children = { row, track } };
         return new Card(key, Surface(content), transfer =>
         {
             title.Text = transfer.Phase == SyncTransferPhase.Waiting
-                ? L($"「{transfer.DeviceName}」不在线，连上后继续", $"“{transfer.DeviceName}” is offline. Will resume when it's back.")
-                : L($"正在接收「{transfer.DeviceName}」的内容", $"Receiving from “{transfer.DeviceName}”");
+                ? L($"「{transfer.DeviceName}」不在线", $"“{transfer.DeviceName}” is offline")
+                : L($"正在接收 · {transfer.DeviceName}", $"Receiving · {transfer.DeviceName}");
             detail.Text = SyncHud.Progress(transfer);
-            var total = Math.Max(Math.Max(transfer.Summary.Size, transfer.Completed), 1);
-            fill.Width = Math.Max(4, ProgressWidth * transfer.Completed / total);
+            fill.Width = Math.Max(4, ProgressWidth * SyncHud.Fraction(transfer));
         });
+    }
+
+    private Card MoreCard(string key, int count)
+    {
+        var label = Label(L($"另外还有 {count} 份在接收", $"Receiving {count} more"), 11.5, _palette.TextMuted, FontWeights.Medium);
+        label.Margin = new Thickness(12, 6, 12, 6);
+        return new Card(key, Surface(label));
     }
 
     private Card MessageCard(string key, SyncHud.Message message)

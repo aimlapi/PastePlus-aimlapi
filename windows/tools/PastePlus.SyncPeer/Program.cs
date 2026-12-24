@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using PastePlus.Sync;
+using PastePlus.Tests;
 
 // 由 macOS 版的测试程序操控的一台「Windows 设备」：从标准输入逐行读命令，把引擎的事件逐行写到标准输出，都是 JSON。
 // 只走本机回环，数据放在 open 命令给出的临时文件夹里，标准输入关闭时退出。
@@ -15,10 +16,11 @@ var console = new Lock();
 var secrets = new MemorySecrets();
 SyncConfiguration? configuration = null;
 SyncEngine? engine = null;
+SyncTestCable? line = null;
 
-while (Console.ReadLine() is { } line)
+while (Console.ReadLine() is { } input)
 {
-    var command = JsonNode.Parse(line)!.AsObject();
+    var command = JsonNode.Parse(input)!.AsObject();
     try
     {
         await RunAsync(command);
@@ -65,6 +67,12 @@ async Task RunAsync(JsonObject command)
         case "code": Send("code", new() { ["text"] = await engine!.RecoveryCodeAsync() }); break;
         case "connect": engine!.Connect(Endpoint()); break;
         case "refresh": engine!.RefreshConnections(); break;
+        case "line":
+            // 和对方中间隔一条线路，之后拨回答里的端口。用 speed 限速，单位是字节每秒，不给出就不限。
+            line = new SyncTestCable(Endpoint());
+            Send("line", new() { ["port"] = line.Endpoint.Port });
+            break;
+        case "speed": line!.SlowDown(command["rate"]?.GetValue<int>()); break;
         case "openWindow": engine!.OpenPairingWindow(); break;
         case "pair": engine!.PairAt(Endpoint()); break;
         case "confirm": engine!.ConfirmPairing(true); break;
@@ -95,7 +103,7 @@ async Task RunAsync(JsonObject command)
         };
         // 解码图片要靠 Windows 自带的组件，这里由测试程序给出指纹。
         var clip = SyncLocalClip.Prepare(content, SyncPresence.Acting, SyncClock.Now, "测试应用", _ => Text("fingerprint"))!;
-        Send("copied", new() { ["fingerprint"] = clip.Fingerprint, ["isSent"] = await engine!.PublishAsync(clip) });
+        Send("copied", new() { ["fingerprint"] = clip.Fingerprint, ["isSent"] = (await engine!.PublishAsync(clip)).IsSent });
     }
 }
 

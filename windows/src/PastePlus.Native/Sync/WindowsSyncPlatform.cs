@@ -83,7 +83,7 @@ public sealed class WindowsSyncPlatform : ISyncPlatform
         return process;
     }
 
-    private static double SecondsSinceInput()
+    public double SecondsSinceInput()
     {
         var info = new LASTINPUTINFO { cbSize = (uint)Unsafe.SizeOf<LASTINPUTINFO>() };
         // 两个数都是开机以来的毫秒数，约 49 天归零一次，按无符号数相减不受影响。

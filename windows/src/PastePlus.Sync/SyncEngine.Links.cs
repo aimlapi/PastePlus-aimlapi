@@ -256,6 +256,7 @@ public sealed partial class SyncEngine
         // 握手已经证明了对方手里的长期密钥，认得的设备马上就知道是谁。
         link.PeerId = Vault.State.Devices.Find(device => device.PublicKey.AsSpan().SequenceEqual(link.RemotePublicKey))?.Id;
         link.OnFrame = Receive;
+        link.OnPartial = ReceivePartial;
         link.OnClose = DidClose;
         if (link.IsInitiator) SendHello(link);
         Queue.PostDelayed(Configuration.Timing.Handshake, () =>

@@ -189,6 +189,11 @@ public class SyncVectorTests
                 var id = policy.DecideLocal(fingerprint, presence, now, step.GetProperty("wall").GetInt64(), out var reason);
                 result = id is null ? "skip:" + JsonNamingPolicy.CamelCase.ConvertName(reason.ToString()) : $"send:{id}";
             }
+            else if (Text(step, "op") == "arrive")
+            {
+                policy.DidArrive(fingerprint, now);
+                result = "";
+            }
             else
             {
                 result = JsonNamingPolicy.CamelCase.ConvertName(policy.DecideRemote(SyncTimestamp.Parse(Text(step, "id"))!.Value, fingerprint, now).ToString());

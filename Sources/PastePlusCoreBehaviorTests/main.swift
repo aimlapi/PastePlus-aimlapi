@@ -63,6 +63,8 @@ struct PastePlusCoreBehaviorTests {
         try sqliteUpdateLastUsedPromotesRecordToFront()
         try historyPanelItemsMergeGroupsIntoTimeline()
         try historyPanelItemsListTodosQRCodesAndExpandedMembers()
+        historyPanelItemsHoldPlacesForUnfinishedContent()
+        try sqliteDuplicatesKeepKnownSourceAndLatestTime()
         try clipboardGroupPaletteRotatesAndNamesGroups()
         try sqliteGroupsStoreMembersAndCascade()
         try sqliteGroupedRecordsAreProtectedFromCleanup()
@@ -703,6 +705,7 @@ struct PastePlusCoreBehaviorTests {
         let snapshotURL = ClipboardImageStorage.pasteboardURL(for: imageURL)
         try snapshot.write(to: snapshotURL)
         record.imagePath = imageURL.path
+        record.createdAt = Date().addingTimeInterval(-10 * 86_400)
         let size = Int64(png.count + snapshot.count)
         expectEqual(ClipboardImageStorage.size(at: imageURL), size, "源数据文件大小统计错误")
         let limits = ClipboardHistoryLimits(retentionDays: 0)
@@ -718,14 +721,12 @@ struct PastePlusCoreBehaviorTests {
             to: pasteboard
         ))
         expectEqual(pasteboard.data(forType: NSPasteboard.PasteboardType("com.adobe.illustrator.aicb")), Data("editable layers".utf8))
-        var expired = record
-        expired.createdAt = Date().addingTimeInterval(-10 * 86_400)
         let preview = ClipboardHistoryBudget.cleanupPreview(
             records: [record],
             limits: ClipboardHistoryLimits(retentionDays: 0, maximumImageDiskBytes: size - 1)
         )
         expectEqual(preview.imageBytes, size, "JSON 清理预览未统计源数据容量")
-        _ = try store.upsertRecord(expired, limits: ClipboardHistoryLimits(retentionDays: 1))
+        _ = try store.upsertRecord(record, limits: ClipboardHistoryLimits(retentionDays: 1))
         expectFalse(FileManager.default.fileExists(atPath: imageURL.path))
         expectFalse(FileManager.default.fileExists(atPath: snapshotURL.path))
 
@@ -7494,28 +7495,33 @@ private extension Date {
     static let constant = Date(timeIntervalSince1970: 1_700_000_000)
 }
 
-func expectTrue(_ value: Bool, _ message: String = "") {
+func expectTrue(_ value: Bool, _ message: String = "", file: StaticString = #fileID, line: UInt = #line) {
     guard value else {
-        fatalError(message.isEmpty ? "Expected true" : message)
+        fail(message.isEmpty ? "Expected true" : message, file: file, line: line)
     }
 }
 
-func expectFalse(_ value: Bool, _ message: String = "") {
+func expectFalse(_ value: Bool, _ message: String = "", file: StaticString = #fileID, line: UInt = #line) {
     guard !value else {
-        fatalError(message.isEmpty ? "Expected false" : message)
+        fail(message.isEmpty ? "Expected false" : message, file: file, line: line)
     }
 }
 
-func expectNil(_ value: Any?, _ message: String = "") {
+func expectNil(_ value: Any?, _ message: String = "", file: StaticString = #fileID, line: UInt = #line) {
     guard value == nil else {
-        fatalError(message.isEmpty ? "Expected nil, got \(String(describing: value))" : message)
+        fail(message.isEmpty ? "Expected nil, got \(String(describing: value))" : message, file: file, line: line)
     }
 }
 
-func expectEqual<T: Equatable>(_ lhs: T, _ rhs: T, _ message: String = "") {
+func expectEqual<T: Equatable>(_ lhs: T, _ rhs: T, _ message: String = "", file: StaticString = #fileID, line: UInt = #line) {
     guard lhs == rhs else {
-        fatalError(message.isEmpty ? "Expected \(lhs) to equal \(rhs)" : message)
+        fail(message.isEmpty ? "Expected \(lhs) to equal \(rhs)" : message, file: file, line: line)
     }
+}
+
+private func fail(_ message: String, file: StaticString, line: UInt) -> Never {
+    SyncTestLog.current.dump()
+    fatalError(message, file: file, line: line)
 }
 
 // MARK: - 历史分组、待办、二维码
@@ -7589,6 +7595,68 @@ extension PastePlusCoreBehaviorTests {
         expectFalse(HistoryFilter.todos.allowsRecordSelection)
         expectTrue(HistoryFilter.favorites.showsGroupCards)
         expectFalse(HistoryFilter.all.showsGroupCards)
+    }
+
+    static func historyPanelItemsHoldPlacesForUnfinishedContent() {
+        let newest = ClipboardRecord.fixture(kind: .text, preview: "newest", createdAt: .constant.addingTimeInterval(30))
+        let oldest = ClipboardRecord.fixture(kind: .text, preview: "oldest", createdAt: .constant.addingTimeInterval(10))
+        func incoming(_ title: String, _ kind: ClipboardKind, at offset: TimeInterval) -> IncomingHistoryItem {
+            IncomingHistoryItem(kind: kind, title: title, source: "MacBook Air · 访达", startedAt: .constant.addingTimeInterval(offset))
+        }
+        var movie = incoming("演示.mp4", .file, at: 20)
+        let picture = incoming("一张图片", .image, at: 40)
+        func ids(_ records: [ClipboardRecord], _ filter: HistoryFilter = .all, query: String = "") -> [HistoryPanelItemID] {
+            HistoryPanelItems.items(.init(filter: filter, records: records, incoming: [movie, picture], query: query)).map(\.id)
+        }
+        expectEqual(
+            ids([newest, oldest]),
+            [.incoming(picture.id), .record(newest.id), .incoming(movie.id), .record(oldest.id)],
+            "unfinished content sits where it was copied"
+        )
+        expectEqual(ids([]), [.incoming(picture.id), .incoming(movie.id)])
+        expectEqual(ids([], .image), [.incoming(picture.id)])
+        for filter in [HistoryFilter.favorites, .text, .link, .todos, .qrCodes] { expectEqual(ids([], filter), []) }
+        expectEqual(ids([oldest], query: "演示"), [.incoming(movie.id), .record(oldest.id)], "matches lead search results")
+        expectEqual(ids([], query: "air"), [.incoming(picture.id), .incoming(movie.id)], "the other device's name is searchable")
+
+        let item = HistoryPanelItem.incoming(movie)
+        expectTrue(item.isLocked)
+        expectNil(item.record)
+        expectNil(item.pasteRecord, "nothing can be pasted before it has arrived")
+
+        // 传完：记录列出来之前卡片一直占着位置，列出来之后立刻让开。
+        let finished = ClipboardRecord.fixture(id: movie.id, kind: .file, preview: "演示.mp4", createdAt: movie.startedAt)
+        movie.recordID = finished.id
+        expectEqual(ids([newest, oldest])[2], .incoming(movie.id))
+        expectEqual(ids([newest, finished, oldest]), [.incoming(picture.id), .record(newest.id), .record(finished.id), .record(oldest.id)])
+    }
+
+    private static func sqliteDuplicatesKeepKnownSourceAndLatestTime() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PastePlus-duplicate-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = SQLiteDatabaseStore(databaseURL: directory.appendingPathComponent("database.sqlite3"))
+        try store.open()
+        defer { store.close() }
+        let limits = ClipboardHistoryLimits(retentionDays: 0)
+        func copy(source: String?, bundle: String? = nil, after offset: TimeInterval) throws -> ClipboardRecord? {
+            var record = ClipboardRecord.fixture(kind: .text, preview: "同一份", text: "同一份", contentHash: "same", createdAt: .constant.addingTimeInterval(offset))
+            record.sourceApplicationName = source
+            record.sourceApplicationBundleIdentifier = bundle
+            _ = try store.upsertRecord(record, limits: limits)
+            return try store.fetchHistoryPage(HistoryQuery(limit: 10)).records.first
+        }
+        expectEqual(try copy(source: "MacBook Air · 微信", after: 10)?.sourceApplicationName, "MacBook Air · 微信")
+        // 同一份内容又被别的工具写进剪贴板一次，这时在用的是 PastePlus 自己，看不出来源。
+        let unknown = try copy(source: nil, after: 20)
+        expectEqual(unknown?.sourceApplicationName, "MacBook Air · 微信", "an unknown source must not erase a known one")
+        expectEqual(unknown?.createdAt, .constant.addingTimeInterval(20))
+        // 传完的内容按复制的时间入库。这期间又复制过同一份的话，不能把它往回挪。
+        let late = try copy(source: "备忘录", bundle: "com.apple.Notes", after: 5)
+        expectEqual(late?.createdAt, .constant.addingTimeInterval(20), "a late arrival must not move a newer copy back")
+        expectEqual(late?.sourceApplicationBundleIdentifier, "com.apple.Notes")
+        expectEqual(try copy(source: "MacBook Air · 微信", after: 30)?.sourceApplicationBundleIdentifier, nil, "a known source replaces the old one entirely")
     }
 
     static func clipboardGroupPaletteRotatesAndNamesGroups() throws {

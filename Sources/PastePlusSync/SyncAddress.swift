@@ -105,6 +105,20 @@ package enum SyncAddress {
         }
     }
 
+    /// 和这个地址的连接走的是哪种网络。拿不准就说拿不准，不能让用户去猜。
+    package static func route(to host: String, interfaces: @autoclosure () -> [Interface] = localInterfaces()) -> SyncDeviceStatus.Connection {
+        switch kind(of: host) {
+        case .linkLocal: return .lan
+        case .overlay:
+            // 100.64.0.0/10 也可能是别的组网工具在用。本机有 Tailscale 专用的 IPv6 地址，才能确定是它。
+            return interfaces().contains { kind(of: $0.host) == .overlay && bytes(of: $0.host)?.count == 16 } ? .tailscale : .other
+        case .lan, .public:
+            guard let bytes = bytes(of: host) else { return .other }
+            return interfaces().contains { $0.contains(bytes) } ? .lan : .other
+        case .loopback, .excluded: return .other
+        }
+    }
+
     /// 只有这些来源的连接才会被理会：私有网段、组网工具，以及和本机在同一网段的地址。
     ///
     /// 最后一条是为了公网 IPv6：家里的电脑大多有公网 IPv6 地址，自动发现常会选中它，两台电脑其实仍在同一个局域网。

@@ -466,7 +466,8 @@ struct SyncSettingsView: View {
     private static func describe(_ device: SyncDeviceStatus, now: Date) -> String {
         switch device.connection {
         case .lan: return L("已连接 · 局域网", "Connected · Local network")
-        case .overlay: return L("已连接 · Tailscale 等组网", "Connected · Tailscale or VPN")
+        case .tailscale: return L("已连接 · 通过 Tailscale", "Connected · Through Tailscale")
+        case .other: return L("已连接", "Connected")
         case .offline:
             guard let lastSeen = device.lastSeen else { return L("还没有连上过", "Not connected yet") }
             guard now.timeIntervalSince(lastSeen) > 60 else { return L("离线 · 刚刚还连着", "Offline · Connected moments ago") }

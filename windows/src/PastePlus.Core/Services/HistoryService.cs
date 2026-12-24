@@ -10,7 +10,14 @@ namespace PastePlus.Core.Services;
 
 /// <summary>本机的一次复制。</summary>
 /// <param name="IsOwn">由 PastePlus 写进剪贴板：截图、识字、从历史复制等。</param>
-public sealed record LocalCopy(ClipboardPayload Payload, SourceApp? Source, bool IsOwn);
+public sealed record LocalCopy(ClipboardPayload Payload, SourceApp? Source, bool IsOwn)
+{
+    /// <summary>
+    /// 内容其实是别的设备复制、被远程桌面之类的工具搬到这里来的话，是那台设备的“设备名 · 应用名”。
+    /// 由处理 <see cref="HistoryService.Copied"/> 的一方填写。
+    /// </summary>
+    public Task<string?>? Origin { get; set; }
+}
 
 /// <summary>
 /// 剪贴板历史的应用服务：监听剪贴板入库、查询、复制、粘贴、删除。
@@ -427,10 +434,11 @@ public sealed class HistoryService : IAsyncDisposable
 
     /// <summary>把其他设备发来的内容记进历史。暂停监听时不记录。</summary>
     /// <param name="source">来源的显示名称，例如“客厅的 Mac · Safari”。</param>
-    public Task<ClipboardRecord?> RecordReceivedAsync(ClipboardPayload payload, string source) =>
+    /// <param name="replacing">这条记录在历史里占着位置的卡片。</param>
+    public Task<ClipboardRecord?> RecordReceivedAsync(ClipboardPayload payload, string source, IncomingHistoryItem? replacing = null) =>
         _settings.Current.IsMonitoringPaused
             ? Task.FromResult<ClipboardRecord?>(null)
-            : Task.Run(() => IngestAsync(payload, new SourceApp(source, null)));
+            : Task.Run(() => IngestAsync(payload, new SourceApp(source, null), replacing: replacing));
 
     /// <summary>收藏的记录引用的全部文件；暂时读不出来时返回 null。</summary>
     public IReadOnlyList<string>? FavoriteFiles()
@@ -450,7 +458,8 @@ public sealed class HistoryService : IAsyncDisposable
     internal Task IngestCurrentAsync(SourceApp? source) =>
         _settings.Current.IsMonitoringPaused ? Task.CompletedTask : IngestAsync(null, source, isExternalCapture: true);
 
-    private async Task<ClipboardRecord?> IngestAsync(ClipboardPayload? payload, SourceApp? source, bool isExternalCapture = false)
+    private async Task<ClipboardRecord?> IngestAsync(
+        ClipboardPayload? payload, SourceApp? source, bool isExternalCapture = false, IncomingHistoryItem? replacing = null)
     {
         var settings = _settings.Current;
         try
@@ -460,11 +469,20 @@ public sealed class HistoryService : IAsyncDisposable
 
             // 超出上限的内容在这里就被拒绝，不入库，也不发给其他设备。
             var record = ClipboardRecordFactory.Create(payload, settings.HistoryLimits, _clock.GetUtcNow(), source);
-            if (isExternalCapture) Copied?.Invoke(this, new LocalCopy(payload, source, IsOwn: false));
+            // 留在原来的位置上，不因为传得久就跑到后来的复制前面。
+            if (replacing is not null) record = record with { Id = replacing.Id, CreatedAt = replacing.StartedAt };
+            if (isExternalCapture)
+            {
+                var copy = new LocalCopy(payload, source, IsOwn: false);
+                Copied?.Invoke(this, copy);
+                // 远程桌面之类的工具把别的电脑上复制的内容搬到这里时，正在用的应用并不是来源。
+                if (await OriginAsync(copy) is { } origin) record = record with { SourceName = origin, SourceBundle = null };
+            }
             var imagePayload = payload as ClipboardPayload.Image;
             var imageBytes = imagePayload?.Png;
             var rawSnapshot = imagePayload?.RawSnapshot is { Length: > 0 } s ? s : null;
             var persisted = _store.Upsert(record, settings.HistoryLimits, addingToGroup: CollectingGroupId, imageBytes: imageBytes, rawSnapshot: rawSnapshot);
+            if (replacing is not null) replacing.Record = persisted;
             NotifyChanged();
             if (isExternalCapture && persisted is not null)
             {
@@ -482,6 +500,14 @@ public sealed class HistoryService : IAsyncDisposable
             Log.Error("剪贴板入库失败", error);
             return null;
         }
+    }
+
+    /// <summary>问清楚要先算指纹，通常几毫秒；文件在网络盘上时可能很久没有回应，最多等一秒。</summary>
+    private static async Task<string?> OriginAsync(LocalCopy copy)
+    {
+        if (copy.Origin is not { } origin) return null;
+        await Task.WhenAny(origin, Task.Delay(1000));
+        return origin.IsCompletedSuccessfully ? origin.Result : null;
     }
 
     public async ValueTask DisposeAsync()

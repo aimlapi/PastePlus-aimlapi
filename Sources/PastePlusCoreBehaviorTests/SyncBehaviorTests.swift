@@ -18,6 +18,8 @@ enum SyncBehaviorTests {
         relayPolicyFollowsTheRules()
         relayPolicyRecognizesRewrittenContent()
         relayPolicyRemembersAcrossRestarts()
+        fetchingAdaptsToTheLine()
+        unfinishedContentIsKept()
         await relayPolicyNeverLoops()
         try await SyncEngineTests.runAll()
         print("Sync checks passed")
@@ -132,6 +134,13 @@ enum SyncBehaviorTests {
         func accepts(_ host: String) -> Bool { SyncAddress.acceptsInbound(from: host, interfaces: home) }
         for host in ["192.168.1.9", "100.101.102.103", "fd7a:115c:a1e0::9", "fe80::1%en0", "2408:8000:1:2:abcd::1"] { expectTrue(accepts(host), host) }
         for host in ["8.8.8.8", "198.18.0.5", "127.0.0.1", "2408:8000:1:3::1", "2001:db8::1", "example.com"] { expectFalse(accepts(host), host) }
+        // 说得准才写明是局域网还是 Tailscale。
+        let tailscale = home + [
+            SyncAddress.Interface(host: "100.101.1.2", mask: [255, 255, 255, 255]), SyncAddress.Interface(host: "fd7a:115c:a1e0::2", mask: []),
+        ]
+        for host in ["192.168.1.9", "fe80::1%en0", "2408:8000:1:2:abcd::1"] { expectEqual(SyncAddress.route(to: host, interfaces: home), .lan, host) }
+        for host in ["192.168.7.9", "10.8.0.2", "100.101.102.103", ""] { expectEqual(SyncAddress.route(to: host, interfaces: home), .other, host) }
+        for host in ["100.101.102.103", "fd7a:115c:a1e0::9"] { expectEqual(SyncAddress.route(to: host, interfaces: tailscale), .tailscale, host) }
         expectTrue(SyncAddress.acceptsInbound(from: "127.0.0.1", interfaces: [], allowsLoopback: true))
         expectFalse(SyncAddress.localInterfaces().isEmpty)
         expectFalse(SyncAddress.localAddresses().contains { SyncAddress.kind(of: $0) == .loopback })
@@ -149,8 +158,12 @@ enum SyncBehaviorTests {
         expectEqual(policy.decideRemote(id: id(900), fingerprint: "old", now: 0.2), .historyOnly)
         // 规则 2：同样的内容又回来了。
         expectEqual(policy.decideLocal(fingerprint: "x", presence: .acting, now: 1, wallMillis: 2000), .skip(.unchanged))
+        // 大内容要传很久，从真正到了剪贴板上才开始计时。
+        policy.didArrive("x", now: 11)
+        policy.didArrive("别的内容", now: 11)
+        expectEqual(policy.decideLocal(fingerprint: "x", presence: .acting, now: 20, wallMillis: 2500), .skip(.unchanged))
         // 规则 2 的例外：过了 10 秒，用户在这台电脑上又复制了一次。
-        expectTrue(sends(policy.decideLocal(fingerprint: "x", presence: .present, now: 12, wallMillis: 3000)))
+        expectTrue(sends(policy.decideLocal(fingerprint: "x", presence: .present, now: 22, wallMillis: 3000)))
         expectEqual(policy.decideLocal(fingerprint: "x", presence: .away, now: 30, wallMillis: 4000), .skip(.unchanged))
         // 规则 3：刚见过的旧内容被别的工具搬了回来。用户明确又复制一次的，照发。
         expectTrue(sends(policy.decideLocal(fingerprint: "y", presence: .acting, now: 31, wallMillis: 5000)))
@@ -168,6 +181,15 @@ enum SyncBehaviorTests {
         expectTrue(next > fast)
         expectTrue(policy.isCurrent(next))
         expectFalse(policy.isNews(fast))
+        // 规则 7：几台设备先后宣布同一份内容，算最早的那台复制的，几个编号都是当前内容。
+        guard case let .send(own) = policy.decideLocal(fingerprint: "same", presence: .acting, now: 62, wallMillis: 9000) else { fatalError("应当发送") }
+        let (earlier, later) = (id(own.millis - 1), id(own.millis + 1))
+        expectEqual(policy.decideRemote(id: later, fingerprint: "same", now: 63), .again)
+        expectEqual(policy.decideRemote(id: earlier, fingerprint: "same", now: 64), .original)
+        for event in [earlier, own, later] { expectTrue(policy.isCurrent(event)) }
+        expectEqual(policy.decideRemote(id: id(own.millis - 2), fingerprint: "更早的另一份", now: 65), .historyOnly)
+        expectEqual(policy.decideRemote(id: id(own.millis + 2), fingerprint: "更新的另一份", now: 66), .write)
+        for event in [earlier, own, later] { expectFalse(policy.isCurrent(event)) }
         // 规则 6：一分钟内超过 40 次就暂停一分钟。
         var results: [SyncRelayPolicy.LocalDecision] = []
         for index in 0..<45 { results.append(policy.decideLocal(fingerprint: "b\(index)", presence: .acting, now: 200 + Double(index), wallMillis: 9_000_000)) }
@@ -220,6 +242,96 @@ enum SyncBehaviorTests {
         expectTrue(id > old)
         for text in ["", "1766500000123-0000-", "176650000012-0000-aa", "1766500000123-000x-aa", "+766500000123-0000-aa"] { expectNil(SyncTimestamp(text), text) }
         expectTrue(SyncTimestamp("1766500000123-0000-aa")! < SyncTimestamp("1766500000123-0001-aa")!)
+    }
+
+    private static func fetchingAdaptsToTheLine() {
+        var queue = SyncFetchQueue()
+        func fetch(_ count: Int, taking seconds: TimeInterval) {
+            for index in 0..<count {
+                queue.ask("a", index, at: 0)
+                queue.arrived("a", index, at: seconds)
+            }
+        }
+        expectEqual(queue.window, 1)
+        fetch(20, taking: 0.1)
+        expectEqual(queue.window, 16)
+        // 不快不慢，保持原样。
+        fetch(5, taking: 3)
+        expectEqual(queue.window, 16)
+        fetch(20, taking: 100)
+        expectEqual(queue.window, 1)
+
+        // 一秒 10 KB，共 1 MB。
+        var pace = SyncTransferPace()
+        func note(_ seconds: Range<Int>, from bytes: Int64 = 0) {
+            for second in seconds { pace.note(bytes + Int64(second - seconds.lowerBound) * 10_000, at: TimeInterval(second)) }
+        }
+        note(0..<3)
+        expectNil(pace.bytesPerSecond(at: 2), "刚开始，说不准")
+        note(3..<51, from: 30_000)
+        expectEqual(pace.bytesPerSecond(at: 50), 10_000)
+        // 一直没有数据进来，速度要跟着降。
+        expectEqual(pace.bytesPerSecond(at: 100), 5000)
+        // 断开很久以后接着传，不能把中间等的时间也算进去。
+        note(3000..<3011, from: 500_000)
+        expectEqual(pace.bytesPerSecond(at: 3010), 10_000)
+    }
+
+    /// 来源那边要留着还没被取走的内容，又不能一直占着内存。
+    private static func unfinishedContentIsKept() {
+        var store = SyncOutgoingStore()
+        var number: Int64 = 0
+        /// `megabytes` 是 nil 时是一段随消息发出去的文字；`isFile` 时只记路径。
+        func add(_ name: String, _ megabytes: Int64?, isFile: Bool = false, at now: TimeInterval = 0) -> SyncBlobReference? {
+            number += 1
+            let blob = megabytes.map { SyncBlobReference(size: $0 << 20) }
+            let source = isFile ? SyncBlobSource.files(try! SyncFileManifest(urls: [])) : .data(Data())
+            store.add(.init(
+                event: SyncClipEvent(id: SyncTimestamp(millis: number, counter: 0, device: "aa"), fingerprint: name, representations: [], source: .init(app: nil)),
+                body: Data(), sentAt: now, blobs: blob.map { [($0, source)] } ?? [], takers: ["bb", "cc"]
+            ))
+            return blob
+        }
+        var names: [String] { store.entries.map(\.event.fingerprint) }
+
+        // 视频还没传完，用户又复制了很多小内容和几张截图。
+        let movie = add("视频", 900, isFile: true)!
+        let picture = add("截图", 30)!
+        for index in 0..<20 { _ = add("文字 \(index)", nil) }
+        expectEqual(names, ["视频", "截图"] + (12..<20).map { "文字 \($0)" })
+        // 大图占内存，一共只留 64 MB，但最后一份总是留着。
+        _ = add("第二张", 30)
+        _ = add("第三张", 30)
+        expectEqual(names.filter { !$0.hasPrefix("文字") }, ["视频", "第二张", "第三张"])
+        _ = add("很大的图", 200)
+        expectEqual(names.filter { !$0.hasPrefix("文字") }, ["视频", "很大的图"])
+        expectNil(store.served(picture, 0, to: "bb", now: 1), "已经放掉的")
+        for index in 0..<40 { _ = add("文件 \(index)", 1, isFile: true) }
+        expectEqual(names.count { $0.hasPrefix("文件") }, 32)
+        expectFalse(names.contains("视频"))
+        expectNil(store.served(movie, 0, to: "bb", now: 1))
+
+        // 都取完的一分钟后放掉，还有设备没取完的继续留着。
+        store = SyncOutgoingStore()
+        let (first, second) = (add("取完了", 1)!, add("还在取", 1)!)
+        _ = add("最后一份", nil)
+        for device in ["bb", "cc"] {
+            for index in 0..<first.chunkCount {
+                expectEqual(store.served(first, index, to: device, now: 100), index + 1 == first.chunkCount ? "取完了" : nil)
+            }
+        }
+        store.expire(now: 159)
+        expectEqual(names, ["取完了", "还在取", "最后一份"])
+        store.expire(now: 161)
+        expectEqual(names, ["还在取", "最后一份"])
+        // 慢慢地取，每一块都隔了很久，也不能中途放掉。
+        for index in 0..<second.chunkCount {
+            expectEqual(names.first, "还在取")
+            _ = store.served(second, index, to: "bb", now: 500 * Double(index + 1))
+            store.expire(now: 500 * Double(index + 1) + 499)
+        }
+        store.expire(now: 5000)
+        expectEqual(names, ["最后一份"])
     }
 
     /// 用产品里的规则重跑设计阶段的模拟：几台电脑、几种别的剪贴板工具，人复制完之后离开、继续打字或继续点鼠标。
@@ -294,15 +406,25 @@ enum SyncBehaviorTests {
     }
 
     static func testImage(width: Int, height: Int) -> CGImage {
+        image(width: width, height: height) { x, y in [UInt8(x & 255), UInt8(y & 255), UInt8((x ^ y) & 255)] }
+    }
+
+    /// 每次都不同，也压不动：编码以后的大小差不多就是像素数的三倍。
+    static func noiseImage(width: Int, height: Int) -> CGImage {
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        arc4random_buf(&pixels, pixels.count)
+        return image(width: width, height: height, pixels: &pixels)
+    }
+
+    private static func image(width: Int, height: Int, color: (Int, Int) -> [UInt8]) -> CGImage {
         var pixels = [UInt8](repeating: 255, count: width * height * 4)
         for y in 0..<height {
-            for x in 0..<width {
-                let offset = (y * width + x) * 4
-                pixels[offset] = UInt8(x & 255)
-                pixels[offset + 1] = UInt8(y & 255)
-                pixels[offset + 2] = UInt8((x ^ y) & 255)
-            }
+            for x in 0..<width { pixels.replaceSubrange((y * width + x) * 4..<(y * width + x) * 4 + 3, with: color(x, y)) }
         }
+        return image(width: width, height: height, pixels: &pixels)
+    }
+
+    private static func image(width: Int, height: Int, pixels: inout [UInt8]) -> CGImage {
         let context = CGContext(
             data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue

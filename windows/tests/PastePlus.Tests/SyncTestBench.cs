@@ -29,9 +29,9 @@ internal sealed class SyncTestBench : IDisposable
         return device;
     }
 
-    public SyncDesktop Desktop(string name, ISyncSecretStore? secrets = null)
+    public SyncDesktop Desktop(string name, ISyncSecretStore? secrets = null, bool sharesAddresses = true)
     {
-        var desktop = new SyncDesktop(this, name, secrets);
+        var desktop = new SyncDesktop(this, name, secrets, sharesAddresses);
         _items.Add(desktop);
         return desktop;
     }
@@ -54,7 +54,7 @@ internal sealed class SyncTestBench : IDisposable
     }
 
     /// <summary>两台设备之间夹一条可以剪断的线路，没有别的路可走。</summary>
-    public async Task<(SyncTestDevice A, SyncTestDevice B, SyncTestCable Cable)> CabledPairAsync(SyncPreferences? preferences = null)
+    public async Task<(SyncTestDevice A, SyncTestDevice B, SyncTestCable Cable)> CabledPairAsync(Func<SyncConfiguration, SyncConfiguration>? adjust = null)
     {
         var (a, b) = (Device("甲", Adjust), Device("乙", Adjust));
         await a.CreateSpaceAsync();
@@ -63,7 +63,7 @@ internal sealed class SyncTestBench : IDisposable
         await ConnectedAsync(a, b);
         return (a, b, cable);
 
-        SyncConfiguration Adjust(SyncConfiguration configuration) => Isolated(configuration) with { Preferences = preferences ?? new SyncPreferences() };
+        SyncConfiguration Adjust(SyncConfiguration configuration) => Isolated(adjust?.Invoke(configuration) ?? configuration);
     }
 
     /// <summary>不告诉其他设备自己的地址。</summary>
@@ -167,6 +167,7 @@ internal sealed class SyncTestDevice : IDisposable
             Log = line => bench.Log($"{name}  {line}"),
             Port = 0,
             IsLoopbackOnly = true,
+            IsOnClipboard = fingerprint => Task.FromResult(Now.Clipboard == fingerprint),
             // 等回音的时间太短的话，构建机器一忙就会误判成断线。
             Timing = new SyncTiming { Heartbeat = 0.6, Probe = 2, Housekeeping = 0.1, Retry = [(double.PositiveInfinity, 0.15)] },
         });
@@ -276,15 +277,24 @@ internal sealed class SyncTestDevice : IDisposable
         return (ushort)((IPEndPoint)socket.LocalEndPoint!).Port;
     }
 
+    /// <summary>剪贴板换上了一份没有交给引擎的内容，例如从历史粘贴。</summary>
+    public void Put(string fingerprint) => Update(now => now with { Clipboard = fingerprint });
+
     /// <summary>在这台设备上复制。返回内容指纹。</summary>
-    public async Task<string> CopyAsync(SyncClipContent content, SyncPresence presence = SyncPresence.Acting)
+    public async Task<string> CopyAsync(SyncClipContent content, SyncPresence presence = SyncPresence.Acting) =>
+        (await CaptureAsync(content, presence)).Fingerprint;
+
+    /// <summary>这台设备的剪贴板上出现了新内容：用户复制的，或者别的工具搬来的。</summary>
+    /// <param name="after">当作过了这么多秒才出现。防循环规则按时间判断，测试不能真的等。</param>
+    public async Task<(string Fingerprint, SyncPublication Publication)> CaptureAsync(
+        SyncClipContent content, SyncPresence presence = SyncPresence.Acting, double after = 0)
     {
-        var clip = SyncLocalClip.Prepare(content, presence, SyncClock.Now, "测试应用", image => SyncFingerprint.Pixels(30, 20, image.Data))!;
-        Update(now => now with { Clipboard = clip.Fingerprint });
-        await Engine.PublishAsync(clip);
+        var clip = SyncLocalClip.Prepare(content, presence, SyncClock.Now + after, "测试应用", image => SyncFingerprint.Pixels(30, 20, image.Data))!;
+        Put(clip.Fingerprint);
+        var publication = await Engine.PublishAsync(clip);
         // 先后按毫秒比较。真实的人不可能在一毫秒内换一台电脑再复制一次。
         await Task.Delay(2);
-        return clip.Fingerprint;
+        return (clip.Fingerprint, publication);
     }
 
     public Task<string> CopyAsync(string text) => CopyAsync(new SyncClipContent { Kind = SyncClipKind.Text, Text = text });
@@ -302,199 +312,6 @@ internal sealed class SyncTestDevice : IDisposable
     {
         Engine.Stop();
         _reading.Cancel();
-    }
-}
-
-/// <summary>夹在两台设备中间的线路，可以剪断、冻住，用来模拟断网和「连着但不通」。</summary>
-internal sealed class SyncTestCable : IDisposable
-{
-    private readonly Lock _lock = new();
-    private readonly Socket _listener = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-    private readonly SyncEndpoint _target;
-    private readonly List<Socket> _sockets = [];
-    private readonly Queue<long> _snapPoints = [];
-    private bool _isCut;
-    private bool _isFrozen;
-    private List<Socket> _frozen = [];
-    private int? _bytesPerSecond;
-    private long _carried;
-
-    public SyncTestCable(SyncEndpoint target)
-    {
-        _target = target;
-        _listener.Bind(new IPEndPoint(IPAddress.Loopback, 0));
-        _listener.Listen();
-        Endpoint = new SyncEndpoint("127.0.0.1", (ushort)((IPEndPoint)_listener.LocalEndPoint!).Port);
-        _ = AcceptAsync();
-    }
-
-    public SyncEndpoint Endpoint { get; }
-    public long Carried => Interlocked.Read(ref _carried);
-
-    public int SnapsLeft
-    {
-        get { lock (_lock) return _snapPoints.Count; }
-    }
-
-    /// <summary>断开现有连接，也不接受新的。</summary>
-    public void Cut()
-    {
-        lock (_lock)
-        {
-            _isCut = true;
-            CloseAll();
-        }
-    }
-
-    /// <summary>只断开现有连接，马上可以重连。</summary>
-    public void Snap()
-    {
-        lock (_lock) CloseAll();
-    }
-
-    /// <summary>只断开最后拨通的那一条。</summary>
-    /// <param name="redials">断开以后还能不能再拨。</param>
-    public void SnapNewest(bool redials = true)
-    {
-        lock (_lock)
-        {
-            _isCut = !redials;
-            foreach (var socket in _sockets.TakeLast(2)) Abort(socket);
-            _sockets.RemoveRange(_sockets.Count - 2, 2);
-        }
-    }
-
-    /// <summary>从现在起，每传到其中一个字节数就断开一次。不受电脑快慢影响，一定断在传输途中。</summary>
-    public void SnapAfter(params long[] points)
-    {
-        lock (_lock)
-        {
-            foreach (var point in points) _snapPoints.Enqueue(_carried + point);
-        }
-    }
-
-    /// <summary>每条连接每个方向限速，像走组网工具的中转那样。</summary>
-    /// <param name="redials">还能不能再开新的连接。</param>
-    public void SlowDown(int bytesPerSecond, bool redials = true)
-    {
-        lock (_lock) (_bytesPerSecond, _isCut) = (bytesPerSecond, !redials);
-    }
-
-    /// <summary>连接都还在，但什么也传不过去。</summary>
-    public void Freeze()
-    {
-        lock (_lock) _isFrozen = true;
-    }
-
-    /// <summary>只有最早拨通的那一条（传消息的）什么也传不过去，像被大内容挤住了。</summary>
-    public void FreezeOldest()
-    {
-        lock (_lock) _frozen = [.. _sockets.Take(2)];
-    }
-
-    public void Restore()
-    {
-        lock (_lock) (_isCut, _isFrozen) = (false, false);
-    }
-
-    private void CloseAll()
-    {
-        foreach (var socket in _sockets) Abort(socket);
-        _sockets.Clear();
-    }
-
-    /// <summary>不打招呼直接断开。</summary>
-    private static void Abort(Socket socket)
-    {
-        try
-        {
-            socket.LingerState = new LingerOption(true, 0);
-        }
-        catch (Exception error) when (error is SocketException or ObjectDisposedException)
-        {
-        }
-        socket.Dispose();
-    }
-
-    private async Task AcceptAsync()
-    {
-        try
-        {
-            while (true)
-            {
-                var incoming = await _listener.AcceptAsync();
-                var outgoing = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-                lock (_lock)
-                {
-                    if (_isCut || _isFrozen)
-                    {
-                        Abort(incoming);
-                        continue;
-                    }
-                    _sockets.AddRange([incoming, outgoing]);
-                }
-                _ = ConnectAsync(incoming, outgoing);
-            }
-        }
-        catch (Exception error) when (error is SocketException or ObjectDisposedException)
-        {
-        }
-    }
-
-    private async Task ConnectAsync(Socket incoming, Socket outgoing)
-    {
-        try
-        {
-            await outgoing.ConnectAsync(IPAddress.Parse(_target.Host), _target.Port);
-        }
-        catch (Exception error) when (error is SocketException or ObjectDisposedException)
-        {
-            incoming.Dispose();
-            return;
-        }
-        await Task.WhenAll(PumpAsync(incoming, outgoing), PumpAsync(outgoing, incoming));
-    }
-
-    private async Task PumpAsync(Socket from, Socket to)
-    {
-        var buffer = new byte[256 << 10];
-        try
-        {
-            while (true)
-            {
-                var count = await from.ReceiveAsync(_bytesPerSecond is null ? buffer : buffer.AsMemory(0, 4 << 10));
-                lock (_lock)
-                {
-                    // 冻住的连接即使后来恢复，也不会再通。
-                    if (_isFrozen || _frozen.Contains(from)) return;
-                    _carried += count;
-                    if (_snapPoints.TryPeek(out var point) && _carried >= point)
-                    {
-                        _snapPoints.Dequeue();
-                        CloseAll();
-                        return;
-                    }
-                }
-                if (count == 0)
-                {
-                    to.Shutdown(SocketShutdown.Send);
-                    return;
-                }
-                for (var sent = 0; sent < count;) sent += await to.SendAsync(buffer.AsMemory(sent, count - sent));
-                if (_bytesPerSecond is { } speed) await Task.Delay(TimeSpan.FromSeconds((double)count / speed));
-            }
-        }
-        catch (Exception error) when (error is SocketException or ObjectDisposedException)
-        {
-            from.Dispose();
-            to.Dispose();
-        }
-    }
-
-    public void Dispose()
-    {
-        Cut();
-        _listener.Dispose();
     }
 }
 

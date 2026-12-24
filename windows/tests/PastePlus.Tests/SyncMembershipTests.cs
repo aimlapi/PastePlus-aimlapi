@@ -214,6 +214,7 @@ public class SyncMembershipTests
         b.Engine.Update(new SyncPreferences(Receives: false));
         a.Engine.Update(new SyncPreferences());
         await a.CopyAsync("乙不接收");
+        await bench.UntilAsync("乙看到了，但是没有接收", () => bench.Count("receiving is off") > 0);
         await a.ReceivedAsync(await b.CopyAsync("乙仍然可以发送"));
         b.Engine.Update(new SyncPreferences());
         await b.ReceivedAsync(await a.CopyAsync("恢复之后"));

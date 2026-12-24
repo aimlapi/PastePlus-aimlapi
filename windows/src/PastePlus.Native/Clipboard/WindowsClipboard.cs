@@ -59,6 +59,8 @@ public sealed class WindowsClipboard : IClipboard, ISyncClipboard, IDisposable
 
     public event EventHandler? Changed;
 
+    public event EventHandler<ClipboardPayload>? Written;
+
     public uint Sequence => PInvoke.GetClipboardSequenceNumber();
 
     public uint SeenSequence => Volatile.Read(ref _seenSequence);
@@ -382,12 +384,14 @@ public sealed class WindowsClipboard : IClipboard, ISyncClipboard, IDisposable
     {
         var bytes = Encoding.Unicode.GetBytes(text + '\0');
         Write([((uint)CLIPBOARD_FORMAT.CF_UNICODETEXT, bytes)]);
+        Written?.Invoke(this, new ClipboardPayload.Text(text));
     }
 
     public async Task WriteImageAsync(byte[] png)
     {
         var dib = await ImageCodec.PngToDibAsync(png);
         Write([(_png, png), ((uint)CLIPBOARD_FORMAT.CF_DIB, dib)]);
+        Written?.Invoke(this, new ClipboardPayload.Image(png));
     }
 
     public Task WriteImageSnapshotAsync(byte[] snapshot, byte[] previewPng)
@@ -399,6 +403,7 @@ public sealed class WindowsClipboard : IClipboard, ISyncClipboard, IDisposable
             if (!WriteEntries(SnapshotEntries(snapshot, previewPng), () => TryOpen(_window.Hwnd)))
                 throw new IOException(L("剪贴板被其他程序占用，请稍后重试。", "Clipboard is in use by another app. Please try again."));
             _ownWriteAt = Environment.TickCount64;
+            Written?.Invoke(this, new ClipboardPayload.Image(previewPng, snapshot));
             return Task.CompletedTask;
         }
         catch (Exception ex)
@@ -578,6 +583,7 @@ public sealed class WindowsClipboard : IClipboard, ISyncClipboard, IDisposable
         var names = Encoding.Unicode.GetBytes(string.Join('\0', paths) + "\0\0");
         var drop = new byte[20 + names.Length]; BitConverter.GetBytes(20).CopyTo(drop, 0); BitConverter.GetBytes(1).CopyTo(drop, 16); names.CopyTo(drop, 20);
         Write([(15, drop)]);
+        Written?.Invoke(this, new ClipboardPayload.Files(paths));
     }
 
     private unsafe void Write(IReadOnlyList<(uint Format, byte[] Data)> items)

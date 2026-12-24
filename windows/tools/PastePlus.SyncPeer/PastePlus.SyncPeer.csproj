@@ -12,5 +12,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/PastePlus.Sync/PastePlus.Sync.csproj" />
+    <!-- 单元测试里用的那条可以变慢、断开的线路。 -->
+    <Compile Include="../../tests/PastePlus.Tests/SyncTestCable.cs" Link="SyncTestCable.cs" />
   </ItemGroup>
 </Project>

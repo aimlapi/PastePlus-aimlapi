@@ -422,7 +422,8 @@ public sealed partial class SettingsWindow
         switch (device.Connection)
         {
             case SyncConnection.Lan: return L("已连接 · 局域网", "Connected · Local network");
-            case SyncConnection.Overlay: return L("已连接 · Tailscale 等组网", "Connected · Tailscale or VPN");
+            case SyncConnection.Tailscale: return L("已连接 · 通过 Tailscale", "Connected · Through Tailscale");
+            case SyncConnection.Other: return L("已连接", "Connected");
             default:
                 if (device.LastSeen is not { } lastSeen) return L("还没有连上过", "Not connected yet");
                 var now = DateTimeOffset.UtcNow;

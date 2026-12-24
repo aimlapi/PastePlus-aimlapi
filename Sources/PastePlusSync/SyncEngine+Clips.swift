@@ -1,62 +1,5 @@
 import Foundation
 
-/// 等着其他设备来取的内容。
-enum SyncBlobSource: Sendable {
-    case data(Data)
-    case files(SyncFileManifest)
-
-    func read(_ range: Range<Int64>) throws -> Data {
-        switch self {
-        case let .data(data): Data(data[Int(range.lowerBound)..<Int(range.upperBound)])
-        case let .files(manifest): try manifest.read(range)
-        }
-    }
-
-    var staysInMemory: Bool { if case .data = self { true } else { false } }
-}
-
-/// 本机最近发出的几次复制。
-struct SyncOutgoingStore {
-    struct Entry {
-        let event: SyncClipEvent
-        let body: Data
-        let sentAt: TimeInterval
-        let blobs: [(reference: SyncBlobReference, source: SyncBlobSource)]
-    }
-
-    private(set) var entries: [Entry] = []
-
-    mutating func add(_ entry: Entry) {
-        // 内存里的大图只留最近两份；文件只记了路径，多留几份给还在慢慢传的设备。
-        entries.append(entry)
-        let inMemory = entries.indices.filter { index in entries[index].blobs.contains { $0.source.staysInMemory } }
-        for index in inMemory.dropLast(2).reversed() { entries.remove(at: index) }
-        if entries.count > 8 { entries.removeFirst(entries.count - 8) }
-    }
-
-    mutating func expire(now: TimeInterval) {
-        let latest = entries.last?.event.id
-        entries.removeAll { entry in
-            let isInMemory = entry.blobs.contains { $0.source.staysInMemory }
-            let lifetime = !isInMemory ? 24 * 3600 : entry.event.id == latest ? SyncEngine.catchUpWindow : 60
-            return now - entry.sentAt > lifetime
-        }
-    }
-
-    func entry(_ id: SyncTimestamp) -> Entry? { entries.last { $0.event.id == id } }
-
-    func blob(_ id: String) -> (reference: SyncBlobReference, source: SyncBlobSource)? {
-        entries.lazy.flatMap(\.blobs).first { $0.reference.id == id }
-    }
-
-    /// 只有仍是当前共享内容时，才告诉刚连上的设备。
-    func latestInfo(_ policy: SyncRelayPolicy) -> SyncInfo.Latest? {
-        guard let last = entries.last, policy.isCurrent(last.event.id) else { return nil }
-        let age = SyncClock.now - last.sentAt
-        return age <= SyncEngine.catchUpWindow ? .init(id: last.event.id, age: Int64(age * 1000)) : nil
-    }
-}
-
 /// 收到的事件拆开、检查过之后的样子。
 struct SyncClipDraft {
     enum Part {
@@ -127,6 +70,25 @@ struct SyncClipDraft {
         )
     }
 
+    /// 需要另外去取的部分，本机手里的这份是不是都有。
+    func isCovered(by content: SyncClipContent) -> Bool {
+        typealias Format = SyncRepresentation.Format
+        return parts.allSatisfy { part in
+            guard case let .blob(type, blob) = part else {
+                if case .files = part { return false }
+                return true
+            }
+            return switch type {
+            // 指纹不计较换行和首尾空白，所以还要看长度。
+            case Format.text: content.text.map { Int64($0.utf8.count) == blob.size } ?? false
+            case Format.html: content.html != nil
+            case Format.rtf: content.rtf != nil
+            case _ where type.hasPrefix("image/"): content.image != nil
+            default: false
+            }
+        }
+    }
+
     private static func isUsable(_ type: String, on platform: SyncPlatform) -> Bool {
         typealias Format = SyncRepresentation.Format
         return [Format.text, Format.html, Format.rtf, Format.url, Format.native(platform)].contains(type) || type.hasPrefix("image/")
@@ -137,7 +99,7 @@ struct SyncPendingOffer {
     let event: SyncClipEvent
     let draft: SyncClipDraft
     let peerID: String
-    let offeredAt: TimeInterval
+    var offeredAt: TimeInterval
 }
 
 /// 一份正在取的内容落在哪里。只在 `files` 队列上使用。
@@ -171,11 +133,16 @@ final class SyncTransfer: @unchecked Sendable {
     /// 开始等待对方上线的时间。
     var waitingSince: TimeInterval?
 
+    fileprivate let startedAt = SyncClock.now
     fileprivate var jobs: [(blob: SyncBlobReference, partIndex: Int, sink: SyncTransferSink)] = []
     fileprivate var current = 0
     fileprivate var nextRequest = 0
     fileprivate var nextArrival = 0
-    fileprivate var inFlight = 0
+    /// 已经收到、还没写进磁盘的块数。
+    fileprivate var unwritten = 0
+    /// 收齐了的那些块一共多少字节。
+    fileprivate var arrived: Int64 = 0
+    fileprivate var pace = SyncTransferPace()
     fileprivate var link: SyncLink?
     fileprivate var fallback: DispatchWorkItem?
     fileprivate var isOver = false
@@ -187,18 +154,23 @@ final class SyncTransfer: @unchecked Sendable {
         self.peerID = peerID
         self.isRequested = isRequested
         status = SyncTransferStatus(
-            id: event.id, deviceName: deviceName, summary: draft.summary, completed: 0, phase: .running, isRequested: isRequested
+            id: event.id, deviceName: deviceName, application: event.source.app, summary: draft.summary,
+            completed: 0, phase: .running, isRequested: isRequested
         )
     }
+
+    /// 不大，不值得为它另开一条连接。
+    fileprivate var isSmall: Bool { draft.transferSize <= 64 << 10 }
+    /// 正在取的那一份。全部取完后是 nil。
+    fileprivate var blob: SyncBlobReference? { current < jobs.count ? jobs[current].blob : nil }
 }
 
 extension SyncEngine {
     // MARK: - 发送
 
-    /// 本机有了新的复制。是否真的发送由防循环规则决定，返回时已经决定好了。
-    /// - Returns: 是否作为新的复制发给了其他设备。
+    /// 本机剪贴板上有了新的内容。是否真的发送由防循环规则决定，返回时已经决定好了。
     @discardableResult
-    public func publish(_ clip: SyncLocalClip) async -> Bool {
+    public func publish(_ clip: SyncLocalClip) async -> SyncPublication {
         await withCheckedContinuation { continuation in
             queue.async { continuation.resume(returning: self.send(clip)) }
         }
@@ -211,35 +183,50 @@ extension SyncEngine {
         }
     }
 
-    private func send(_ clip: SyncLocalClip) -> Bool {
-        guard isRunning else { return false }
+    private func send(_ clip: SyncLocalClip) -> SyncPublication {
+        guard isRunning else { return .init() }
+        lastLocal = clip.content.kind == .files ? nil : clip
         let decision = policy.decideLocal(
             fingerprint: clip.fingerprint, presence: clip.presence, now: clip.capturedAt, wallMillis: SyncClock.wallMillis
         )
+        let origin = currentArrival.flatMap { event in
+            event.fingerprint == clip.fingerprint ? SyncClipOrigin(deviceName: name(of: event.id.device), application: event.source.app) : nil
+        }
+        finishTransfers(of: clip.fingerprint, with: clip.content)
         guard case let .send(id) = decision else {
-            guard preferences.sends else { return false }
+            log("kept a local copy: \(decision)")
+            guard preferences.sends else { return .init(origin: origin) }
             if decision == .skip(.carriedByAnotherTool) { noticeCarrier() }
             if decision == .skip(.startedPause) { emitter.yield(.notice(.sendingPaused)) }
-            return false
+            return .init(origin: origin)
         }
-        // 就算关闭了发送，本机的复制也算最新内容，正在传的旧内容不能把它盖掉。
-        supersede(before: id, byFiles: clip.content.kind == .files)
+        if origin == nil { currentArrival = nil }
+        // 就算关闭了发送，本机的复制也算最新内容。正在传的旧内容照常传完，只进历史，不会把它盖掉。
+        if clip.content.kind == .files { withdrawOffers(before: id) }
         saveSoon()
-        guard preferences.sends, !vault.state.devices.isEmpty else { return false }
-        let entry = Self.entry(for: clip, id: id)
+        guard preferences.sends, !vault.state.devices.isEmpty else { return .init(origin: origin) }
+        let entry = entry(for: clip, id: id)
         outgoing.add(entry)
         for peer in peers.values { if let link = peer.main { send(.clip(entry.event, body: entry.body), on: link) } }
-        return true
+        return .init(isSent: true, origin: origin)
     }
 
-    private static func entry(for clip: SyncLocalClip, id: SyncTimestamp) -> SyncOutgoingStore.Entry {
+    /// 走组网工具时一秒可能只有几 KB，随事件一起发的话，对方要等全部收完才知道有东西来了，所以只放一个来回就能送到的。
+    private var inlineBudget: Int {
+        if let budget = configuration.inlineBudget { return budget }
+        let isRemote = peers.values.contains { $0.main?.remoteHost.map(SyncAddress.kind(of:)) == .overlay }
+        return isRemote ? 12 << 10 : SyncProtocol.inlineBudget
+    }
+
+    private func entry(for clip: SyncLocalClip, id: SyncTimestamp) -> SyncOutgoingStore.Entry {
+        let inlineBudget = inlineBudget
         typealias Format = SyncRepresentation.Format
         var representations: [SyncRepresentation] = []
         var body = Data()
         var blobs: [(SyncBlobReference, SyncBlobSource)] = []
         func add(_ type: String, _ data: Data?) {
             guard let data, !data.isEmpty else { return }
-            if body.count + data.count <= SyncProtocol.inlineBudget {
+            if body.count + data.count <= inlineBudget {
                 body.append(data)
                 representations.append(.init(type: type, length: data.count))
             } else {
@@ -252,7 +239,7 @@ extension SyncEngine {
         let content = clip.content
         if content.kind == .image { add(content.image?.type ?? "image/png", content.image?.data) }
         if let manifest = clip.files {
-            if let small = clip.inlineFiles {
+            if let small = clip.inlineFiles, small.count <= inlineBudget {
                 body.append(small)
                 representations.append(.init(type: Format.files, length: small.count, files: manifest.items))
             } else {
@@ -268,12 +255,16 @@ extension SyncEngine {
         if content.kind != .image { add(content.image?.type ?? "image/png", content.image?.data) }
         add(Format.native(.mac), content.native)
         let event = SyncClipEvent(id: id, fingerprint: clip.fingerprint, representations: representations, source: .init(app: clip.application))
-        return .init(event: event, body: body, sentAt: SyncClock.now, blobs: blobs.map { ($0.0, $0.1) })
+        return .init(
+            event: event, body: body, sentAt: SyncClock.now, blobs: blobs.map { ($0.0, $0.1) },
+            takers: Set(peers.values.filter { $0.main != nil }.map(\.id))
+        )
     }
 
     /// 刚连上的设备来要最近的一次复制。只有最初复制的那台设备会回应，收到的内容从不转发。
     func resend(_ id: SyncTimestamp, on link: SyncLink) {
         guard preferences.sends, let entry = outgoing.entry(id) else { return }
+        if let device = link.peerID { outgoing.resent(id, to: device, now: SyncClock.now) }
         send(.clip(entry.event, body: entry.body), on: link)
     }
 
@@ -282,6 +273,10 @@ extension SyncEngine {
             return link.send(chunk: nil, blob: fetch.blob, index: fetch.index)
         }
         let (reference, source) = blob
+        let now = SyncClock.now
+        if let device = link.peerID, let completed = outgoing.served(reference, fetch.index, to: device, now: now) {
+            policy.didArrive(completed, now: now)
+        }
         files.async { [queue] in
             let sealed = try? SyncBlobCipher.seal(source.read(reference.chunkRange(fetch.index)), index: fetch.index, of: reference)
             queue.async { link.send(chunk: sealed, blob: fetch.blob, index: fetch.index) }
@@ -292,8 +287,7 @@ extension SyncEngine {
         outgoing.expire(now: now)
         for (id, offer) in offers where now - offer.offeredAt > Self.catchUpWindow { withdrawOffer(id) }
         for transfer in Array(transfers.values) {
-            guard let since = transfer.waitingSince else { continue }
-            if now - since > (transfer.isRequested ? 24 * 3600 : 60) { cancel(transfer) }
+            if let since = transfer.waitingSince, now - since > configuration.timing.transferPatience { fail(transfer, SyncError.timedOut) }
         }
     }
 
@@ -303,33 +297,66 @@ extension SyncEngine {
         // 只接受最初复制的那台设备自己发来的。
         guard event.id.device == id else { return }
         send(.ack(event.id), on: link)
-        guard preferences.receives else { return policy.observe(event.id) }
+        guard preferences.receives else {
+            log("ignored a copy from \(id): receiving is off")
+            return policy.observe(event.id)
+        }
         let decision = policy.decideRemote(id: event.id, fingerprint: event.fingerprint, now: SyncClock.now)
         guard decision != .duplicate else { return }
         saveSoon()
         guard let draft = SyncClipDraft(event, body: body, platform: .mac) else { return }
-        if decision == .write { supersede(before: event.id, byFiles: draft.kind == .files) }
-        if draft.transferSize == 0 {
-            begin(SyncTransfer(event: event, draft: draft, peerID: id, deviceName: name(of: id), isRequested: false))
-        } else if decision == .write {
-            // 已经过时的大内容不值得专门去取。
-            if draft.transferSize <= preferences.automaticLimit {
-                begin(SyncTransfer(event: event, draft: draft, peerID: id, deviceName: name(of: id), isRequested: false))
-            } else {
-                offers[event.id] = SyncPendingOffer(event: event, draft: draft, peerID: id, offeredAt: SyncClock.now)
-                emitter.yield(.offer(SyncOffer(
-                    id: event.id, deviceName: name(of: id), application: event.source.app, summary: draft.summary
-                )))
+        switch decision {
+        case .duplicate: return
+        case .write:
+            currentArrival = event
+        case .original:
+            // 别的工具抢先把它搬到了本机，刚才被当成了本机的复制。接着往下走，把来源改过来。
+            guard lastLocal?.fingerprint == event.fingerprint || draft.kind == .files else { return }
+            currentArrival = event
+            return accept(event, draft, from: id, isNewest: false)
+        case .again:
+            if transfers.values.contains(where: { $0.event.fingerprint == event.fingerprint && $0.waitingSince == nil }) { return }
+            if let offer = offers.first(where: { $0.value.event.fingerprint == event.fingerprint })?.key {
+                offers[offer]?.offeredAt = SyncClock.now
+                return
+            }
+        case .historyOnly:
+            // 本机的复制在外面转了一圈又回来，历史里已经有了。
+            if outgoing.entries.contains(where: { $0.event.fingerprint == event.fingerprint }) { return }
+            return accept(event, draft, from: id, isNewest: false)
+        }
+        // 剪贴板上可能已经是这份内容：本机的复制被别的工具搬到那台设备，又当成那边的新复制发了回来。不用再收，也不提示。
+        let previous = checking
+        checking = Task { [self] in
+            await previous?.value
+            let isHere = await configuration.isOnClipboard(event.fingerprint)
+            queue.async { [self] in
+                guard isRunning, record(id) != nil else { return }
+                isHere ? log("already on the clipboard, copied again on \(id)") : accept(event, draft, from: id, isNewest: true)
             }
         }
     }
 
-    /// 有了更新的复制：没传完的自动传输取消，用户点过的继续传。已经随事件收到的小内容仍然要记进历史。
-    private func supersede(before id: SyncTimestamp, byFiles: Bool) {
-        for transfer in Array(transfers.values) where !transfer.isRequested && transfer.draft.transferSize > 0 && transfer.event.id < id {
-            cancel(transfer)
+    /// - Parameter isNewest: 是不是最近的一次复制。不是的话只进历史。
+    private func accept(_ event: SyncClipEvent, _ draft: SyncClipDraft, from id: String, isNewest: Bool) {
+        if isNewest, draft.kind == .files { withdrawOffers(before: event.id) }
+        let transfer = SyncTransfer(event: event, draft: draft, peerID: id, deviceName: name(of: id), isRequested: false)
+        if draft.transferSize > 0, let lastLocal, lastLocal.fingerprint == event.fingerprint, draft.isCovered(by: lastLocal.content) {
+            deliver(lastLocal.content, transfer)
+        } else if draft.transferSize <= preferences.automaticLimit {
+            // 已经有更新的复制也照样接收，传完只进历史。
+            begin(transfer)
+        } else if isNewest {
+            offers[event.id] = SyncPendingOffer(event: event, draft: draft, peerID: id, offeredAt: SyncClock.now)
+            emitter.yield(.offer(SyncOffer(
+                id: event.id, deviceName: name(of: id), application: event.source.app, summary: draft.summary
+            )))
         }
-        if byFiles { for old in Array(offers.keys) where old < id { withdrawOffer(old) } }
+    }
+
+    /// 又复制了别的文件，之前等用户决定的就不用再问了。
+    private func withdrawOffers(before id: SyncTimestamp) {
+        for old in Array(offers.keys) where old < id { withdrawOffer(old) }
     }
 
     func withdrawOffer(_ id: SyncTimestamp) {
@@ -364,6 +391,7 @@ extension SyncEngine {
 
     private func begin(_ transfer: SyncTransfer) {
         transfers[transfer.event.id] = transfer
+        if transfer.draft.transferSize > 0 { log("receiving \(transfer.draft.transferSize) bytes from \(transfer.peerID)") }
         let stamp = Self.folderName(for: transfer.event)
         let (workspace, destination) = (incomingDirectory.appendingPathComponent(stamp), receivedDirectory.appendingPathComponent(stamp))
         let parts = transfer.draft.parts
@@ -417,13 +445,17 @@ extension SyncEngine {
     /// 走组网工具的中转时，开一条连接要两秒左右，不能等得太短。
     private func findLink(for transfer: SyncTransfer) {
         guard !transfer.isOver, transfer.link == nil else { return }
-        guard let peer = peers[transfer.peerID], let main = peer.main else {
+        let peer = peers[transfer.peerID]
+        let bulk = peer?.bulk.first { !$0.isClosed }
+        guard let main = peer?.main ?? bulk else {
             if transfer.waitingSince == nil { transfer.waitingSince = SyncClock.now }
             return report(transfer, .waiting)
         }
         transfer.waitingSince = nil
         report(transfer, .running)
-        if let bulk = peer.bulk.first(where: { !$0.isClosed }) { return use(bulk, for: transfer) }
+        // 不大的直接走传消息的连接，不用等另一条连上，也不用排在大文件后面。
+        if transfer.isSmall, bulk.map(isBusy) ?? true { return use(main, for: transfer) }
+        if let bulk { return use(bulk, for: transfer) }
         if main.isInitiator { openBulk(to: transfer.peerID) } else { send(.dial, on: main) }
         transfer.fallback?.cancel()
         let work = DispatchWorkItem { [weak self, weak transfer] in
@@ -450,7 +482,7 @@ extension SyncEngine {
         if !link.isInitiator || !link.didSendHello { acknowledgeBulk(link) }
         // 已经退回主连接的也换过来，把主连接让给小消息。还在准备的不能给：准备好以后它看到已经有连接，就不会再去要内容。
         for transfer in transfers.values
-        where transfer.peerID == id && !transfer.jobs.isEmpty && (transfer.link == nil || transfer.link === peer.main) {
+        where transfer.peerID == id && !transfer.jobs.isEmpty && !transfer.isSmall && (transfer.link == nil || transfer.link === peer.main) {
             use(link, for: transfer)
         }
     }
@@ -473,49 +505,66 @@ extension SyncEngine {
         transfer.link = link
         // 从已经收到的地方接着要；还在路上的旧数据按序号丢弃。
         transfer.nextRequest = transfer.nextArrival
-        transfer.inFlight = 0
-        pump(transfer)
+        transfer.pace.note(transfer.status.completed, at: SyncClock.now)
+        pump(link)
     }
 
-    private func pump(_ transfer: SyncTransfer) {
-        guard !transfer.isOver, let link = transfer.link, transfer.current < transfer.jobs.count else { return }
-        let blob = transfer.jobs[transfer.current].blob
-        let window = link.purpose == .bulk ? 16 : 1
-        while transfer.inFlight < window, transfer.nextRequest < blob.chunkCount {
-            send(.fetch(SyncFetch(blob: blob.id, index: transfer.nextRequest)), on: link)
-            transfer.nextRequest += 1
-            transfer.inFlight += 1
+    /// 在一条连接上接着要内容。最近的复制先传，更早的等它要完了再接着。
+    private func pump(_ link: SyncLink) {
+        guard !link.isClosed else { return }
+        let window = link.purpose == .bulk ? link.fetches.window : 1
+        for transfer in transfers.values.filter({ $0.link === link }).sorted(by: { $0.event.id > $1.event.id }) {
+            guard let blob = transfer.blob else { continue }
+            while transfer.nextRequest < blob.chunkCount {
+                guard link.fetches.pending.count + transfer.unwritten < window else { return }
+                send(.fetch(SyncFetch(blob: blob.id, index: transfer.nextRequest)), on: link)
+                link.fetches.ask(blob.id, transfer.nextRequest, at: SyncClock.now)
+                transfer.nextRequest += 1
+            }
         }
     }
 
+    private func transfer(taking blob: String, on link: SyncLink) -> SyncTransfer? {
+        transfers.values.first { $0.link === link && $0.blob?.id == blob }
+    }
+
     func receiveChunk(blob id: String, index: Int, sealed: Data?, on link: SyncLink) {
-        guard let transfer = transfers.values.first(where: { transfer in
-            transfer.link === link && transfer.current < transfer.jobs.count && transfer.jobs[transfer.current].blob.id == id
-        }), index == transfer.nextArrival else { return }
+        link.fetches.arrived(id, index, at: SyncClock.now)
+        guard let transfer = transfer(taking: id, on: link), index == transfer.nextArrival else { return pump(link) }
         guard let sealed else { return fail(transfer, SyncError.sourceUnavailable) }
-        transfer.nextArrival += 1
         let job = transfer.jobs[transfer.current]
+        transfer.nextArrival += 1
+        transfer.unwritten += 1
+        transfer.arrived += Int64(job.blob.chunkRange(index).count)
+        advance(transfer)
         files.async { [self] in
             do {
                 try job.sink.write(SyncBlobCipher.open(sealed, index: index, of: job.blob))
-                queue.async { self.didWrite(index, of: job.blob, transfer, on: link) }
+                queue.async { self.didWrite(index, of: job.blob, transfer) }
             } catch {
                 queue.async { self.fail(transfer, error) }
             }
         }
     }
 
-    private func didWrite(_ index: Int, of blob: SyncBlobReference, _ transfer: SyncTransfer, on link: SyncLink) {
+    /// 一块内容收到了一部分。慢线路上一块要收很久，等整块到了才动，看起来就像卡住了。
+    /// - Parameter frame: 这一帧总共多少字节。传消息的连接上正在收的也可能是别的消息，长度对得上才算。
+    func receivePartial(_ received: Int, of frame: Int, on link: SyncLink) {
+        guard let next = link.fetches.pending.first, let transfer = transfer(taking: next.blob, on: link),
+              let size = transfer.blob?.chunkRange(next.index).count, next.index == transfer.nextArrival, (size...size + 64).contains(frame)
+        else { return }
+        advance(transfer, partial: min(received, size))
+    }
+
+    private func didWrite(_ index: Int, of blob: SyncBlobReference, _ transfer: SyncTransfer) {
         guard !transfer.isOver else { return }
-        transfer.status.completed += Int64(blob.chunkRange(index).count)
-        if transfer.link === link { transfer.inFlight = max(0, transfer.inFlight - 1) }
-        guard index + 1 == blob.chunkCount else {
-            report(transfer, transfer.status.phase)
-            return pump(transfer)
+        transfer.unwritten -= 1
+        if index + 1 == blob.chunkCount {
+            transfer.current += 1
+            (transfer.nextRequest, transfer.nextArrival) = (0, 0)
+            if transfer.blob == nil { assemble(transfer, extra: [:]) }
         }
-        transfer.current += 1
-        (transfer.nextRequest, transfer.nextArrival, transfer.inFlight) = (0, 0, 0)
-        transfer.current < transfer.jobs.count ? pump(transfer) : assemble(transfer, extra: [:])
+        if let link = transfer.link { pump(link) }
     }
 
     /// 全部到齐，拼成一次复制交给界面层。
@@ -553,16 +602,34 @@ extension SyncEngine {
         }
     }
 
+    /// 同一份内容已经从别的渠道到了本机，正在传的就不用等了。
+    private func finishTransfers(of fingerprint: String, with content: SyncClipContent) {
+        for transfer in Array(transfers.values) where transfer.event.fingerprint == fingerprint && transfer.draft.isCovered(by: content) {
+            deliver(content, transfer)
+        }
+    }
+
     private func deliver(_ content: SyncClipContent, _ transfer: SyncTransfer) {
         guard !transfer.isOver else { return }
         transfer.isOver = true
+        transfer.fallback?.cancel()
         transfers[transfer.event.id] = nil
+        policy.didArrive(transfer.event.fingerprint, now: SyncClock.now)
         emitter.yield(.clip(SyncIncomingClip(
             id: transfer.event.id, fingerprint: transfer.event.fingerprint, content: content,
             deviceID: transfer.peerID, deviceName: name(of: transfer.peerID), application: transfer.event.source.app,
             wasRequested: transfer.isRequested
         )))
-        if !transfer.jobs.isEmpty { report(transfer, .finished) }
+        guard !transfer.jobs.isEmpty else { return }
+        let isEarly = transfer.blob != nil
+        report(transfer, .finished)
+        log("received \(transfer.draft.transferSize) bytes from \(transfer.peerID) in \(Int(SyncClock.now - transfer.startedAt)) s\(isEarly ? ", brought by another tool" : "")")
+        if isEarly {
+            let sinks = transfer.jobs.map(\.sink)
+            files.async { sinks.forEach { $0.discard() } }
+            release(transfer.link)
+        }
+        finishTransfers(of: transfer.event.fingerprint, with: content)
     }
 
     func cancel(_ transfer: SyncTransfer) { end(transfer, .cancelled) }
@@ -580,15 +647,31 @@ extension SyncEngine {
         let sinks = transfer.jobs.map(\.sink)
         files.async { sinks.forEach { $0.discard() } }
         report(transfer, phase)
-        // 已经要了的几块还在路上，线路慢时会占很久。没有别人在用就断开，下次再开一条。
-        if let link = transfer.link, link.purpose == .bulk, transfer.inFlight > 0, !isBusy(link) { link.close() }
+        if transfer.draft.transferSize > 0 {
+            log("stopped receiving from \(transfer.peerID) at \(transfer.status.completed) of \(transfer.draft.transferSize) bytes: \(phase)")
+        }
+        release(transfer.link)
+    }
+
+    /// 没传完就不要了。已经要了的几块还在路上，线路慢时会占很久：没有别人在用就断开，下次再开一条。
+    private func release(_ link: SyncLink?) {
+        guard let link else { return }
+        if link.purpose == .bulk, !link.fetches.pending.isEmpty, !isBusy(link) { link.close() } else { pump(link) }
+    }
+
+    /// 又收到了一些。断线后重新收的那一块不让进度往回走。
+    private func advance(_ transfer: SyncTransfer, partial: Int = 0) {
+        transfer.status.completed = max(transfer.status.completed, transfer.arrived + Int64(partial))
+        transfer.pace.note(transfer.status.completed, at: SyncClock.now)
+        report(transfer, transfer.status.phase)
     }
 
     /// 进度每秒最多报 10 次，状态变化立即报。
-    private func report(_ transfer: SyncTransfer, _ phase: SyncTransferStatus.Phase) {
+    func report(_ transfer: SyncTransfer, _ phase: SyncTransferStatus.Phase) {
         let now = SyncClock.now
         guard phase != transfer.status.phase || now - transfer.reportedAt >= 0.1 else { return }
         transfer.status.phase = phase
+        transfer.status.bytesPerSecond = phase == .running ? transfer.pace.bytesPerSecond(at: now) : nil
         transfer.reportedAt = now
         emitter.yield(.transfer(transfer.status))
     }

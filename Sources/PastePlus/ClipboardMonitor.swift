@@ -31,12 +31,16 @@ final class ClipboardCoordinator {
         let sourceApplicationName: String?
         let sourceApplicationBundleIdentifier: String?
         let playsSound: Bool
+        /// 内容其实来自哪台设备，见 `SyncController.share`。
+        var origin: Task<String?, Never>?
     }
     private var pendingIngestion: PendingIngestion?
     /// 系统剪贴板。调试实例可以换成自己的独立剪贴板。
     let pasteboard: NSPasteboard
     private var lastChangeCount: Int
     private var lastOwnWrite = -Double.infinity
+    /// 最近一次从历史粘贴等只在本机使用的写入。
+    private var localWrite: (payload: ClipboardPayload, changeCount: Int)?
     private var nextMaintenanceAt = Date().addingTimeInterval(24 * 60 * 60)
 
     private static let pollInterval: TimeInterval = 0.3
@@ -255,9 +259,11 @@ final class ClipboardCoordinator {
 
     private func didWrite(_ written: ClipboardPayload?, policy: ClipboardWritePolicy) {
         lastOwnWrite = SyncClock.now
+        localWrite = nil
         switch policy {
         case .ignore:
             lastChangeCount = pasteboard.changeCount
+            if let written, SyncController.shared.tracksClipboard { localWrite = (written, lastChangeCount) }
         case .share:
             lastChangeCount = pasteboard.changeCount
             if let written { share(written, application: "PastePlus", presence: .acting) }
@@ -287,6 +293,12 @@ final class ClipboardCoordinator {
     /// 马上处理还没看到的变化，不等下一次轮询。
     func checkNow() { poll() }
 
+    /// 剪贴板上现在是从历史粘贴等写进去的内容时，返回它。这些不会发给其他设备，但别的工具照样会搬过去。
+    var unsharedContent: SyncClipContent? {
+        guard let localWrite, localWrite.changeCount == pasteboard.changeCount else { return nil }
+        return ClipboardSyncContent.outgoing(localWrite.payload, from: pasteboard)
+    }
+
     /// 这台电脑上的人刚才在做什么。只看系统记录的输入时刻，不需要任何权限，也不知道按了哪个键。
     private static func presence() -> SyncPresence {
         #if PASTEPLUS_DEBUG_TOOLS
@@ -298,7 +310,8 @@ final class ClipboardCoordinator {
         return secondsSinceInput() <= 2 ? .present : .away
     }
 
-    private static func secondsSinceInput() -> TimeInterval { CGEventType(rawValue: ~0).map(secondsSince) ?? 0 }
+    /// 多久没有人动过这台电脑。
+    static func secondsSinceInput() -> TimeInterval { CGEventType(rawValue: ~0).map(secondsSince) ?? 0 }
 
     private static func secondsSince(_ event: CGEventType) -> TimeInterval {
         #if PASTEPLUS_DEBUG_TOOLS
@@ -335,10 +348,12 @@ final class ClipboardCoordinator {
     }
 
     /// 把本机的复制交给其他设备。`payload` 必须就是剪贴板上现在的内容。
-    private func share(_ payload: ClipboardPayload, application: String?, presence: SyncPresence? = nil) {
-        guard SyncController.shared.tracksClipboard else { return }
+    /// - Returns: 内容其实来自哪台设备，见 `SyncController.share`。
+    @discardableResult
+    private func share(_ payload: ClipboardPayload, application: String?, presence: SyncPresence? = nil) -> Task<String?, Never>? {
+        guard SyncController.shared.tracksClipboard else { return nil }
         let isFromElsewhere = pasteboard.availableType(from: [Self.remoteClipboardType]) != nil
-        SyncController.shared.share(
+        return SyncController.shared.share(
             ClipboardSyncContent.outgoing(payload, from: pasteboard),
             changeCount: lastChangeCount,
             presence: presence ?? (isFromElsewhere ? .away : Self.presence()),
@@ -355,12 +370,13 @@ final class ClipboardCoordinator {
         sourceApplicationBundleIdentifier: String?,
         playsSound: Bool
     ) {
-        share(shared ?? payload, application: sourceApplicationName)
+        let origin = share(shared ?? payload, application: sourceApplicationName)
         enqueueClipboardPayload(
             payload,
             sourceApplicationName: sourceApplicationName,
             sourceApplicationBundleIdentifier: sourceApplicationBundleIdentifier,
-            playsSound: playsSound
+            playsSound: playsSound,
+            origin: origin
         )
     }
 
@@ -378,6 +394,7 @@ final class ClipboardCoordinator {
         guard changeCount != lastChangeCount else { return }
         // Always advance while paused so resume never ingests the last paused copy.
         lastChangeCount = changeCount
+        localWrite = nil
         guard !appState.settings.isMonitoringPaused else { return }
         guard pasteboard.availableType(from: Self.sensitiveTypes) == nil else { return }
 
@@ -658,13 +675,15 @@ final class ClipboardCoordinator {
         _ payload: ClipboardPayload,
         sourceApplicationName: String?,
         sourceApplicationBundleIdentifier: String?,
-        playsSound: Bool
+        playsSound: Bool,
+        origin: Task<String?, Never>? = nil
     ) {
         let pending = PendingIngestion(
             payload: payload,
             sourceApplicationName: sourceApplicationName,
             sourceApplicationBundleIdentifier: sourceApplicationBundleIdentifier,
-            playsSound: playsSound
+            playsSound: playsSound,
+            origin: origin
         )
         if ingestionTask != nil {
             // Coalesce to the newest clipboard value.  This bounds retained payload data to
@@ -687,10 +706,12 @@ final class ClipboardCoordinator {
             var next: PendingIngestion? = first
             while let item = next, !Task.isCancelled {
                 guard let self, let appState = self.appState else { return }
+                // 远程桌面之类的工具把别的电脑上复制的内容搬到这里时，正在用的应用并不是来源。
+                let origin = await SyncController.settle(item.origin)
                 let inserted = await appState.insertClipboardPayload(
                     item.payload,
-                    sourceApplicationName: item.sourceApplicationName,
-                    sourceApplicationBundleIdentifier: item.sourceApplicationBundleIdentifier
+                    sourceApplicationName: origin ?? item.sourceApplicationName,
+                    sourceApplicationBundleIdentifier: origin == nil ? item.sourceApplicationBundleIdentifier : nil
                 )
                 if item.playsSound, inserted != nil {
                     SoundFeedbackManager.shared.play(.clipboardCopy)

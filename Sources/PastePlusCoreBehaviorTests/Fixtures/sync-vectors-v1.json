@@ -639,6 +639,12 @@
       "wall" : 1766500040000
     },
     {
+      "expect" : "",
+      "fingerprint" : "t0",
+      "now" : 130.1,
+      "op" : "arrive"
+    },
+    {
       "expect" : "write",
       "fingerprint" : "t2",
       "id" : "1766500131000-0000-00000000000000bb",
@@ -699,7 +705,7 @@
       "op" : "remote"
     },
     {
-      "expect" : "write",
+      "expect" : "again",
       "fingerprint" : "i8x8.1",
       "id" : "1766500198000-0001-00000000000000bb",
       "now" : 193,
@@ -718,6 +724,12 @@
       "id" : "1766500213000-0000-00000000000000bb",
       "now" : 213,
       "op" : "remote"
+    },
+    {
+      "expect" : "",
+      "fingerprint" : "t1",
+      "now" : 213.1,
+      "op" : "arrive"
     },
     {
       "expect" : "send:1766500274000-0000-00000000000000aa",
@@ -802,6 +814,12 @@
       "wall" : 1766500478200
     },
     {
+      "expect" : "",
+      "fingerprint" : "f0.2",
+      "now" : 478.3,
+      "op" : "arrive"
+    },
+    {
       "expect" : "write",
       "fingerprint" : "t3",
       "id" : "1766500493160-0002-00000000000000bb",
@@ -882,6 +900,12 @@
       "op" : "local",
       "presence" : 1,
       "wall" : 1766500635600
+    },
+    {
+      "expect" : "",
+      "fingerprint" : "t0",
+      "now" : 635.7000000000002,
+      "op" : "arrive"
     },
     {
       "expect" : "send:1766500646600-0000-00000000000000aa",
@@ -968,6 +992,12 @@
       "wall" : 1766500735000
     },
     {
+      "expect" : "",
+      "fingerprint" : "f0.2",
+      "now" : 735.1000000000003,
+      "op" : "arrive"
+    },
+    {
       "expect" : "duplicate",
       "fingerprint" : "i8x8.1",
       "id" : "1766500591400-0002-00000000000000bb",
@@ -1035,7 +1065,7 @@
       "wall" : 1766500882200
     },
     {
-      "expect" : "write",
+      "expect" : "again",
       "fingerprint" : "t2",
       "id" : "1766500893160-0002-00000000000000bb",
       "now" : 893.2000000000003,
@@ -1048,6 +1078,12 @@
       "op" : "local",
       "presence" : 2,
       "wall" : 1766500893400
+    },
+    {
+      "expect" : "",
+      "fingerprint" : "f1.2",
+      "now" : 893.5000000000003,
+      "op" : "arrive"
     },
     {
       "expect" : "skip:carriedByAnotherTool",
@@ -1135,6 +1171,12 @@
       "wall" : 1766501086600
     },
     {
+      "expect" : "",
+      "fingerprint" : "t66",
+      "now" : 1086.7000000000003,
+      "op" : "arrive"
+    },
+    {
       "expect" : "write",
       "fingerprint" : "t1",
       "id" : "1766501095560-0001-00000000000000bb",
@@ -1215,6 +1257,12 @@
       "id" : "1766501346800-0002-00000000000000bb",
       "now" : 1341.8000000000004,
       "op" : "remote"
+    },
+    {
+      "expect" : "",
+      "fingerprint" : "i8x8.1",
+      "now" : 1341.9000000000003,
+      "op" : "arrive"
     },
     {
       "expect" : "send:1766501346800-0003-00000000000000aa",
@@ -1303,6 +1351,12 @@
       "op" : "remote"
     },
     {
+      "expect" : "",
+      "fingerprint" : "t2",
+      "now" : 1450.1000000000004,
+      "op" : "arrive"
+    },
+    {
       "expect" : "send:1766501511000-0000-00000000000000aa",
       "fingerprint" : "i8x8.2",
       "now" : 1511.0000000000005,
@@ -1388,6 +1442,12 @@
       "wall" : 1766501717200
     },
     {
+      "expect" : "",
+      "fingerprint" : "t1",
+      "now" : 1717.3000000000004,
+      "op" : "arrive"
+    },
+    {
       "expect" : "write",
       "fingerprint" : "t100",
       "id" : "1766501726160-0000-00000000000000bb",
@@ -1469,6 +1529,12 @@
       "id" : "1766501944240-0002-00000000000000bb",
       "now" : 1944.2000000000005,
       "op" : "remote"
+    },
+    {
+      "expect" : "",
+      "fingerprint" : "t1",
+      "now" : 1944.3000000000004,
+      "op" : "arrive"
     },
     {
       "expect" : "skip:carriedByAnotherTool",
@@ -1555,6 +1621,12 @@
       "op" : "remote"
     },
     {
+      "expect" : "",
+      "fingerprint" : "f1.2",
+      "now" : 2120.9000000000005,
+      "op" : "arrive"
+    },
+    {
       "expect" : "send:1766502124800-0000-00000000000000aa",
       "fingerprint" : "t0",
       "now" : 2124.8000000000006,
@@ -1637,6 +1709,12 @@
       "op" : "local",
       "presence" : 1,
       "wall" : 1766502273800
+    },
+    {
+      "expect" : "",
+      "fingerprint" : "t1",
+      "now" : 2273.9000000000005,
+      "op" : "arrive"
     },
     {
       "expect" : "skip:carriedByAnotherTool",
@@ -1723,6 +1801,12 @@
       "op" : "remote"
     },
     {
+      "expect" : "",
+      "fingerprint" : "t143",
+      "now" : 2466.1000000000004,
+      "op" : "arrive"
+    },
+    {
       "expect" : "duplicate",
       "fingerprint" : "t3",
       "id" : "1766500969400-0000-00000000000000bb",
@@ -1802,6 +1886,12 @@
       "id" : "1766502610000-0001-00000000000000bb",
       "now" : 2605.0000000000005,
       "op" : "remote"
+    },
+    {
+      "expect" : "",
+      "fingerprint" : "t0",
+      "now" : 2605.1000000000004,
+      "op" : "arrive"
     },
     {
       "expect" : "skip:carriedByAnotherTool",
@@ -1884,6 +1974,12 @@
       "id" : "1766500290000-0002-00000000000000bb",
       "now" : 2789.4,
       "op" : "remote"
+    },
+    {
+      "expect" : "",
+      "fingerprint" : "t1",
+      "now" : 2789.5,
+      "op" : "arrive"
     },
     {
       "expect" : "send:1766502804400-0000-00000000000000aa",
@@ -1972,6 +2068,12 @@
       "wall" : 1766503007600
     },
     {
+      "expect" : "",
+      "fingerprint" : "t176",
+      "now" : 3007.7,
+      "op" : "arrive"
+    },
+    {
       "expect" : "skip:carriedByAnotherTool",
       "fingerprint" : "f0.2",
       "now" : 3016.6,
@@ -2058,6 +2160,12 @@
       "wall" : 1766503185799
     },
     {
+      "expect" : "",
+      "fingerprint" : "i8x8.2",
+      "now" : 3185.8999999999996,
+      "op" : "arrive"
+    },
+    {
       "expect" : "send:1766503186799-0000-00000000000000aa",
       "fingerprint" : "t188",
       "now" : 3186.7999999999997,
@@ -2141,6 +2249,12 @@
       "op" : "remote"
     },
     {
+      "expect" : "",
+      "fingerprint" : "i8x8.2",
+      "now" : 3406.2999999999993,
+      "op" : "arrive"
+    },
+    {
       "expect" : "historyOnly",
       "fingerprint" : "i8x8.0",
       "id" : "1766503286399-0000-00000000000000bb",
@@ -2183,7 +2297,7 @@
       "op" : "remote"
     },
     {
-      "expect" : "historyOnly",
+      "expect" : "original",
       "fingerprint" : "i8x8.2",
       "id" : "1766503421399-0002-00000000000000bb",
       "now" : 3541.399999999999,
@@ -2218,6 +2332,12 @@
       "id" : "1766503571399-0000-00000000000000bb",
       "now" : 3566.399999999999,
       "op" : "remote"
+    },
+    {
+      "expect" : "",
+      "fingerprint" : "i8x8.2",
+      "now" : 3566.499999999999,
+      "op" : "arrive"
     },
     {
       "expect" : "write",
@@ -2306,6 +2426,12 @@
       "op" : "remote"
     },
     {
+      "expect" : "",
+      "fingerprint" : "i8x8.2",
+      "now" : 3776.499999999999,
+      "op" : "arrive"
+    },
+    {
       "expect" : "send:1766503780399-0000-00000000000000aa",
       "fingerprint" : "i8x8.0",
       "now" : 3780.399999999999,
@@ -2368,7 +2494,7 @@
       "op" : "remote"
     },
     {
-      "expect" : "write",
+      "expect" : "again",
       "fingerprint" : "f1.1",
       "id" : "1766503871439-0001-00000000000000bb",
       "now" : 3871.399999999999,
@@ -2388,6 +2514,12 @@
       "id" : "1766503752599-0000-00000000000000bb",
       "now" : 3872.599999999999,
       "op" : "remote"
+    },
+    {
+      "expect" : "",
+      "fingerprint" : "t231",
+      "now" : 3872.699999999999,
+      "op" : "arrive"
     },
     {
       "expect" : "skip:carriedByAnotherTool",
@@ -2474,6 +2606,12 @@
       "op" : "remote"
     },
     {
+      "expect" : "",
+      "fingerprint" : "t0",
+      "now" : 4056.699999999999,
+      "op" : "arrive"
+    },
+    {
       "expect" : "send:1766504066599-0000-00000000000000aa",
       "fingerprint" : "i8x8.0",
       "now" : 4066.599999999999,
@@ -2557,7 +2695,13 @@
       "op" : "remote"
     },
     {
-      "expect" : "write",
+      "expect" : "",
+      "fingerprint" : "t253",
+      "now" : 4306.899999999999,
+      "op" : "arrive"
+    },
+    {
+      "expect" : "again",
       "fingerprint" : "t0",
       "id" : "1766504336839-0000-00000000000000bb",
       "now" : 4336.799999999998,
@@ -2638,6 +2782,12 @@
       "op" : "local",
       "presence" : 1,
       "wall" : 1766504570199
+    },
+    {
+      "expect" : "",
+      "fingerprint" : "t3",
+      "now" : 4570.299999999998,
+      "op" : "arrive"
     },
     {
       "expect" : "skip:carriedByAnotherTool",
@@ -2723,6 +2873,12 @@
       "op" : "remote"
     },
     {
+      "expect" : "",
+      "fingerprint" : "i8x8.1",
+      "now" : 4807.499999999998,
+      "op" : "arrive"
+    },
+    {
       "expect" : "skip:carriedByAnotherTool",
       "fingerprint" : "i8x8.0",
       "now" : 4818.399999999998,
@@ -2804,6 +2960,12 @@
       "wall" : 1766504914599
     },
     {
+      "expect" : "",
+      "fingerprint" : "f1.0",
+      "now" : 4914.699999999998,
+      "op" : "arrive"
+    },
+    {
       "expect" : "send:1766504914799-0000-00000000000000aa",
       "fingerprint" : "t3",
       "now" : 4914.799999999997,
@@ -2842,7 +3004,7 @@
       "op" : "remote"
     },
     {
-      "expect" : "historyOnly",
+      "expect" : "original",
       "fingerprint" : "t1",
       "id" : "1766504937799-0002-00000000000000bb",
       "now" : 5057.799999999997,
@@ -2884,6 +3046,12 @@
       "op" : "local",
       "presence" : 1,
       "wall" : 1766505122799
+    },
+    {
+      "expect" : "",
+      "fingerprint" : "t297",
+      "now" : 5122.899999999998,
+      "op" : "arrive"
     },
     {
       "expect" : "write",
@@ -2971,6 +3139,12 @@
       "op" : "local",
       "presence" : 2,
       "wall" : 1766505138499
+    },
+    {
+      "expect" : "",
+      "fingerprint" : "burst308",
+      "now" : 5138.599999999998,
+      "op" : "arrive"
     },
     {
       "expect" : "send:1766505138999-0000-00000000000000aa",
@@ -3061,6 +3235,12 @@
       "wall" : 1766505143999
     },
     {
+      "expect" : "",
+      "fingerprint" : "burst319",
+      "now" : 5144.099999999998,
+      "op" : "arrive"
+    },
+    {
       "expect" : "send:1766505144499-0000-00000000000000aa",
       "fingerprint" : "burst320",
       "now" : 5144.499999999997,
@@ -3147,6 +3327,12 @@
       "op" : "local",
       "presence" : 2,
       "wall" : 1766505149499
+    },
+    {
+      "expect" : "",
+      "fingerprint" : "burst330",
+      "now" : 5149.599999999998,
+      "op" : "arrive"
     },
     {
       "expect" : "send:1766505149999-0000-00000000000000aa",
@@ -3237,6 +3423,12 @@
       "wall" : 1766505154999
     },
     {
+      "expect" : "",
+      "fingerprint" : "burst341",
+      "now" : 5155.099999999998,
+      "op" : "arrive"
+    },
+    {
       "expect" : "skip:paused",
       "fingerprint" : "burst342",
       "now" : 5155.499999999997,
@@ -3325,6 +3517,12 @@
       "wall" : 1766505209999
     },
     {
+      "expect" : "",
+      "fingerprint" : "f0.2",
+      "now" : 5210.099999999998,
+      "op" : "arrive"
+    },
+    {
       "expect" : "write",
       "fingerprint" : "i8x8.2",
       "id" : "1766505210159-0000-00000000000000bb",
@@ -3407,6 +3605,12 @@
       "op" : "remote"
     },
     {
+      "expect" : "",
+      "fingerprint" : "i8x8.0",
+      "now" : 5421.299999999997,
+      "op" : "arrive"
+    },
+    {
       "expect" : "write",
       "fingerprint" : "f0.0",
       "id" : "1766505430199-0002-00000000000000bb",
@@ -3487,6 +3691,12 @@
       "op" : "local",
       "presence" : 2,
       "wall" : 1766505517399
+    },
+    {
+      "expect" : "",
+      "fingerprint" : "t0",
+      "now" : 5517.499999999997,
+      "op" : "arrive"
     },
     {
       "expect" : "skip:carriedByAnotherTool",
@@ -3573,6 +3783,12 @@
       "wall" : 1766505694799
     },
     {
+      "expect" : "",
+      "fingerprint" : "i8x8.0",
+      "now" : 5694.899999999997,
+      "op" : "arrive"
+    },
+    {
       "expect" : "write",
       "fingerprint" : "t2",
       "id" : "1766505729799-0002-00000000000000bb",
@@ -3653,6 +3869,12 @@
       "id" : "1766505906799-0001-00000000000000bb",
       "now" : 5901.7999999999965,
       "op" : "remote"
+    },
+    {
+      "expect" : "",
+      "fingerprint" : "i8x8.1",
+      "now" : 5901.899999999997,
+      "op" : "arrive"
     },
     {
       "expect" : "skip:unchanged",
@@ -3738,6 +3960,12 @@
       "op" : "remote"
     },
     {
+      "expect" : "",
+      "fingerprint" : "f0.0",
+      "now" : 6024.099999999997,
+      "op" : "arrive"
+    },
+    {
       "expect" : "write",
       "fingerprint" : "t1",
       "id" : "1766506025039-0001-00000000000000bb",
@@ -3817,6 +4045,12 @@
       "op" : "local",
       "presence" : 2,
       "wall" : 1766506256199
+    },
+    {
+      "expect" : "",
+      "fingerprint" : "t418",
+      "now" : 6256.2999999999965,
+      "op" : "arrive"
     },
     {
       "expect" : "send:1766506260199-0000-00000000000000aa",
@@ -3901,6 +4135,12 @@
       "op" : "remote"
     },
     {
+      "expect" : "",
+      "fingerprint" : "t429",
+      "now" : 6357.499999999996,
+      "op" : "arrive"
+    },
+    {
       "expect" : "send:1766506361399-0000-00000000000000aa",
       "fingerprint" : "t2",
       "now" : 6361.399999999996,
@@ -3981,6 +4221,12 @@
       "id" : "1766506541799-0002-00000000000000bb",
       "now" : 6536.799999999996,
       "op" : "remote"
+    },
+    {
+      "expect" : "",
+      "fingerprint" : "t440",
+      "now" : 6536.899999999996,
+      "op" : "arrive"
     },
     {
       "expect" : "send:1766506547799-0000-00000000000000aa",
@@ -4064,6 +4310,12 @@
       "op" : "local",
       "presence" : 0,
       "wall" : 1766506658799
+    },
+    {
+      "expect" : "",
+      "fingerprint" : "t2",
+      "now" : 6658.899999999996,
+      "op" : "arrive"
     },
     {
       "expect" : "write",
@@ -4150,6 +4402,12 @@
       "wall" : 1766506812999
     },
     {
+      "expect" : "",
+      "fingerprint" : "i8x8.1",
+      "now" : 6813.099999999996,
+      "op" : "arrive"
+    },
+    {
       "expect" : "skip:carriedByAnotherTool",
       "fingerprint" : "t463",
       "now" : 6827.999999999995,
@@ -4228,6 +4486,12 @@
       "op" : "local",
       "presence" : 1,
       "wall" : 1766506937199
+    },
+    {
+      "expect" : "",
+      "fingerprint" : "f1.1",
+      "now" : 6937.299999999996,
+      "op" : "arrive"
     },
     {
       "expect" : "send:1766506938199-0000-00000000000000aa",
@@ -4314,6 +4578,12 @@
       "op" : "remote"
     },
     {
+      "expect" : "",
+      "fingerprint" : "f1.0",
+      "now" : 7107.299999999996,
+      "op" : "arrive"
+    },
+    {
       "expect" : "send:1766507168199-0000-00000000000000aa",
       "fingerprint" : "t485",
       "now" : 7168.199999999995,
@@ -4394,6 +4664,12 @@
       "id" : "1766507363799-0001-00000000000000bb",
       "now" : 7363.799999999995,
       "op" : "remote"
+    },
+    {
+      "expect" : "",
+      "fingerprint" : "f0.0",
+      "now" : 7363.899999999995,
+      "op" : "arrive"
     },
     {
       "expect" : "send:1766507424799-0000-00000000000000aa",

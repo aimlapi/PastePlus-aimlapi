@@ -105,8 +105,13 @@ internal sealed class SyncLink
     public bool DidSendHello { get; set; }
     public bool IsRegistered { get; set; }
 
+    /// <summary>在这条连接上要过的内容。</summary>
+    public SyncFetchQueue Fetches { get; } = new();
+
     public Action<SyncLink>? OnOpen { get; set; }
     public Action<SyncLink, SyncFrame>? OnFrame { get; set; }
+    /// <summary>一帧大数据收到了一部分：已经到的字节数、整帧的字节数。</summary>
+    public Action<SyncLink, int, int>? OnPartial { get; set; }
     public Action<SyncLink, SyncError>? OnClose { get; set; }
 
     /// <summary>对方的 IP，不带网卡后缀。</summary>
@@ -208,7 +213,7 @@ internal sealed class SyncLink
         _session?.Sending.Dispose();
         _session?.Receiving.Dispose();
         var handler = OnClose;
-        (OnOpen, OnFrame, OnClose) = (null, null, null);
+        (OnOpen, OnFrame, OnPartial, OnClose) = (null, null, null, null);
         handler?.Invoke(this, reason);
     }
 
@@ -313,6 +318,7 @@ internal sealed class SyncLink
 
     private async Task<bool> FillAsync(Socket socket, Memory<byte> buffer)
     {
+        var total = buffer.Length;
         while (buffer.Length > 0)
         {
             var got = await socket.ReceiveAsync(buffer, SocketFlags.None, _closed.Token).ConfigureAwait(false);
@@ -320,7 +326,12 @@ internal sealed class SyncLink
             buffer = buffer[got..];
             if (buffer.Length < SmallFrame || SyncClock.Now - _lastPart < 0.3) continue;
             _lastPart = SyncClock.Now;
-            _queue.Post(() => DidReceive(isLarge: true));
+            var received = total - buffer.Length;
+            _queue.Post(() =>
+            {
+                DidReceive(isLarge: true);
+                OnPartial?.Invoke(this, received, total);
+            });
         }
         return true;
     }

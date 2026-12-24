@@ -76,6 +76,7 @@ internal static class PanelControls
         public const string Document = "\uE8A5";    // mac doc（收到的文件）
         public const string Completed = "\uE930";   // mac checkmark.circle
         public const string Pause = "\uE769";       // mac pause.circle
+        public const string Lock = "\uE72E";        // mac lock.fill（还没传完的内容）
     }
 
     /// <summary>

@@ -426,7 +426,16 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
         incoming.id = id
         if incoming.imagePath == nil { incoming.imagePath = existing?.imagePath }
         if incoming.lastUsedAt == nil { incoming.lastUsedAt = existing?.lastUsedAt }
-        if let existing { incoming.favoritedAt = existing.favoritedAt }
+        if let existing {
+            incoming.favoritedAt = existing.favoritedAt
+            // 从其他设备收到的内容按复制的时间入库，传完时可能已经有更近的一次复制。
+            incoming.createdAt = max(incoming.createdAt, existing.createdAt)
+            // 这次看不出来源，就还记着上次的。
+            if incoming.sourceApplicationName == nil, incoming.sourceApplicationBundleIdentifier == nil {
+                incoming.sourceApplicationName = existing.sourceApplicationName
+                incoming.sourceApplicationBundleIdentifier = existing.sourceApplicationBundleIdentifier
+            }
+        }
         if incoming.ocrText == nil { incoming.ocrText = existing?.ocrText }
         if incoming.ocrIndexedAt == nil { incoming.ocrIndexedAt = existing?.ocrIndexedAt }
         try validateIncomingRecord(incoming, limits: limits)

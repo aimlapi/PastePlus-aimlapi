@@ -18,6 +18,8 @@ public final class SyncEngine: @unchecked Sendable {
         public var log: @Sendable (String) -> Void = { _ in }
         /// 清理收到的文件之前问一声：哪些还要留着，例如收藏了的。暂时说不准就返回 nil。
         public var filesToKeep: @Sendable () async -> [URL]? = { [] }
+        /// 接收之前问一声：剪贴板上是不是已经有这份内容了。参数是内容指纹。
+        public var isOnClipboard: @Sendable (String) async -> Bool = { _ in false }
 
         package var port: UInt16 = SyncProtocol.defaultPort
         package var timing = Timing()
@@ -25,6 +27,8 @@ public final class SyncEngine: @unchecked Sendable {
         package var isLoopbackOnly = false
         /// 只在测试里关闭：不告诉其他设备自己的地址，让它们只能走指定的线路。
         package var sharesAddresses = true
+        /// 只在测试里指定：多大以内的内容随事件一起发。平时看线路决定。
+        package var inlineBudget: Int?
 
         public init(directory: URL, secrets: SyncSecretStore, deviceName: String, host: String, preferences: SyncPreferences = .init()) {
             self.directory = directory
@@ -49,12 +53,16 @@ public final class SyncEngine: @unchecked Sendable {
         package var bulkIdle: TimeInterval = 60
         /// 等专门传大内容的连接，最多等多久。
         package var bulkPatience: TimeInterval = 5
+        /// 传到一半对方离线了，最多等它多久。
+        package var transferPatience: TimeInterval = SyncEngine.contentLifetime
         package var pairingWindow: TimeInterval = 300
         package var receivedFiles: TimeInterval = 7 * 24 * 3600
     }
 
     /// 断线期间的复制，超过这个时间就不再补写。
     static let catchUpWindow: TimeInterval = 600
+    /// 复制过的文件，其他设备在这段时间里随时可以来取。
+    package static let contentLifetime: TimeInterval = 24 * 3600
 
     public let events: AsyncStream<SyncEvent>
     let emitter: AsyncStream<SyncEvent>.Continuation
@@ -79,6 +87,12 @@ public final class SyncEngine: @unchecked Sendable {
     var outgoing = SyncOutgoingStore()
     var transfers: [SyncTimestamp: SyncTransfer] = [:]
     var offers: [SyncTimestamp: SyncPendingOffer] = [:]
+    /// 当前内容如果是其他设备复制的，这里记着是哪一次。
+    var currentArrival: SyncClipEvent?
+    /// 本机剪贴板上最近一次出现的内容。文件不记：别的工具搬来的可能只是个空壳。
+    var lastLocal: SyncLocalClip?
+    /// 收到的复制一份一份来，不打乱先后。
+    var checking: Task<Void, Never>?
     lazy var transport = SyncTransport(engine: self)
 
     private var nextLinkNumber = 0
@@ -206,6 +220,7 @@ public final class SyncEngine: @unchecked Sendable {
         policy = SyncRelayPolicy(device: vault.identity.id, latest: vault.state.latest)
         manualEndpoints = []
         outgoing = SyncOutgoingStore()
+        (currentArrival, lastLocal) = (nil, nil)
         issues.removeAll { $0 != .removed && $0 != .outdatedCode }
         saveNow()
         emitStatus()
@@ -293,6 +308,8 @@ public final class SyncEngine: @unchecked Sendable {
         if let link = peers[id]?.main { reject(link, .removed) }
         peers[id]?.close()
         peers[id] = nil
+        for transfer in Array(transfers.values) where transfer.peerID == id { cancel(transfer) }
+        for (offer, pending) in offers where pending.peerID == id { withdrawOffer(offer) }
     }
 
     // MARK: - 存盘与状态
@@ -334,13 +351,9 @@ public final class SyncEngine: @unchecked Sendable {
         status.port = transport.port
         status.addresses = ownEndpoints.map(\.host)
         status.devices = vault.state.devices.map { record in
-            let connection: SyncDeviceStatus.Connection = if let link = peers[record.id]?.main {
-                SyncAddress.kind(of: link.remoteHost ?? "") == .overlay ? .overlay : .lan
-            } else {
-                .offline
-            }
-            return SyncDeviceStatus(
-                id: record.id, name: record.name, platform: record.platform, connection: connection,
+            SyncDeviceStatus(
+                id: record.id, name: record.name, platform: record.platform,
+                connection: peers[record.id]?.main.map { SyncAddress.route(to: $0.remoteHost ?? "") } ?? .offline,
                 lastSeen: vault.state.lastSeen[record.id].map { Date(timeIntervalSince1970: Double($0) / 1000) }
             )
         }
@@ -421,9 +434,11 @@ public final class SyncEngine: @unchecked Sendable {
                     probe(link, of: peer)
                 }
             }
-            let doubt = configuration.timing.doubt
-            if peer.main?.hasBeenSilent(for: doubt) == true, !peer.isTransferring(within: doubt) { dial(peer.id) }
+            let timing = configuration.timing
+            if peer.main?.hasBeenSilent(for: timing.doubt) == true, !peer.isTransferring(within: timing.probe) { dial(peer.id) }
         }
+        // 一直没有数据进来时，也要让界面上的速度跟着降下来。
+        for transfer in transfers.values where transfer.status.phase == .running && transfer.draft.transferSize > 0 { report(transfer, .running) }
         // 用恢复码加入后还没找到任何设备：附近有的话隔一会儿再试一次。
         if vault.state.devices.isEmpty { transport.evaluateServices() }
         expireOutgoing(now: now)
@@ -431,10 +446,11 @@ public final class SyncEngine: @unchecked Sendable {
     }
 
     /// 传大内容的连接上一直有数据时，不因为传消息的连接安静就当成离线。反过来不行：内容卡住了要换一条接着传。
+    /// 中转线路挤满时，两次收到数据可能隔十几秒，所以多看一段时间。
     func probe(_ link: SyncLink, of peer: SyncPeer) {
         let patience = configuration.timing.probe
         link.probe(timeout: patience) { [weak peer, weak link] in
-            peer?.main === link && peer?.isTransferring(within: patience) == true
+            peer?.main === link && peer?.isTransferring(within: patience * 2) == true
         }
     }
 

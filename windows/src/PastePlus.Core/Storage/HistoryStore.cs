@@ -226,7 +226,14 @@ public sealed partial class HistoryStore : IDisposable
                 FavoritedAt = existing?.FavoritedAt ?? record.FavoritedAt,
                 OcrText = record.OcrText ?? existing?.OcrText,
                 OcrIndexedAt = record.OcrIndexedAt ?? existing?.OcrIndexedAt,
+                // 从其他设备收到的内容按复制的时间入库，传完时可能已经有更近的一次复制。
+                CreatedAt = existing?.CreatedAt > record.CreatedAt ? existing.CreatedAt : record.CreatedAt,
             };
+            // 这次看不出来源，就还记着上次的。
+            if (existing is not null && incoming is { SourceName: null, SourceBundle: null })
+            {
+                incoming = incoming with { SourceName = existing.SourceName, SourceBundle = existing.SourceBundle };
+            }
             var textBytes = Encoding.UTF8.GetByteCount(incoming.Text ?? "");
             if (textBytes > limits.MaximumTextItemBytes) throw new ArgumentException("文本超过单条上限");
             var snapshot = rawSnapshot is { Length: > 0 } ? rawSnapshot : null;

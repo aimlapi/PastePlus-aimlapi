@@ -86,12 +86,8 @@ struct HistoryPanelView: View {
             .onChange(of: model.deleteConfirmation != nil) {
                 updateAutoHideSuspension()
             }
-            .onChange(of: appState.records) {
-                model.rebuildDisplayedRecords(isPanelVisible: isPanelVisible)
-                if isPanelVisible {
-                    model.ensureValidSelection()
-                }
-            }
+            .onChange(of: appState.records) { model.historyDataChanged(isPanelVisible: isPanelVisible) }
+            .onChange(of: appState.incomingItems) { model.historyDataChanged(isPanelVisible: isPanelVisible) }
             .onChange(of: appState.todos) { model.sourceDataChanged(isPanelVisible: isPanelVisible) }
             .onChange(of: appState.qrCodes) { model.sourceDataChanged(isPanelVisible: isPanelVisible) }
             .onChange(of: appState.historyRevision) {
@@ -118,12 +114,7 @@ struct HistoryPanelView: View {
                 idleReclaimTask?.cancel()
                 idleReclaimTask = nil
             }
-            .onChange(of: appState.groups) {
-                model.rebuildDisplayedRecords(isPanelVisible: isPanelVisible)
-                if isPanelVisible {
-                    model.ensureValidSelection()
-                }
-            }
+            .onChange(of: appState.groups) { model.historyDataChanged(isPanelVisible: isPanelVisible) }
     }
 
     /// 查询与选中变化：筛选、搜索、结果换代与检查器。
@@ -578,6 +569,7 @@ struct HistoryPanelView: View {
             emptyDetail: empty.detail,
             folderArrowEdge: folderArrowEdge,
             onActivate: { item in
+                guard !item.isLocked else { return }
                 let strip = NSEvent.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(.shift)
                 model.selectedItemID = item.id
                 model.activate(item, stripFormatting: strip)

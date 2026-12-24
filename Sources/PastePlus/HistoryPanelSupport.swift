@@ -112,6 +112,8 @@ enum HistoryFeedback: Equatable {
     case textTransformed(String)
     case pasteQueueStarted(count: Int, order: PasteQueueOrder)
     case agentDeliveryMessage(String)
+    /// 点了一张还没传完的卡片。
+    case stillReceiving(String)
 
     var message: String {
         switch self {
@@ -152,6 +154,7 @@ enum HistoryFeedback: Equatable {
         case .pasteQueueStarted(let count, let order):
             L("已加入\(order.shortLabel)顺序粘贴队列（\(count) 条）", "Started \(order.shortLabel) paste queue (\(count) items)")
         case .agentDeliveryMessage(let text): text
+        case .stillReceiving(let title): L("「\(title)」还没传完，传完后就能粘贴", "\"\(title)\" is still arriving. You can paste it once it's done.")
         }
     }
 
@@ -175,6 +178,7 @@ enum HistoryFeedback: Equatable {
         case .textTransformed: "wand.and.stars"
         case .pasteQueueStarted: "list.number"
         case .agentDeliveryMessage: "sparkles"
+        case .stillReceiving: "lock.fill"
         }
     }
 
@@ -186,7 +190,7 @@ enum HistoryFeedback: Equatable {
         case .removedFromGroup, .groupCollectingStopped, .groupDeleted, .groupExportEmpty: PanelDesign.textMuted
         case .favoritedRecords, .unfavoritedRecords: PanelDesign.warning
         case .dragAcceptedNatively, .dragPastedToTarget: PanelDesign.accent
-        case .dragCopiedToClipboardOnly, .dragCancelled: PanelDesign.textMuted
+        case .dragCopiedToClipboardOnly, .dragCancelled, .stillReceiving: PanelDesign.textMuted
         case .dragNeedsPermission: PanelDesign.warning
         case .copiedImageOCRText, .textTransformed: PanelDesign.success
         case .pasteQueueStarted, .agentDeliveryMessage: PanelDesign.accent

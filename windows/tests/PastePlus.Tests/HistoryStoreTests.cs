@@ -73,6 +73,28 @@ public sealed class HistoryStoreTests : IDisposable
     }
 
     [Fact]
+    public void DuplicateContentKeepsAKnownSourceAndTheLatestTime()
+    {
+        Assert.Equal("MacBook Air · 微信", Copy(10, "MacBook Air · 微信").SourceName);
+        // 同一份内容又被别的工具写进剪贴板一次，这时在用的是 PastePlus 自己，看不出来源。
+        var unknown = Copy(20, null);
+        Assert.Equal(("MacBook Air · 微信", Time(20)), (unknown.SourceName, unknown.CreatedAt));
+        // 传完的内容按复制的时间入库。这期间又复制过同一份的话，不能把它往回挪。
+        var late = Copy(5, "记事本", @"C:\Windows\notepad.exe");
+        Assert.Equal(("记事本", @"C:\Windows\notepad.exe", Time(20)), (late.SourceName, late.SourceBundle, late.CreatedAt));
+        // 知道来源时整个换掉，不能留着上一个应用的图标。
+        var last = Copy(30, "MacBook Air · 微信");
+        Assert.Equal(("MacBook Air · 微信", null), (last.SourceName, last.SourceBundle));
+
+        DateTimeOffset Time(int seconds) => _clock.Now.AddSeconds(seconds);
+        ClipboardRecord Copy(int seconds, string? source, string? bundle = null)
+        {
+            _store.Upsert(Text("同一份") with { SourceName = source, SourceBundle = bundle, CreatedAt = Time(seconds) }, ClipboardHistoryLimits.Default);
+            return Assert.Single(_store.Query(new HistoryQuery()).Records);
+        }
+    }
+
+    [Fact]
     public void UpsertReturnsCanonicalRecordAndFindByIdTracksLifecycle()
     {
         var first = Text("pin-dedup");

@@ -28,10 +28,13 @@ final class SyncHUDController: ObservableObject {
     var onCancel: (SyncTimestamp) -> Void = { _ in }
     var onOpenSettings: () -> Void = {}
 
-    /// 全部进行中的传输。一秒内能传完的不显示，所以和 `transfers` 分开。
+    /// 全部进行中的传输。一秒内能传完的不显示，用户收起来的也不再显示，所以和 `transfers` 分开。
     private var running: [SyncTimestamp: SyncTransferStatus] = [:]
+    /// 显示过的传输。就算后来收起来了，结果也要说一声。
+    private var shown: Set<SyncTimestamp> = []
     private var received: [SyncTimestamp: (isOnClipboard: Bool, files: [URL])] = [:]
     private var panel: NSPanel?
+    private var size = CGSize.zero
     #if PASTEPLUS_DEBUG_TOOLS
     var debugPanel: NSPanel? { panel }
     #endif
@@ -67,21 +70,19 @@ final class SyncHUDController: ObservableObject {
             let isNew = running.updateValue(transfer, forKey: id) == nil
             if let index = transfers.firstIndex(where: { $0.id == id }) {
                 transfers[index] = transfer
-            } else if transfer.isRequested {
-                transfers.append(transfer)
-                refresh()
             } else if isNew {
                 Task {
-                    try? await Task.sleep(for: .seconds(1))
-                    guard let current = running[id], !transfers.contains(where: { $0.id == id }) else { return }
+                    if !transfer.isRequested { try? await Task.sleep(for: .seconds(1)) }
+                    guard let current = running[id] else { return }
+                    shown.insert(id)
                     transfers.append(current)
                     refresh()
                 }
             }
         case .finished:
-            let wasVisible = finish(id)
+            let wasShown = finish(id)
             let arrival = received.removeValue(forKey: id)
-            guard wasVisible else { return }
+            guard wasShown else { return }
             show(
                 arrival?.isOnClipboard == false ? L("已收到，在历史里可以找到", "Saved to History") : L("已收到，可以粘贴了", "Ready to paste"),
                 detail: transfer.summary.line, symbol: "checkmark.circle",
@@ -95,19 +96,24 @@ final class SyncHUDController: ObservableObject {
         }
     }
 
+    /// 收起一张卡片，内容继续在后台传。
+    func hide(_ id: SyncTimestamp) {
+        transfers.removeAll { $0.id == id }
+        refresh()
+    }
+
     /// 内容已经交给应用。随后引擎会报告传输完成。
     func didReceive(_ clip: SyncIncomingClip, isOnClipboard: Bool) {
         guard running[clip.id] != nil else { return }
         received[clip.id] = (isOnClipboard, clip.content.files)
     }
 
+    /// - Returns: 有没有显示过。
     @discardableResult
     private func finish(_ id: SyncTimestamp) -> Bool {
         running[id] = nil
-        let wasVisible = transfers.contains { $0.id == id }
-        transfers.removeAll { $0.id == id }
-        refresh()
-        return wasVisible
+        hide(id)
+        return shown.remove(id) != nil
     }
 
     private static func explain(_ error: SyncError) -> String {
@@ -126,8 +132,10 @@ final class SyncHUDController: ObservableObject {
         messages.removeAll { $0.title == title }
         messages = messages.suffix(2) + [message]
         refresh()
+        let duration = detail == nil ? 5.0 : 9
         Task {
-            try? await Task.sleep(for: .seconds(detail == nil ? 5 : 9))
+            // 没有人在用这台电脑时一直留着，等人回来能看到。
+            repeat { try? await Task.sleep(for: .seconds(duration)) } while ClipboardCoordinator.secondsSinceInput() > duration
             dismiss(message)
         }
     }
@@ -153,7 +161,9 @@ final class SyncHUDController: ObservableObject {
             return
         }
         let panel = panel ?? makePanel()
-        if !panel.isVisible { panel.orderFrontRegardless() }
+        guard !panel.isVisible else { return }
+        if let content = panel.contentView { fit(content.fittingSize) }
+        panel.orderFrontRegardless()
     }
 
     private func makePanel() -> NSPanel {
@@ -169,14 +179,25 @@ final class SyncHUDController: ObservableObject {
         created.hidesOnDeactivate = false
         created.contentView = NSHostingView(rootView: SyncHUDView(hud: self))
         panel = created
+        // 接上或断开显示器、远程桌面改了分辨率以后，也要回到右上角。
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.place() }
+        }
         return created
     }
 
-    /// 内容变高变矮时，保持右上角不动。
     fileprivate func fit(_ size: CGSize) {
+        self.size = size
+        place()
+    }
+
+    /// 放在鼠标所在屏幕的右上角。已经显示着的留在原来的屏幕上，内容变高变矮时右上角不动。
+    private func place() {
         guard let panel, size.height > 0 else { return }
-        let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
-        guard let area = screen?.visibleFrame else { return }
+        let pointed = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
+        guard let area = ((panel.isVisible ? panel.screen : nil) ?? pointed ?? NSScreen.main)?.visibleFrame else { return }
         panel.setFrame(
             NSRect(x: area.maxX - size.width, y: area.maxY - size.height, width: size.width, height: size.height), display: true
         )
@@ -190,6 +211,8 @@ private final class SyncHUDPanel: NSPanel {
 
 private struct SyncHUDView: View {
     static let width: CGFloat = 372
+    /// 最多同时显示几份正在传的内容，再多只写个数。
+    private static let maximumTransfers = 3
 
     @ObservedObject var hud: SyncHUDController
     @ObservedObject private var theme = PanelThemeController.shared
@@ -204,17 +227,28 @@ private struct SyncHUDView: View {
                     closeButton(L("忽略", "Ignore")) { hud.dismiss(offer) }
                 }
             }
-            ForEach(hud.transfers) { transfer in
+            let shown = hud.transfers.suffix(Self.maximumTransfers)
+            ForEach(shown) { transfer in
                 VStack(alignment: .leading, spacing: 2) {
                     card(transfer.summary.symbol, title(transfer), detail: progress(transfer), isBare: true) {
-                        closeButton(L("取消", "Cancel")) { hud.onCancel(transfer.id) }
+                        Button(L("取消", "Cancel")) { hud.onCancel(transfer.id) }
+                            .buttonStyle(CapsuleActionButtonStyle())
+                        closeButton(L("收起，继续在后台接收", "Hide and keep receiving")) { hud.hide(transfer.id) }
                     }
-                    ProgressView(value: Double(transfer.completed), total: Double(max(transfer.summary.size, transfer.completed, 1)))
-                        .progressViewStyle(SyncHUDProgressStyle())
+                    ProgressView(value: transfer.fraction)
+                        .progressViewStyle(SyncProgressBarStyle())
                         .padding(.horizontal, 12)
                         .padding(.bottom, 12)
                 }
                 .modifier(SyncHUDCardSurface())
+            }
+            if hud.transfers.count > shown.count {
+                Text(L("另外还有 \(hud.transfers.count - shown.count) 份在接收", "Receiving \(hud.transfers.count - shown.count) more"))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(PanelDesign.textMuted)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .modifier(SyncHUDCardSurface())
             }
             ForEach(hud.messages) { message in
                 card(message.symbol, message.title, detail: message.detail) {
@@ -237,12 +271,15 @@ private struct SyncHUDView: View {
 
     private func title(_ transfer: SyncTransferStatus) -> String {
         transfer.phase == .waiting
-            ? L("“\(transfer.deviceName)”不在线，连上后继续", "“\(transfer.deviceName)” is offline. Will resume when it's back.")
-            : L("正在接收“\(transfer.deviceName)”的内容", "Receiving from “\(transfer.deviceName)”")
+            ? L("“\(transfer.deviceName)”不在线", "“\(transfer.deviceName)” is offline")
+            : L("正在接收 · \(transfer.deviceName)", "Receiving · \(transfer.deviceName)")
     }
 
     private func progress(_ transfer: SyncTransferStatus) -> String {
-        "\(transfer.summary.label) · \(SyncClipSummary.format(transfer.completed)) / \(SyncClipSummary.format(transfer.summary.size))"
+        var text = "\(transfer.summary.label)\n\(transfer.amount)"
+        guard let outlook = transfer.outlook else { return text }
+        if transfer.phase == .running, let speed = transfer.bytesPerSecond { text += " · \(SyncClipSummary.format(speed))/s" }
+        return "\(text)\n\(outlook)"
     }
 
     private func closeButton(_ label: String, action: @escaping () -> Void) -> some View {
@@ -293,21 +330,6 @@ private struct SyncHUDPrimaryButtonStyle: ButtonStyle {
         } else {
             CapsuleActionButtonStyle(isProminent: true).makeBody(configuration: configuration)
         }
-    }
-}
-
-private struct SyncHUDProgressStyle: ProgressViewStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        Capsule()
-            .fill(PanelDesign.textMuted.opacity(0.2))
-            .frame(height: 4)
-            .overlay {
-                GeometryReader { proxy in
-                    Capsule()
-                        .fill(PanelDesign.accent)
-                        .frame(width: max(4, proxy.size.width * (configuration.fractionCompleted ?? 0)))
-                }
-            }
     }
 }
 

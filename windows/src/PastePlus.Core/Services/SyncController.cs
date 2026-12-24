@@ -19,6 +19,9 @@ public sealed class SyncController
     /// <summary>最近一次剪贴板变化的那一刻。读内容要等几十毫秒以后，那时再看人在做什么就晚了。</summary>
     private sealed record Change(uint Sequence, double At, SyncPresence Presence);
 
+    /// <summary>PastePlus 最近一次自己写进剪贴板的内容。从历史粘贴之类的不会发给其他设备，但别的工具照样会搬过去。</summary>
+    private sealed record Written(ClipboardPayload Payload, uint Sequence);
+
     private readonly SettingsService _settings;
     private readonly HistoryService _history;
     private readonly ISyncClipboard _clipboard;
@@ -33,10 +36,14 @@ public sealed class SyncController
     private bool _isShutDown;
     private Current? _current;
     private Change? _change;
+    private Written? _written;
     private Task _sharing = Task.CompletedTask;
     private int _shareNumber;
     private int _publishedNumber;
     private Task _recording = Task.CompletedTask;
+    /// <summary>正在接收的内容，包括刚开始、还没在历史里占位的。</summary>
+    private readonly Dictionary<SyncTimestamp, IncomingTransfer> _receiving = [];
+    private readonly List<IncomingTransfer> _incoming = [];
 
     /// <param name="directory">状态文件和收到的文件放在这里。</param>
     /// <param name="configure">给出设备名、密钥保存处等系统相关的配置，在后台线程上调用。</param>
@@ -53,12 +60,14 @@ public sealed class SyncController
         _ui = SynchronizationContext.Current ?? throw new InvalidOperationException("必须在界面线程上创建");
         clipboard.Changed += OnClipboardChanged;
         history.Copied += OnCopied;
+        clipboard.Written += OnWritten;
+        Hud = new SyncHud(platform.SecondsSinceInput);
         Hud.Accepted += id => _engine?.AcceptOffer(id);
         Hud.Dismissed += id => _engine?.DismissOffer(id);
         Hud.Cancelled += id => _engine?.CancelTransfer(id);
     }
 
-    public SyncHud Hud { get; } = new();
+    public SyncHud Hud { get; }
     public SyncStatus Status { get; private set; } = SyncStatus.Empty;
     public SyncPairingState Pairing { get; private set; } = new SyncPairingState.Idle();
     public IReadOnlyList<SyncNearbyDevice> Nearby { get; private set; } = [];
@@ -68,6 +77,18 @@ public sealed class SyncController
 
     /// <summary>上面几项有变化，设置页需要刷新。</summary>
     public event EventHandler? Changed;
+
+    /// <summary>还没传完、在历史里占着位置的内容。</summary>
+    public IReadOnlyList<IncomingTransfer> Incoming => _incoming;
+
+    /// <summary>上面这份名单每变一次加一，作用与 <see cref="HistoryService.Version"/> 相同。</summary>
+    public long IncomingVersion { get; private set; }
+
+    /// <summary>多了或少了一份还没传完的内容，历史面板需要重排。</summary>
+    public event EventHandler? IncomingChanged;
+
+    /// <summary>某一份的进度变了，一秒可能有好几次，只需要刷新那张卡片上的数字。</summary>
+    public event EventHandler? IncomingProgressed;
 
     // ───────────── 启停 ─────────────
 
@@ -102,6 +123,7 @@ public sealed class SyncController
         _isShutDown = true;
         _clipboard.Changed -= OnClipboardChanged;
         _history.Copied -= OnCopied;
+        _clipboard.Written -= OnWritten;
         _engine?.Stop();
         _engine = null;
     }
@@ -140,7 +162,30 @@ public sealed class SyncController
         Preferences = preferences,
         Log = message => Log.Info($"同步：{message}"),
         FilesToKeep = () => Task.Run(_history.FavoriteFiles),
+        IsOnClipboard = fingerprint => OnUiThread(() => HoldsAsync(fingerprint)),
     });
+
+    /// <summary>到界面线程上做一件事。出错时返回默认值。</summary>
+    private Task<T?> OnUiThread<T>(Func<Task<T?>> work)
+    {
+        if (Environment.CurrentManagedThreadId == _uiThread) return RunAsync();
+        var done = new TaskCompletionSource<T?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ui.Post(async _ => done.SetResult(await RunAsync()), null);
+        return done.Task;
+
+        async Task<T?> RunAsync()
+        {
+            try
+            {
+                return await work();
+            }
+            catch (Exception error)
+            {
+                Log.Error("同步：读取剪贴板状态失败", error);
+                return default;
+            }
+        }
+    }
 
     // ───────────── 引擎的消息 ─────────────
 
@@ -174,7 +219,10 @@ public sealed class SyncController
             case SyncEvent.ClipReceived received: await ReceiveAsync(engine, received.Clip); break;
             case SyncEvent.Offered offer: Hud.Add(offer); break;
             case SyncEvent.OfferWithdrawn withdrawn: Hud.RemoveOffer(withdrawn.Id); break;
-            case SyncEvent.TransferChanged changed: Hud.Update(changed.Transfer); break;
+            case SyncEvent.TransferChanged changed:
+                Hud.Update(changed.Transfer);
+                Follow(changed.Transfer);
+                break;
             case SyncEvent.Notice notice: Show(notice); break;
         }
     }
@@ -226,31 +274,42 @@ public sealed class SyncController
     private void OnClipboardChanged(object? sender, EventArgs e)
     {
         if (TracksClipboard) _change = CurrentChange();
+        // 可能是很大的图片，用不上了就放掉。
+        if (_written?.Sequence != _clipboard.Sequence) _written = null;
+    }
+
+    private void OnWritten(object? sender, ClipboardPayload payload)
+    {
+        if (TracksClipboard) _written = new Written(payload, _clipboard.SeenSequence);
     }
 
     private Change CurrentChange() => new(_clipboard.Sequence, SyncClock.Now, _platform.Activity().Presence());
 
     private void OnCopied(object? sender, LocalCopy copy)
     {
-        if (Environment.CurrentManagedThreadId == _uiThread) Share(copy);
-        else _ui.Post(_ => Share(copy), null);
+        // 没有用同步的人，复制时不必等界面线程有空。
+        if (_engine is not null) copy.Origin = OnUiThread(() => ShareAsync(copy));
     }
 
-    private void Share(LocalCopy copy)
+    /// <returns>内容其实是别的设备复制的话，是那台设备的“设备名 · 应用名”。</returns>
+    private Task<string?> ShareAsync(LocalCopy copy)
     {
-        if (!TracksClipboard || _engine is not { } engine || copy.Payload.IsLocalOnly) return;
+        var skipped = Task.FromResult<string?>(null);
+        if (!TracksClipboard || _engine is not { } engine || copy.Payload.IsLocalOnly) return skipped;
         var sequence = copy.IsOwn ? _clipboard.SeenSequence : copy.Payload.Sequence;
         // 读内容的这段时间里剪贴板又换了：那一份自己会来，这份已经过时。
-        if (sequence != _clipboard.SeenSequence) return;
+        if (sequence != _clipboard.SeenSequence) return skipped;
         // 截图、识字都由用户发起，但出结果可能已经是几秒之后。
         var change = copy.IsOwn ? new Change(sequence, SyncClock.Now, SyncPresence.Acting)
             : _change is { } noticed && noticed.Sequence == sequence ? noticed
             : CurrentChange();
         _shareNumber++;
-        _sharing = ShareAsync(engine, copy, change, _shareNumber, _sharing);
+        var sharing = ShareAsync(engine, copy, change, _shareNumber, _sharing);
+        _sharing = sharing;
+        return sharing;
     }
 
-    private async Task ShareAsync(SyncEngine engine, LocalCopy copy, Change change, int number, Task previous)
+    private async Task<string?> ShareAsync(SyncEngine engine, LocalCopy copy, Change change, int number, Task previous)
     {
         SyncLocalClip? clip;
         try
@@ -261,14 +320,35 @@ public sealed class SyncController
         catch (Exception error)
         {
             Explain(error);
-            return;
+            return null;
         }
         await SettleAsync(previous);
         // 前面的等不及了先走：等它终于准备好，已经不是最新的，不再发。
-        if (clip is null || number <= _publishedNumber) return;
+        if (clip is null || number <= _publishedNumber) return null;
         _publishedNumber = number;
         _current = new Current(clip.Fingerprint, change.Sequence, clip.Content.Html is not null || clip.Content.Rtf is not null);
-        await engine.PublishAsync(clip);
+        return (await engine.PublishAsync(clip)).Origin is { } origin ? Source(origin.DeviceName, origin.Application) : null;
+    }
+
+    /// <summary>历史里记录来源的写法。</summary>
+    private static string Source(string device, string? application) => string.IsNullOrEmpty(application) ? device : $"{device} · {application}";
+
+    /// <summary>剪贴板上现在是不是这份内容。</summary>
+    private async Task<bool> HoldsAsync(string fingerprint)
+    {
+        await CatchUpAsync();
+        if (_current is { } current && current.Sequence == _clipboard.Sequence) return current.Fingerprint == fingerprint;
+        if (_written is not { } written || written.Sequence != _clipboard.Sequence) return false;
+        var clip = await Task.Run(() => SyncLocalClip.Prepare(
+            ClipboardSyncContent.Outgoing(written.Payload), SyncPresence.Away, SyncClock.Now, application: null, _platform.Fingerprint));
+        return clip?.Fingerprint == fingerprint;
+    }
+
+    /// <summary>本机刚刚也有复制、还没轮到处理的，先处理完。</summary>
+    private async Task CatchUpAsync()
+    {
+        if (_settings.Current.IsMonitoringPaused) _clipboard.SkipUnseen(); else await SettleAsync(_history.CheckNowAsync());
+        await SettleAsync(_sharing);
     }
 
     private void Explain(Exception error)
@@ -293,7 +373,7 @@ public sealed class SyncController
         var payload = await ClipboardSyncContent.IncomingAsync(clip.Content, _platform.ToPngAsync);
         var isReady = payload is not null && await WriteAsync(engine, clip, payload);
         Hud.DidReceive(clip, isReady);
-        if (payload is not null) _recording = RecordAsync(_recording, clip, payload);
+        _recording = RecordAsync(_recording, clip, payload);
     }
 
     private async Task<bool> WriteAsync(SyncEngine engine, SyncIncomingClip clip, ClipboardPayload payload)
@@ -302,9 +382,8 @@ public sealed class SyncController
         // 剪贴板同一时间只能被一个程序打开，写不进去就隔一会儿再试。
         for (var deadline = SyncClock.Now + 3; SyncClock.Now < deadline; await Task.Delay(50))
         {
-            // 本机刚刚也有复制、还没轮到处理的，先处理完，再比较哪一份更新。
-            if (_settings.Current.IsMonitoringPaused) _clipboard.SkipUnseen(); else await SettleAsync(_history.CheckNowAsync());
-            await SettleAsync(_sharing);
+            // 先处理完本机的复制，再比较哪一份更新。
+            await CatchUpAsync();
             var number = _shareNumber;
             if (!await engine.IsCurrentAsync(clip.Id)) return false;
             // 正从历史粘贴：这时换掉内容，粘贴出去的就不是用户选的那条。
@@ -331,11 +410,61 @@ public sealed class SyncController
     }
 
     /// <summary>记进本机历史，来源写成“设备名 · 应用名”。一条一条来，保持先后顺序。</summary>
-    private async Task RecordAsync(Task previous, SyncIncomingClip clip, ClipboardPayload payload)
+    private async Task RecordAsync(Task previous, SyncIncomingClip clip, ClipboardPayload? payload)
     {
+        var transfer = _receiving.GetValueOrDefault(clip.Id);
+        if (transfer is not null) transfer.HasArrived = true;
         await previous;
-        await _history.RecordReceivedAsync(payload, string.IsNullOrEmpty(clip.Application) ? clip.DeviceName : $"{clip.DeviceName} · {clip.Application}");
+        if (payload is not null) await _history.RecordReceivedAsync(payload, Source(clip.DeviceName, clip.Application), transfer?.Item);
+        Forget(clip.Id);
     }
+
+    // ───────────── 还没传完的内容 ─────────────
+
+    /// <summary>一开始传就在历史里放一张锁着的卡片，传完后原地换成真正的记录。</summary>
+    private void Follow(SyncTransferStatus status)
+    {
+        switch (status.Phase)
+        {
+            case SyncTransferPhase.Running or SyncTransferPhase.Waiting:
+                if (_receiving.TryGetValue(status.Id, out var transfer))
+                {
+                    transfer.Status = status;
+                    IncomingProgressed?.Invoke(this, EventArgs.Empty);
+                }
+                else if (!_settings.Current.IsMonitoringPaused)
+                {
+                    _receiving[status.Id] = transfer = new IncomingTransfer(status, Source(status.DeviceName, status.Application));
+                    ListLater(transfer);
+                }
+                break;
+            case SyncTransferPhase.Cancelled or SyncTransferPhase.Failed:
+                Forget(status.Id);
+                break;
+        }
+    }
+
+    /// <summary>一眨眼就传完的不占位，免得闪一下。</summary>
+    private async void ListLater(IncomingTransfer transfer)
+    {
+        await Task.Delay(300);
+        if (transfer.HasArrived || !_receiving.ContainsKey(transfer.Status.Id)) return;
+        _incoming.Add(transfer);
+        NotifyIncomingChanged();
+    }
+
+    private void Forget(SyncTimestamp id)
+    {
+        if (_receiving.Remove(id, out var transfer) && _incoming.Remove(transfer)) NotifyIncomingChanged();
+    }
+
+    private void NotifyIncomingChanged()
+    {
+        IncomingVersion++;
+        IncomingChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void CancelTransfer(IncomingTransfer transfer) => _engine?.CancelTransfer(transfer.Status.Id);
 
     // ───────────── 设置页 ─────────────
 

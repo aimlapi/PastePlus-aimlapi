@@ -9,8 +9,9 @@ public enum SyncConnection
 {
     Offline,
     Lan,
-    /// <summary>Tailscale 及同类组网工具。</summary>
-    Overlay,
+    Tailscale,
+    /// <summary>连着，但说不准走的是哪种网络，例如别的组网工具。</summary>
+    Other,
 }
 
 public sealed record SyncDeviceStatus(string Id, string Name, SyncPlatform Platform, SyncConnection Connection, DateTimeOffset? LastSeen);
@@ -76,10 +77,12 @@ public enum SyncTransferPhase
     Failed,
 }
 
+/// <param name="BytesPerSecond">最近的速度。刚开始、或者没在传的时候说不准，是 null。</param>
 /// <param name="Failure">失败的原因，只在 <see cref="SyncTransferPhase.Failed"/> 时有。</param>
 /// <param name="IsRequested">由用户点了「接收」。</param>
 public sealed record SyncTransferStatus(
-    SyncTimestamp Id, string DeviceName, SyncClipSummary Summary, long Completed, SyncTransferPhase Phase, SyncError? Failure, bool IsRequested);
+    SyncTimestamp Id, string DeviceName, string? Application, SyncClipSummary Summary, long Completed, long? BytesPerSecond,
+    SyncTransferPhase Phase, SyncError? Failure, bool IsRequested);
 
 /// <summary>正在等待配对的设备。</summary>
 public sealed record SyncNearbyDevice(string Id, string Name, SyncPlatform Platform);

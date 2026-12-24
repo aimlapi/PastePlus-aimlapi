@@ -26,7 +26,8 @@ public readonly record struct ClipboardActivity(double SecondsSinceInput, string
         // 远程桌面和远程控制
         "rdpclip.exe", "mstsc.exe", "msrdc.exe", "vmconnect.exe", "wfica32.exe", "wfcrun32.exe", "CDViewer.exe",
         "remoting_host.exe", "remoting_desktop.exe", "parsecd.exe", "TeamViewer.exe", "TeamViewer_Desktop.exe",
-        "AnyDesk.exe", "RustDesk.exe", "ToDesk.exe", "ToDesk_Session.exe", "SunloginClient.exe", "AweSun.exe", "nxplayer.bin", "nxnode.bin",
+        "AnyDesk.exe", "RustDesk.exe", "ToDesk.exe", "ToDesk_Session.exe", "SunloginClient.exe", "AweSun.exe",
+        "GameViewer.exe", "GameViewerServer.exe", "GameViewerService.exe", "nxplayer.bin", "nxnode.bin",
         // 虚拟机
         "vmtoolsd.exe", "vmware.exe", "vmware-vmx.exe", "vmware-view.exe", "vmplayer.exe", "VBoxTray.exe", "VirtualBoxVM.exe",
         "prl_cc.exe", "prl_tools.exe", "vdagent.exe", "remote-viewer.exe",

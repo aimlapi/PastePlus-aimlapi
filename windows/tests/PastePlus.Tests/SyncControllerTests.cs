@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using PastePlus.Core.Models;
 using PastePlus.Core.Platform;
@@ -152,6 +153,7 @@ public sealed class SyncControllerTests : IDisposable
         await b.ReceivedTextAsync("来自甲");
     }
 
+    /// <summary>剪贴板上已经有的内容不重写，历史里也还是写着自己复制的。</summary>
     [Fact]
     public async Task SameContentIsNotWrittenAgain()
     {
@@ -161,12 +163,118 @@ public sealed class SyncControllerTests : IDisposable
         b.Copy("一样的");
         await b.Until("处理完自己的复制", me => me.Records.Count == 1);
         a.Copy("一样的");
-        await b.Until("收到后记进历史", me => me.Records[0].SourceName == "甲 · 记事本");
-        Assert.Equal(0, b.Read(me => me.Clipboard.ReceivedCount));
-        Assert.Equal(0, a.Read(me => me.Clipboard.ReceivedCount));
+        await a.Until("甲也处理完", me => me.Records.Count == 1);
 
+        // 下一次复制到了，上一次的早该到了。
         a.Copy("不一样的");
         await b.ReceivedTextAsync("不一样的");
+        Assert.Equal((1, 0), (b.Read(me => me.Clipboard.ReceivedCount), a.Read(me => me.Clipboard.ReceivedCount)));
+        await b.Until("记进历史", me => me.Records.Count == 2);
+        Assert.Equal([("不一样的", "甲 · 记事本"), ("一样的", "记事本")], b.Records.Select(record => (record.Text, record.SourceName)));
+    }
+
+    // ───────────── 别的工具也在搬运剪贴板 ─────────────
+
+    /// <summary>远程桌面之类的工具也把内容搬到了乙，这时乙上开着的正好是 PastePlus 自己：历史里不能变成“未知来源”，也不能再发回去。</summary>
+    [Fact]
+    public async Task CarriedContentKeepsItsSource()
+    {
+        var (a, b) = await SyncDesktop.PairAsync(_bench);
+        a.Copy("来自甲");
+        await b.Until("收到并记进历史", me => me.Clipboard.ReceivedText == "来自甲" && me.Records.Count == 1);
+        var receivedAt = b.Records[0].CreatedAt;
+        b.Application = null;
+        b.Copy("来自甲");
+        await b.Until("又记了一次", me => me.Records[0].CreatedAt > receivedAt);
+        Assert.Equal("甲 · 记事本", Assert.Single(b.Records).SourceName);
+
+        b.Copy("乙自己复制的");
+        await a.ReceivedTextAsync("乙自己复制的");
+        Assert.Equal(1, a.Read(me => me.Clipboard.ReceivedCount));
+    }
+
+    /// <summary>甲从历史粘贴的内容没有发给别人，被别的工具搬到乙，再由乙发回来：甲要认出剪贴板上本来就是它。</summary>
+    [Fact]
+    public async Task PastedContentIsRecognisedWhenItComesBack()
+    {
+        var (a, b) = await SyncDesktop.PairAsync(_bench);
+        foreach (var text in new[] { "以前复制的", "后来复制的" })
+        {
+            a.Copy(text);
+            await b.ReceivedTextAsync(text);
+        }
+        await a.DoAsync(me => me.History.PasteAsync(me.Records.Single(record => record.Text == "以前复制的"), new WindowHandle(1)));
+        b.Application = null;
+        b.Copy("以前复制的");
+        await b.Until("乙处理完", me => me.Records[0].Text == "以前复制的");
+        Assert.Equal("甲 · 记事本", b.Records[0].SourceName);
+
+        b.Copy("乙自己复制的");
+        await a.ReceivedTextAsync("乙自己复制的");
+        Assert.Equal(1, a.Read(me => me.Clipboard.ReceivedCount));
+        Assert.Equal("记事本", a.Records.Single(record => record.Text == "以前复制的").SourceName);
+    }
+
+    // ───────────── 还没传完的内容 ─────────────
+
+    /// <summary>两台之间的线路每秒只能传 200 KB，一份 300 KB 的文件要传一秒多。</summary>
+    private async Task<(SyncDesktop A, SyncDesktop B, string File)> StartSlowTransferAsync(Action<SyncDesktop>? prepare = null)
+    {
+        SyncTestCable? cable = null;
+        var (a, b) = await SyncDesktop.PairAsync(_bench, target => cable = _bench.Cable(target));
+        cable!.SlowDown(200 << 10);
+        prepare?.Invoke(b);
+        var file = Path.Combine(_bench.NewFolder(), "演示.mp4");
+        await File.WriteAllBytesAsync(file, RandomNumberGenerator.GetBytes(300_000));
+        a.Copy(new ClipboardPayload.Files([file]));
+        return (a, b, file);
+    }
+
+    /// <summary>一开始传就在历史里占着位置，传完后原地换成真正的记录，中间一刻也不会少一张或多一张。</summary>
+    [Fact]
+    public async Task UnfinishedContentHoldsItsPlaceInHistory()
+    {
+        var (_, b, file) = await StartSlowTransferAsync();
+        await b.Until("先占着位置", me => me.Controller.Incoming.Count == 1);
+        var item = b.Read(me => me.Controller.Incoming[0].Item);
+        Assert.Equal((ClipboardKind.File, "演示.mp4", "甲 · 记事本"), (item.Kind, item.Title, item.Source));
+        Assert.Empty(b.Records);
+
+        b.Copy("乙这时候复制的");
+        await b.Until("换成真正的记录", me =>
+        {
+            Assert.Single(me.Entries, entry => entry.Incoming == item || entry.Record?.Id == item.Id);
+            return me.Controller.Incoming.Count == 0;
+        });
+        Assert.Equal([(ClipboardKind.Text, "记事本"), (ClipboardKind.File, "甲 · 记事本")], b.Records.Select(record => (record.Kind, record.SourceName)));
+        var record = b.Records[1];
+        Assert.Equal((item.Id, item.StartedAt.ToUnixTimeMilliseconds()), (record.Id, record.CreatedAt.ToUnixTimeMilliseconds()));
+        Assert.Equal(await File.ReadAllBytesAsync(file), await File.ReadAllBytesAsync(Assert.Single(record.FilePaths)));
+        // 剪贴板上仍然是乙后来复制的。
+        Assert.Equal(0, b.Read(me => me.Clipboard.ReceivedCount));
+    }
+
+    [Fact]
+    public async Task CancelledContentLeavesNothingBehind()
+    {
+        var (a, b, _) = await StartSlowTransferAsync();
+        await b.Until("先占着位置", me => me.Controller.Incoming.Count == 1);
+        b.Do(me => me.Controller.CancelTransfer(me.Controller.Incoming[0]));
+        await b.Until("卡片收走", me => me.Controller.Incoming.Count == 0);
+        a.Copy("之后的照常");
+        await b.ReceivedTextAsync("之后的照常");
+        await b.Until("记进历史", me => me.Records.Count > 0);
+        Assert.Equal("之后的照常", Assert.Single(b.Records).Text);
+        Assert.True(b.Read(me => me.Controller.Hud.IsEmpty));
+    }
+
+    /// <summary>暂停记录时收到的内容不进历史，所以也不占位置。</summary>
+    [Fact]
+    public async Task PausedMonitoringHoldsNoPlaces()
+    {
+        var (_, b, _) = await StartSlowTransferAsync(me => me.Settings.Update(settings => settings with { IsMonitoringPaused = true }));
+        await b.Until("收到文件", me => me.Clipboard.ReceivedFiles is not null);
+        Assert.Equal((0, 0), (b.Read(me => me.Controller.IncomingVersion), b.Records.Count));
     }
 
     [Fact]

@@ -28,8 +28,9 @@ public abstract record SyncHudAction
 /// 屏幕角落的小卡片要显示什么：等用户决定的大文件、比较慢的传输和提示。窗口由 App 按 <see cref="Changed"/> 刷新。
 /// 对应 mac 的 SyncHUDController，只在界面线程上使用。
 /// </summary>
+/// <param name="secondsSinceInput">多久没有人动过这台电脑。</param>
 /// <param name="schedule">过一段时间后执行，测试里用来代替真实的等待。</param>
-public sealed class SyncHud(Action<TimeSpan, Action>? schedule = null)
+public sealed class SyncHud(Func<double> secondsSinceInput, Action<TimeSpan, Action>? schedule = null)
 {
     public sealed record Message(string Title, string? Detail, SyncHudIcon Icon, SyncHudAction? Action)
     {
@@ -37,8 +38,10 @@ public sealed class SyncHud(Action<TimeSpan, Action>? schedule = null)
     }
 
     private readonly Action<TimeSpan, Action> _schedule = schedule ?? RunLater;
-    /// <summary>全部进行中的传输。一秒内能传完的不显示，所以和 <see cref="Transfers"/> 分开。</summary>
+    /// <summary>全部进行中的传输。一秒内能传完的不显示，用户收起来的也不再显示，所以和 <see cref="Transfers"/> 分开。</summary>
     private readonly Dictionary<SyncTimestamp, SyncTransferStatus> _running = [];
+    /// <summary>显示过的传输。就算后来收起来了，结果也要说一声。</summary>
+    private readonly HashSet<SyncTimestamp> _shown = [];
     private readonly Dictionary<SyncTimestamp, (bool IsOnClipboard, string? File)> _received = [];
     private readonly List<SyncEvent.Offered> _offers = [];
     private readonly List<SyncTransferStatus> _transfers = [];
@@ -110,8 +113,8 @@ public sealed class SyncHud(Action<TimeSpan, Action>? schedule = null)
                 }
                 break;
             case SyncTransferPhase.Finished:
-                var wasVisible = Finish(id);
-                if (_received.Remove(id, out var arrival) && wasVisible)
+                var wasShown = Finish(id);
+                if (_received.Remove(id, out var arrival) && wasShown)
                 {
                     Show(
                         arrival.IsOnClipboard ? L("已收到，可以粘贴了", "Ready to paste") : L("已收到，在历史里可以找到", "Saved to History"),
@@ -130,6 +133,12 @@ public sealed class SyncHud(Action<TimeSpan, Action>? schedule = null)
         }
     }
 
+    /// <summary>收起一张卡片，内容继续在后台传。</summary>
+    public void Hide(SyncTimestamp id)
+    {
+        if (_transfers.RemoveAll(item => item.Id == id) > 0) Refresh();
+    }
+
     /// <summary>内容已经交给应用。随后引擎会报告传输完成。</summary>
     public void DidReceive(SyncIncomingClip clip, bool isOnClipboard)
     {
@@ -138,17 +147,17 @@ public sealed class SyncHud(Action<TimeSpan, Action>? schedule = null)
 
     private void Reveal(SyncTimestamp id)
     {
-        if (!_running.TryGetValue(id, out var transfer) || _transfers.Exists(item => item.Id == id)) return;
+        if (!_running.TryGetValue(id, out var transfer) || !_shown.Add(id)) return;
         _transfers.Add(transfer);
         Refresh();
     }
 
+    /// <returns>有没有显示过。</returns>
     private bool Finish(SyncTimestamp id)
     {
         _running.Remove(id);
-        var wasVisible = _transfers.RemoveAll(item => item.Id == id) > 0;
-        if (wasVisible) Refresh();
-        return wasVisible;
+        Hide(id);
+        return _shown.Remove(id);
     }
 
     private static string Explain(SyncError? error) => error switch
@@ -169,7 +178,17 @@ public sealed class SyncHud(Action<TimeSpan, Action>? schedule = null)
         while (_messages.Count > 2) _messages.RemoveAt(0);
         _messages.Add(message);
         Refresh();
-        _schedule(TimeSpan.FromSeconds(detail is null ? 5 : 9), () => Dismiss(message));
+        DismissLater(message);
+    }
+
+    private void DismissLater(Message message)
+    {
+        var seconds = message.Detail is null ? 5 : 9;
+        _schedule(TimeSpan.FromSeconds(seconds), () =>
+        {
+            // 没有人在用这台电脑时一直留着，等人回来能看到。
+            if (_messages.Contains(message) && secondsSinceInput() > seconds) DismissLater(message); else Dismiss(message);
+        });
     }
 
     public void Dismiss(Message message)
@@ -224,8 +243,40 @@ public sealed class SyncHud(Action<TimeSpan, Action>? schedule = null)
 
     public static string Line(SyncClipSummary summary) => $"{Label(summary)} · {Size(summary.Size)}";
 
-    public static string Progress(SyncTransferStatus transfer) =>
-        $"{Label(transfer.Summary)} · {Size(transfer.Completed)} / {Size(transfer.Summary.Size)}";
+    /// <summary>右上角卡片里的说明：是什么、传了多少，速度说得准时再加上速度和剩余时间。对方不在线时说明什么时候继续。</summary>
+    public static string Progress(SyncTransferStatus transfer)
+    {
+        var text = $"{Label(transfer.Summary)}\n{Amount(transfer)}";
+        if (Outlook(transfer) is not { } outlook) return text;
+        if (transfer is { Phase: SyncTransferPhase.Running, BytesPerSecond: { } speed }) text += $" · {Size(speed)}/s";
+        return $"{text}\n{outlook}";
+    }
+
+    /// <summary>传了几分之几，0 到 1。</summary>
+    public static double Fraction(SyncTransferStatus transfer) =>
+        (double)transfer.Completed / Math.Max(Math.Max(transfer.Summary.Size, transfer.Completed), 1);
+
+    /// <summary>例如“3.4 MB / 10.9 MB”。</summary>
+    public static string Amount(SyncTransferStatus transfer) => $"{Size(transfer.Completed)} / {Size(transfer.Summary.Size)}";
+
+    /// <summary>接下来还要多久。速度说不准时返回 null。</summary>
+    public static string? Outlook(SyncTransferStatus transfer)
+    {
+        if (transfer.Phase == SyncTransferPhase.Waiting) return L("对方上线后继续", "Resumes when it's back online");
+        if (transfer.BytesPerSecond is not > 0) return null;
+        var minutes = (transfer.Summary.Size - transfer.Completed) / (double)transfer.BytesPerSecond / 60;
+        switch (minutes)
+        {
+            case < 1: return L("还需不到 1 分钟", "Less than a minute left");
+            case < 60:
+                var whole = Math.Round(minutes);
+                return L($"约还需 {whole} 分钟", $"About {whole} min left");
+            case < 24 * 60:
+                var hours = Math.Round(minutes / 60);
+                return L($"约还需 {hours} 小时", $"About {hours} hr left");
+            default: return L("还需一天以上", "More than a day left");
+        }
+    }
 
     /// <summary>数字和单位之间用不换行的空格，免得拆到两行。</summary>
     private static string Size(long bytes) => ClipboardRecordFactory.FormatBytes(bytes).Replace(' ', '\u00A0');

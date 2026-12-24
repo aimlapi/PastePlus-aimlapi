@@ -31,10 +31,12 @@ final class SyncController: ObservableObject {
     private var engine: SyncEngine?
     private var opening: Task<SyncEngine, Error>?
     private var current: Current?
-    private var sharing: Task<Void, Never>?
+    private var sharing: Task<String?, Never>?
     private var shareNumber = 0
     private var publishedNumber = 0
     private var recording: Task<Void, Never>?
+    /// 正在接收的内容，包括刚开始、还没在历史里占位的。
+    private var incoming: [SyncTimestamp: IncomingTransfer] = [:]
     private var activity: NSObjectProtocol?
 
     private init() {
@@ -114,6 +116,7 @@ final class SyncController: ObservableObject {
         )
         configuration.log = { DiagnosticLogger.info(.sync, $0) }
         configuration.filesToKeep = { await shared.appState?.favoriteFiles() }
+        configuration.isOnClipboard = { await shared.holds($0) }
         #if PASTEPLUS_DEBUG_TOOLS
         if DebugToolsSession.syncLoopbackOnly {
             configuration.isLoopbackOnly = true
@@ -156,7 +159,9 @@ final class SyncController: ObservableObject {
         case let .clip(clip): await receive(clip)
         case let .offer(offer): hud.add(offer)
         case let .offerWithdrawn(id): hud.removeOffer(id)
-        case let .transfer(transfer): hud.update(transfer)
+        case let .transfer(status):
+            hud.update(status)
+            follow(status)
         case let .notice(notice): show(notice)
         }
     }
@@ -221,8 +226,9 @@ final class SyncController: ObservableObject {
     var debugPresence: SyncPresence?
     #endif
 
-    func share(_ content: SyncClipContent, changeCount: Int, presence: SyncPresence, application: String?) {
-        guard let engine else { return }
+    /// - Returns: 内容其实是别的设备复制、被其他工具搬到这里来的话，是那台设备的「设备名 · 应用名」。
+    func share(_ content: SyncClipContent, changeCount: Int, presence: SyncPresence, application: String?) -> Task<String?, Never>? {
+        guard let engine else { return nil }
         let capturedAt = SyncClock.now
         shareNumber += 1
         let (number, previous) = (shareNumber, sharing)
@@ -231,22 +237,45 @@ final class SyncController: ObservableObject {
                 ClipboardSyncContent.prepared(content), presence: presence, capturedAt: capturedAt, application: application
             )
         }
-        sharing = Task {
+        let task = Task<String?, Never> {
             let clip: SyncLocalClip?
             do {
                 clip = try await preparing.value
             } catch {
-                return explain(error)
+                explain(error)
+                return nil
             }
-            await Self.settle(previous)
+            _ = await Self.settle(previous)
             // 前面的等不及了先走：等它终于准备好，已经不是最新的，不再发。
-            guard let clip, number > publishedNumber else { return }
+            guard let clip, number > publishedNumber else { return nil }
             publishedNumber = number
             current = Current(
                 fingerprint: clip.fingerprint, changeCount: changeCount, isFormatted: content.html != nil || content.rtf != nil
             )
-            await engine.publish(clip)
+            return await engine.publish(clip).origin.map { Self.source(device: $0.deviceName, application: $0.application) }
         }
+        sharing = task
+        return task
+    }
+
+    /// 历史里记录来源的写法。
+    private static func source(device: String, application: String?) -> String {
+        [device, application].compactMap(\.self).joined(separator: " · ")
+    }
+
+    /// 剪贴板上现在是不是这份内容。
+    private func holds(_ fingerprint: String) async -> Bool {
+        let clipboard = ClipboardCoordinator.shared
+        clipboard.checkNow()
+        _ = await Self.settle(sharing)
+        if let current, current.changeCount == clipboard.pasteboard.changeCount { return current.fingerprint == fingerprint }
+        guard let content = clipboard.unsharedContent else { return false }
+        return await Task.detached(priority: .userInitiated) {
+            let clip = try? SyncLocalClip.prepare(
+                ClipboardSyncContent.prepared(content), presence: .away, capturedAt: SyncClock.now, application: nil
+            )
+            return clip?.fingerprint == fingerprint
+        }.value
     }
 
     private func explain(_ error: Error) {
@@ -259,28 +288,25 @@ final class SyncController: ObservableObject {
     }
 
     /// 等前面的处理完，但最多等一秒：读文件时系统可能弹出授权框，没人理会时不能让后面的一直卡着。
-    private static func settle(_ task: Task<Void, Never>?) async {
-        guard let task else { return }
+    static func settle(_ task: Task<String?, Never>?) async -> String? {
+        guard let task else { return nil }
         let waiter = Waiter()
-        await withCheckedContinuation { continuation in
+        return await withCheckedContinuation { continuation in
             waiter.continuation = continuation
-            Task {
-                await task.value
-                waiter.finish()
-            }
+            Task { waiter.finish(await task.value) }
             Task {
                 try? await Task.sleep(for: .seconds(1))
-                waiter.finish()
+                waiter.finish(nil)
             }
         }
     }
 
     @MainActor
     private final class Waiter {
-        var continuation: CheckedContinuation<Void, Never>?
+        var continuation: CheckedContinuation<String?, Never>?
 
-        func finish() {
-            continuation?.resume()
+        func finish(_ value: String?) {
+            continuation?.resume(returning: value)
             continuation = nil
         }
     }
@@ -301,7 +327,7 @@ final class SyncController: ObservableObject {
         while SyncClock.now < deadline {
             // 本机刚刚也有复制、还没轮到处理的，先处理完，再比较哪一份更新。
             clipboard.checkNow()
-            await Self.settle(sharing)
+            _ = await Self.settle(sharing)
             let number = shareNumber
             guard await engine.isCurrent(clip.id) else { return false }
             if clipboard.isAboutToPaste {
@@ -331,13 +357,57 @@ final class SyncController: ObservableObject {
 
     /// 记进本机历史，来源写成「设备名 · 应用名」。一条一条来，不和本机的复制抢位置。
     private func record(_ clip: SyncIncomingClip) {
-        guard let appState, !appState.settings.isMonitoringPaused, let payload = ClipboardSyncContent.payload(for: clip.content) else { return }
-        let source = [clip.deviceName, clip.application].compactMap(\.self).joined(separator: " · ")
+        guard let appState, !appState.settings.isMonitoringPaused, let payload = ClipboardSyncContent.payload(for: clip.content) else {
+            return forget(clip.id)
+        }
+        let source = Self.source(device: clip.deviceName, application: clip.application)
+        let transfer = incoming[clip.id]
+        transfer?.hasArrived = true
         let previous = recording
         recording = Task {
             await previous?.value
-            _ = await appState.insertClipboardPayload(payload, sourceApplicationName: source)
+            let saved = await appState.insertClipboardPayload(payload, sourceApplicationName: source, replacing: transfer?.item)
+            guard transfer != nil else { return }
+            Task {
+                // 下拉面板稍后才读到这条记录，占位的卡片多留一会儿，中间不出现空档。
+                if saved != nil { try? await Task.sleep(for: .seconds(1)) }
+                forget(clip.id)
+            }
         }
+    }
+
+    // MARK: - 还没传完的内容
+
+    /// 一开始传就在历史里放一张锁着的卡片，传完后原地换成真正的记录。
+    private func follow(_ status: SyncTransferStatus) {
+        switch status.phase {
+        case .running, .waiting:
+            if let transfer = incoming[status.id] {
+                transfer.status = status
+                return
+            }
+            guard let appState, !appState.settings.isMonitoringPaused else { return }
+            let transfer = IncomingTransfer(status, source: Self.source(device: status.deviceName, application: status.application))
+            incoming[status.id] = transfer
+            Task {
+                // 一眨眼就传完的不占位，免得闪一下。
+                try? await Task.sleep(for: .milliseconds(300))
+                if incoming[status.id] === transfer, !transfer.hasArrived { appState.incomingItems.append(transfer.item) }
+            }
+        case .finished: break
+        case .cancelled, .failed: forget(status.id)
+        }
+    }
+
+    private func forget(_ id: SyncTimestamp) {
+        guard let transfer = incoming.removeValue(forKey: id) else { return }
+        appState?.incomingItems.removeAll { $0.id == transfer.item.id }
+    }
+
+    func transfer(of item: IncomingHistoryItem) -> IncomingTransfer? { incoming.values.first { $0.item.id == item.id } }
+
+    func cancelTransfer(of item: IncomingHistoryItem) {
+        if let id = transfer(of: item)?.status.id { engine?.cancelTransfer(id) }
     }
 
     // MARK: - 设置页

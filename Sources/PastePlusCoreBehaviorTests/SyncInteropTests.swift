@@ -240,6 +240,8 @@ enum SyncInteropTests {
             pc.run("restart")
             await mac.expect("PC 离线") { $0.status.devices.first?.connection == .offline }
             await expectConnected(mac, pc)
+            // 测试里每次重启都换端口。两边手里都只剩旧端口的话，谁也找不到谁。
+            await waitUntil("Mac 记下了 PC 的新端口") { mac.hasSaved("\(pc.endpoint.port)") }
             try await mac.restart()
             await expectConnected(mac, pc)
         }
@@ -473,7 +475,12 @@ enum SyncInteropTests {
             let made = (connections("Mac") - before.0, connections("PC") - before.1)
             if made.0 > 1 || made.1 > 1 { both += 1 }
             expectTrue(made.0 <= 3 && made.1 <= 3, "第 \(round) 轮：连接换来换去 \(made)")
-            expectEqual(await pc.ask("usage").links, 1, "第 \(round) 轮")
+            // 多出来的那条，PC 可能比 Mac 晚一点才关。
+            since = SyncClock.now
+            while await pc.ask("usage").links != 1 {
+                expectTrue(SyncClock.now - since < 5, "第 \(round) 轮：PC 一直留着多余的连接")
+                try await Task.sleep(for: .milliseconds(10))
+            }
             let fingerprint = round % 2 == 0 ? try await mac.copy("第 \(round) 轮") : await pc.copy("第 \(round) 轮")
             await waitUntil("第 \(round) 轮照常收到") { mac.now.clipboard == fingerprint && pc.now.clipboard == fingerprint }
         }

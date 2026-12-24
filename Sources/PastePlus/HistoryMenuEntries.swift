@@ -76,6 +76,10 @@ extension HistoryPanelViewModel {
             ]
         case .group(let summary):
             return groupMenuEntries(summary)
+        case .incoming(let item):
+            return [
+                .action(L("取消接收", "Stop Receiving"), symbol: "xmark.circle") { SyncController.shared.cancelTransfer(of: item) }
+            ]
         }
     }
 

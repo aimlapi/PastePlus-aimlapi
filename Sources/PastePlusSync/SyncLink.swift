@@ -59,9 +59,13 @@ final class SyncLink: @unchecked Sendable {
     var remoteHello: SyncHello?
     var didSendHello = false
     var isRegistered = false
+    /// 在这条连接上要过的内容。
+    var fetches = SyncFetchQueue()
 
     var onOpen: ((SyncLink) -> Void)?
     var onFrame: ((SyncLink, Frame) -> Void)?
+    /// 一帧大数据收到了一部分：已经到的字节数、整帧的字节数。
+    var onPartial: ((SyncLink, Int, Int) -> Void)?
     var onClose: ((SyncLink, SyncError) -> Void)?
 
     private let connection: NWConnection
@@ -73,6 +77,8 @@ final class SyncLink: @unchecked Sendable {
     private var session: SyncHandshake.Session?
     /// 正在收的一帧里已经到的部分。
     private var partial = Data()
+    /// 上一段等了好一会儿才到。
+    private var isSlow = false
 
     init(number: Int, dialing endpoint: NWEndpoint, mode: Mode, identity: SyncDeviceIdentity, queue: DispatchQueue) {
         self.number = number
@@ -169,7 +175,7 @@ final class SyncLink: @unchecked Sendable {
         connection.stateUpdateHandler = nil
         connection.cancel()
         let handler = onClose
-        (onOpen, onFrame, onClose) = (nil, nil, nil)
+        (onOpen, onFrame, onPartial, onClose) = (nil, nil, nil, nil)
         handler?(self, reason)
     }
 
@@ -253,20 +259,25 @@ final class SyncLink: @unchecked Sendable {
         }
     }
 
-    /// 分段收，每收到一段都说明连接还活着。线路快时一次就能收齐，不用拼接。
+    /// 分段收，每收到一段都说明连接还活着。线路快时一次就能收齐，不用拼接；慢的时候来多少收多少。
     private func receive(exactly count: Int, then: @escaping @Sendable (Data) -> Void) {
         let missing = count - partial.count
-        connection.receive(minimumIncompleteLength: min(missing, 16 << 10), maximumLength: missing) { [weak self] data, _, _, _ in
+        let askedAt = SyncClock.now
+        connection.receive(minimumIncompleteLength: isSlow ? 1 : min(missing, 16 << 10), maximumLength: missing) { [weak self] data, _, _, _ in
             guard let self, !self.isClosed else { return }
             guard let data, !data.isEmpty else { return self.close(.closed) }
             self.lastReceived = SyncClock.now
+            self.isSlow = self.lastReceived - askedAt > 0.2
             self.pingSentAt = nil
             // 大块内容收得慢时，隔一秒回一声。对方只管发，一直听不到动静会以为断线了。
             if count > 16 << 10, self.session != nil, SyncClock.now - self.lastSent >= 1 { self.send(.pong, Data()) }
             if data.count == missing, self.partial.isEmpty { return then(data) }
             if self.partial.isEmpty { self.partial.reserveCapacity(count) }
             self.partial.append(data)
-            guard self.partial.count == count else { return self.receive(exactly: count, then: then) }
+            guard self.partial.count == count else {
+                if count > 16 << 10 { self.onPartial?(self, self.partial.count, count) }
+                return self.receive(exactly: count, then: then)
+            }
             let whole = self.partial
             self.partial = Data()
             then(whole)

@@ -137,6 +137,22 @@ internal static class SyncAddress
         }
     }
 
+    /// <summary>和这个地址的连接走的是哪种网络。拿不准就说拿不准，不能让用户去猜。</summary>
+    public static SyncConnection Route(string host, Func<IEnumerable<Interface>>? interfaces = null)
+    {
+        var cards = interfaces ?? LocalInterfaces;
+        return Kind(host) switch
+        {
+            SyncNetworkKind.LinkLocal => SyncConnection.Lan,
+            // 100.64.0.0/10 也可能是别的组网工具在用。本机有 Tailscale 专用的 IPv6 地址，才能确定是它。
+            SyncNetworkKind.Overlay => cards().Any(card => Kind(card.Host) == SyncNetworkKind.Overlay && Bytes(card.Host)?.Length == 16)
+                ? SyncConnection.Tailscale : SyncConnection.Other,
+            SyncNetworkKind.Lan or SyncNetworkKind.Public =>
+                Bytes(host) is { } bytes && cards().Any(card => card.Contains(bytes)) ? SyncConnection.Lan : SyncConnection.Other,
+            _ => SyncConnection.Other,
+        };
+    }
+
     /// <summary>
     /// 只有这些来源的连接才会被理会：私有网段、组网工具，以及和本机在同一网段的地址。
     ///

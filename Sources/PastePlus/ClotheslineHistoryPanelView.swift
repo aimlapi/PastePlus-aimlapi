@@ -186,12 +186,8 @@ struct ClotheslineHistoryPanelView: View {
     /// 数据源变化触发的重建与自动收起判定。
     private var panelDataChanges: some View {
         panelSelectionChanges
-            .onChange(of: appState.records) {
-                model.rebuildDisplayedRecords(isPanelVisible: isPanelVisible)
-                if isPanelVisible {
-                    model.ensureValidSelection()
-                }
-            }
+            .onChange(of: appState.records) { model.historyDataChanged(isPanelVisible: isPanelVisible) }
+            .onChange(of: appState.incomingItems) { model.historyDataChanged(isPanelVisible: isPanelVisible) }
             .onChange(of: appState.todos) { model.sourceDataChanged(isPanelVisible: isPanelVisible) }
             .onChange(of: appState.qrCodes) { model.sourceDataChanged(isPanelVisible: isPanelVisible) }
             .onChange(of: appState.historyRevision) {
@@ -216,12 +212,7 @@ struct ClotheslineHistoryPanelView: View {
                     scheduleIdleMemoryReclaim()
                 }
             }
-            .onChange(of: appState.groups) {
-                model.rebuildDisplayedRecords(isPanelVisible: isPanelVisible)
-                if isPanelVisible {
-                    model.ensureValidSelection()
-                }
-            }
+            .onChange(of: appState.groups) { model.historyDataChanged(isPanelVisible: isPanelVisible) }
             .onDisappear {
                 model.cancelPendingSearch()
                 collapseTask?.cancel()

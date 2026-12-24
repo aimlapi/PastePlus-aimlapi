@@ -21,6 +21,7 @@ public enum SyncPresence: Int, Sendable, Codable {
 /// 4. 看不出有人在复制时，没见过的内容限量发送。有的工具每搬一次都会改写内容，靠这一条断掉循环。
 /// 5. 编号去重，先后按混合时钟比较。
 /// 6. 一分钟内发送超过 40 次，暂停 60 秒。
+/// 7. 几台设备先后宣布了同一份内容，算最早的那台复制的。那些工具搬得比我们快时，内容会先被当成本机的复制。
 ///
 /// 所有时间参数都用同一个单调时钟的秒数，睡眠期间也要继续走。
 package struct SyncRelayPolicy: Sendable {
@@ -41,6 +42,10 @@ package struct SyncRelayPolicy: Sendable {
     package enum RemoteDecision: Equatable, Sendable {
         /// 写入剪贴板。写入方要先看一眼现在的内容：已经是同一份就不要重写，免得被别的工具再搬一圈。
         case write
+        /// 和当前内容是同一份，那台设备宣布得更晚：多半是别的工具搬过去的，也可能是用户又复制了一次。
+        case again
+        /// 和当前内容是同一份，那台设备宣布得更早：其实是它复制的。
+        case original
         /// 比当前内容旧，只记进历史。
         case historyOnly
         case duplicate
@@ -61,7 +66,8 @@ package struct SyncRelayPolicy: Sendable {
     package let device: String
     /// 见过的最大时刻，存盘后重启仍然有效。
     package private(set) var latest: SyncTimestamp?
-    package private(set) var currentID: SyncTimestamp?
+    /// 当前内容的编号，从早到晚。几台设备先后宣布了同一份内容时有好几个。
+    private var currentIDs: [SyncTimestamp] = []
     private var currentFingerprint: String?
     private var lastShared: TimeInterval?
     private var lastSeen: [String: TimeInterval] = [:]
@@ -116,20 +122,32 @@ package struct SyncRelayPolicy: Sendable {
         remember(id)
         observe(id)
         note(fingerprint, now)
-        if let currentID, id < currentID { return .historyOnly }
+        if fingerprint == currentFingerprint {
+            let isOriginal = currentIDs.first.map { id < $0 } ?? false
+            share(id, fingerprint, now)
+            return isOriginal ? .original : .again
+        }
+        if let last = currentIDs.last, id < last { return .historyOnly }
         share(id, fingerprint, now)
         return .write
+    }
+
+    /// 当前内容刚刚真的到了某台设备的剪贴板上。大内容要传很久，别的工具从这时起才会把它再搬回来，规则 2 重新计时。
+    package mutating func didArrive(_ fingerprint: String, now: TimeInterval) {
+        guard fingerprint == currentFingerprint else { return }
+        lastShared = now
+        note(fingerprint, now)
     }
 
     /// 得知其他设备见过的时刻。即使不接收它的内容也要跟上，否则时钟较慢的一方后复制的会被当成旧的。
     package mutating func observe(_ id: SyncTimestamp) { latest = max(latest ?? id, id) }
 
     /// 这个事件现在还是最新的吗？取大内容要花时间，取完后可能已经有了新的复制。
-    package func isCurrent(_ id: SyncTimestamp) -> Bool { currentID == id }
+    package func isCurrent(_ id: SyncTimestamp) -> Bool { currentIDs.contains(id) }
 
     /// 连接刚建立时用：对方的内容是否比见过的都新。
     package func isNews(_ id: SyncTimestamp) -> Bool {
-        !seenEvents.contains(id) && (currentID.map { id > $0 } ?? true)
+        !seenEvents.contains(id) && (currentIDs.last.map { id > $0 } ?? true)
     }
 
     private static func areSameFiles(_ a: String, _ b: String) -> Bool {
@@ -165,7 +183,9 @@ package struct SyncRelayPolicy: Sendable {
     }
 
     private mutating func share(_ id: SyncTimestamp, _ fingerprint: String, _ now: TimeInterval) {
-        currentID = id
+        // 同一份内容可能被宣布很多次，记最近几次就够了，但最早的那次要一直留着。
+        currentIDs = fingerprint == currentFingerprint ? (currentIDs + [id]).sorted() : [id]
+        if currentIDs.count > 16 { currentIDs.remove(at: 1) }
         currentFingerprint = fingerprint
         lastShared = now
         note(fingerprint, now)

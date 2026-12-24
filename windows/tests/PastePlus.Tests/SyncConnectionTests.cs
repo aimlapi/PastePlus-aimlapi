@@ -108,7 +108,7 @@ public class SyncConnectionTests
     /// <param name="callerSends">由拨号的一方发，或者由接听的一方发。</param>
     private static async Task SendOnSlowLineAsync(bool hasOwnLink, bool callerSends)
     {
-        const int Speed = 80 << 10;
+        const int Speed = 56 << 10;
         using var bench = new SyncTestBench();
         var (host, caller) = (Device("甲"), Device("乙"));
         await host.CreateSpaceAsync();
@@ -123,13 +123,14 @@ public class SyncConnectionTests
         var content = RandomNumberGenerator.GetBytes(2 * SyncProtocol.ChunkSize + 5000);
         File.WriteAllBytes(file, content);
         var (from, to) = callerSends ? (caller, host) : (host, caller);
-        await to.ReceivedAsync(await from.CopyFilesAsync(file));
+        await to.ReceivedAsync(await from.CopyFilesAsync(file), within: 30);
         Assert.Equal(content, File.ReadAllBytes(to.Now.Received[0].Content.Files[0]));
         Assert.Equal(closed, bench.Count("closed #"));
 
         SyncTestDevice Device(string name) => bench.Device(name, configuration => SyncTestBench.Isolated(configuration) with
         {
-            Timing = configuration.Timing with { BulkIdle = 2, BulkPatience = hasOwnLink ? 15 : 0.1 },
+            // 都比传一块要用的时间短一点；再短的话，构建机器一忙就会误判。
+            Timing = configuration.Timing with { BulkIdle = 4, Probe = 4, BulkPatience = hasOwnLink ? 15 : 0.1 },
         });
     }
 

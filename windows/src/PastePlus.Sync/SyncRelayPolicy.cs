@@ -25,6 +25,10 @@ internal enum SyncRemoteDecision
 {
     /// <summary>写入剪贴板。写入方要先看一眼现在的内容：已经是同一份就不要重写，免得被别的工具再搬一圈。</summary>
     Write,
+    /// <summary>和当前内容是同一份，那台设备宣布得更晚：多半是别的工具搬过去的，也可能是用户又复制了一次。</summary>
+    Again,
+    /// <summary>和当前内容是同一份，那台设备宣布得更早：其实是它复制的。</summary>
+    Original,
     /// <summary>比当前内容旧，只记进历史。</summary>
     HistoryOnly,
     Duplicate,
@@ -42,6 +46,7 @@ internal enum SyncRemoteDecision
 /// 4. 看不出有人在复制时，没见过的内容限量发送。有的工具每搬一次都会改写内容，靠这一条断掉循环。
 /// 5. 编号去重，先后按混合时钟比较。
 /// 6. 一分钟内发送超过 40 次，暂停 60 秒。
+/// 7. 几台设备先后宣布了同一份内容，算最早的那台复制的。那些工具搬得比我们快时，内容会先被当成本机的复制。
 ///
 /// 所有时间参数都用同一个单调时钟的秒数，睡眠期间也要继续走。
 /// </summary>
@@ -56,6 +61,7 @@ internal sealed class SyncRelayPolicy
     private const int BurstLimit = 40;
     private const double PauseDuration = 60;
     private const int RememberedEvents = 512;
+    private const int RememberedCopies = 16;
 
     /// <summary>规则 4 的额度。</summary>
     private static readonly (int Count, double Window)[] UncertainLimits = [(5, 30), (10, 600)];
@@ -65,7 +71,8 @@ internal sealed class SyncRelayPolicy
     private readonly List<double> _uncertainSends = [];
     private readonly HashSet<SyncTimestamp> _seenEvents = [];
     private readonly Queue<SyncTimestamp> _seenOrder = [];
-    private SyncTimestamp? _current;
+    /// <summary>当前内容的编号，从早到晚。几台设备先后宣布了同一份内容时有好几个。</summary>
+    private readonly List<SyncTimestamp> _current = [];
     private string? _currentFingerprint;
     private double? _lastShared;
     private int _awayStreak;
@@ -142,9 +149,23 @@ internal sealed class SyncRelayPolicy
         Remember(id);
         Observe(id);
         Note(fingerprint, now);
-        if (id < _current) return SyncRemoteDecision.HistoryOnly;
+        if (fingerprint == _currentFingerprint)
+        {
+            var isOriginal = _current.Count > 0 && id < _current[0];
+            Share(id, fingerprint, now);
+            return isOriginal ? SyncRemoteDecision.Original : SyncRemoteDecision.Again;
+        }
+        if (_current.Count > 0 && id < _current[^1]) return SyncRemoteDecision.HistoryOnly;
         Share(id, fingerprint, now);
         return SyncRemoteDecision.Write;
+    }
+
+    /// <summary>当前内容刚刚真的到了某台设备的剪贴板上。大内容要传很久，别的工具从这时起才会把它再搬回来，规则 2 重新计时。</summary>
+    public void DidArrive(string fingerprint, double now)
+    {
+        if (fingerprint != _currentFingerprint) return;
+        _lastShared = now;
+        Note(fingerprint, now);
     }
 
     /// <summary>得知其他设备见过的时刻。即使不接收它的内容也要跟上，否则时钟较慢的一方后复制的会被当成旧的。</summary>
@@ -154,10 +175,10 @@ internal sealed class SyncRelayPolicy
     }
 
     /// <summary>这个事件现在还是最新的吗？取大内容要花时间，取完后可能已经有了新的复制。</summary>
-    public bool IsCurrent(SyncTimestamp id) => _current == id;
+    public bool IsCurrent(SyncTimestamp id) => _current.Contains(id);
 
     /// <summary>连接刚建立时用：对方的内容是否比见过的都新。</summary>
-    public bool IsNews(SyncTimestamp id) => !_seenEvents.Contains(id) && (_current is not { } current || id > current);
+    public bool IsNews(SyncTimestamp id) => !_seenEvents.Contains(id) && (_current.Count == 0 || id > _current[^1]);
 
     private static bool AreSameFiles(string a, string b) =>
         a.StartsWith('f') && SyncFingerprint.Family(a) is { } family && family == SyncFingerprint.Family(b);
@@ -194,7 +215,11 @@ internal sealed class SyncRelayPolicy
 
     private void Share(SyncTimestamp id, string fingerprint, double now)
     {
-        _current = id;
+        if (fingerprint != _currentFingerprint) _current.Clear();
+        _current.Add(id);
+        _current.Sort();
+        // 同一份内容可能被宣布很多次，记最近几次就够了，但最早的那次要一直留着。
+        if (_current.Count > RememberedCopies) _current.RemoveAt(1);
         _currentFingerprint = fingerprint;
         _lastShared = now;
         Note(fingerprint, now);

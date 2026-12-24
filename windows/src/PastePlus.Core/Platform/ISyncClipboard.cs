@@ -11,6 +11,9 @@ public interface ISyncClipboard
     /// <summary>剪贴板内容变化时触发，在界面线程上。</summary>
     event EventHandler? Changed;
 
+    /// <summary>通过 <see cref="IClipboard"/> 写进了内容，例如从历史粘贴，在界面线程上。</summary>
+    event EventHandler<ClipboardPayload>? Written;
+
     /// <summary>剪贴板每变化一次就变大的序号。</summary>
     uint Sequence { get; }
 
@@ -44,6 +47,9 @@ public interface ISyncPlatform
 {
     /// <summary>剪贴板刚变化时调用：这台电脑上的人在做什么，又是哪个程序写入的。</summary>
     ClipboardActivity Activity();
+
+    /// <summary>多久没有人动过这台电脑。</summary>
+    double SecondsSinceInput();
 
     /// <summary>把图片解码后算指纹；解不开时返回 null。</summary>
     string? Fingerprint(SyncImage image);

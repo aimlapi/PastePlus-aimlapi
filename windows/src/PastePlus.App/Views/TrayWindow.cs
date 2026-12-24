@@ -40,6 +40,7 @@ internal sealed class TrayWindow : Window
     /// <summary>托盘紧凑列表的内存窗口上限（收紧至 240 条，仍支持多页向下滚动加载）。</summary>
     private const int MaxLoadedRecords = 240;
     private const int ImageColumns = 2;
+    private const double ImageTileSide = 164;
     private static readonly TimeSpan BannerDuration = TimeSpan.FromSeconds(4);
     private static readonly TimeSpan ActionBannerDuration = TimeSpan.FromSeconds(6);
     private static readonly TimeSpan IdleReclaimDelay = TimeSpan.FromSeconds(2);
@@ -56,6 +57,7 @@ internal sealed class TrayWindow : Window
     private readonly Func<Task>? _reopenClosedPin;
     private readonly CollectionExportService? _collectionExport;
     private readonly WindowsClipboard? _clipboard;
+    private readonly SyncController? _sync;
     private readonly Grid _root = new();
     private readonly Debouncer _searchDelay;
     private readonly UiTimer _bannerTimer;
@@ -67,12 +69,16 @@ internal sealed class TrayWindow : Window
     /// <summary>列表里的相对时间（文本行的说明、图片卡片），复用列表时只刷新它们。</summary>
     private readonly List<(TextBlock Label, ClipboardRecord Record)> _timeLabels = [];
     private readonly List<HistoryCard> _imageCards = [];
+    /// <summary>还没传完的内容。只能看，不在 <see cref="_items"/> 里，键盘选择会跳过。</summary>
+    private readonly List<IncomingTrayItem> _incoming = [];
     private readonly List<ClipboardGroupSummary> _groups = [];
     private readonly Dictionary<Guid, int> _groupColorById = [];
     private Dictionary<Guid, List<Guid>> _membership = [];
-    /// <summary>当前列表对应的标签和历史版本：重新打开时都没变就直接复用，不再查询、重建。</summary>
+    /// <summary>当前列表对应的标签和数据版本：重新打开时都没变就直接复用，不再查询、重建。</summary>
     private HistoryTab? _renderedTab;
-    private long _renderedVersion = -1;
+    private (long History, long Incoming)? _renderedVersion;
+    /// <summary>把正在接收的内容插进一页页读出来的记录里。</summary>
+    private HistoryTimeline _timeline = null!;
     private Guid? _renderedCollectingGroupId;
     private MenuFlyout? _activeMenu;
     private bool _menuOpen;
@@ -112,8 +118,9 @@ internal sealed class TrayWindow : Window
     private bool _destroying;
     private DateTimeOffset _openedAt;
     private readonly EventHandler _changed;
+    private readonly EventHandler _incomingProgressed;
 
-    public TrayWindow(HistoryService history, SettingsService settings, IPasteTarget pasteTarget, HistoryStore store, Func<byte[], Task> copyImage, Func<HistoryTab?>? lastHistoryTab = null, Func<bool>? hasClickThroughPins = null, Action? disableAllClickThrough = null, Func<bool>? hasRecentlyClosedPin = null, Func<Task>? reopenClosedPin = null, CollectionExportService? collectionExport = null, WindowsClipboard? clipboard = null)
+    public TrayWindow(HistoryService history, SettingsService settings, IPasteTarget pasteTarget, HistoryStore store, Func<byte[], Task> copyImage, Func<HistoryTab?>? lastHistoryTab = null, Func<bool>? hasClickThroughPins = null, Action? disableAllClickThrough = null, Func<bool>? hasRecentlyClosedPin = null, Func<Task>? reopenClosedPin = null, CollectionExportService? collectionExport = null, WindowsClipboard? clipboard = null, SyncController? sync = null)
     {
         _history = history;
         _settings = settings;
@@ -126,6 +133,7 @@ internal sealed class TrayWindow : Window
         _reopenClosedPin = reopenClosedPin;
         _collectionExport = collectionExport;
         _clipboard = clipboard;
+        _sync = sync;
         _tab = _settings.Current.HistoryTabs.ResolveTab(_lastHistoryTab?.Invoke());
         Content = _root;
         Title = L("PastePlus 托盘", "PastePlus Tray");
@@ -162,12 +170,26 @@ internal sealed class TrayWindow : Window
         BuildChrome();
         _changed = (_, _) => DispatcherQueue.TryEnqueue(() => { if (!_destroying && AppWindow.IsVisible) Reload(keepSelection: true); });
         _history.Changed += _changed;
+        _incomingProgressed = (_, _) =>
+        {
+            if (AppWindow.IsVisible) RefreshIncoming();
+        };
+        if (_sync is not null)
+        {
+            _sync.IncomingChanged += _changed;
+            _sync.IncomingProgressed += _incomingProgressed;
+        }
     }
 
     public void Destroy()
     {
         _destroying = true;
         _history.Changed -= _changed;
+        if (_sync is not null)
+        {
+            _sync.IncomingChanged -= _changed;
+            _sync.IncomingProgressed -= _incomingProgressed;
+        }
         AppWindow.Closing -= _closing;
         Activated -= _activated;
         CloseActiveMenu();
@@ -357,7 +379,7 @@ internal sealed class TrayWindow : Window
         _groupColorById.Clear();
         _membership = [];
         _renderedTab = null;
-        _renderedVersion = -1;
+        _renderedVersion = null;
         _renderedCollectingGroupId = null;
 
         FileThumbnails.Clear();
@@ -598,6 +620,9 @@ internal sealed class TrayWindow : Window
 
     private HistoryQuery CurrentQuery(int offset) => _tab.ToTrayQuery(_search.Text, offset);
 
+    /// <summary>复制记录和正在接收的内容，任何一样变了都要重新列。</summary>
+    private (long History, long Incoming) DataVersion => (_history.Version, _sync?.IncomingVersion ?? 0);
+
     private async void Reload(bool keepSelection = false)
     {
         if (_destroying) return;
@@ -610,7 +635,7 @@ internal sealed class TrayWindow : Window
         _pendingReload = false;
         _pendingKeepSelection = false;
         if (!keepSelection && _search.Text.Length == 0 && _appliedSearch.Length == 0 && _renderedTab == _tab
-            && _renderedVersion == _history.Version && _renderedCollectingGroupId == _history.CollectingGroupId
+            && _renderedVersion == DataVersion && _renderedCollectingGroupId == _history.CollectingGroupId
             && _items.Count > 0)
         {
             ReuseList();
@@ -620,7 +645,7 @@ internal sealed class TrayWindow : Window
         var previous = keepSelection ? _selected : 0;
         _appliedSearch = _search.Text;
         _renderedTab = null;
-        var version = _history.Version;
+        var version = DataVersion;
         RenderTabs();
         try
         {
@@ -662,7 +687,9 @@ internal sealed class TrayWindow : Window
             }
 
             var folders = _tab == HistoryTab.Favorites ? FavoriteFolderPresentation.FilterGroups(_groups, _search.Text) : [];
-            if (page.Records.Count == 0 && folders.Count == 0)
+            _timeline = new HistoryTimeline(query!, _sync?.Incoming.Select(transfer => transfer.Item) ?? []);
+            var entries = _timeline.Append(page);
+            if (entries.Count == 0 && folders.Count == 0)
             {
                 var searching = _search.Text.Length > 0;
                 _list.Children.Add(Label(searching
@@ -676,7 +703,7 @@ internal sealed class TrayWindow : Window
             {
                 AppendFolderSection(folders, hasRecords: page.Records.Count > 0);
             }
-            Append(page);
+            Append(page, entries);
         }
         catch (Exception error)
         {
@@ -698,6 +725,7 @@ internal sealed class TrayWindow : Window
         _loadedIds.Clear();
         _timeLabels.Clear();
         _imageCards.Clear();
+        _incoming.Clear();
         _imageRow = null;
         _loadedCount = 0;
         _hasMore = false;
@@ -712,6 +740,7 @@ internal sealed class TrayWindow : Window
         var now = DateTimeOffset.Now;
         foreach (var (label, record) in _timeLabels) label.Text = $"{RecordLabels.Source(record)} · {TimeLabel.Format(record.CreatedAt, now)}";
         foreach (var card in _imageCards) card.RefreshTime(now);
+        RefreshIncoming();
         _selected = 0;
         _scroller.ChangeView(null, 0, null, disableAnimation: true);
         UpdateSelection(scroll: false);
@@ -727,7 +756,7 @@ internal sealed class TrayWindow : Window
         {
             var query = CurrentQuery(_loadedCount);
             var page = await Task.Run(() => _history.Query(query));
-            if (!_destroying && !_idleReclaimed && AppWindow.IsVisible && revision == _revision) Append(page);
+            if (!_destroying && !_idleReclaimed && AppWindow.IsVisible && revision == _revision) Append(page, _timeline.Append(page));
         }
         catch (Exception error)
         {
@@ -740,24 +769,52 @@ internal sealed class TrayWindow : Window
         }
     }
 
-    private void Append(HistoryPage page)
+    private void RefreshIncoming()
+    {
+        foreach (var item in _incoming) item.Refresh();
+    }
+
+    private void AppendIncoming(IncomingTransfer transfer)
+    {
+        var item = _tab == HistoryTab.Image ? IncomingTrayItem.Tile(transfer, _palette, ImageTileSide) : IncomingTrayItem.Row(transfer, _palette);
+        item.Element.ContextRequested += (_, args) => ShowContextMenu(item.Element, args, items => items.Add(MenuItem(L("取消接收", "Stop Receiving"), Icons.Close, () =>
+        {
+            _sync?.CancelTransfer(transfer);
+            return Task.CompletedTask;
+        })));
+        _incoming.Add(item);
+        if (_tab == HistoryTab.Image) AppendTile(item.Element); else _list.Children.Add(item.Element);
+    }
+
+    private void AppendTile(UIElement tile)
+    {
+        if (_imageRow is null || _imageRow.Children.Count == ImageColumns)
+        {
+            _imageRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            _list.Children.Add(_imageRow);
+        }
+        _imageRow.Children.Add(tile);
+    }
+
+    private void Append(HistoryPage page, IReadOnlyList<HistoryEntry> entries)
     {
         _loadedCount += page.Records.Count;
         var now = DateTimeOffset.Now;
-        foreach (var record in page.Records)
+        foreach (var entry in entries)
         {
+            if (entry.Record is not { } record)
+            {
+                // 找不到时是刚好传完，马上会再列一遍。
+                if (_sync?.Incoming.FirstOrDefault(transfer => transfer.Item == entry.Incoming) is { } transfer) AppendIncoming(transfer);
+                continue;
+            }
             // 粘贴会把记录移到最前，翻页期间顺序变化可能带来重复，按 ID 去重。
             if (!_loadedIds.Add(record.Id)) continue;
             if (_tab == HistoryTab.Image)
             {
                 var card = new HistoryCard(record, _history.ImageFilePath(record), now, _palette, scale: Math.Max(0.5, WindowHelper.ScaleFor(Hwnd)));
-                card.Element.Width = card.Element.Height = 164;
+                card.Element.Width = card.Element.Height = ImageTileSide;
                 _imageCards.Add(card);
-                if (_imageRow is null || _imageRow.Children.Count == ImageColumns)
-                {
-                    _imageRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-                    _list.Children.Add(_imageRow);
-                }
                 var host = new Grid();
                 host.Children.Add(card.Element);
                 var colors = ColorIndexesFor(record.Id);
@@ -769,7 +826,7 @@ internal sealed class TrayWindow : Window
                     dots.Margin = new Thickness(0, 6, 6, 0);
                     host.Children.Add(dots);
                 }
-                _imageRow.Children.Add(RecordButton(record, host));
+                AppendTile(RecordButton(record, host));
             }
             else if (record.Kind == ClipboardKind.Image)
             {

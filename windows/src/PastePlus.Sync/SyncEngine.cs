@@ -17,6 +17,9 @@ public sealed partial class SyncEngine
     /// <summary>断线期间的复制，超过这个时间就不再补写。</summary>
     internal const double CatchUpWindow = 600;
 
+    /// <summary>复制过的文件，其他设备在这段时间里随时可以来取。</summary>
+    internal const double ContentLifetime = 24 * 3600;
+
     /// <summary>名单里一定有名字，这里只是兜底。</summary>
     private const string UnknownDevice = "PastePlus";
 
@@ -162,6 +165,7 @@ public sealed partial class SyncEngine
         _policy = new SyncRelayPolicy(Vault.Identity.Id, Vault.State.Latest);
         _manualEndpoints.Clear();
         _outgoing.Clear();
+        (_currentArrival, _lastLocal) = (null, null);
         _issues.RemoveAll(issue => issue is not (SyncIssue.Removed or SyncIssue.OutdatedCode));
         SaveNow();
         EmitStatus();
@@ -266,9 +270,13 @@ public sealed partial class SyncEngine
         state.Devices.RemoveAll(device => device.Id == id);
         state.Reachable.Remove(id);
         state.LastSeen.Remove(id);
-        if (!_peers.Remove(id, out var peer)) return;
-        if (peer.Main is { } link) Reject(link, SyncRejection.Removed);
-        peer.Close();
+        if (_peers.Remove(id, out var peer))
+        {
+            if (peer.Main is { } link) Reject(link, SyncRejection.Removed);
+            peer.Close();
+        }
+        foreach (var transfer in _transfers.Values.Where(transfer => transfer.PeerId == id).ToList()) Cancel(transfer);
+        foreach (var offer in _offers.Where(offer => offer.Value.PeerId == id).Select(offer => offer.Key).ToList()) WithdrawOffer(offer);
     }
 
     // MARK: 存盘与状态
@@ -309,14 +317,10 @@ public sealed partial class SyncEngine
         _lastStatus = status;
         Emit(new SyncEvent.StatusChanged(status));
 
-        SyncDeviceStatus Describe(SyncDeviceRecord record)
-        {
-            var connection = _peers.GetValueOrDefault(record.Id)?.Main is not { } link ? SyncConnection.Offline
-                : SyncAddress.Kind(link.RemoteHost ?? "") == SyncNetworkKind.Overlay ? SyncConnection.Overlay : SyncConnection.Lan;
-            return new SyncDeviceStatus(
-                record.Id, record.Name, record.Platform, connection,
-                Vault.State.LastSeen.TryGetValue(record.Id, out var seen) ? DateTimeOffset.FromUnixTimeMilliseconds(seen) : null);
-        }
+        SyncDeviceStatus Describe(SyncDeviceRecord record) => new(
+            record.Id, record.Name, record.Platform,
+            _peers.GetValueOrDefault(record.Id)?.Main is { } link ? SyncAddress.Route(link.RemoteHost ?? "") : SyncConnection.Offline,
+            Vault.State.LastSeen.TryGetValue(record.Id, out var seen) ? DateTimeOffset.FromUnixTimeMilliseconds(seen) : null);
     }
 
     internal void Set(SyncIssue issue, bool isActive)
@@ -410,7 +414,12 @@ public sealed partial class SyncEngine
                     Probe(link, peer);
                 }
             }
-            if (peer.Main?.HasBeenSilent(timing.Doubt) == true && !peer.IsTransferring(timing.Doubt)) Dial(peer.Id);
+            if (peer.Main?.HasBeenSilent(timing.Doubt) == true && !peer.IsTransferring(timing.Probe)) Dial(peer.Id);
+        }
+        // 一直没有数据进来时，也要让界面上的速度跟着降下来。
+        foreach (var transfer in _transfers.Values.Where(item => item is { Status.Phase: SyncTransferPhase.Running, Draft.TransferSize: > 0 }))
+        {
+            Report(transfer, SyncTransferPhase.Running);
         }
         // 用恢复码加入后还没找到任何设备：附近有的话隔一会儿再试一次。
         if (Vault.State.Devices.Count == 0) _transport.EvaluateServices();
@@ -419,11 +428,14 @@ public sealed partial class SyncEngine
         if (now - _lastCleaning > 3600) CleanReceivedFiles();
     }
 
-    /// <summary>传大内容的连接上一直有数据时，不因为传消息的连接安静就当成离线。反过来不行：内容卡住了要换一条接着传。</summary>
+    /// <summary>
+    /// 传大内容的连接上一直有数据时，不因为传消息的连接安静就当成离线。反过来不行：内容卡住了要换一条接着传。
+    /// 中转线路挤满时，两次收到数据可能隔十几秒，所以多看一段时间。
+    /// </summary>
     private void Probe(SyncLink link, SyncPeer peer)
     {
         var patience = Configuration.Timing.Probe;
-        link.Probe(patience, () => peer.Main == link && peer.IsTransferring(patience));
+        link.Probe(patience, () => peer.Main == link && peer.IsTransferring(patience * 2));
     }
 
     private void Log(string text) => Configuration.Log(text);

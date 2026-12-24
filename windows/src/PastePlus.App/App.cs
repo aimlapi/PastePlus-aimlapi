@@ -260,7 +260,8 @@ public sealed partial class App : Application, IXamlMetadataProvider
             () => _pinBoard.HasRecentlyClosedPin,
             ReopenClosedPinAsync,
             _collectionExport,
-            _clipboard);
+            _clipboard,
+            _sync);
         _pinBoard.StateChanged += (_, _) => _trayWindow.RefreshPinControls();
         _trayWindow.TabChanged += (_, tab) => OnHistoryTabChanged(tab);
         _trayWindow.SettingsRequested += (_, _) => OpenSettings();
@@ -339,7 +340,8 @@ public sealed partial class App : Application, IXamlMetadataProvider
             _clipboard,
             EnqueuePasteQueue,
             PasteNextFromQueueAsync,
-            () => _pasteQueue.IsActive);
+            () => _pasteQueue.IsActive,
+            _sync);
         _historyWindow.TabChanged += (_, tab) => OnHistoryTabChanged(tab);
         _historyWindow.UtilitiesRequested += (_, qr) => OpenUtilities(qr);
         _historyWindow.Notice += (_, message) => _notifier.Show("PastePlus", message);

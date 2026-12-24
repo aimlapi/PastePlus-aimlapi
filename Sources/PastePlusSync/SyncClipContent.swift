@@ -81,6 +81,25 @@ public struct SyncLocalClip: Sendable {
     }
 }
 
+/// 把本机的一次复制交给引擎之后的结果。
+public struct SyncPublication: Sendable, Equatable {
+    /// 是否作为新的复制发给了其他设备。
+    public var isSent = false
+    /// 其实是其他设备复制的，被别的工具搬到了本机，或者用户在本机又复制了一次。历史里应该写那台设备。
+    public var origin: SyncClipOrigin?
+}
+
+/// 一份内容最初是在哪台设备、哪个应用里复制的。
+public struct SyncClipOrigin: Sendable, Equatable {
+    public let deviceName: String
+    public let application: String?
+
+    package init(deviceName: String, application: String?) {
+        self.deviceName = deviceName
+        self.application = application
+    }
+}
+
 public enum SyncClock {
     /// 单调时钟的秒数，睡眠期间也在走。
     public static var now: TimeInterval {

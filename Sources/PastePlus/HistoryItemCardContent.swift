@@ -17,6 +17,8 @@ struct HistoryItemCardContent: View {
             QRCodeCardContent(qrCode: qrCode)
         case .group(let summary):
             GroupCardContent(summary: summary)
+        case .incoming(let item):
+            if let transfer = SyncController.shared.transfer(of: item) { IncomingCardContent(transfer: transfer) }
         }
     }
 }
@@ -29,6 +31,7 @@ extension HistoryPanelItem {
         case .todo: PanelDesign.success
         case .qrCode: PanelDesign.qrTint
         case .group(let summary): ClipboardGroupColors.color(summary.group.colorIndex)
+        case .incoming: PanelDesign.textDim
         }
     }
 
@@ -48,6 +51,8 @@ extension HistoryPanelItem {
             return L("二维码，\(qrCode.content)", "QR code, \(qrCode.content)")
         case .group(let summary):
             return L("收藏夹，\(summary.group.name)，\(summary.memberCount) 条", "Collection, \(summary.group.name), \(summary.memberCount) items")
+        case .incoming(let item):
+            return L("正在接收，\(item.title)，来自 \(item.source)", "Receiving \(item.title) from \(item.source)")
         }
     }
 
@@ -55,6 +60,7 @@ extension HistoryPanelItem {
         switch self {
         case .group: L("单击或回车打开收藏夹", "Click or press Return to open collection")
         case .record, .member, .todo, .qrCode: L("双击粘贴，拖动到其他应用", "Double-click to paste, or drag to another app")
+        case .incoming: L("传完后才能使用", "Available once the transfer finishes")
         }
     }
 }

@@ -99,6 +99,11 @@ public class SyncProtocolTests
         bool Accepts(string host) => SyncAddress.AcceptsInbound(host, allowsLoopback: false, () => home);
         foreach (var host in new[] { "192.168.1.9", "100.101.102.103", "fd7a:115c:a1e0::9", "fe80::1%12", "2408:8000:1:2:abcd::1" }) Assert.True(Accepts(host), host);
         foreach (var host in new[] { "8.8.8.8", "198.18.0.5", "127.0.0.1", "2408:8000:1:3::1", "2001:db8::1", "example.com" }) Assert.False(Accepts(host), host);
+        // 说得准才写明是局域网还是 Tailscale。
+        SyncAddress.Interface[] tailscale = [.. home, new("100.101.1.2", 32), new("fd7a:115c:a1e0::2", 128)];
+        foreach (var host in new[] { "192.168.1.9", "fe80::1%12", "2408:8000:1:2:abcd::1" }) Assert.Equal((host, SyncConnection.Lan), (host, SyncAddress.Route(host, () => home)));
+        foreach (var host in new[] { "192.168.7.9", "10.8.0.2", "100.101.102.103", "" }) Assert.Equal((host, SyncConnection.Other), (host, SyncAddress.Route(host, () => home)));
+        foreach (var host in new[] { "100.101.102.103", "fd7a:115c:a1e0::9" }) Assert.Equal((host, SyncConnection.Tailscale), (host, SyncAddress.Route(host, () => tailscale)));
         Assert.True(SyncAddress.AcceptsInbound("127.0.0.1", allowsLoopback: true, () => []));
         Assert.DoesNotContain(SyncAddress.LocalAddresses(), host => SyncAddress.Kind(host) is SyncNetworkKind.Loopback or SyncNetworkKind.LinkLocal);
     }
@@ -113,6 +118,22 @@ public class SyncProtocolTests
         Assert.Equal(SyncRemoteDecision.Duplicate, restarted.DecideRemote(old, "x", now: 0));
         Assert.True(restarted.DecideLocal("y", SyncPresence.Acting, now: 50, wallMillis: 1, out _) > old);
         foreach (var text in new[] { "", "1766500000123-0000-", "176650000012-0000-aa", "1766500000123-000x-aa", "+766500000123-0000-aa" }) Assert.Null(SyncTimestamp.Parse(text));
+    }
+
+    /// <summary>几台设备先后宣布同一份内容，算最早的那台复制的，几个编号都是当前内容。</summary>
+    [Fact]
+    public void SameContentFromSeveralDevicesIsOneCopy()
+    {
+        var policy = new SyncRelayPolicy("aa");
+        static SyncTimestamp Id(long millis) => new(millis, 0, "bb");
+        var own = policy.DecideLocal("same", SyncPresence.Acting, now: 0, wallMillis: 9000, out _)!.Value;
+        SyncTimestamp[] events = [Id(own.Millis - 1), own, Id(own.Millis + 1)];
+        Assert.Equal(SyncRemoteDecision.Again, policy.DecideRemote(events[2], "same", now: 1));
+        Assert.Equal(SyncRemoteDecision.Original, policy.DecideRemote(events[0], "same", now: 2));
+        Assert.All(events, id => Assert.True(policy.IsCurrent(id)));
+        Assert.Equal(SyncRemoteDecision.HistoryOnly, policy.DecideRemote(Id(own.Millis - 2), "更早的另一份", now: 3));
+        Assert.Equal(SyncRemoteDecision.Write, policy.DecideRemote(Id(own.Millis + 2), "更新的另一份", now: 4));
+        Assert.All(events, id => Assert.False(policy.IsCurrent(id)));
     }
 
     [Fact]

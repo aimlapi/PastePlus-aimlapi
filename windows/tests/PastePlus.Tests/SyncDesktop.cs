@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using PastePlus.Core.Models;
 using PastePlus.Core.Platform;
+using PastePlus.Core.Presentation;
 using PastePlus.Core.Records;
 using PastePlus.Core.Services;
 using PastePlus.Core.Settings;
@@ -85,6 +86,7 @@ internal sealed class SyncFakeClipboard : IClipboard, ISyncClipboard
     public TimeSpan ReadDelay { get; set; }
 
     public event EventHandler? Changed;
+    public event EventHandler<ClipboardPayload>? Written;
 
     /// <summary>某个应用里复制了内容。</summary>
     /// <param name="payload">为 null 时是密码之类标记为机密的内容，读过才知道。</param>
@@ -105,15 +107,21 @@ internal sealed class SyncFakeClipboard : IClipboard, ISyncClipboard
         return payload is null ? null : payload with { Sequence = sequence };
     }
 
-    public void WriteText(string text) => WriteOwn();
+    public void WriteText(string text) => Write(new ClipboardPayload.Text(text));
 
     public Task WriteImageAsync(byte[] png)
     {
-        WriteOwn();
+        Write(new ClipboardPayload.Image(png));
         return Task.CompletedTask;
     }
 
-    public void WriteFiles(string[] paths) => WriteOwn();
+    public void WriteFiles(string[] paths) => Write(new ClipboardPayload.Files(paths));
+
+    private void Write(ClipboardPayload payload)
+    {
+        WriteOwn();
+        Written?.Invoke(this, payload);
+    }
 
     private void WriteOwn()
     {
@@ -169,7 +177,8 @@ internal sealed class SyncDesktop : IDisposable, IForegroundApp, IPasteTarget, I
     private readonly HistoryStore _store;
 
     /// <param name="secrets">代替默认的密钥存放处，用来模拟读不出来。</param>
-    public SyncDesktop(SyncTestBench bench, string name, ISyncSecretStore? secrets = null)
+    /// <param name="sharesAddresses">是否告诉另一台自己的地址，那样它就可以绕过测试用的线路直接连过来。</param>
+    public SyncDesktop(SyncTestBench bench, string name, ISyncSecretStore? secrets, bool sharesAddresses)
     {
         (_bench, Name) = (bench, name);
         var root = bench.NewFolder();
@@ -184,7 +193,7 @@ internal sealed class SyncDesktop : IDisposable, IForegroundApp, IPasteTarget, I
             return new SyncConfiguration
             {
                 Directory = directory, Secrets = secrets ?? new SyncMemorySecrets(), DeviceName = name, Host = name,
-                Port = 0, IsLoopbackOnly = true,
+                Port = 0, IsLoopbackOnly = true, SharesAddresses = sharesAddresses,
                 Timing = new SyncTiming { Heartbeat = 0.6, Probe = 2, Housekeeping = 0.1, Retry = [(double.PositiveInfinity, 0.15)] },
             };
         }));
@@ -203,6 +212,9 @@ internal sealed class SyncDesktop : IDisposable, IForegroundApp, IPasteTarget, I
     /// <summary>剪贴板变化时，这台电脑上的人在做什么。</summary>
     public ClipboardActivity Now { get; set; } = new(0, "notepad.exe", IsWriterInUse: true, IsPressing: true);
 
+    /// <summary>前台应用。PastePlus 自己在前台时看不出来，是 null。</summary>
+    public string? Application { get; set; } = "记事本";
+
     public T Read<T>(Func<SyncDesktop, T> read) => _ui.Invoke(() => read(this));
 
     public void Do(Action<SyncDesktop> action) => _ui.Invoke(() => action(this));
@@ -220,15 +232,21 @@ internal sealed class SyncDesktop : IDisposable, IForegroundApp, IPasteTarget, I
 
     public IReadOnlyList<ClipboardRecord> Records => History.Query(new HistoryQuery()).Records;
 
+    /// <summary>历史面板里列出来的样子，还没传完的内容也占着位置。</summary>
+    public IReadOnlyList<HistoryEntry> Entries =>
+        new HistoryTimeline(new HistoryQuery(), Controller.Incoming.Select(transfer => transfer.Item)).Append(History.Query(new HistoryQuery()));
+
     /// <summary>把两台电脑连成一个空间。</summary>
-    public static async Task<(SyncDesktop A, SyncDesktop B)> PairAsync(SyncTestBench bench)
+    /// <param name="wire">两台之间要夹一条线路时给出，没有别的路可走。</param>
+    public static async Task<(SyncDesktop A, SyncDesktop B)> PairAsync(SyncTestBench bench, Func<SyncEndpoint, SyncTestCable>? wire = null)
     {
-        var (a, b) = (bench.Desktop("甲"), bench.Desktop("乙"));
+        var (a, b) = (bench.Desktop("甲", sharesAddresses: wire is null), bench.Desktop("乙", sharesAddresses: wire is null));
         a.Do(me => me.Controller.CreateSpace());
         await a.Until("建好同步空间", me => me.Controller.Status is { IsConfigured: true, Port: not null });
         string? code = null;
         await a.DoAsync(async me => code = await me.Controller.RecoveryCodeAsync());
         var address = new SyncEndpoint("127.0.0.1", (ushort)a.Read(me => me.Controller.Status.Port!.Value));
+        if (wire is not null) address = wire(address).Endpoint;
         b.Do(me => me.Controller.JoinSpace(code!, address));
         foreach (var desktop in new[] { a, b })
         {
@@ -237,13 +255,15 @@ internal sealed class SyncDesktop : IDisposable, IForegroundApp, IPasteTarget, I
         return (a, b);
     }
 
-    SourceApp? IForegroundApp.Current() => new("记事本", @"C:\Windows\notepad.exe");
+    SourceApp? IForegroundApp.Current() => Application is { } name ? new(name, @"C:\Windows\notepad.exe") : null;
 
     WindowHandle IPasteTarget.CaptureForeground() => new(1);
 
     Task<PasteOutcome> IPasteTarget.PasteIntoAsync(WindowHandle target) => Task.FromResult(PasteOutcome.Pasted);
 
     ClipboardActivity ISyncPlatform.Activity() => Now;
+
+    double ISyncPlatform.SecondsSinceInput() => Now.SecondsSinceInput;
 
     string? ISyncPlatform.Fingerprint(SyncImage image) => SyncFingerprint.Pixels(30, 20, image.Data);
 

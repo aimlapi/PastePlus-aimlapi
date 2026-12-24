@@ -103,6 +103,9 @@ extension SyncVectors {
                 case let .send(id): return "send:\(id)"
                 case let .skip(reason): return "skip:\(reason)"
                 }
+            case "arrive":
+                policy.didArrive(step.fingerprint, now: step.now)
+                return ""
             default:
                 return "\(policy.decideRemote(id: SyncTimestamp(step.id!)!, fingerprint: step.fingerprint, now: step.now))"
             }
@@ -235,6 +238,9 @@ extension SyncVectors {
                 step = .init(op: "remote", fingerprint: fingerprint, id: id, presence: nil, now: now, wall: nil, expect: nil)
             }
             steps.append(step)
+            if index % 11 == 0 {
+                steps.append(.init(op: "arrive", fingerprint: fingerprint, id: nil, presence: nil, now: now + 0.1, wall: nil, expect: nil))
+            }
         }
         return zip(steps, runPolicy(steps)).map { step, result in
             .init(op: step.op, fingerprint: step.fingerprint, id: step.id, presence: step.presence, now: step.now, wall: step.wall, expect: result)
