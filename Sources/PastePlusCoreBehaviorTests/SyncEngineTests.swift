@@ -44,6 +44,8 @@ enum SyncEngineTests {
         ("catch up", missedCopyArrivesAfterReconnecting),
         ("late joiner", newDeviceGetsOnlyNewCopies),
         ("half-open connection", silentConnectionIsReplaced),
+        ("quiet connection", quietConnectionIsReplacedBeforeGivingUp),
+        ("slow line", slowLineIsNotMistakenForALostOne),
         ("simultaneous dialing", simultaneousDialingKeepsOneConnection),
         ("occupied port", occupiedPortIsReplaced),
         ("removal", removedDeviceLosesAccess),
@@ -870,6 +872,74 @@ enum SyncEngineTests {
         await expectConnected([a, b])
         let fingerprint = try await a.copy("恢复之后")
         await b.expect("照常收到") { $0.clipboard == fingerprint }
+    }
+
+    /// 旧的连接不通了，但网络是好的：先另拨一条换上，不用干等到确认断线。
+    private static func quietConnectionIsReplacedBeforeGivingUp() async throws {
+        func device(_ name: String) throws -> SyncTestDevice {
+            try SyncTestDevice(name) {
+                $0.sharesAddresses = false
+                $0.timing.probe = 60
+                $0.timing.doubt = 0.5
+            }
+        }
+        let (a, b) = (try device("甲"), try device("乙"))
+        defer { [a, b].forEach { $0.shutDown() } }
+        await a.createSpace()
+        let cable = try await SyncTestCable(to: a.endpoint)
+        defer { cable.close() }
+        try b.engine.joinSpace(recoveryCode: a.engine.recoveryCode!)
+        b.engine.connect(to: cable.endpoint)
+        await expectConnected([a, b])
+        await expectSettled([a, b])
+        let before = SyncTestLog.current.count(of: "connected #")
+        cable.freeze()
+        try await Task.sleep(for: .seconds(1.5))
+        cable.restore()
+        await waitUntil("两边都换上新的连接") { SyncTestLog.current.count(of: "connected #") >= before + 2 }
+        let fingerprint = try await a.copy("换了连接之后")
+        await b.expect("照常收到") { $0.clipboard == fingerprint }
+    }
+
+    /// 一块内容要传好几秒的慢线路：只要还在传，哪一边都不能当成断线，否则会断开重来，永远传不完。
+    private static func slowLineIsNotMistakenForALostOne() async throws {
+        let source = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: source) }
+        let file = source.appendingPathComponent("截图.png")
+        let content = try write(2 * SyncProtocol.chunkSize + 5000, to: file)
+        // 走单独的连接，或者开不了那条连接、只能和小消息挤在一起；由拨号的一方发，或者由接听的一方发。
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for (names, hasOwnLink, callerSends) in [("甲乙", true, true), ("丙丁", true, false), ("戊己", false, true), ("庚辛", false, false)] {
+                group.addTask {
+                    let devices = try names.map { name in
+                        try SyncTestDevice(String(name)) {
+                            $0.sharesAddresses = false
+                            $0.timing.bulkIdle = 2
+                            $0.timing.bulkPatience = hasOwnLink ? 15 : 0.1
+                        }
+                    }
+                    defer { devices.forEach { $0.shutDown() } }
+                    let (host, caller) = (devices[0], devices[1])
+                    await host.createSpace()
+                    let cable = try await SyncTestCable(to: host.endpoint)
+                    defer { cable.close() }
+                    cable.slowDown(to: 80 << 10)
+                    try caller.engine.joinSpace(recoveryCode: host.engine.recoveryCode!)
+                    caller.engine.connect(to: cable.endpoint)
+                    await expectConnected(devices)
+                    await expectSettled(devices)
+                    if !hasOwnLink { cable.slowDown(to: 80 << 10, redials: false) }
+                    func closed() -> Int { names.reduce(0) { $0 + SyncTestLog.current.count(of: "\($1)  closed #") } }
+                    let before = closed()
+                    let (from, to) = callerSends ? (caller, host) : (host, caller)
+                    let fingerprint = try await from.copy(SyncClipContent(kind: .files, files: [file]))
+                    await to.expect("在慢线路上传完", within: 20) { $0.clipboard == fingerprint }
+                    expectEqual(try Data(contentsOf: to.now.received[0].content.files[0]), content)
+                    expectEqual(closed(), before, "\(names)：还在传的连接被断开了")
+                }
+            }
+            try await group.waitForAll()
+        }
     }
 
     private static func simultaneousDialingKeepsOneConnection() async throws {

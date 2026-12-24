@@ -434,7 +434,10 @@ public sealed partial class SyncEngine
         foreach (var job in jobs) job.Sink.Discard();
     });
 
-    /// <summary>大内容走单独的连接。等不到就用传消息的那条，一次只要一块，免得堵住小消息。</summary>
+    /// <summary>
+    /// 大内容走单独的连接。实在等不到才用传消息的那条，一次只要一块，免得堵住小消息。
+    /// 走组网工具的中转时，开一条连接要两秒左右，不能等得太短。
+    /// </summary>
     private void FindLink(SyncTransfer transfer)
     {
         if (transfer.IsOver || transfer.Link is not null) return;
@@ -453,7 +456,7 @@ public sealed partial class SyncEngine
         }
         if (main.IsInitiator) OpenBulk(transfer.PeerId); else Send(new SyncDial(), main);
         transfer.Fallback?.Cancel();
-        transfer.Fallback = Queue.PostDelayed(2, () =>
+        transfer.Fallback = Queue.PostDelayed(Configuration.Timing.BulkPatience, () =>
         {
             if (transfer is { Link: null, IsOver: false } && _peers.GetValueOrDefault(transfer.PeerId)?.Main is { } current) Use(current, transfer);
         });
@@ -512,7 +515,7 @@ public sealed partial class SyncEngine
     private void Pump(SyncTransfer transfer)
     {
         if (transfer is not { IsOver: false, Link: { } link, Job: { } job }) return;
-        var window = link.Purpose == SyncLinkPurpose.Bulk ? 4 : 1;
+        var window = link.Purpose == SyncLinkPurpose.Bulk ? 16 : 1;
         for (; transfer.InFlight < window && transfer.NextRequest < job.Blob.ChunkCount; transfer.InFlight++)
         {
             Send(new SyncFetch(job.Blob.Id, transfer.NextRequest++), link);
@@ -602,6 +605,8 @@ public sealed partial class SyncEngine
         _transfers.Remove(transfer.Event.Id);
         Discard(transfer.Jobs);
         Report(transfer, phase, failure);
+        // 已经要了的几块还在路上，线路慢时会占很久。没有别人在用就断开，下次再开一条。
+        if (transfer is { Link: { Purpose: SyncLinkPurpose.Bulk } link, InFlight: > 0 } && !IsBusy(link)) link.Close();
     }
 
     /// <summary>进度每秒最多报 10 次，状态变化立即报。</summary>

@@ -41,6 +41,9 @@ extension SyncEngine {
             let peer = peer(device.id)
             peer.saidGoodbye = false
             peer.lostAt = SyncClock.now
+            // 正在拨的还是换网络之前的路，等它失败太慢，重新拨。
+            peer.attempt?.cancel()
+            peer.attempt = nil
             if let main = peer.main { main.probe(timeout: configuration.timing.probe) }
             dial(device.id, evenIfConnected: true)
         }
@@ -66,7 +69,7 @@ extension SyncEngine {
     func dial(_ id: String, evenIfConnected: Bool = false) {
         guard isRunning, let record = record(id) else { return }
         let peer = peer(id)
-        guard peer.attempt == nil, peer.main == nil || evenIfConnected else { return }
+        guard peer.attempt == nil, peer.needsDial || evenIfConnected else { return }
         let candidates = candidates(for: record, peer: peer)
         guard !candidates.isEmpty else { return scheduleDial(id, after: retryDelay(for: peer)) }
         peer.attempt = open(candidates, expecting: record.publicKey, purpose: .main) { [weak self] link in
@@ -74,7 +77,7 @@ extension SyncEngine {
             self.peers[id]?.attempt = nil
             if let link {
                 self.begin(link)
-            } else if self.peers[id]?.main == nil {
+            } else if self.peers[id]?.needsDial != false {
                 self.scheduleDial(id, after: self.retryDelay(for: peer))
             }
         }

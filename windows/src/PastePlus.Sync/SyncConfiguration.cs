@@ -32,13 +32,18 @@ public sealed record SyncConfiguration
 internal sealed record SyncTiming
 {
     public double Heartbeat { get; init; } = 20;
-    public double Probe { get; init; } = 4;
-    public double Handshake { get; init; } = 6;
+    /// <summary>问过对方以后，最多等多久。走组网工具的中转时，丢几个包就会晚好几秒。</summary>
+    public double Probe { get; init; } = 10;
+    /// <summary>等了这么久还没有回音，就先另拨一条备用，旧的继续等。</summary>
+    public double Doubt { get; init; } = 3;
+    public double Handshake { get; init; } = 8;
     public double DialStagger { get; init; } = 0.15;
     public double Housekeeping { get; init; } = 5;
     /// <summary>断开不久的设备重试得勤一些，之后逐步放慢。</summary>
-    public IReadOnlyList<(double Within, double Delay)> Retry { get; init; } = [(120, 5), (600, 15), (double.PositiveInfinity, 60)];
+    public IReadOnlyList<(double Within, double Delay)> Retry { get; init; } = [(20, 1.5), (120, 5), (600, 15), (double.PositiveInfinity, 60)];
     public double BulkIdle { get; init; } = 60;
+    /// <summary>等专门传大内容的连接，最多等多久。</summary>
+    public double BulkPatience { get; init; } = 5;
     public double PairingWindow { get; init; } = 300;
     public double ReceivedFiles { get; init; } = 7 * 24 * 3600;
 }

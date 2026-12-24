@@ -1,7 +1,7 @@
 namespace PastePlus.Sync;
 
 /// <summary>
-/// 收发一帧用的内存。大内容每块 1 MB，都新分配的话，几乎每一块都会触发一次完整的内存回收，界面跟着停顿，所以反复使用同一批。
+/// 收发一帧用的内存。大内容的每一块都新分配的话，会不停触发完整的内存回收，界面跟着停顿，所以反复使用同一批。
 /// 用完归还（<see cref="Dispose"/>），之后不能再碰。忘了归还只是少复用一块，不会出错。
 /// </summary>
 internal sealed class SyncBuffer : IDisposable
@@ -38,7 +38,7 @@ internal sealed class SyncBuffer : IDisposable
         if (Interlocked.Exchange(ref _array, null) is not { Length: Capacity } array) return;
         lock (Gate)
         {
-            if (Idle.Count < 16) Idle.Push(array);
+            if (Idle.Count < 64) Idle.Push(array);
         }
     }
 

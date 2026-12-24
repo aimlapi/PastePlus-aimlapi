@@ -413,7 +413,8 @@ extension SyncEngine {
         if let free = values?.volumeAvailableCapacityForImportantUsage, free > 0, free < size + 200 << 20 { throw SyncError.diskFull }
     }
 
-    /// 大内容走单独的连接。等不到就用传消息的那条，一次只要一块，免得堵住小消息。
+    /// 大内容走单独的连接。实在等不到才用传消息的那条，一次只要一块，免得堵住小消息。
+    /// 走组网工具的中转时，开一条连接要两秒左右，不能等得太短。
     private func findLink(for transfer: SyncTransfer) {
         guard !transfer.isOver, transfer.link == nil else { return }
         guard let peer = peers[transfer.peerID], let main = peer.main else {
@@ -430,7 +431,7 @@ extension SyncEngine {
             self.use(main, for: transfer)
         }
         transfer.fallback = work
-        queue.asyncAfter(deadline: .now() + 2, execute: work)
+        queue.asyncAfter(deadline: .now() + configuration.timing.bulkPatience, execute: work)
     }
 
     func openBulk(to id: String) {
@@ -479,7 +480,7 @@ extension SyncEngine {
     private func pump(_ transfer: SyncTransfer) {
         guard !transfer.isOver, let link = transfer.link, transfer.current < transfer.jobs.count else { return }
         let blob = transfer.jobs[transfer.current].blob
-        let window = link.purpose == .bulk ? 4 : 1
+        let window = link.purpose == .bulk ? 16 : 1
         while transfer.inFlight < window, transfer.nextRequest < blob.chunkCount {
             send(.fetch(SyncFetch(blob: blob.id, index: transfer.nextRequest)), on: link)
             transfer.nextRequest += 1
@@ -579,6 +580,8 @@ extension SyncEngine {
         let sinks = transfer.jobs.map(\.sink)
         files.async { sinks.forEach { $0.discard() } }
         report(transfer, phase)
+        // 已经要了的几块还在路上，线路慢时会占很久。没有别人在用就断开，下次再开一条。
+        if let link = transfer.link, link.purpose == .bulk, transfer.inFlight > 0, !isBusy(link) { link.close() }
     }
 
     /// 进度每秒最多报 10 次，状态变化立即报。

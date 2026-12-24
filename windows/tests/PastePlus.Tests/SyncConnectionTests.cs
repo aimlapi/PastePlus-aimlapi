@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using PastePlus.Sync;
 
 namespace PastePlus.Tests;
@@ -71,6 +72,65 @@ public class SyncConnectionTests
         cable.Restore();
         await bench.ConnectedAsync(a, b);
         await b.ReceivedAsync(await a.CopyAsync("恢复之后"));
+    }
+
+    /// <summary>旧的连接不通了，但网络是好的：先另拨一条换上，不用干等到确认断线。</summary>
+    [Fact]
+    public async Task QuietConnectionIsReplacedBeforeGivingUp()
+    {
+        using var bench = new SyncTestBench();
+        var (a, b) = (Device("甲"), Device("乙"));
+        await a.CreateSpaceAsync();
+        var cable = bench.Cable(a.Endpoint);
+        b.Join(a, cable.Endpoint);
+        await bench.ConnectedAsync(a, b);
+        await bench.SettledAsync(a, b);
+        var before = bench.Count("connected #");
+        cable.Freeze();
+        await Task.Delay(1500);
+        cable.Restore();
+        await bench.UntilAsync("两边都换上新的连接", () => bench.Count("connected #") >= before + 2);
+        await b.ReceivedAsync(await a.CopyAsync("换了连接之后"));
+
+        SyncTestDevice Device(string name) => bench.Device(name, configuration => SyncTestBench.Isolated(configuration) with
+        {
+            Timing = configuration.Timing with { Probe = 60, Doubt = 0.5 },
+        });
+    }
+
+    /// <summary>一块内容要传好几秒的慢线路：只要还在传，哪一边都不能当成断线，否则会断开重来，永远传不完。</summary>
+    [Fact]
+    public Task SlowLineIsNotMistakenForALostOne() => Task.WhenAll(
+        SendOnSlowLineAsync(hasOwnLink: true, callerSends: true), SendOnSlowLineAsync(hasOwnLink: true, callerSends: false),
+        SendOnSlowLineAsync(hasOwnLink: false, callerSends: true), SendOnSlowLineAsync(hasOwnLink: false, callerSends: false));
+
+    /// <param name="hasOwnLink">走单独的连接；或者开不了那条连接，只能和小消息挤在一起。</param>
+    /// <param name="callerSends">由拨号的一方发，或者由接听的一方发。</param>
+    private static async Task SendOnSlowLineAsync(bool hasOwnLink, bool callerSends)
+    {
+        const int Speed = 80 << 10;
+        using var bench = new SyncTestBench();
+        var (host, caller) = (Device("甲"), Device("乙"));
+        await host.CreateSpaceAsync();
+        var cable = bench.Cable(host.Endpoint);
+        cable.SlowDown(Speed);
+        caller.Join(host, cable.Endpoint);
+        await bench.ConnectedAsync(host, caller);
+        await bench.SettledAsync(host, caller);
+        if (!hasOwnLink) cable.SlowDown(Speed, redials: false);
+        var closed = bench.Count("closed #");
+        var file = Path.Combine(bench.NewFolder(), "截图.png");
+        var content = RandomNumberGenerator.GetBytes(2 * SyncProtocol.ChunkSize + 5000);
+        File.WriteAllBytes(file, content);
+        var (from, to) = callerSends ? (caller, host) : (host, caller);
+        await to.ReceivedAsync(await from.CopyFilesAsync(file));
+        Assert.Equal(content, File.ReadAllBytes(to.Now.Received[0].Content.Files[0]));
+        Assert.Equal(closed, bench.Count("closed #"));
+
+        SyncTestDevice Device(string name) => bench.Device(name, configuration => SyncTestBench.Isolated(configuration) with
+        {
+            Timing = configuration.Timing with { BulkIdle = 2, BulkPatience = hasOwnLink ? 15 : 0.1 },
+        });
     }
 
     /// <summary>两台同时开机，互相拨通。两边要留下同一条，否则各自关掉对方留的那条，又得重来。</summary>

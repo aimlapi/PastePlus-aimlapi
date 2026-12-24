@@ -33,6 +33,7 @@ final class SyncLink: @unchecked Sendable {
         case envelope = 1, chunk, missingChunk, ping, pong, pairing
     }
 
+    private static let connectTimeout: TimeInterval = 5
     private static let linkTag = Data("PPL1".utf8)
     private static let pairingTag = Data("PPP1".utf8)
 
@@ -46,7 +47,9 @@ final class SyncLink: @unchecked Sendable {
     private(set) var isClosed = false
     /// 已经连上对方的端口。连上之后才被断开，多半是对方不认这把钥匙。
     private(set) var didConnect = false
+    /// 最近一次收到数据的时间。一帧还没收完也算：线路慢的时候，一块内容要传好几秒。
     private(set) var lastReceived = SyncClock.now
+    private var lastSent: TimeInterval = 0
     private var pingSentAt: TimeInterval?
 
     // 由引擎维护的会话信息。
@@ -67,6 +70,8 @@ final class SyncLink: @unchecked Sendable {
     private let incomingModes: (() -> [Mode])?
     private var handshake: SyncHandshake?
     private var session: SyncHandshake.Session?
+    /// 正在收的一帧里已经到的部分。
+    private var partial = Data()
 
     init(number: Int, dialing endpoint: NWEndpoint, mode: Mode, identity: SyncDeviceIdentity, queue: DispatchQueue) {
         self.number = number
@@ -92,7 +97,7 @@ final class SyncLink: @unchecked Sendable {
     static func parameters() -> NWParameters {
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
-        tcp.connectionTimeout = 5
+        tcp.connectionTimeout = Int(connectTimeout)
         tcp.enableKeepalive = true
         tcp.keepaliveIdle = 30
         tcp.keepaliveInterval = 10
@@ -130,12 +135,18 @@ final class SyncLink: @unchecked Sendable {
 
     // MARK: - 生命周期
 
+    /// - Parameter timeout: 连上之后，最多等多久完成握手。能不能连上由系统另外计时。
     func start(timeout: TimeInterval) {
         connection.stateUpdateHandler = { [weak self] state in
             guard let self, !self.isClosed else { return }
             switch state {
             case .ready:
                 self.didConnect = true
+                // 从连上开始计时。网络刚恢复或者线路很差时，光是连上就要好几秒，不能刚连上就放弃。
+                self.queue.asyncAfter(deadline: .now() + timeout) { [weak self] in
+                    guard let self, self.session == nil else { return }
+                    self.close(.timedOut)
+                }
                 if self.isInitiator { self.beginHandshake() }
                 self.receiveFrame()
             case .failed, .cancelled: self.close(.closed)
@@ -145,8 +156,8 @@ final class SyncLink: @unchecked Sendable {
             }
         }
         connection.start(queue: queue)
-        queue.asyncAfter(deadline: .now() + timeout) { [weak self] in
-            guard let self, self.session == nil else { return }
+        queue.asyncAfter(deadline: .now() + Self.connectTimeout + 1) { [weak self] in
+            guard let self, !self.didConnect else { return }
             self.close(.timedOut)
         }
     }
@@ -231,8 +242,6 @@ final class SyncLink: @unchecked Sendable {
             guard count > 0, count <= limit else { return self.close(.malformed) }
             self.receive(exactly: count) { [weak self] body in
                 guard let self else { return }
-                self.lastReceived = SyncClock.now
-                self.pingSentAt = nil
                 do {
                     if self.session == nil { try self.receiveHandshake(body) } else { try self.receiveSealed(body) }
                 } catch {
@@ -243,11 +252,23 @@ final class SyncLink: @unchecked Sendable {
         }
     }
 
+    /// 分段收，每收到一段都说明连接还活着。线路快时一次就能收齐，不用拼接。
     private func receive(exactly count: Int, then: @escaping @Sendable (Data) -> Void) {
-        connection.receive(minimumIncompleteLength: count, maximumLength: count) { [weak self] data, _, _, _ in
+        let missing = count - partial.count
+        connection.receive(minimumIncompleteLength: min(missing, 16 << 10), maximumLength: missing) { [weak self] data, _, _, _ in
             guard let self, !self.isClosed else { return }
-            guard let data, data.count == count else { return self.close(.closed) }
-            then(data)
+            guard let data, !data.isEmpty else { return self.close(.closed) }
+            self.lastReceived = SyncClock.now
+            self.pingSentAt = nil
+            // 大块内容收得慢时，隔一秒回一声。对方只管发，一直听不到动静会以为断线了。
+            if count > 16 << 10, self.session != nil, SyncClock.now - self.lastSent >= 1 { self.send(.pong, Data()) }
+            if data.count == missing, self.partial.isEmpty { return then(data) }
+            if self.partial.isEmpty { self.partial.reserveCapacity(count) }
+            self.partial.append(data)
+            guard self.partial.count == count else { return self.receive(exactly: count, then: then) }
+            let whole = self.partial
+            self.partial = Data()
+            then(whole)
         }
     }
 
@@ -291,6 +312,7 @@ final class SyncLink: @unchecked Sendable {
     }
 
     private func transmit(_ data: Data) {
+        lastSent = SyncClock.now
         connection.send(content: Data.bigEndian(UInt32(data.count)) + data, completion: .contentProcessed { [weak self] error in
             guard error != nil else { return }
             self?.close(.closed)
@@ -308,6 +330,9 @@ final class SyncLink: @unchecked Sendable {
     // MARK: - 存活检查
 
     var isAwaitingPong: Bool { pingSentAt != nil }
+
+    /// 问过对方以后，已经这么久没有任何回音。
+    func hasBeenSilent(for seconds: TimeInterval) -> Bool { pingSentAt.map { SyncClock.now - $0 >= seconds } ?? false }
 
     /// 问对方一声。`timeout` 秒内没有收到任何数据，就认为连接已经断了。
     func probe(timeout: TimeInterval) {

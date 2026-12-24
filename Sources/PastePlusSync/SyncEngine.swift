@@ -37,13 +37,18 @@ public final class SyncEngine: @unchecked Sendable {
 
     package struct Timing: Sendable {
         package var heartbeat: TimeInterval = 20
-        package var probe: TimeInterval = 4
-        package var handshake: TimeInterval = 6
+        /// 问过对方以后，最多等多久。走组网工具的中转时，丢几个包就会晚好几秒。
+        package var probe: TimeInterval = 10
+        /// 等了这么久还没有回音，就先另拨一条备用，旧的继续等。
+        package var doubt: TimeInterval = 3
+        package var handshake: TimeInterval = 8
         package var dialStagger: TimeInterval = 0.15
         package var housekeeping: TimeInterval = 5
         /// 断开不久的设备重试得勤一些，之后逐步放慢。
-        package var retry: [(within: TimeInterval, delay: TimeInterval)] = [(120, 5), (600, 15), (.infinity, 60)]
+        package var retry: [(within: TimeInterval, delay: TimeInterval)] = [(20, 1.5), (120, 5), (600, 15), (.infinity, 60)]
         package var bulkIdle: TimeInterval = 60
+        /// 等专门传大内容的连接，最多等多久。
+        package var bulkPatience: TimeInterval = 5
         package var pairingWindow: TimeInterval = 300
         package var receivedFiles: TimeInterval = 7 * 24 * 3600
     }
@@ -416,6 +421,7 @@ public final class SyncEngine: @unchecked Sendable {
                     link.probe(timeout: configuration.timing.probe)
                 }
             }
+            if peer.main?.hasBeenSilent(for: configuration.timing.doubt) == true { dial(peer.id) }
         }
         // 用恢复码加入后还没找到任何设备：附近有的话隔一会儿再试一次。
         if vault.state.devices.isEmpty { transport.evaluateServices() }
@@ -448,6 +454,8 @@ final class SyncPeer {
     var lostAt = SyncClock.now
     /// 对方主动说了要停止同步，不用急着重连。
     var saidGoodbye = false
+    /// 没有连接，或者现有的连接问了还没有回音。
+    var needsDial: Bool { main?.isAwaitingPong ?? true }
     /// 自动发现得到的位置，按服务名区分。
     var services: [String: NWEndpoint] = [:]
 

@@ -86,22 +86,22 @@
       "blob" : {
         "id" : "00112233445566ff",
         "key" : "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-        "size" : 1048586
+        "size" : 262154
       },
       "index" : 1,
       "plain" : "30313233343536373839",
-      "sealed" : "wPkQCQmTZIzCi0SyAqSvbwls1MqYmw8js+8UaUDGQONGU3pg3pA=",
+      "sealed" : "CPHZvi610u3AU63WGX6DnXhJCsyti+57aYOp0UBjFU38ho2jWyE=",
       "writer" : "swift"
     },
     {
       "blob" : {
         "id" : "00112233445566ff",
         "key" : "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=",
-        "size" : 1048586
+        "size" : 262154
       },
       "index" : 1,
       "plain" : "39383736353433323130",
-      "sealed" : "oDCl2cJmm79elEbYtVhLVsVRedtCLMZtvzcetCkV3vKOqFbCXPg=",
+      "sealed" : "gzWu\/X1DdtKHMnwO152kgHvb1ozWx2aFYVDUVyL0Xntpgf+cfKw=",
       "writer" : "csharp"
     }
   ],

@@ -227,6 +227,7 @@ final class SyncTestCable: @unchecked Sendable {
     private var pairs: [(NWConnection, NWConnection)] = []
     private var isCut = false
     private var isFrozen = false
+    private var bytesPerSecond: Int?
     private(set) var carried = 0
     private var snapPoints: [Int] = []
 
@@ -274,6 +275,15 @@ final class SyncTestCable: @unchecked Sendable {
     func snap(after points: [Int]) { queue.sync { snapPoints = points.map { carried + $0 } } }
     var snapsLeft: Int { queue.sync { snapPoints.count } }
 
+    /// 每条连接每个方向限速，像走组网工具的中转那样。
+    /// - Parameter redials: 还能不能再开新的连接。
+    func slowDown(to bytesPerSecond: Int, redials: Bool = true) {
+        queue.sync {
+            self.bytesPerSecond = bytesPerSecond
+            isCut = !redials
+        }
+    }
+
     /// 连接都还在，但什么也传不过去。
     func freeze() { queue.sync { isFrozen = true } }
 
@@ -300,7 +310,7 @@ final class SyncTestCable: @unchecked Sendable {
     }
 
     private func pump(_ from: NWConnection, _ to: NWConnection) {
-        from.receive(minimumIncompleteLength: 1, maximumLength: 256 << 10) { [weak self] data, _, isComplete, error in
+        from.receive(minimumIncompleteLength: 1, maximumLength: bytesPerSecond == nil ? 256 << 10 : 4 << 10) { [weak self] data, _, isComplete, error in
             guard let self else { return }
             // 冻住的连接即使后来恢复，也不会再通。
             if self.isFrozen { return }
@@ -313,7 +323,9 @@ final class SyncTestCable: @unchecked Sendable {
                     return
                 }
                 to.send(content: data, completion: .contentProcessed { [weak self] error in
-                    if error == nil { self?.pump(from, to) } else { from.cancel() }
+                    guard let self, error == nil else { return from.cancel() }
+                    guard let bytesPerSecond = self.bytesPerSecond else { return self.pump(from, to) }
+                    self.queue.asyncAfter(deadline: .now() + Double(data.count) / Double(bytesPerSecond)) { self.pump(from, to) }
                 })
             } else if isComplete || error != nil {
                 from.cancel()

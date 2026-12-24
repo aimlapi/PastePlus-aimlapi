@@ -137,10 +137,11 @@ public enum SyncProtocol {
 
     /// 随事件一起发送的内容上限，超过的部分改为对方来取。
     package static let inlineBudget = 256 * 1024
-    package static let chunkSize = 1 << 20
+    /// 块越小，线路慢的时候断开重连要重传的越少。
+    package static let chunkSize = 256 * 1024
     /// 握手完成前只接受很小的数据，避免陌生连接占用内存。
     package static let maximumHandshakeFrame = 1024
-    package static let maximumFrame = chunkSize + 512 * 1024
+    package static let maximumFrame = 1536 * 1024
     /// 解压后的消息上限，防止很小的密文解出巨大的内容。
     package static let maximumMessage = 8 << 20
     /// 一次复制里文件和文件夹的数量上限。

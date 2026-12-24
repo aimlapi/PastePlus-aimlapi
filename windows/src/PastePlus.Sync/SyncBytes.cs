@@ -102,12 +102,13 @@ public static class SyncProtocol
     /// <summary>随事件一起发送的内容上限，超过的部分改为对方来取。</summary>
     internal const int InlineBudget = 256 * 1024;
 
-    internal const int ChunkSize = 1 << 20;
+    /// <summary>块越小，线路慢的时候断开重连要重传的越少。</summary>
+    internal const int ChunkSize = 256 * 1024;
 
     /// <summary>握手完成前只接受很小的数据，避免陌生连接占用内存。</summary>
     internal const int MaximumHandshakeFrame = 1024;
 
-    internal const int MaximumFrame = ChunkSize + 512 * 1024;
+    internal const int MaximumFrame = 1536 * 1024;
 
     /// <summary>解压后的消息上限，防止很小的密文解出巨大的内容。</summary>
     internal const int MaximumMessage = 8 << 20;

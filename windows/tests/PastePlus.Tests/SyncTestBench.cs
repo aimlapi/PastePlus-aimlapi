@@ -315,6 +315,7 @@ internal sealed class SyncTestCable : IDisposable
     private readonly Queue<long> _snapPoints = [];
     private bool _isCut;
     private bool _isFrozen;
+    private int? _bytesPerSecond;
     private long _carried;
 
     public SyncTestCable(SyncEndpoint target)
@@ -369,6 +370,13 @@ internal sealed class SyncTestCable : IDisposable
         {
             foreach (var point in points) _snapPoints.Enqueue(_carried + point);
         }
+    }
+
+    /// <summary>每条连接每个方向限速，像走组网工具的中转那样。</summary>
+    /// <param name="redials">还能不能再开新的连接。</param>
+    public void SlowDown(int bytesPerSecond, bool redials = true)
+    {
+        lock (_lock) (_bytesPerSecond, _isCut) = (bytesPerSecond, !redials);
     }
 
     /// <summary>连接都还在，但什么也传不过去。</summary>
@@ -447,7 +455,7 @@ internal sealed class SyncTestCable : IDisposable
         {
             while (true)
             {
-                var count = await from.ReceiveAsync(buffer);
+                var count = await from.ReceiveAsync(_bytesPerSecond is null ? buffer : buffer.AsMemory(0, 4 << 10));
                 lock (_lock)
                 {
                     // 冻住的连接即使后来恢复，也不会再通。
@@ -466,6 +474,7 @@ internal sealed class SyncTestCable : IDisposable
                     return;
                 }
                 for (var sent = 0; sent < count;) sent += await to.SendAsync(buffer.AsMemory(sent, count - sent));
+                if (_bytesPerSecond is { } speed) await Task.Delay(TimeSpan.FromSeconds((double)count / speed));
             }
         }
         catch (Exception error) when (error is SocketException or ObjectDisposedException)

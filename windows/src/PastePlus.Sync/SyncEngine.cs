@@ -396,17 +396,21 @@ public sealed partial class SyncEngine
     {
         var now = SyncClock.Now;
         var timing = Configuration.Timing;
-        foreach (var link in _peers.Values.SelectMany(peer => peer.OpenLinks).ToList())
+        foreach (var peer in _peers.Values.ToList())
         {
-            var idle = now - link.LastReceived;
-            if (link.Purpose == SyncLinkPurpose.Bulk && link.IsInitiator && !IsBusy(link) && idle > timing.BulkIdle)
+            foreach (var link in peer.OpenLinks.ToList())
             {
-                link.Close();
+                var idle = now - link.LastReceived;
+                if (link.Purpose == SyncLinkPurpose.Bulk && link.IsInitiator && !IsBusy(link) && idle > timing.BulkIdle)
+                {
+                    link.Close();
+                }
+                else if (idle >= timing.Heartbeat && (link.Purpose == SyncLinkPurpose.Main || IsBusy(link)))
+                {
+                    link.Probe(timing.Probe);
+                }
             }
-            else if (idle >= timing.Heartbeat && (link.Purpose == SyncLinkPurpose.Main || IsBusy(link)))
-            {
-                link.Probe(timing.Probe);
-            }
+            if (peer.Main?.HasBeenSilent(timing.Doubt) == true) Dial(peer.Id);
         }
         // 用恢复码加入后还没找到任何设备：附近有的话隔一会儿再试一次。
         if (Vault.State.Devices.Count == 0) _transport.EvaluateServices();
@@ -444,6 +448,9 @@ internal sealed class SyncPeer(string id)
 
     /// <summary>对方主动说了要停止同步，不用急着重连。</summary>
     public bool SaidGoodbye { get; set; }
+
+    /// <summary>没有连接，或者现有的连接问了还没有回音。</summary>
+    public bool NeedsDial => Main?.IsAwaitingPong ?? true;
 
     /// <summary>自动发现得到的位置，按服务名区分。</summary>
     public Dictionary<string, IReadOnlyList<SyncEndpoint>> Services { get; set; } = [];

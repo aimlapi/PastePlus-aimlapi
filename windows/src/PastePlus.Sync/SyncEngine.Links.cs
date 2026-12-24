@@ -45,6 +45,9 @@ public sealed partial class SyncEngine
             var peer = Peer(device.Id);
             peer.SaidGoodbye = false;
             peer.LostAt = SyncClock.Now;
+            // 正在拨的还是换网络之前的路，等它失败太慢，重新拨。
+            peer.Attempt?.Cancel();
+            peer.Attempt = null;
             peer.Main?.Probe(Configuration.Timing.Probe);
             Dial(device.Id, evenIfConnected: true);
         }
@@ -71,7 +74,7 @@ public sealed partial class SyncEngine
     {
         if (!_isRunning || Record(id) is not { } record) return;
         var peer = Peer(id);
-        if (peer.Attempt is not null || (peer.Main is not null && !evenIfConnected)) return;
+        if (peer.Attempt is not null || (!peer.NeedsDial && !evenIfConnected)) return;
         var candidates = Candidates(record, peer);
         if (candidates.Count == 0)
         {
@@ -83,7 +86,7 @@ public sealed partial class SyncEngine
             var current = _peers.GetValueOrDefault(id);
             if (current is not null) current.Attempt = null;
             if (link is not null) Begin(link);
-            else if (current is { Main: null }) ScheduleDial(id, RetryDelay(current));
+            else if (current is { NeedsDial: true }) ScheduleDial(id, RetryDelay(current));
         });
     }
 

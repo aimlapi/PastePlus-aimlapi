@@ -47,6 +47,8 @@ internal sealed class SyncLink
     private const double ConnectTimeout = 5;
     /// <summary>传大内容的帧，内容前面有：类型 1、编号 8、序号 4。</summary>
     private const int ChunkHead = 13;
+    /// <summary>不超过这个大小的帧，再慢的线路也是一下就收完。</summary>
+    private const int SmallFrame = 16 * 1024;
     private static readonly byte[] LinkTag = "PPL1"u8.ToArray();
     private static readonly byte[] PairingTag = "PPP1"u8.ToArray();
 
@@ -60,7 +62,10 @@ internal sealed class SyncLink
     private SyncHandshake? _handshake;
     private SyncHandshake.Session? _session;
     private bool _isClosing;
-    private int _probe;
+    private double _lastSent;
+    private double? _pingSentAt;
+    /// <summary>只在接收循环里用：上次说「还在收」的时间。</summary>
+    private double _lastPart;
 
     /// <summary>主动拨号。</summary>
     public SyncLink(int number, SyncEndpoint endpoint, SyncLinkMode mode, SyncDeviceIdentity identity, SyncQueue queue)
@@ -89,6 +94,7 @@ internal sealed class SyncLink
     /// <summary>已经连上对方的端口。连上之后才被断开，多半是对方不认这把钥匙。</summary>
     public bool DidConnect { get; private set; }
 
+    /// <summary>最近一次收到数据的时间。一帧还没收完也算：线路慢的时候，一块内容要传好几秒。</summary>
     public double LastReceived { get; private set; } = SyncClock.Now;
 
     // 由引擎维护的会话信息。
@@ -113,16 +119,13 @@ internal sealed class SyncLink
 
     // MARK: 生命周期
 
+    /// <param name="timeout">连上之后，最多等多久完成握手。能不能连上另外计时。</param>
     public void Start(double timeout)
     {
-        if (_socket is { } accepted) Run(accepted); else _ = ConnectAsync(Endpoint!.Value);
-        _queue.PostDelayed(timeout, () =>
-        {
-            if (_session is null) Close(SyncError.TimedOut);
-        });
+        if (_socket is { } accepted) Run(accepted, timeout); else _ = ConnectAsync(Endpoint!.Value, timeout);
     }
 
-    private async Task ConnectAsync(SyncEndpoint endpoint)
+    private async Task ConnectAsync(SyncEndpoint endpoint, double timeout)
     {
         Socket? socket = null;
         try
@@ -155,12 +158,12 @@ internal sealed class SyncLink
                 return;
             }
             (_socket, DidConnect) = (socket, true);
-            Run(socket);
+            Run(socket, timeout);
             if (!IsClosed) BeginHandshake();
         });
     }
 
-    private void Run(Socket socket)
+    private void Run(Socket socket, double timeout)
     {
         try
         {
@@ -176,6 +179,11 @@ internal sealed class SyncLink
         }
         _ = ReceiveAsync(socket);
         _ = SendAsync(socket);
+        // 从连上开始计时。网络刚恢复或者线路很差时，光是连上就要好几秒，不能刚连上就放弃。
+        _queue.PostDelayed(timeout, () =>
+        {
+            if (_session is null) Close(SyncError.TimedOut);
+        });
     }
 
     private static void Configure(Socket socket)
@@ -309,16 +317,27 @@ internal sealed class SyncLink
             var got = await socket.ReceiveAsync(buffer, SocketFlags.None, _closed.Token).ConfigureAwait(false);
             if (got == 0) return false;
             buffer = buffer[got..];
+            if (buffer.Length < SmallFrame || SyncClock.Now - _lastPart < 0.3) continue;
+            _lastPart = SyncClock.Now;
+            _queue.Post(() => DidReceive(isLarge: true));
         }
         return true;
+    }
+
+    /// <summary>又收到了数据，说明连接还活着。</summary>
+    private void DidReceive(bool isLarge)
+    {
+        LastReceived = SyncClock.Now;
+        _pingSentAt = null;
+        // 大块内容收得慢时，隔一秒回一声。对方只管发，一直听不到动静会以为断线了。
+        if (isLarge && SyncClock.Now - _lastSent >= 1) Send(FrameType.Pong, []);
     }
 
     /// <summary>处理一帧。返回还要不要继续收。</summary>
     private bool Receive(SyncBuffer frame)
     {
         if (IsClosed) return false;
-        LastReceived = SyncClock.Now;
-        IsAwaitingPong = false;
+        DidReceive(isLarge: frame.Length > SmallFrame);
         if (_isClosing) return true;
         try
         {
@@ -427,6 +446,7 @@ internal sealed class SyncLink
     private void Enqueue(SyncBuffer frame)
     {
         BinaryPrimitives.WriteInt32BigEndian(frame.Span, frame.Length - 4);
+        _lastSent = SyncClock.Now;
         _outgoing.Writer.TryWrite(frame);
     }
 
@@ -452,18 +472,21 @@ internal sealed class SyncLink
 
     // MARK: 存活检查
 
-    public bool IsAwaitingPong { get; private set; }
+    public bool IsAwaitingPong => _pingSentAt is not null;
+
+    /// <summary>问过对方以后，已经这么久没有任何回音。</summary>
+    public bool HasBeenSilent(double seconds) => SyncClock.Now - _pingSentAt >= seconds;
 
     /// <summary>问对方一声。<paramref name="timeout"/> 秒内没有收到任何数据，就认为连接已经断了。</summary>
     public void Probe(double timeout)
     {
         if (IsClosed || _session is null || IsAwaitingPong) return;
-        IsAwaitingPong = true;
-        var probe = ++_probe;
+        var sentAt = SyncClock.Now;
+        _pingSentAt = sentAt;
         Send(FrameType.Ping, []);
         _queue.PostDelayed(timeout, () =>
         {
-            if (IsAwaitingPong && _probe == probe) Close(SyncError.TimedOut);
+            if (_pingSentAt == sentAt) Close(SyncError.TimedOut);
         });
     }
 }
