@@ -1,0 +1,514 @@
+﻿# 在 Windows runner 上检查跨设备同步：安装好的 PastePlus 和一台模拟的「另一台电脑」（tools/PastePlus.SyncPeer）
+# 真实配对，互传文字、富文本、图片和文件，接收要先询问的大文件，重启后自动连上，停手后不再有自动发送。
+# 两边都在这台机器上，走 127.0.0.1：局域网发现、防火墙和睡眠唤醒仍要用两台真机检查。
+# 每个状态截一张图放进 -Out。结束时退出同步并删掉这次的数据，不影响后面的检查。
+param(
+    [Parameter(Mandatory)] [string] $Exe,
+    [Parameter(Mandatory)] [string] $Data,
+    # 编译好的 PastePlus.SyncPeer.dll
+    [Parameter(Mandatory)] [string] $Peer,
+    [Parameter(Mandatory)] [string] $Out
+)
+$ErrorActionPreference = 'Stop'
+New-Item -ItemType Directory -Force $Out | Out-Null
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class SyncInput {
+    [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+    [DllImport("user32.dll")] static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr window);
+    [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr window, IntPtr dc);
+    [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr target, int x, int y, int width, int height, IntPtr source, int sx, int sy, uint op);
+    [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
+    public static void Chord(params byte[] keys) {
+        foreach (var key in keys) keybd_event(key, 0, 0, UIntPtr.Zero);
+        Array.Reverse(keys);
+        foreach (var key in keys) keybd_event(key, 0, 2, UIntPtr.Zero);
+    }
+    public static void Click(int x, int y) {
+        SetCursorPos(x, y); System.Threading.Thread.Sleep(80);
+        mouse_event(2, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(40);
+        mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+    }
+    public static void Wheel(int x, int y, int delta) {
+        SetCursorPos(x, y); System.Threading.Thread.Sleep(40);
+        mouse_event(0x0800, 0, 0, unchecked((uint)delta), UIntPtr.Zero);
+    }
+    // SRCCOPY | CAPTUREBLT：角落的卡片是分层窗口，也要截进来。
+    public static void Blit(IntPtr target, int width, int height) {
+        var screen = GetDC(IntPtr.Zero);
+        BitBlt(target, 0, 0, width, height, screen, 0, 0, 0x40CC0020);
+        ReleaseDC(IntPtr.Zero, screen);
+    }
+}
+'@
+
+$ctrl = 0x11; $keyC = 0x43
+$settings = '^PastePlus (设置|Settings)$'
+$cards = '^PastePlus (同步|Sync)$'
+$UIA = [System.Windows.Automation.AutomationElement]
+$Clipboard = [System.Windows.Forms.Clipboard]
+$started = Get-Date
+$work = Join-Path $(if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }) 'pasteplus 同步 测试'
+$script:app = $null
+$script:peerProcess = $null
+$script:reading = $null
+$script:peerStatus = $null
+$script:peerPairing = $null
+$script:clips = New-Object System.Collections.Generic.List[object]
+# 这台一共复制了几次，另一台就应该收到几份。
+$script:copies = 0
+$script:oldLogLength = 0
+
+function Fail([string] $message) { throw "同步回归失败：$message" }
+function Assert([bool] $condition, [string] $message) { if (-not $condition) { Fail $message }; Write-Host "ok  $message" }
+
+# ───────────── 等待 ─────────────
+
+# 这个脚本自己也有窗口、会占有剪贴板：等待时要处理窗口消息，否则 PastePlus 写剪贴板会被卡住。
+function Wait-Briefly([int] $milliseconds) {
+    $end = [Environment]::TickCount64 + $milliseconds
+    do { [System.Windows.Forms.Application]::DoEvents(); [System.Threading.Thread]::Sleep(3) } while ([Environment]::TickCount64 -lt $end)
+}
+
+function Wait-Until([string] $what, [scriptblock] $test, [int] $timeoutMs = 15000) {
+    $giveUpAt = [Environment]::TickCount64 + $timeoutMs
+    while ($true) {
+        if ($null -ne $script:peerProcess) { Read-Peer }
+        $found = & $test
+        if ($found) { return $found }
+        if ([Environment]::TickCount64 -gt $giveUpAt) { Fail "等不到：$what" }
+        Wait-Briefly 3
+    }
+}
+
+# ───────────── 另一台电脑 ─────────────
+
+function Start-Peer {
+    $info = New-Object System.Diagnostics.ProcessStartInfo 'dotnet'
+    $info.ArgumentList.Add((Resolve-Path $Peer).Path)
+    $info.UseShellExecute = $false; $info.CreateNoWindow = $true
+    $info.RedirectStandardInput = $true; $info.RedirectStandardOutput = $true
+    $script:peerProcess = [System.Diagnostics.Process]::Start($info)
+}
+
+function Send-Peer([hashtable] $command) {
+    # 只用 ASCII，中文不会受控制台代码页影响。
+    $script:peerProcess.StandardInput.WriteLine(($command | ConvertTo-Json -Compress -Depth 5 -EscapeHandling EscapeNonAscii))
+    $script:peerProcess.StandardInput.Flush()
+}
+
+# 读完它已经发来的消息，不等待。
+function Read-Peer {
+    while ($true) {
+        if ($null -eq $script:reading) { $script:reading = $script:peerProcess.StandardOutput.ReadLineAsync() }
+        if (-not $script:reading.IsCompleted) { return }
+        $line = $script:reading.Result
+        $script:reading = $null
+        if ($null -eq $line) { Fail '模拟的另一台电脑退出了' }
+        $message = $line | ConvertFrom-Json
+        if ($message.event -eq 'failed') { Fail "模拟的另一台电脑出错：$($message.reason)" }
+        if ($message.event -eq 'log') { Write-Host "    另一台：$($message.text)" }
+        if ($message.event -eq 'status') { $script:peerStatus = $message }
+        if ($message.event -eq 'pairing') { $script:peerPairing = $message }
+        if ($message.event -eq 'clip') { $script:clips.Add($message) }
+    }
+}
+
+function Test-Connected { @($script:peerStatus.devices | Where-Object { $_.isConnected }).Count -gt 0 }
+
+# ───────────── 界面 ─────────────
+
+function Snap([string] $name) {
+    Wait-Briefly 500
+    $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $bitmap = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    $hdc = $graphics.GetHdc()
+    [SyncInput]::Blit($hdc, $bounds.Width, $bounds.Height)
+    $graphics.ReleaseHdc($hdc); $graphics.Dispose()
+    $bitmap.Save((Join-Path $Out "$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+    $bitmap.Dispose()
+    Write-Host "snapshot $name"
+}
+
+function Assert-Alive {
+    $script:app.Refresh()
+    if ($script:app.HasExited) { Fail "PastePlus 退出了，退出代码 $($script:app.ExitCode)" }
+}
+
+function Find-Element([string] $inWindow, [string] $named, [int] $timeoutMs = 8000, [switch] $Button) {
+    $byProcess = New-Object System.Windows.Automation.PropertyCondition($UIA::ProcessIdProperty, $script:app.Id)
+    $giveUpAt = [Environment]::TickCount64 + $timeoutMs
+    do {
+        foreach ($window in $UIA::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $byProcess)) {
+            try {
+                if ($window.Current.Name -notmatch $inWindow) { continue }
+                foreach ($element in $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+                    if ($element.Current.Name -notmatch $named) { continue }
+                    if ($Button -and $element.Current.ControlType -ne [System.Windows.Automation.ControlType]::Button) { continue }
+                    return $element
+                }
+            } catch { } # 找的时候界面刚好刷新，重新找一遍
+        }
+        Assert-Alive
+        Wait-Briefly 100
+    } while ([Environment]::TickCount64 -lt $giveUpAt)
+    return $null
+}
+
+function Require-Element([string] $inWindow, [string] $named, [string] $message, [int] $timeoutMs = 8000) {
+    $element = Find-Element $inWindow $named $timeoutMs
+    Assert ($null -ne $element) $message
+    return $element
+}
+
+function Press([string] $named) {
+    $button = Find-Element $settings $named -Button
+    if ($null -eq $button) { Fail "设置页里没有按钮 $named" }
+    $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+
+# 角落的卡片不抢焦点，只能用鼠标点。
+function Click-Card([string] $named) {
+    $area = (Require-Element $cards $named "卡片上有 $named").Current.BoundingRectangle
+    [SyncInput]::Click([int]($area.X + $area.Width / 2), [int]($area.Y + $area.Height / 2))
+}
+
+function Scroll-Page([int] $delta) {
+    $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    for ($step = 0; $step -lt 15; $step++) { [SyncInput]::Wheel([int]($bounds.Width * 0.6), [int]($bounds.Height / 2), $delta); Wait-Briefly 40 }
+}
+
+# ───────────── PastePlus ─────────────
+
+function Stop-App {
+    Get-Process PastePlus -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Sleep -Seconds 1
+}
+
+function Start-App {
+    $script:app = Start-Process $Exe -ArgumentList '--autostart' -PassThru
+}
+
+function Show-SyncPage {
+    Start-Process $Exe -ArgumentList '--settings', 'sync'
+    [void](Require-Element $settings '跨设备剪贴板|Clipboard Across Devices|我的设备|My Devices' '打开了同步页' 15000)
+    Wait-Briefly 800
+}
+
+function Set-Language([string] $language) {
+    python -I -c @"
+import json, sqlite3, sys, time
+db = sqlite3.connect(sys.argv[1])
+row = db.execute('SELECT payload FROM settings WHERE id = 1').fetchone()
+data = json.loads(row[0]) if row else {}
+data['language'] = sys.argv[2]
+db.execute('INSERT OR REPLACE INTO settings(id, payload, updated_at) VALUES(1, ?, ?)', (json.dumps(data).encode(), time.time()))
+db.commit()
+"@ (Join-Path $Data 'database.sqlite3') $language
+    if ($LASTEXITCODE -ne 0) { Fail '无法更改语言' }
+}
+
+# 这次运行期间的日志。前面几步检查用的是同一个数据目录，它们留下的不算。
+function Read-AppLog {
+    $text = @(Get-ChildItem (Join-Path $Data 'Logs') -Filter 'pasteplus-*.log' -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object {
+        $stream = [IO.File]::Open($_.FullName, 'Open', 'Read', 'ReadWrite'); $reader = New-Object IO.StreamReader $stream
+        $reader.ReadToEnd(); $reader.Dispose()
+    }) -join ''
+    return $text.Substring([Math]::Min($script:oldLogLength, $text.Length))
+}
+
+# ───────────── 剪贴板 ─────────────
+
+$editor = New-Object System.Windows.Forms.Form
+$editor.Text = '另一个应用'; $editor.TopMost = $true; $editor.StartPosition = 'Manual'
+$editor.Location = New-Object System.Drawing.Point 10, 10; $editor.Size = New-Object System.Drawing.Size 360, 160
+$box = New-Object System.Windows.Forms.TextBox
+$box.Multiline = $true; $box.Dock = 'Fill'
+$editor.Controls.Add($box)
+
+# 和人的操作一样：切到另一个应用里点一下，再复制。
+function Use-Editor {
+    $editor.Show()
+    Wait-Briefly 150
+    [SyncInput]::Click($editor.Left + 180, $editor.Top + 90)
+    Wait-Briefly 150
+}
+
+function Copy-Text([string] $value) {
+    Use-Editor
+    $box.Text = $value; $box.SelectAll()
+    Wait-Briefly 50
+    $sequence = [SyncInput]::GetClipboardSequenceNumber()
+    [SyncInput]::Chord($ctrl, $keyC)
+    [void](Wait-Until '复制成功' { [SyncInput]::GetClipboardSequenceNumber() -ne $sequence } 3000)
+    $script:copiedAt = [Diagnostics.Stopwatch]::GetTimestamp()
+    $script:copies++
+}
+
+function Copy-Object([System.Windows.Forms.DataObject] $object) {
+    Use-Editor
+    $script:copiedAt = [Diagnostics.Stopwatch]::GetTimestamp()
+    $Clipboard::SetDataObject($object, $true)
+    $script:copies++
+}
+
+# 等另一台收到刚才复制的内容。
+function Receive-Clip([string] $what) {
+    $clip = Wait-Until $what { if ($script:clips.Count -ge $script:copies) { $script:clips[$script:clips.Count - 1] } }
+    $script:latency = [Diagnostics.Stopwatch]::GetElapsedTime($script:copiedAt).TotalMilliseconds
+    $editor.Hide()
+    return $clip
+}
+
+# 在另一台上复制，等它写进这台的剪贴板。
+function Copy-OnPeer([hashtable] $content) {
+    $sequence = [SyncInput]::GetClipboardSequenceNumber()
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    Send-Peer (@{ do = 'copy' } + $content)
+    [void](Wait-Until '写进剪贴板' { [SyncInput]::GetClipboardSequenceNumber() -ne $sequence })
+    $script:latency = $clock.Elapsed.TotalMilliseconds
+    Wait-Briefly 60
+}
+
+function Assert-SameText([string] $actual, [string] $expected, [string] $message) {
+    if ($actual -cne $expected) { Write-Host "    应为：$expected"; Write-Host "    实际：$actual" }
+    Assert ($actual -ceq $expected) $message
+}
+
+function Get-Hashes([string] $root) {
+    @(Get-ChildItem -LiteralPath $root -Recurse -Force | Sort-Object FullName | ForEach-Object {
+        $name = [IO.Path]::GetRelativePath($root, $_.FullName)
+        if ($_.PSIsContainer) { "$name\" } else { "$name $((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash)" }
+    }) -join "`n"
+}
+
+function New-TestPng([System.Drawing.Color] $color) {
+    $bitmap = New-Object System.Drawing.Bitmap 220, 140
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap); $graphics.Clear($color); $graphics.Dispose()
+    $bitmap.SetPixel(3, 5, [System.Drawing.Color]::Black)
+    $stream = New-Object IO.MemoryStream
+    $bitmap.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png); $bitmap.Dispose()
+    return , $stream.ToArray()
+}
+
+function Read-Image([byte[]] $bytes) { [System.Drawing.Image]::FromStream((New-Object IO.MemoryStream (, $bytes))) }
+
+function Assert-TestImage([System.Drawing.Image] $image, [System.Drawing.Color] $color, [string] $message) {
+    if ($null -eq $image) { Fail "${message}：没有图片" }
+    $picture = New-Object System.Drawing.Bitmap $image
+    $isSame = $picture.Width -eq 220 -and $picture.Height -eq 140 -and
+        $picture.GetPixel(100, 100).ToArgb() -eq $color.ToArgb() -and $picture.GetPixel(3, 5).ToArgb() -eq [System.Drawing.Color]::Black.ToArgb()
+    Assert $isSame "$message（$($picture.Width)×$($picture.Height)，$($picture.GetPixel(100, 100))）"
+    $picture.Dispose()
+}
+
+try {
+    if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
+    New-Item -ItemType Directory -Force $work | Out-Null
+    $received = Join-Path $Data 'Sync'
+
+    # 1. 从这台电脑开始
+    Stop-App
+    $script:oldLogLength = (Read-AppLog).Length
+    Remove-Item $received -Recurse -Force -ErrorAction SilentlyContinue
+    Start-App
+    Show-SyncPage
+    Assert (-not (Test-Path $received)) '没有开始同步时，不创建任何文件'
+    Snap '20-sync-start'
+    Press '^(从这台电脑开始|Start with This Computer)$'
+    [void](Require-Element $settings '^(我的设备|My Devices)$' '开始同步')
+    [void](Wait-Until '保存密钥' { Test-Path (Join-Path $received 'sync-secrets.bin') })
+    [void](Wait-Until '监听端口' { Get-NetTCPConnection -LocalPort 47823 -State Listen -ErrorAction SilentlyContinue })
+    Assert $true '密钥已保存，正在监听'
+    Snap '21-sync-ready'
+
+    # 2. 另一台电脑来配对，两边核对数字
+    Press '^(添加设备|Add Device)$'
+    [void](Require-Element $settings '正在等待另一台电脑|Waiting for the other computer' '等待添加设备')
+    Snap '22-sync-waiting'
+    Start-Peer
+    Send-Peer @{ do = 'open'; directory = (Join-Path $work 'peer'); name = '办公室的电脑'; limit = 1GB; sharesAddresses = $false }
+    Send-Peer @{ do = 'pair'; port = 47823 }
+    $digits = Wait-Until '另一台显示数字' { $script:peerPairing.digits }
+    [void](Require-Element $settings "^$($digits.ToCharArray() -join ' ')$" "两边的数字一致：$digits")
+    Snap '23-sync-digits'
+    Send-Peer @{ do = 'confirm' }
+    Press '^(一样|They Match)$'
+    [void](Wait-Until '连上' { Test-Connected })
+    [void](Require-Element $settings '已经和「办公室的电脑」连上|Connected to “办公室的电脑”' '配对完成')
+    Snap '24-sync-connected'
+    Press '^(好|OK)$'
+    Scroll-Page -120
+    Snap '25-sync-page-bottom'
+
+    # 3. 文字，两个方向各 5 次
+    $times = @()
+    foreach ($index in 1..5) {
+        $text = "这台复制的 $index 😀`r`n第二行"
+        Copy-Text $text
+        $clip = Receive-Clip "另一台收到文字 $index"
+        $times += $script:latency
+        if ($clip.text -cne $text.Replace("`r`n", "`n")) { Fail "另一台收到的文字不对：$($clip.text)" }
+    }
+    Write-Host "ok  这台复制，另一台收到：$(($times | ForEach-Object { '{0:N0}' -f $_ }) -join ' / ') 毫秒，来源「$($clip.name) · $($clip.application)」"
+    $times = @()
+    foreach ($index in 1..5) {
+        Copy-OnPeer @{ kind = 'text'; text = "另一台复制的 $index 😀`n第二行" }
+        $times += $script:latency
+        Assert-SameText ($Clipboard::GetText()) "另一台复制的 $index 😀`r`n第二行" "文字 $index 可以粘贴"
+    }
+    Write-Host "ok  另一台复制，这台能粘贴：$(($times | ForEach-Object { '{0:N0}' -f $_ }) -join ' / ') 毫秒"
+
+    # 4. 富文本
+    $utf8 = [Text.Encoding]::UTF8
+    Copy-OnPeer @{
+        kind = 'text'; text = '粗体 链接'
+        html = [Convert]::ToBase64String($utf8.GetBytes('<b>粗体</b> <a href="https://example.com">链接</a>'))
+        rtf = [Convert]::ToBase64String($utf8.GetBytes('{\rtf1\ansi {\b bold} link}'))
+    }
+    Assert-SameText ($Clipboard::GetText()) '粗体 链接' '富文本带有普通文字'
+    Assert ($Clipboard::GetText([System.Windows.Forms.TextDataFormat]::Html) -match '<b>粗体</b>') '富文本带有 HTML，中文正常'
+    Assert ($Clipboard::GetText([System.Windows.Forms.TextDataFormat]::Rtf) -match '\\b bold') '富文本带有 RTF'
+    $rich = New-Object System.Windows.Forms.DataObject
+    $rich.SetText('bold 粗体'); $rich.SetText('{\rtf1\ansi {\b bold}}', [System.Windows.Forms.TextDataFormat]::Rtf)
+    Copy-Object $rich
+    $clip = Receive-Clip '另一台收到富文本'
+    Assert ($clip.text -ceq 'bold 粗体' -and $clip.rtf -and $utf8.GetString([Convert]::FromBase64String($clip.rtf)) -match '\\b bold') '发出的富文本带有 RTF'
+
+    # 5. 图片
+    $green = [System.Drawing.Color]::FromArgb(255, 40, 160, 90)
+    Copy-OnPeer @{ kind = 'image'; image = [Convert]::ToBase64String((New-TestPng $green)); imageType = 'image/png'; fingerprint = 'i220x140.0000' }
+    Assert-TestImage ($Clipboard::GetImage()) $green '收到的图片可以粘贴'
+    $blue = [System.Drawing.Color]::FromArgb(255, 30, 90, 200)
+    $picture = New-Object System.Windows.Forms.DataObject
+    $picture.SetImage((Read-Image (New-TestPng $blue)))
+    Copy-Object $picture
+    $clip = Receive-Clip '另一台收到图片'
+    Assert ($clip.kind -eq 'image') '另一台收到的是图片'
+    Assert-TestImage (Read-Image ([Convert]::FromBase64String($clip.image))) $blue '发出的图片不变'
+
+    # 6. 文件和文件夹
+    foreach ($side in '这台', '另一台') {
+        $folder = Join-Path $work "$side 的资料"
+        New-Item -ItemType Directory -Force (Join-Path $folder '子文件夹/空的') | Out-Null
+        [IO.File]::WriteAllText((Join-Path $folder '说明 é.txt'), "$side 的说明")
+        [IO.File]::WriteAllBytes((Join-Path $folder '子文件夹/数据.bin'), [Security.Cryptography.RandomNumberGenerator]::GetBytes(3MB))
+        [IO.File]::WriteAllText((Join-Path $work "$side 的报告.txt"), "$side 的报告")
+    }
+    $download = Join-Path $work '另一台 的报告.txt'
+    Set-Content -LiteralPath $download -Stream 'Zone.Identifier' -Value "[ZoneTransfer]`r`nZoneId=3"
+    Copy-OnPeer @{ kind = 'files'; files = @($download, (Join-Path $work '另一台 的资料')) }
+    $files = @($Clipboard::GetFileDropList())
+    Assert ($files.Count -eq 2 -and $files[0] -like "$received\*") "收到 2 项文件：$($files -join '，')"
+    Assert-SameText ([IO.File]::ReadAllText($files[0])) '另一台 的报告' '收到的文件内容一致'
+    Assert ((Get-Hashes $files[1]) -ceq (Get-Hashes (Join-Path $work '另一台 的资料'))) '收到的文件夹内容一致，包括空文件夹'
+    Assert ((Get-Content -LiteralPath $files[0] -Stream 'Zone.Identifier' -Raw) -match 'ZoneId=3') '来自互联网的文件保留标记'
+    $drop = New-Object System.Windows.Forms.DataObject
+    $list = New-Object System.Collections.Specialized.StringCollection
+    [void]$list.Add((Join-Path $work '这台 的报告.txt')); [void]$list.Add((Join-Path $work '这台 的资料'))
+    $drop.SetFileDropList($list)
+    Copy-Object $drop
+    $clip = Receive-Clip '另一台收到文件'
+    Assert ($clip.files.Count -eq 2 -and (Get-Hashes $clip.files[1]) -ceq (Get-Hashes (Join-Path $work '这台 的资料'))) '发出的文件夹内容一致'
+
+    # 7. 超过上限的文件先询问，再接收
+    $big = Join-Path $work '发布会素材.zip'
+    $stream = [IO.File]::Create($big)
+    $block = [Security.Cryptography.RandomNumberGenerator]::GetBytes(50MB)
+    foreach ($index in 1..16) { $block[0] = $index; $stream.Write($block, 0, $block.Length) }
+    $stream.Dispose()
+    $sequence = [SyncInput]::GetClipboardSequenceNumber()
+    Send-Peer @{ do = 'copy'; kind = 'files'; files = @($big) }
+    [void](Require-Element $cards '来自「办公室的电脑」|From “办公室的电脑”' '大文件先问要不要接收')
+    Snap '26-sync-offer'
+    Assert ([SyncInput]::GetClipboardSequenceNumber() -eq $sequence) '还没接收时不动剪贴板'
+    Click-Card '^(接收|Receive)$'
+    # 磁盘快的机器上可能一眨眼就传完，看不到进度不算失败。
+    if ($null -ne (Find-Element $cards '正在接收|Receiving from' 2000)) { Snap '27-sync-progress' } else { Write-Host '    没来得及看到接收进度' }
+    [void](Wait-Until '大文件写进剪贴板' { [SyncInput]::GetClipboardSequenceNumber() -ne $sequence } 60000)
+    [void](Require-Element $cards '已收到，可以粘贴了|Ready to paste' '大文件收完')
+    Snap '28-sync-done'
+    $files = @($Clipboard::GetFileDropList())
+    Assert ((Get-FileHash -LiteralPath $files[0]).Hash -eq (Get-FileHash -LiteralPath $big).Hash) '大文件内容一致'
+
+    # 8. 停手以后，两边都不再有动静
+    $sequence = [SyncInput]::GetClipboardSequenceNumber()
+    Wait-Briefly 10000
+    Read-Peer
+    Assert ([SyncInput]::GetClipboardSequenceNumber() -eq $sequence) '停手 10 秒，剪贴板没有再变'
+    Assert ($script:clips.Count -eq $script:copies) "收到的内容没有被发回去（这台复制 $($script:copies) 次，另一台收到 $($script:clips.Count) 份）"
+
+    # 9. 另一台离开又回来；这台重启后自动连上
+    Send-Peer @{ do = 'stop' }
+    [void](Require-Element $settings '离线|offline' '另一台离开后显示离线')
+    Scroll-Page 120
+    Snap '29-sync-offline'
+    Send-Peer @{ do = 'start' }
+    [void](Wait-Until '重新连上' { Test-Connected })
+    Stop-App
+    Set-Language 'zh-Hans'
+    [void](Wait-Until '另一台发现断开' { -not (Test-Connected) })
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    Start-App
+    [void](Wait-Until '重启后连上' { Test-Connected } 30000)
+    Write-Host "ok  重启后 $('{0:N1}' -f $clock.Elapsed.TotalSeconds) 秒连上（包括启动）"
+    Copy-OnPeer @{ kind = 'text'; text = '重启后另一台复制的' }
+    Assert-SameText ($Clipboard::GetText()) '重启后另一台复制的' '重启后能收到'
+    Copy-Text '重启后这台复制的'
+    Assert-SameText (Receive-Clip '重启后另一台收到').text '重启后这台复制的' '重启后能发出'
+    Show-SyncPage
+    Snap '30-sync-chinese'
+    Scroll-Page -120
+    Snap '31-sync-chinese-bottom'
+
+    # 10. 历史和日志
+    $count = python -I -X utf8 -c @"
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+print(db.execute('SELECT count(*) FROM clipboard_records WHERE source_name = ?', (sys.argv[2],)).fetchone()[0])
+"@ (Join-Path $Data 'database.sqlite3') '办公室的电脑 · 测试应用'
+    Assert ([int]$count -ge 8) "收到的内容记进了历史（$count 条）"
+    Assert-Alive
+    $log = Read-AppLog
+    $log -split "`n" | Where-Object { $_ -match '同步' } | Select-Object -Last 60 | Out-Host
+    Assert ($log -notmatch '\[ERROR\]') '日志里没有错误'
+
+    # 11. 另一台把这台移出同步
+    Send-Peer @{ do = 'remove'; id = $script:peerStatus.devices[0].id }
+    [void](Require-Element $settings '已被其他设备移出同步|was removed from sync' '被移出后有提示')
+    Snap '32-sync-removed'
+    Write-Host '同步回归通过'
+}
+catch {
+    Write-Host "==== $_ ===="
+    Write-Host $_.ScriptStackTrace
+    try { Snap '99-sync-failed' } catch { }
+    if ($null -ne $script:app -and -not $script:app.HasExited) {
+        $byProcess = New-Object System.Windows.Automation.PropertyCondition($UIA::ProcessIdProperty, $script:app.Id)
+        foreach ($window in $UIA::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $byProcess)) {
+            Write-Host "窗口「$($window.Current.Name)」$($window.Current.BoundingRectangle)"
+            $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | Select-Object -First 90 |
+                ForEach-Object { try { Write-Host "  $($_.Current.ControlType.ProgrammaticName) 「$($_.Current.Name)」 $($_.Current.BoundingRectangle)" } catch { } }
+        }
+    }
+    Write-Host '==== 系统事件日志（崩溃 / 无响应） ===='
+    Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $started } -ErrorAction SilentlyContinue |
+        Where-Object { $_.ProviderName -in 'Application Error', 'Application Hang', 'Windows Error Reporting', '.NET Runtime' } |
+        ForEach-Object { "---- $($_.ProviderName) #$($_.Id) $($_.TimeCreated)"; $_.Message } | Out-Host
+    Write-Host '==== 应用日志 ===='
+    Read-AppLog | Out-Host
+    throw
+}
+finally {
+    $editor.Close()
+    if ($null -ne $script:peerProcess -and -not $script:peerProcess.HasExited) { $script:peerProcess.Kill() }
+    Stop-App
+    Remove-Item (Join-Path $Data 'Sync') -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path (Join-Path $Data 'database.sqlite3')) { Set-Language 'system' }
+}

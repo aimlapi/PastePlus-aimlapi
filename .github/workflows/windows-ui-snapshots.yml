@@ -21,7 +21,7 @@ permissions:
 jobs:
   snapshots:
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       # CI 截图与回归脚本不请求正式更新源，避免临时 runner 污染统计日志。
       PASTEPLUS_DISABLE_UPDATES: '1'
@@ -73,6 +73,19 @@ jobs:
           $root = Join-Path $env:RUNNER_TEMP 'pp-ui'
           pwsh -NoProfile -STA -File scripts/ci/history-favorite-regression.ps1 -Exe (Join-Path $root 'App/current/PastePlus.exe') -Data (Join-Path $root 'Data')
           if ($LASTEXITCODE -ne 0) { throw '收藏回归失败' }
+      - uses: actions/setup-dotnet@v4
+        if: always()
+        with:
+          dotnet-version: 10.0.x
+      - name: Sync regression
+        if: always()
+        timeout-minutes: 8
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'pp-ui'
+          dotnet build tools/PastePlus.SyncPeer -c Release -o sync-peer
+          if ($LASTEXITCODE -ne 0) { throw '模拟设备编译失败' }
+          pwsh -NoProfile -STA -File scripts/ci/sync-regression.ps1 -Exe (Join-Path $root 'App/current/PastePlus.exe') -Data (Join-Path $root 'Data') -Peer sync-peer/PastePlus.SyncPeer.dll -Out (Join-Path $env:RUNNER_TEMP 'ui-snapshots')
+          if ($LASTEXITCODE -ne 0) { throw '跨设备同步回归失败' }
       - name: UI snapshots
         if: always()
         run: |
