@@ -24,7 +24,7 @@ namespace PastePlus.App.Views;
 internal sealed class SyncDeviceMap
 {
     private const double OwnWidth = 118;
-    private const double Gap = 84;
+    private const double Gap = 60;
 
     private readonly Palette _palette;
     private readonly Action<string, string> _edit;
@@ -501,10 +501,10 @@ internal sealed class SyncLinkLine
 
     private void PaintSolid()
     {
-        // 两台一样高时线是平的，按外框定位的渐变会失效，所以用绝对坐标。
+        // 两台一样高时线是平的，按外框定位的渐变会失效，所以用绝对坐标。形状上的绝对坐标从它自己的左上角算起，不是画布的。
         _solid.Stroke = new LinearGradientBrush
         {
-            MappingMode = BrushMappingMode.Absolute, StartPoint = new Point(_start.X, 0), EndPoint = new Point(_end.X, 0),
+            MappingMode = BrushMappingMode.Absolute, StartPoint = new Point(0, 0), EndPoint = new Point(_end.X - _start.X, 0),
             GradientStops = { new GradientStop { Color = _colors.Own, Offset = 0 }, new GradientStop { Color = _colors.Other, Offset = 1 } },
         };
     }

@@ -272,6 +272,8 @@ $editor.Location = New-Object System.Drawing.Point 10, 10; $editor.Size = New-Ob
 $box = New-Object System.Windows.Forms.TextBox
 $box.Multiline = $true; $box.Dock = 'Fill'
 $editor.Controls.Add($box)
+# 先显示一次。用鼠标点过 PastePlus 之后，系统不再让后台程序新开的窗口置顶，它会被设置窗口压住，点不到。
+$editor.Show(); $editor.Hide()
 
 # 和人的操作一样：切到另一个应用里点一下，再复制。
 function Use-Editor {
@@ -431,6 +433,8 @@ try {
     [void](Wait-Until '另一台换了颜色' { $script:peerStatus.color -eq 3 })
     Snap '24-sync-edit'
     Press '^(完成|Done)$'
+    $windowOfPage = $UIA::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Children, (New-Object System.Windows.Automation.PropertyCondition($UIA::NameProperty, $(if (Find-Element '^PastePlus Settings$' '.' 1) { 'PastePlus Settings' } else { 'PastePlus 设置' }))))
+    Assert (-not $windowOfPage.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Current.IsTopmost) '设置窗口不会一直盖在别的应用上面'
     Scroll-Page -120
     Snap '25-sync-page-bottom'
 
