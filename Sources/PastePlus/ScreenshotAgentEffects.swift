@@ -259,14 +259,14 @@ struct ScreenshotAgentQuickBubbleView: View {
         .zIndex(145)
     }
 
-    private func bubbleActionButton(
+    private dynamic func bubbleActionButton(
         id: String,
         title: String,
         symbol: String,
         isPrimary: Bool,
         helpText: String,
         action: @escaping () -> Void
-    ) -> some View {
+    ) -> ViewPart<some View> { ViewPart {
         let isHovered = hoveredItemID == id
         let fill: Color = {
             if isPrimary {
@@ -315,7 +315,7 @@ struct ScreenshotAgentQuickBubbleView: View {
                 hoveredItemID = nil
             }
         }
-    }
+    } }
 }
 
 // MARK: - AI Working Selection Frame Glow

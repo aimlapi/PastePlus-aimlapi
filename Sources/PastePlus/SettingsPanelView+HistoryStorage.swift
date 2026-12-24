@@ -21,7 +21,7 @@ extension SettingsPanelView {
         }
     }
 
-    var historyStorageSettings: some View {
+    dynamic var historyStorageSettings: ViewPart<some View> { ViewPart {
         let hasNonDefaultBudgets = appState.settings.historyLimits != .default
 
         return VStack(alignment: .leading, spacing: 18) {
@@ -211,7 +211,7 @@ extension SettingsPanelView {
         .onAppear {
             loadHistoryDraftFields()
         }
-    }
+    } }
 
     private var pausedBinding: Binding<Bool> {
         Binding {
@@ -300,7 +300,7 @@ extension SettingsPanelView {
         )
     }
 
-    private var historyUsageSummaryCard: some View {
+    private dynamic var historyUsageSummaryCard: ViewPart<some View> { ViewPart {
         let usage = appState.historyUsage
         let limits = appState.settings.historyLimits
         let totalBytes = usage.textBytes + usage.imageBytes
@@ -473,14 +473,14 @@ extension SettingsPanelView {
                 calibrationColor: PanelDesign.accent
             )
         )
-    }
+    } }
 
-    private func storageMetricColumn(
+    private dynamic func storageMetricColumn(
         dotColor: Color,
         label: String,
         value: String,
         budget: String
-    ) -> some View {
+    ) -> ViewPart<some View> { ViewPart {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 5) {
                 Circle()
@@ -503,7 +503,7 @@ extension SettingsPanelView {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
+    } }
 
     private var retentionPresetBinding: Binding<RetentionPreset> {
         Binding(

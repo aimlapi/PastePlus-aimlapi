@@ -2,7 +2,7 @@ import PastePlusCore
 import SwiftUI
 
 extension SettingsPanelView {
-    var shortcutSettings: some View {
+    dynamic var shortcutSettings: ViewPart<some View> { ViewPart {
         let guidance = appState.settings.settingsGuidance
 
         return VStack(alignment: .leading, spacing: 20) {
@@ -128,7 +128,7 @@ extension SettingsPanelView {
                 }
             }
         }
-    }
+    } }
 
     private var inPanelShortcutsGroup: some View {
         SettingsGroup(
@@ -365,7 +365,7 @@ extension SettingsPanelView {
         }
     }
 
-    func shortcutFeedbackBanner(_ hotKeyMessage: String) -> some View {
+    dynamic func shortcutFeedbackBanner(_ hotKeyMessage: String) -> ViewPart<some View> { ViewPart {
         let isSuccess = hotKeyMessage.hasPrefix(L("快捷键已应用", "Shortcuts applied"))
             || hotKeyMessage.hasPrefix("快捷键已应用")
             || hotKeyMessage.hasPrefix("Shortcuts applied")
@@ -414,7 +414,7 @@ extension SettingsPanelView {
                 calibrationColor: PanelDesign.accentSecondary
             )
         )
-    }
+    } }
 
     private var shortcutsAdvancedCustomizedCount: Int {
         let s = appState.settings
@@ -533,32 +533,6 @@ extension SettingsPanelView {
     func applyDraftHotKeys(_ set: HotKeyAssignmentSet) {
         _ = appState.applyHotKeys(set)
         applyDraftAssignment(HotKeyAssignmentSet.from(settings: appState.settings))
-    }
-
-    private var hotKeysHaveChanges: Bool {
-        historyHotKey != appState.settings.historyHotKey
-            || quickActions != appState.settings.quickActions
-            || screenshotQuickPresets != appState.settings.screenshotQuickPresets
-            || favoriteHotKey != appState.settings.favoriteHotKey
-            || todoHotKey != appState.settings.todoHotKey
-            || collageHotKey != appState.settings.collageHotKey
-            || screenshotHotKey != appState.settings.screenshotHotKey
-            || ocrScreenshotHotKey != appState.settings.ocrScreenshotHotKey
-            || translateScreenshotHotKey != appState.settings.translateScreenshotHotKey
-            || recordScreenshotHotKey != appState.settings.recordScreenshotHotKey
-            || pinHotKey != appState.settings.pinHotKey
-            || copyHotKey != appState.settings.copyHotKey
-            || screenshotSaveHotKey != appState.settings.screenshotSaveHotKey
-            || screenshotLongCaptureHotKey != appState.settings.screenshotLongCaptureHotKey
-            || screenshotOCRHotKey != appState.settings.screenshotOCRHotKey
-            || screenshotTranslateHotKey != appState.settings.screenshotTranslateHotKey
-            || screenshotRecordHotKey != appState.settings.screenshotRecordHotKey
-            || screenshotColorPickerHotKey != appState.settings.screenshotColorPickerHotKey
-            || previousScreenshotRegionHotKey != appState.settings.previousScreenshotRegionHotKey
-            || nextScreenshotRegionHotKey != appState.settings.nextScreenshotRegionHotKey
-            || pinClickThroughToggleHotKey != appState.settings.pinClickThroughToggleHotKey
-            || pasteQueueNextHotKey != appState.settings.pasteQueueNextHotKey
-            || pastePlainTextHotKey != appState.settings.pastePlainTextHotKey
     }
 
     var draftAssignmentSet: HotKeyAssignmentSet {

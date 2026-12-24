@@ -283,14 +283,13 @@ public enum ModelEndpointPolicy {
             }
         }
 
-        ids.sort { lhs, rhs in
+        return ids.stableSorted { lhs, rhs in
             let order = lhs.caseInsensitiveCompare(rhs)
             if order != .orderedSame {
                 return order == .orderedAscending
             }
             return lhs < rhs
         }
-        return ids
     }
 
     /// 从模型接口错误响应体中提取可读错误信息；解析失败返回 nil。

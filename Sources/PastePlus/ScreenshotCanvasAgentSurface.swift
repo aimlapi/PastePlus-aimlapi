@@ -1150,7 +1150,7 @@ struct ScreenshotAgentPromptDockView: View {
             .onEnded { _ in onHeaderDragEnded?() }
     }
 
-    private var headerBar: some View {
+    private dynamic var headerBar: ViewPart<some View> { ViewPart {
         HStack(spacing: 8) {
             Label(L("AI 助手", "AI Assistant"), appSymbol: "sparkles")
                 .font(.system(size: 12, weight: .semibold))
@@ -1195,11 +1195,11 @@ struct ScreenshotAgentPromptDockView: View {
         .contentShape(Rectangle())
         .gesture(headerDragGesture)
         .help(L("拖动标题栏可移动助手位置", "Drag the title bar to move the assistant"))
-    }
+    } }
 
     // MARK: Engine / Model / Effort options
 
-    private var optionsBar: some View {
+    private dynamic var optionsBar: ViewPart<some View> { ViewPart {
         HStack(spacing: 6) {
             engineMenu
             if let target = activeTarget, let preference = effectivePreference(for: target) {
@@ -1223,9 +1223,9 @@ struct ScreenshotAgentPromptDockView: View {
             }
         }
         .disabled(session.isRunning)
-    }
+    } }
 
-    private func optionMenuLabel(_ title: String, symbol: String) -> some View {
+    private dynamic func optionMenuLabel(_ title: String, symbol: String) -> ViewPart<some View> { ViewPart {
         HStack(spacing: 4) {
             Image(appSymbol: symbol, pointSize: 10)
             Text(title)
@@ -1241,7 +1241,7 @@ struct ScreenshotAgentPromptDockView: View {
         .background(PanelDesign.bgHover.opacity(0.7))
         .clipShape(PanelChromeShape(role: .control, corner: 6))
         .contentShape(Rectangle())
-    }
+    } }
 
     private var engineMenu: some View {
         Menu {
@@ -1271,7 +1271,7 @@ struct ScreenshotAgentPromptDockView: View {
         .help(L("切换 AI 引擎（会记为默认）", "Switch AI engine (saved as default)"))
     }
 
-    private func modelMenu(target: LocalAgentTarget, preference: LocalAgentCLIPreference) -> some View {
+    private dynamic func modelMenu(target: LocalAgentTarget, preference: LocalAgentCLIPreference) -> ViewPart<some View> { ViewPart {
         let choices = LocalAgentPreferenceDisplay.modelChoices(current: preference.model, options: session.cliModelOptions)
         return Menu {
             Button {
@@ -1298,9 +1298,9 @@ struct ScreenshotAgentPromptDockView: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .help(L("本次截图临时使用的模型", "Model for this capture"))
-    }
+    } }
 
-    private func effortMenu(target: LocalAgentTarget, preference: LocalAgentCLIPreference) -> some View {
+    private dynamic func effortMenu(target: LocalAgentTarget, preference: LocalAgentCLIPreference) -> ViewPart<some View> { ViewPart {
         Menu {
             Button {
                 session.sessionEffortOverrides[target.id] = ""
@@ -1326,7 +1326,7 @@ struct ScreenshotAgentPromptDockView: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .help(L("本次截图临时使用的思考强度", "Reasoning effort for this capture"))
-    }
+    } }
 
     @ViewBuilder
     private func checkedLabel(_ title: String, checked: Bool) -> some View {
@@ -1353,7 +1353,7 @@ struct ScreenshotAgentPromptDockView: View {
         }
     }
 
-    private func privacyNoticeBar(_ pending: ModelEndpointConfiguration) -> some View {
+    private dynamic func privacyNoticeBar(_ pending: ModelEndpointConfiguration) -> ViewPart<some View> { ViewPart {
         HStack(spacing: 8) {
             Text(L(
                 "首次使用远程模型「\(pending.name)」：启用「附带画面」会把当前截图发送到远程接口，可在右上角关闭或切换本机 CLI / Ollama。",
@@ -1393,7 +1393,7 @@ struct ScreenshotAgentPromptDockView: View {
         .padding(8)
         .background(PanelDesign.warning.opacity(0.12))
         .clipShape(PanelChromeShape(role: .control, corner: 8))
-    }
+    } }
 
     private var emptyTargetsBar: some View {
         HStack(spacing: 8) {
@@ -1414,7 +1414,7 @@ struct ScreenshotAgentPromptDockView: View {
         .padding(.vertical, 2)
     }
 
-    private var conversationArea: some View {
+    private dynamic var conversationArea: ViewPart<some View> { ViewPart {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
@@ -1505,13 +1505,13 @@ struct ScreenshotAgentPromptDockView: View {
                 proxy.scrollTo("live-streaming-anchor", anchor: .bottom)
             }
         }
-    }
+    } }
 
     private var conversationMaxHeight: CGFloat {
         min(460, max(72, maxHeight - Self.chromeHeight))
     }
 
-    private func messageRow(_ message: CanvasAgentChatMessage) -> some View {
+    private dynamic func messageRow(_ message: CanvasAgentChatMessage) -> ViewPart<some View> { ViewPart {
         Group {
             if message.role == .user {
                 HStack {
@@ -1587,9 +1587,9 @@ struct ScreenshotAgentPromptDockView: View {
                 .clipShape(PanelChromeShape(role: .control, corner: 8))
             }
         }
-    }
+    } }
 
-    private var quickActionsBar: some View {
+    private dynamic var quickActionsBar: ViewPart<some View> { ViewPart {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 ForEach(CanvasAgentQuickAction.all) { action in
@@ -1621,9 +1621,9 @@ struct ScreenshotAgentPromptDockView: View {
         }
         .disabled(session.isRunning)
         .opacity(session.isRunning ? 0.5 : 1)
-    }
+    } }
 
-    private var inputBar: some View {
+    private dynamic var inputBar: ViewPart<some View> { ViewPart {
         HStack(spacing: 8) {
             TextField(
                 L("直接提问或下达标注指令，例如：解释这个报错 / 给敏感信息打码", "Ask about this capture or request annotations, e.g. Explain error / Redact emails"),
@@ -1651,7 +1651,7 @@ struct ScreenshotAgentPromptDockView: View {
                 .disabled(promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
-    }
+    } }
 
     private func submitTypedPrompt() {
         let typed = promptText.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -3,7 +3,7 @@ import SwiftUI
 
 /// 「面板」页：历史面板、标签栏与待办面板的形态、停靠位置和打开方式。
 extension SettingsPanelView {
-    var panelsSettings: some View {
+    dynamic var panelsSettings: ViewPart<some View> { ViewPart {
         VStack(alignment: .leading, spacing: 20) {
             SettingsGroup(title: L("历史面板", "History Panel")) {
                 SettingsRow(
@@ -79,7 +79,7 @@ extension SettingsPanelView {
                 .id("auto_hide_panels")
             }
         }
-    }
+    } }
 
     private var todoPanelGroup: some View {
         let settings = appState.settings

@@ -93,7 +93,7 @@ struct ClotheslineHistoryPanelView: View {
     // 修饰符的应用顺序与拆分前逐条一致，渲染结果不变。
 
     /// 视觉修饰：拖拽淡出、配色、背景与动画。
-    private var panelVisual: some View {
+    private dynamic var panelVisual: ViewPart<some View> { ViewPart {
         panelLayout
             // 拖拽期间面板淡出，让用户看清并命中下层应用。
             .opacity(dragState.isDragging ? 0.25 : 1)
@@ -107,7 +107,7 @@ struct ClotheslineHistoryPanelView: View {
             .animation(reduceMotion ? nil : PanelDesign.quickAnimation, value: model.deleteConfirmation != nil)
             .animation(reduceMotion ? nil : PanelDesign.panelAnimation, value: model.feedback)
             .animation(reduceMotion ? nil : PanelDesign.panelAnimation, value: appState.clipboardFeedback)
-    }
+    } }
 
     /// 首屏装载与展示换代。
     private var panelLifecycle: some View {
@@ -227,7 +227,7 @@ struct ClotheslineHistoryPanelView: View {
     }
 
     /// 几何布局与背景铺底。
-    private var panelLayout: some View {
+    private dynamic var panelLayout: ViewPart<some View> { ViewPart {
         GeometryReader { geometry in
             panelSurfaces
                 .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
@@ -250,7 +250,7 @@ struct ClotheslineHistoryPanelView: View {
                     hitRegionStore.update(regions)
                 }
         }
-    }
+    } }
 
     /// 面板图层：晾衣架、工具控件、检查器与删除确认浮层。
     private var panelSurfaces: some View {
@@ -440,7 +440,7 @@ struct ClotheslineHistoryPanelView: View {
     }
 
     /// 多选模式的操作条。
-    private var multiSelectBar: some View {
+    private dynamic var multiSelectBar: ViewPart<some View> { ViewPart {
         HStack(spacing: 10) {
             Label(L("已选 \(model.multiSelection.count) 条", "\(model.multiSelection.count) selected"), appSymbol: "checkmark.circle.fill")
                 .font(.system(size: 12, weight: .semibold))
@@ -497,10 +497,10 @@ struct ClotheslineHistoryPanelView: View {
             .buttonStyle(CapsuleActionButtonStyle(isProminent: true))
             .help(L("退出多选（Esc）", "Exit multi-select (Esc)"))
         }
-    }
+    } }
 
     @ViewBuilder
-    private var standardToolbarContent: some View {
+    private dynamic var standardToolbarContent: ViewPart<some View> { ViewPart {
         if isToolbarExpanded {
             PanelToolbarIconButton(systemName: "arrow.clockwise", helpText: L("回到最新记录", "Back to Latest")) {
                 model.returnToLatest()
@@ -544,7 +544,7 @@ struct ClotheslineHistoryPanelView: View {
             }
             .transition(.opacity)
         }
-    }
+    } }
 
     /// 工具条收起时，若当前停留在非「全部」分类，显示轻量标签提醒正在复用上次筛选。
     private func activeFilterChip(_ filter: HistoryFilter) -> some View {

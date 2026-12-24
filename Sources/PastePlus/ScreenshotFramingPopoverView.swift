@@ -172,7 +172,7 @@ struct ScreenshotFramingPopoverView: View {
         .colorScheme(PanelTheme.preferredColorScheme)
     }
 
-    private var headerRow: some View {
+    private dynamic var headerRow: ViewPart<some View> { ViewPart {
         HStack(spacing: 6) {
             Image(appSymbol: "paintpalette", pointSize: 12)
                 .foregroundStyle(PanelDesign.accent)
@@ -213,7 +213,7 @@ struct ScreenshotFramingPopoverView: View {
             .buttonStyle(ScreenshotPlainButtonStyle())
             .help(L("关闭（Esc）", "Close (Esc)"))
         }
-    }
+    } }
 
     private var backdropSection: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -238,7 +238,7 @@ struct ScreenshotFramingPopoverView: View {
         }
     }
 
-    private func backdropSwatchButton(_ preset: ScreenshotBackdropPreset) -> some View {
+    private dynamic func backdropSwatchButton(_ preset: ScreenshotBackdropPreset) -> ViewPart<some View> { ViewPart {
         let isSelected = controller.liveBackdropPreset == preset
         return Button {
             controller.updateSessionBackdropPreset(preset)
@@ -297,7 +297,7 @@ struct ScreenshotFramingPopoverView: View {
         }
         .buttonStyle(ScreenshotPlainButtonStyle())
         .help(preset.title)
-    }
+    } }
 
     private var windowChromeSection: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -313,7 +313,7 @@ struct ScreenshotFramingPopoverView: View {
         }
     }
 
-    private func windowChromeCard(_ chrome: ScreenshotWindowChrome) -> some View {
+    private dynamic func windowChromeCard(_ chrome: ScreenshotWindowChrome) -> ViewPart<some View> { ViewPart {
         let isSelected = controller.liveWindowChrome == chrome
         return Button {
             controller.updateSessionWindowChrome(chrome)
@@ -387,7 +387,7 @@ struct ScreenshotFramingPopoverView: View {
         }
         .buttonStyle(ScreenshotPlainButtonStyle())
         .help(chrome.title)
-    }
+    } }
 
     private func shortChromeLabel(_ chrome: ScreenshotWindowChrome) -> String {
         switch chrome {
@@ -398,7 +398,7 @@ struct ScreenshotFramingPopoverView: View {
         }
     }
 
-    private var aspectRatioSection: some View {
+    private dynamic var aspectRatioSection: ViewPart<some View> { ViewPart {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(L("外框比例", "Frame Ratio"))
@@ -438,9 +438,9 @@ struct ScreenshotFramingPopoverView: View {
                 }
             }
         }
-    }
+    } }
 
-    private var slidersSection: some View {
+    private dynamic var slidersSection: ViewPart<some View> { ViewPart {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
                 Text(L("圆角", "Radius"))
@@ -499,9 +499,9 @@ struct ScreenshotFramingPopoverView: View {
                 )
             }
         }
-    }
+    } }
 
-    private func togglePill(title: String, icon: String, isOn: Binding<Bool>) -> some View {
+    private dynamic func togglePill(title: String, icon: String, isOn: Binding<Bool>) -> ViewPart<some View> { ViewPart {
         Button {
             isOn.wrappedValue.toggle()
         } label: {
@@ -532,9 +532,9 @@ struct ScreenshotFramingPopoverView: View {
             )
         }
         .buttonStyle(ScreenshotPlainButtonStyle())
-    }
+    } }
 
-    private var footerRow: some View {
+    private dynamic var footerRow: ViewPart<some View> { ViewPart {
         HStack(spacing: 8) {
             Button {
                 controller.resetSessionFraming()
@@ -600,7 +600,7 @@ struct ScreenshotFramingPopoverView: View {
             .disabled(controller.sessionFramingMatchesSavedDefault && !controller.framingDefaultSavedFeedback)
         }
         .padding(.top, 2)
-    }
+    } }
 }
 
 /// 设置页「输出样式」卡片内的实时迷你预览，与截图画布和导出保持一致。

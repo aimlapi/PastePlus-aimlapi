@@ -33,11 +33,6 @@ struct ScreenshotTranslationPair: Equatable, Sendable {
         target: .traditionalChinese
     )
 
-    static let traditionalChineseToEnglish = ScreenshotTranslationPair(
-        source: .traditionalChinese,
-        target: .english
-    )
-
     static var defaultForCurrentLanguage: ScreenshotTranslationPair {
         switch AppLocalization.current {
         case .zhHans:

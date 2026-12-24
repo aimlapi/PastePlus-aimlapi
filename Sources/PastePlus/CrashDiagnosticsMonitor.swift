@@ -137,7 +137,7 @@ enum CrashReportFiles {
         }
 
         return results
-            .sorted { $0.date < $1.date }
+            .stableSorted { $0.date < $1.date }
             .suffix(max(0, limit))
             .map { report in report.lines.map { "[\(report.file)] \($0)" } }
     }

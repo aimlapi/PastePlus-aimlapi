@@ -3,7 +3,7 @@ import PastePlusCore
 import SwiftUI
 
 extension SettingsPanelView {
-    var generalSettings: some View {
+    dynamic var generalSettings: ViewPart<some View> { ViewPart {
         let currentVersion = SettingsGuidance.currentAppVersion()
         let guidance = appState.settings.settingsGuidance
 
@@ -132,7 +132,7 @@ extension SettingsPanelView {
                 .id("markdown_export_directory")
             }
         }
-    }
+    } }
 
     private var basicSoundFeedbackGroup: some View {
         let isEnabled = appState.settings.soundFeedback.isEnabled
@@ -210,7 +210,7 @@ extension SettingsPanelView {
     }
 
     @ViewBuilder
-    private var inlineSoundEventRows: some View {
+    private dynamic var inlineSoundEventRows: ViewPart<some View> { ViewPart {
         let soundSettings = appState.settings.soundFeedback
         let catalog = soundManager.catalog
         let isHighlighted = highlightedTargetID == "sound_events"
@@ -294,7 +294,7 @@ extension SettingsPanelView {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-    }
+    } }
 
     // MARK: - Helpers & Bindings
 

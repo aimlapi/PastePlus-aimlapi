@@ -390,7 +390,7 @@ public enum ScreenRecordAutoZoom {
 
         let events = telemetry.events
             .filter { $0.time.isFinite && $0.x.isFinite && $0.y.isFinite }
-            .sorted { $0.time < $1.time }
+            .stableSorted { $0.time < $1.time }
         let attentions = attentionPoints(events: events, duration: duration, tuning: tuning)
         guard !attentions.isEmpty else { return [] }
         let scrollBursts = scrollBurstStarts(events: events, tuning: tuning)
@@ -607,7 +607,7 @@ public enum ScreenRecordAutoZoom {
         let frameCount = Int((telemetry.duration * Double(fps)).rounded(.up)) + 1
         let cursor = telemetry.cursor
             .filter { $0.time.isFinite && $0.x.isFinite && $0.y.isFinite }
-            .sorted { $0.time < $1.time }
+            .stableSorted { $0.time < $1.time }
 
         var camera = (scale: 1.0, x: 0.5, y: 0.5)
         var move: Move?

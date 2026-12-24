@@ -114,7 +114,7 @@ public enum ClipboardHistoryBudget {
         limits: ClipboardHistoryLimits,
         computeSummary: Bool
     ) -> (removedIDs: Set<UUID>, removed: [ClipboardRecord], preview: HistoryCleanupPreview) {
-        let ordered = records.filter { !$0.isFavorite }.sorted {
+        let ordered = records.filter { !$0.isFavorite }.stableSorted {
             if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
             return $0.id.uuidString < $1.id.uuidString
         }
@@ -167,11 +167,11 @@ public enum ClipboardHistoryBudget {
             guard let path = record.imagePath else { return nil }
             return (normalizedPath(path), record)
         }, by: \.0)
-            .map { (path: $0.key, records: $0.value.map(\.1).sorted {
+            .map { (path: $0.key, records: $0.value.map(\.1).stableSorted {
                 if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
                 return $0.id.uuidString < $1.id.uuidString
             }) }
-            .sorted {
+            .stableSorted {
                 guard let left = $0.records.first, let right = $1.records.first else { return false }
                 if left.createdAt != right.createdAt { return left.createdAt < right.createdAt }
                 return left.id.uuidString < right.id.uuidString

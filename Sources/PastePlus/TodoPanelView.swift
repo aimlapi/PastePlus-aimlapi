@@ -107,7 +107,7 @@ struct TodoPanelView: View {
         }
     }
 
-    private func header(filteredCount: Int) -> some View {
+    private dynamic func header(filteredCount: Int) -> ViewPart<some View> { ViewPart {
         GeometryReader { geometry in
             HStack(spacing: PanelDesign.spacingS) {
                 PanelToolbarIconButton(systemName: "arrow.clockwise", helpText: L("重置筛选", "Reset Filters")) {
@@ -183,7 +183,7 @@ struct TodoPanelView: View {
                 PanelBackdrop(level: .elevated)
             }
         }
-    }
+    } }
 
     private func headerSubtitle(filteredCount: Int) -> String {
         switch selectedTab {
@@ -201,7 +201,7 @@ struct TodoPanelView: View {
             : L("\(appState.qrCodes.count) 个", "\(appState.qrCodes.count)")
     }
 
-    private var statusFilterBar: some View {
+    private dynamic var statusFilterBar: ViewPart<some View> { ViewPart {
         GeometryReader { geometry in
             HStack(spacing: PanelDesign.spacingS) {
                 ForEach(TodoListFilter.allCases) { filter in
@@ -234,14 +234,14 @@ struct TodoPanelView: View {
                     : Color.white.opacity(0.30 * (0.20 + 0.80 * NativeLiquidGlassPolicy.normalizedOpacity(PanelTheme.surfaceOpacity))))
                 : PanelDesign.bgElevated
         )
-    }
+    } }
 
     /// 小屏缩窄分类栏，为筛选按钮和待办内容保留空间。
     private func categoryRailWidth(for panelWidth: CGFloat) -> CGFloat {
         min(196, max(150, panelWidth * 0.35))
     }
 
-    private var categoryRail: some View {
+    private dynamic var categoryRail: ViewPart<some View> { ViewPart {
         let counts = Dictionary(grouping: appState.todos, by: \.categoryPath).mapValues(\.count)
         return ScrollView(showsIndicators: false) {
             LazyVStack(spacing: PanelDesign.spacingS) {
@@ -263,9 +263,9 @@ struct TodoPanelView: View {
             }
         }
         .contentShape(Rectangle())
-    }
+    } }
 
-    private func todoList(todos: [TodoItem]) -> some View {
+    private dynamic func todoList(todos: [TodoItem]) -> ViewPart<some View> { ViewPart {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: PanelDesign.spacingM) {
@@ -314,7 +314,7 @@ struct TodoPanelView: View {
                 }
             }
         }
-    }
+    } }
 
     private var emptyState: some View {
         PanelEmptyState(
@@ -344,7 +344,7 @@ struct TodoPanelView: View {
         isCreatingTodo || editingTodo != nil
     }
 
-    private func categoryButton(_ key: String?, title: String, count: Int) -> some View {
+    private dynamic func categoryButton(_ key: String?, title: String, count: Int) -> ViewPart<some View> { ViewPart {
         let isSelected = selectedCategory == key
         return Button {
             withAnimation(reduceMotion ? nil : PanelDesign.panelAnimation) {
@@ -387,7 +387,7 @@ struct TodoPanelView: View {
         .contentShape(PanelChromeShape(role: .card))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .help(title)
-    }
+    } }
 
     private func tabFilter(_ tab: TodoPanelTab) -> some View {
         PanelFilterButton(title: tab.title, tint: tab.tint, isSelected: selectedTab == tab) {
@@ -795,7 +795,7 @@ private struct TodoRow: View {
         todo.priority == .high && !todo.isCompleted ? PanelDesign.danger : PanelDesign.textMuted
     }
 
-    private func metadata(dueState: TodoDueState, accent: Color) -> some View {
+    private dynamic func metadata(dueState: TodoDueState, accent: Color) -> ViewPart<some View> { ViewPart {
         HStack(spacing: 8) {
             // 「普通」是默认值，不再给每张卡片都挂一枚标签。
             if todo.priority != .normal {
@@ -822,7 +822,7 @@ private struct TodoRow: View {
         .padding(.horizontal, 12)
         .padding(.top, 10)
         .padding(.bottom, 6)
-    }
+    } }
 
     @ViewBuilder
     private func dueStatus(for dueState: TodoDueState) -> some View {

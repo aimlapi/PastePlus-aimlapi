@@ -171,14 +171,6 @@ final class ModelChatClient: Sendable {
 
     // MARK: - Endpoint Discovery & Validation
 
-    static func resolveActiveEndpoint(from settings: AppSettings) -> ModelEndpointConfiguration? {
-        if !settings.activeAgentProviderID.isEmpty,
-           let match = settings.agentEndpoints.first(where: { $0.id == settings.activeAgentProviderID }) {
-            return match
-        }
-        return settings.agentEndpoints.first
-    }
-
     func probeLocalLoopbackServices() async -> [DiscoveredLocalModelService] {
         let localPresets = ModelEndpointPreset.builtInPresets.filter(\.isLocalLoopback)
         return await withTaskGroup(of: DiscoveredLocalModelService?.self) { group in
@@ -208,7 +200,7 @@ final class ModelChatClient: Sendable {
                     discovered.append(item)
                 }
             }
-            return discovered.sorted { $0.displayName < $1.displayName }
+            return discovered.stableSorted { $0.displayName < $1.displayName }
         }
     }
 

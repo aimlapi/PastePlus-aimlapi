@@ -297,7 +297,7 @@ struct MenuBarDropdownView: View {
     }
 
     /// 搜索框与删除、设置同一行，标签栏独占整行宽度。
-    private var searchRow: some View {
+    private dynamic var searchRow: ViewPart<some View> { ViewPart {
         HStack(spacing: 4) {
             searchField
             // 待办和二维码有各自的删除方式，这里只批量删除剪贴板记录。
@@ -329,9 +329,9 @@ struct MenuBarDropdownView: View {
         }
         .padding(.horizontal, 8)
         .padding(.bottom, 8)
-    }
+    } }
 
-    private var searchField: some View {
+    private dynamic var searchField: ViewPart<some View> { ViewPart {
         HStack(spacing: 6) {
             Image(appSymbol: "magnifyingglass", pointSize: 11)
                 .foregroundStyle(focusedField == .search ? PanelDesign.accent : PanelDesign.textMuted)
@@ -371,7 +371,7 @@ struct MenuBarDropdownView: View {
             )
         )
         .animation(reduceMotion ? nil : PanelDesign.quickAnimation, value: focusedField)
-    }
+    } }
 
     // MARK: - Keyboard
 
@@ -560,7 +560,7 @@ struct MenuBarDropdownView: View {
 
     private var hasSearch: Bool { !appliedQuery.isEmpty }
 
-    private var pinControlsBar: some View {
+    private dynamic var pinControlsBar: ViewPart<some View> { ViewPart {
         HStack(spacing: 6) {
             if pinBoard.hasClickThroughPins {
                 Button {
@@ -607,9 +607,9 @@ struct MenuBarDropdownView: View {
         }
         .padding(.horizontal, 8)
         .padding(.bottom, 6)
-    }
+    } }
 
-    private var header: some View {
+    private dynamic var header: ViewPart<some View> { ViewPart {
         HStack(spacing: 4) {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -657,10 +657,10 @@ struct MenuBarDropdownView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 7)
-    }
+    } }
 
     @ViewBuilder
-    private var tabContent: some View {
+    private dynamic var tabContent: ViewPart<some View> { ViewPart {
         switch selectedTab {
         case .all:
             allList
@@ -677,7 +677,7 @@ struct MenuBarDropdownView: View {
         case .qrCodes:
             qrGrid
         }
-    }
+    } }
 
     // MARK: - 全部
 
@@ -693,7 +693,7 @@ struct MenuBarDropdownView: View {
 
     private var allRecords: [ClipboardRecord] { pages[.all]?.records ?? [] }
 
-    private var allList: some View {
+    private dynamic var allList: ViewPart<some View> { ViewPart {
         let items = listItems(.all, allRecords)
         let selected = selectedItemID
         return Group {
@@ -722,10 +722,10 @@ struct MenuBarDropdownView: View {
                 }
             }
         }
-    }
+    } }
 
     @ViewBuilder
-    private func allRow(_ record: ClipboardRecord, isSelected: Bool) -> some View {
+    private dynamic func allRow(_ record: ClipboardRecord, isSelected: Bool) -> ViewPart<some View> { ViewPart {
         if record.kind == .image {
             HStack(spacing: 8) {
                 ZStack {
@@ -770,7 +770,7 @@ struct MenuBarDropdownView: View {
         } else {
             textRow(record, isSelected: isSelected)
         }
-    }
+    } }
 
     // MARK: - 收藏
 
@@ -803,7 +803,7 @@ struct MenuBarDropdownView: View {
         return appState.groups.filter { FuzzySearch.matches(query, in: FuzzySearch.normalize($0.group.name)) }
     }
 
-    private var favoriteGrid: some View {
+    private dynamic var favoriteGrid: ViewPart<some View> { ViewPart {
         let records = favoriteRecords
         let folders = visibleFolders
         let selected = selectedItemID
@@ -856,7 +856,7 @@ struct MenuBarDropdownView: View {
                 }
             }
         }
-    }
+    } }
 
     private func sectionTitle(_ title: String, count: Int?) -> some View {
         HStack(spacing: 4) {
@@ -868,7 +868,7 @@ struct MenuBarDropdownView: View {
         .padding(.leading, 2)
     }
 
-    private func favoriteCard(_ record: ClipboardRecord, position: Int, isSelected: Bool) -> some View {
+    private dynamic func favoriteCard(_ record: ClipboardRecord, position: Int, isSelected: Bool) -> ViewPart<some View> { ViewPart {
         Button { pasteRecordFromPointer(record) } label: {
             FavoriteHistoryCard(
                 record: record,
@@ -884,10 +884,10 @@ struct MenuBarDropdownView: View {
         .id(record.id)
         .folderFlyout(grid: folderGrid, appState: appState, anchor: record.id)
         .contextMenu { recordMenu(record) }
-    }
+    } }
 
     /// 收藏夹小卡片：左侧色条、文件夹图标、名称和条数。
-    private func folderTile(_ folder: ClipboardGroupSummary, isSelected: Bool) -> some View {
+    private dynamic func folderTile(_ folder: ClipboardGroupSummary, isSelected: Bool) -> ViewPart<some View> { ViewPart {
         let tint = ClipboardGroupColors.color(folder.group.colorIndex)
         let isOpen = folderGrid.openFolderID == folder.id
         let isCollecting = appState.collectingGroupID == folder.id
@@ -928,7 +928,7 @@ struct MenuBarDropdownView: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(L("收藏夹，\(folder.group.name)，\(folder.memberCount) 条", "Collection, \(folder.group.name), \(folder.memberCount) items"))
         .accessibilityHint(L("点击或回车打开", "Click or press Return to open"))
-    }
+    } }
 
     // MARK: - 收藏夹
 
@@ -1152,7 +1152,7 @@ struct MenuBarDropdownView: View {
 
     /// 列表底部：还有下一页时放一个加载触发器，出现在视野里就加载；出错时提供重试。
     @ViewBuilder
-    private func pagingFooter(_ tab: PagedTab, message: String? = nil) -> some View {
+    private dynamic func pagingFooter(_ tab: PagedTab, message: String? = nil) -> ViewPart<some View> { ViewPart {
         let state = pages[tab] ?? PagedRecords()
         if let message = message ?? state.errorMessage {
             VStack(spacing: 4) {
@@ -1184,13 +1184,13 @@ struct MenuBarDropdownView: View {
                 .frame(maxWidth: .infinity)
                 .padding(8)
         }
-    }
+    } }
 
     // MARK: - Text (text + link clipboard)
 
     private var textRecords: [ClipboardRecord] { pages[.text]?.records ?? [] }
 
-    private var textList: some View {
+    private dynamic var textList: ViewPart<some View> { ViewPart {
         let items = listItems(.text, textRecords)
         let selected = selectedItemID
         return Group {
@@ -1219,7 +1219,7 @@ struct MenuBarDropdownView: View {
                 }
             }
         }
-    }
+    } }
 
     /// 第一页加载中显示进度，失败显示重试，否则显示空状态。
     @ViewBuilder
@@ -1233,7 +1233,7 @@ struct MenuBarDropdownView: View {
         }
     }
 
-    private func textRow(_ record: ClipboardRecord, isSelected: Bool) -> some View {
+    private dynamic func textRow(_ record: ClipboardRecord, isSelected: Bool) -> ViewPart<some View> { ViewPart {
         HStack(spacing: 8) {
             AppIcon(
                 systemName: record.kind.panelFooterIcon,
@@ -1272,13 +1272,13 @@ struct MenuBarDropdownView: View {
         .overlay(alignment: .bottom) {
             Rectangle().fill(PanelDesign.hairline.opacity(0.6)).frame(height: 1)
         }
-    }
+    } }
 
     // MARK: - Links
 
     private var linkRecords: [ClipboardRecord] { pages[.link]?.records ?? [] }
 
-    private var linkList: some View {
+    private dynamic var linkList: ViewPart<some View> { ViewPart {
         let items = listItems(.link, linkRecords)
         let selected = selectedItemID
         return Group {
@@ -1307,13 +1307,13 @@ struct MenuBarDropdownView: View {
                 }
             }
         }
-    }
+    } }
 
     // MARK: - Images
 
     private var imageRecords: [ClipboardRecord] { pages[.image]?.records ?? [] }
 
-    private var imageGrid: some View {
+    private dynamic var imageGrid: ViewPart<some View> { ViewPart {
         let items = listItems(.image, imageRecords)
         let selected = selectedItemID
         return Group {
@@ -1356,7 +1356,7 @@ struct MenuBarDropdownView: View {
                 }
             }
         }
-    }
+    } }
 
     // MARK: - Todos
 
@@ -1377,7 +1377,7 @@ struct MenuBarDropdownView: View {
         return codes
     }
 
-    private var todoList: some View {
+    private dynamic var todoList: ViewPart<some View> { ViewPart {
         let items = filteredTodos
         let selected = selectedItemID
         return VStack(spacing: 0) {
@@ -1422,7 +1422,7 @@ struct MenuBarDropdownView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-    }
+    } }
 
     private var quickTodoInput: some View {
         HStack(spacing: 8) {
@@ -1479,7 +1479,7 @@ struct MenuBarDropdownView: View {
         }
     }
 
-    private func todoRow(_ todo: TodoItem, isSelected: Bool) -> some View {
+    private dynamic func todoRow(_ todo: TodoItem, isSelected: Bool) -> ViewPart<some View> { ViewPart {
         HStack(spacing: 8) {
             Image(appSymbol: todo.isCompleted ? "checkmark.circle.fill" : "circle", pointSize: 13)
                 .foregroundStyle(todo.isCompleted ? PanelDesign.success : PanelDesign.textMuted)
@@ -1503,11 +1503,11 @@ struct MenuBarDropdownView: View {
         .background(isSelected ? PanelDesign.selectedFill : Color.clear)
         .compactHover(cornerRadius: 7)
         .contentShape(Rectangle())
-    }
+    } }
 
     // MARK: - QR
 
-    private var qrGrid: some View {
+    private dynamic var qrGrid: ViewPart<some View> { ViewPart {
         let items = filteredQRCodes
         let selected = selectedItemID
         return Group {
@@ -1560,13 +1560,13 @@ struct MenuBarDropdownView: View {
                 }
             }
         }
-    }
+    } }
 
     // MARK: - Context menu
 
     /// 剪贴板记录的右键菜单，与卡片栏、晾衣架保持同一组常用操作。
     @ViewBuilder
-    private func recordMenu(_ record: ClipboardRecord) -> some View {
+    private dynamic func recordMenu(_ record: ClipboardRecord) -> ViewPart<some View> { ViewPart {
         let folders = (appState.groupMembership[record.id] ?? []).compactMap(appState.group(id:))
         let availableTransforms = ClipboardTextTransforms.availableTransforms(for: record)
         Button {
@@ -1703,7 +1703,7 @@ struct MenuBarDropdownView: View {
         } label: {
             Label(L("删除", "Delete"), appSymbol: "trash")
         }
-    }
+    } }
 
     private func applyTextTransform(
         _ kind: ClipboardTextTransformKind,
@@ -1846,13 +1846,13 @@ struct MenuBarDropdownView: View {
     }
 
     /// Always lays out as a 1:1 cell so mixed image sizes cannot break the grid.
-    private func mediaTile(
+    private dynamic func mediaTile(
         path: String?,
         missingIcon: String,
         fit: MediaTileFit,
         background: Color = PanelDesign.bgHighlight,
         isSelected: Bool = false
-    ) -> some View {
+    ) -> ViewPart<some View> { ViewPart {
         ZStack {
             background
             AsyncImagePreview(path: path, maxPixelSize: 256) { image, didLoadPreview in
@@ -1891,7 +1891,7 @@ struct MenuBarDropdownView: View {
         }
         .compactHover(cornerRadius: 8)
         .contentShape(PanelChromeShape(role: .card, corner: 8))
-    }
+    } }
 
     private func emptyState(icon: String, text: String) -> some View {
         VStack(spacing: 8) {

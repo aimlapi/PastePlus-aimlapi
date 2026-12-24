@@ -215,7 +215,7 @@ public enum TodoListPresentation {
                     return item.isCompleted
                 }
             }
-            .sorted { lhs, rhs in
+            .stableSorted { lhs, rhs in
                 if lhs.isCompleted != rhs.isCompleted {
                     return !lhs.isCompleted
                 }

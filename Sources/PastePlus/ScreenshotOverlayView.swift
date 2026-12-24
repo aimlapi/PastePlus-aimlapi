@@ -2109,12 +2109,12 @@ struct ScreenshotOverlayView: View {
         .zIndex(60)
     }
 
-    private func textDraftField(
+    private dynamic func textDraftField(
         _ draft: ScreenshotCaptureController.TextDraft,
         selection: ScreenshotRect,
         origin: CGPoint,
         screenHeight: Double
-    ) -> some View {
+    ) -> ViewPart<some View> { ViewPart {
         let local = ScreenshotOverlayGeometry.localRect(selection, origin: origin, screenHeight: screenHeight)
         let shorter = min(local.width, local.height)
         let fontSize = max(10, draft.fontSizeNormalized * shorter)
@@ -2152,7 +2152,7 @@ struct ScreenshotOverlayView: View {
         .position(x: local.midX, y: local.midY)
         .colorScheme(PanelTheme.preferredColorScheme)
         .zIndex(50)
-    }
+    } }
 
     private var colorPickerHelpText: String {
         if controller.isPickingColor {
@@ -2309,7 +2309,7 @@ struct ScreenshotOverlayView: View {
             }
     }
 
-    private var toolbarDragGrip: some View {
+    private dynamic var toolbarDragGrip: ViewPart<some View> { ViewPart {
         VStack(spacing: 3) {
             ForEach(0..<3, id: \.self) { _ in
                 HStack(spacing: 3) {
@@ -2322,7 +2322,7 @@ struct ScreenshotOverlayView: View {
         .frame(width: 14, height: 52)
         .contentShape(Rectangle())
         .help(L("拖动移动工具栏 · 双击复位", "Drag to move toolbar · Double-click to reset"))
-    }
+    } }
 
     private func toolbar(
         in size: CGSize,
@@ -2618,7 +2618,7 @@ struct ScreenshotOverlayView: View {
     }
 
     @ViewBuilder
-    private var toolSpecificOptions: some View {
+    private dynamic var toolSpecificOptions: ViewPart<some View> { ViewPart {
         Group {
             if controller.isTextTool {
                 HStack(alignment: .center, spacing: 5) {
@@ -2751,9 +2751,9 @@ struct ScreenshotOverlayView: View {
         }
         .frame(height: 24, alignment: .leading)
         .animation(reduceMotion ? nil : PanelDesign.panelAnimation, value: controller.annotationTool)
-    }
+    } }
 
-    private var framingTriggerChip: some View {
+    private dynamic var framingTriggerChip: ViewPart<some View> { ViewPart {
         let style = controller.exportStyle
         let isActive = style.hasAnyVisualStyle
         let summaryLabel: String = {
@@ -2841,14 +2841,14 @@ struct ScreenshotOverlayView: View {
             }
         }
         .fixedSize()
-    }
+    } }
 
-    private func framingPopover(
+    private dynamic func framingPopover(
         in canvasSize: CGSize,
         toolbarFrame: ScreenshotRect,
         origin: CGPoint,
         screenHeight: Double
-    ) -> some View {
+    ) -> ViewPart<some View> { ViewPart {
         let width = ScreenshotFramingPopoverView.panelWidth
         let height = measuredFramingPopoverHeight
         let margin: CGFloat = 12
@@ -2892,10 +2892,10 @@ struct ScreenshotOverlayView: View {
         }
         .zIndex(125)
         .position(x: centerX, y: centerY)
-    }
+    } }
 
     @ViewBuilder
-    private var highlighterStyleChip: some View {
+    private dynamic var highlighterStyleChip: ViewPart<some View> { ViewPart {
         HStack(spacing: 3) {
             Text(L("模式", "Mode"))
                 .font(.system(size: 8, weight: .semibold))
@@ -2926,9 +2926,9 @@ struct ScreenshotOverlayView: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 3)
         .screenshotChipSurface()
-    }
+    } }
 
-    private var eraserModeChip: some View {
+    private dynamic var eraserModeChip: ViewPart<some View> { ViewPart {
         HStack(spacing: 3) {
             Text(L("模式", "Mode"))
                 .font(.system(size: 8, weight: .semibold))
@@ -2963,9 +2963,9 @@ struct ScreenshotOverlayView: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 3)
         .screenshotChipSurface()
-    }
+    } }
 
-    private var arrowCurveChip: some View {
+    private dynamic var arrowCurveChip: ViewPart<some View> { ViewPart {
         HStack(spacing: 4) {
             ScreenshotStrokeSample(kind: .curvedArrow)
                 .foregroundStyle(
@@ -2988,10 +2988,10 @@ struct ScreenshotOverlayView: View {
         .padding(.vertical, 3)
         .screenshotChipSurface()
         .help(L("弧形箭头", "Curved arrow"))
-    }
+    } }
 
     /// 直线与画笔共用的线型选项。
-    private var lineStyleChip: some View {
+    private dynamic var lineStyleChip: ViewPart<some View> { ViewPart {
         HStack(spacing: 3) {
             Text(L("线型", "Style"))
                 .font(.system(size: 8, weight: .semibold))
@@ -3024,9 +3024,9 @@ struct ScreenshotOverlayView: View {
         .padding(.vertical, 3)
         .screenshotChipSurface()
         .help(controller.annotationTool == .pen ? L("画笔线型", "Pen stroke style") : L("直线线型（按住 ⇧ 画水平或竖直线）", "Line style (hold ⇧ for horizontal/vertical)"))
-    }
+    } }
 
-    private var numberedTextChip: some View {
+    private dynamic var numberedTextChip: ViewPart<some View> { ViewPart {
         HStack(spacing: 4) {
             Text("①")
                 .font(.system(size: 10, weight: .semibold))
@@ -3052,10 +3052,10 @@ struct ScreenshotOverlayView: View {
         .padding(.vertical, 3)
         .screenshotChipSurface()
         .help(L("标注序号：文字、矩形、直线、箭头共用一串序号，换工具后接着往下排", "Sequence numbers: shared across Text, Rectangle, Line, and Arrow tools"))
-    }
+    } }
 
     /// 色板：6 个预设色 + 最近一次在色盘里选的颜色（只留一个），最后是色盘按钮，可以继续选。
-    private var colorPickerChip: some View {
+    private dynamic var colorPickerChip: ViewPart<some View> { ViewPart {
         HStack(spacing: 3) {
             Text(L("颜色", "Color"))
                 .font(.system(size: 8, weight: .semibold))
@@ -3087,10 +3087,10 @@ struct ScreenshotOverlayView: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 3)
         .screenshotChipSurface()
-    }
+    } }
 
     @ViewBuilder
-    private var ocrPopoverContent: some View {
+    private dynamic var ocrPopoverContent: ViewPart<some View> { ViewPart {
         switch controller.ocrState {
         case .idle, .recognizing:
             Spacer()
@@ -3161,10 +3161,10 @@ struct ScreenshotOverlayView: View {
                 ocrActionRow
             }
         }
-    }
+    } }
 
     @ViewBuilder
-    private var translationResultSection: some View {
+    private dynamic var translationResultSection: ViewPart<some View> { ViewPart {
         switch controller.translationState {
         case .idle:
             EmptyView()
@@ -3315,9 +3315,9 @@ struct ScreenshotOverlayView: View {
                 .buttonStyle(ScreenshotToolButtonStyle(isSelected: false, isSquare: false))
             }
         }
-    }
+    } }
 
-    private var ocrActionRow: some View {
+    private dynamic var ocrActionRow: ViewPart<some View> { ViewPart {
         let translating = controller.translationState.isInProgress
         // 只显示图标，文字放进悬停提示：部分主题的按钮字号与内边距较大，带文字会被挤出窗口。
         return HStack(spacing: 6) {
@@ -3378,7 +3378,7 @@ struct ScreenshotOverlayView: View {
             Spacer(minLength: 0)
         }
         .labelStyle(.iconOnly)
-    }
+    } }
 
     @ViewBuilder
     private var translationTaskHost: some View {
@@ -3434,7 +3434,7 @@ struct ScreenshotOverlayView: View {
     }
 
     @ViewBuilder
-    private func screenshotPanelHeader(title: String, detail: String) -> some View {
+    private dynamic func screenshotPanelHeader(title: String, detail: String) -> ViewPart<some View> { ViewPart {
         if ScreenshotToolbarChrome.isTechnical {
             HStack(spacing: 6) {
                 Rectangle()
@@ -3509,7 +3509,7 @@ struct ScreenshotOverlayView: View {
             }
             .frame(maxWidth: .infinity)
         }
-    }
+    } }
 
     private var toolbarDivider: some View {
         Rectangle()
@@ -3544,7 +3544,7 @@ struct ScreenshotOverlayView: View {
         .screenshotChipSurface()
     }
 
-    private func toolbarIcon(_ icon: ScreenshotToolbarIcon, title: String) -> some View {
+    private dynamic func toolbarIcon(_ icon: ScreenshotToolbarIcon, title: String) -> ViewPart<some View> { ViewPart {
         Image(nsImage: icon.image)
             .renderingMode(.template)
             .resizable()
@@ -3553,7 +3553,7 @@ struct ScreenshotOverlayView: View {
             .frame(width: 28, height: 28, alignment: .center)
             .contentShape(Rectangle())
             .accessibilityLabel(title)
-    }
+    } }
 
     private func toolbarChipIcon(_ icon: ScreenshotToolbarIcon, title: String) -> some View {
         Image(nsImage: icon.image)
@@ -3565,12 +3565,12 @@ struct ScreenshotOverlayView: View {
             .accessibilityLabel(title)
     }
 
-    private func toolButton(
+    private dynamic func toolButton(
         _ kind: ScreenshotAnnotationKind,
         icon: ScreenshotToolbarIcon,
         title: String,
         tooltipID: ScreenshotToolbarTooltipID
-    ) -> some View {
+    ) -> ViewPart<some View> { ViewPart {
         Button {
             tooltipState.dismissImmediately()
             controller.selectAnnotationTool(kind)
@@ -3584,14 +3584,14 @@ struct ScreenshotOverlayView: View {
         )
         .help(title)
         .screenshotToolbarTooltip(tooltipID, state: tooltipState)
-    }
+    } }
 
-    private func ocrPopover(
+    private dynamic func ocrPopover(
         in size: CGSize,
         selection: ScreenshotRect,
         origin: CGPoint,
         screenHeight: Double
-    ) -> some View {
+    ) -> ViewPart<some View> { ViewPart {
         let local = ScreenshotOverlayGeometry.localRect(selection, origin: origin, screenHeight: screenHeight)
         let width = min(390, max(280, size.width - 24))
         let height = min(380, max(260, size.height - 24))
@@ -3645,7 +3645,7 @@ struct ScreenshotOverlayView: View {
         .colorScheme(PanelTheme.preferredColorScheme)
         .position(position)
         .zIndex(180)
-    }
+    } }
 }
 
 /// 截图工具栏的语义化 Lucide 图标映射，避免业务视图散落图标名称。
@@ -4078,7 +4078,7 @@ struct RecordSettingsPanelView: View {
         .tint(PanelDesign.accent)
     }
 
-    private func recordToggle(_ title: String, isOn: Binding<Bool>) -> some View {
+    private dynamic func recordToggle(_ title: String, isOn: Binding<Bool>) -> ViewPart<some View> { ViewPart {
         Toggle(isOn: isOn) {
             Text(title)
                 .font(.system(size: 11, weight: .medium))
@@ -4090,7 +4090,7 @@ struct RecordSettingsPanelView: View {
         .controlSize(.mini)
         .tint(PanelDesign.accent)
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
+    } }
 
     private var recordSettingsFill: Color {
         if ScreenshotToolbarChrome.isLight {

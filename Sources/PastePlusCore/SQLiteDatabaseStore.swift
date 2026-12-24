@@ -351,10 +351,6 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
         )
     }
 
-    public func fetchRecentRecords(kind: HistoryQuery.Kind, limit: Int) throws -> [ClipboardRecord] {
-        try fetchHistoryPage(HistoryQuery(kind: kind, limit: min(max(limit, 1), 600))).records
-    }
-
     public func fetchUsage() throws -> HistoryUsage {
         let row = try queryRow(
             "SELECT COUNT(*), COALESCE(SUM(text_bytes), 0), "
@@ -1298,9 +1294,9 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
         settings: PersistentSettings
     ) throws -> String {
         let canonical = MigrationCanonical(
-            records: records.sorted { $0.id.uuidString < $1.id.uuidString },
-            todos: todos.sorted { $0.id.uuidString < $1.id.uuidString },
-            qrCodes: qrCodes.sorted { $0.id.uuidString < $1.id.uuidString },
+            records: records.stableSorted { $0.id.uuidString < $1.id.uuidString },
+            todos: todos.stableSorted { $0.id.uuidString < $1.id.uuidString },
+            qrCodes: qrCodes.stableSorted { $0.id.uuidString < $1.id.uuidString },
             // Legacy JSON may carry stale compatibility fields while representing the same
             // domain settings. Canonicalize them before comparing source and SQLite payloads.
             settings: PersistentSettings(settings: settings.domainSettings)
@@ -1461,11 +1457,11 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
             guard let path = candidate.imagePath else { return nil }
             return (path, candidate)
         }, by: \.0)
-            .map { (path: $0.key, candidates: $0.value.map(\.1).sorted {
+            .map { (path: $0.key, candidates: $0.value.map(\.1).stableSorted {
                 if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
                 return $0.id < $1.id
             }) }
-            .sorted {
+            .stableSorted {
                 guard let left = $0.candidates.first, let right = $1.candidates.first else { return false }
                 if left.createdAt != right.createdAt { return left.createdAt < right.createdAt }
                 return left.id < right.id
@@ -1771,8 +1767,6 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
 
 private enum PastePlusCoreSQLiteKind: String { case text, link, image, file }
 private typealias ClipboardHistoryLimitsKind = PastePlusCoreSQLiteKind
-
-private struct SQLiteRollbackMarker: Error { }
 
 private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 

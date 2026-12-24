@@ -142,7 +142,7 @@ final class DatabasePersistenceCoordinator: @unchecked Sendable {
                         case .file: kind == .file
                         case .textAndLink: kind == .text || kind == .link
                         }
-                    }.sorted {
+                    }.stableSorted {
                         let left = query.favoritesOnly ? ($0.favoritedAt ?? .distantPast) : $0.createdAt
                         let right = query.favoritesOnly ? ($1.favoritedAt ?? .distantPast) : $1.createdAt
                         if left != right { return left > right }
@@ -355,7 +355,7 @@ final class DatabasePersistenceCoordinator: @unchecked Sendable {
                     }
                     return domain
                 }
-                let sorted = candidates.sorted { $0.createdAt > $1.createdAt }
+                let sorted = candidates.stableSorted { $0.createdAt > $1.createdAt }
                 return sorted.prefix(max(1, limit)).map { record in
                     var resolved = record
                     if let path = record.imagePath {
@@ -650,7 +650,7 @@ final class DatabasePersistenceCoordinator: @unchecked Sendable {
                         record.imagePath = resolveStoredPath(path, under: AppPaths.imagesDirectory)
                     }
                     return record
-                }.sorted {
+                }.stableSorted {
                     if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
                     return $0.id.uuidString < $1.id.uuidString
                 }
@@ -917,7 +917,7 @@ final class DatabasePersistenceCoordinator: @unchecked Sendable {
                 record.imagePath = resolveStoredPath(path, under: AppPaths.imagesDirectory)
             }
             return record
-        }.sorted { $0.createdAt > $1.createdAt }
+        }.stableSorted { $0.createdAt > $1.createdAt }
         let qrCodes = database.qrCodes.map { persistent in
             var qr = persistent.domainRecord
             qr.imagePath = resolveStoredPath(persistent.imagePath, under: AppPaths.qrCodesDirectory)

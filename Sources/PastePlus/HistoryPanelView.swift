@@ -225,7 +225,7 @@ struct HistoryPanelView: View {
     }
 
     /// 几何布局与背景铺底。
-    private var panelLayout: some View {
+    private dynamic var panelLayout: ViewPart<some View> { ViewPart {
         GeometryReader { geometry in
             VStack(spacing: 0) {
                 header
@@ -279,7 +279,7 @@ struct HistoryPanelView: View {
                 setting: appState.settings.panelBackdrop
             )
         }
-    }
+    } }
 
     #if PASTEPLUS_DEBUG_TOOLS
     private func handleDebugHistoryCommand(_ command: DebugUIControl.HistoryCommand?) {
@@ -318,7 +318,7 @@ struct HistoryPanelView: View {
     }
     #endif
 
-    private var header: some View {
+    private dynamic var header: ViewPart<some View> { ViewPart {
         HStack(spacing: 12) {
             if model.isMultiSelecting {
                 multiSelectBar
@@ -351,10 +351,10 @@ struct HistoryPanelView: View {
                 PanelBackdrop(level: .elevated)
             }
         }
-    }
+    } }
 
     /// 多选模式的操作条。
-    private var multiSelectBar: some View {
+    private dynamic var multiSelectBar: ViewPart<some View> { ViewPart {
         HStack(spacing: 12) {
             Label(L("已选 \(model.multiSelection.count) 条", "\(model.multiSelection.count) selected"), appSymbol: "checkmark.circle.fill")
                 .font(.system(size: 13, weight: .semibold))
@@ -415,10 +415,10 @@ struct HistoryPanelView: View {
             .buttonStyle(CapsuleActionButtonStyle(isProminent: true))
             .help(L("退出多选（Esc）", "Exit multi-select (Esc)"))
         }
-    }
+    } }
 
     @ViewBuilder
-    private var standardHeaderContent: some View {
+    private dynamic var standardHeaderContent: ViewPart<some View> { ViewPart {
         PanelToolbarIconButton(systemName: "arrow.left.to.line", helpText: L("回到最新记录", "Back to Latest")) {
             model.returnToLatest()
         }
@@ -546,7 +546,7 @@ struct HistoryPanelView: View {
 
             PanelToolbarIconButton(systemName: "xmark", helpText: L("关闭复制面板", "Close History Panel"), action: onClose)
         }
-    }
+    } }
 
     private func historyRail(height: CGFloat) -> some View {
         let empty = model.selectedFilter.emptyState(isSearching: !model.searchText.isEmpty)

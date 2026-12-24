@@ -160,10 +160,11 @@ fi
 # Sparkle 2（含全部历史已装版本）原生支持 .tar.xz（SUPipedUnarchiver -> /usr/bin/tar -zxC）；
 # 从已清理扩展属性且保留公证票据（Contents/CodeResources）的 $STAGE 打包，并禁用 AppleDouble 侧车文件。
 # 不启用 xz --arm64/--x86 BCJ 过滤器，避免最低支持的 macOS 14.0 自带 liblzma 版本过低导致老用户解压失败。
+# lc=2,lp=2 按 4 字节指令对齐建模，arm64 主程序再小约 2%；属于 LZMA2 基本参数，任何版本都能解压。
 rm -f "$UPDATE_ARCHIVE_PATH" "$DIST_DIR/$APP_NAME.tar.xz"
 if command -v xz >/dev/null 2>&1; then
   COPYFILE_DISABLE=1 /usr/bin/tar -cf - -C "$STAGE" "$APP_NAME.app" \
-    | xz -T0 --lzma2=preset=9e -c > "$UPDATE_ARCHIVE_PATH"
+    | xz -T0 --lzma2=preset=9e,lc=2,lp=2 -c > "$UPDATE_ARCHIVE_PATH"
 else
   COPYFILE_DISABLE=1 /usr/bin/tar \
     -cJf "$UPDATE_ARCHIVE_PATH" \

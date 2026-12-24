@@ -100,7 +100,7 @@ struct GroupEditorForm: View {
         onConfirm()
     }
 
-    private func colorSwatch(_ index: Int) -> some View {
+    private dynamic func colorSwatch(_ index: Int) -> ViewPart<some View> { ViewPart {
         let isSelected = ClipboardGroupPalette.normalized(colorIndex) == index
         return Button {
             colorIndex = index
@@ -118,7 +118,7 @@ struct GroupEditorForm: View {
         .help(L("\(ClipboardGroupColors.names[index])色", ClipboardGroupColors.names[index]))
         .accessibilityLabel(L("\(ClipboardGroupColors.names[index])色", ClipboardGroupColors.names[index]))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
+    } }
 }
 
 /// 收集模式提示条：显示正在收集的收藏夹，点停止结束收集。

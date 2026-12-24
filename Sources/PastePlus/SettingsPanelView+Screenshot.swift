@@ -3,7 +3,7 @@ import PastePlusCore
 import SwiftUI
 
 extension SettingsPanelView {
-    var screenshotSettings: some View {
+    dynamic var screenshotSettings: ViewPart<some View> { ViewPart {
         let elementSnapDelayMs = ScreenshotStyle.clampedElementSnapDelayMilliseconds(
             appState.settings.screenshotStyle.elementSnapDelayMilliseconds
         )
@@ -239,7 +239,7 @@ extension SettingsPanelView {
                 }
             }
         }
-    }
+    } }
 
     private var screenshotQuickPresetsSection: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -286,7 +286,7 @@ extension SettingsPanelView {
         }
     }
 
-    private func screenshotQuickPresetRow(_ preset: ScreenshotQuickPreset) -> some View {
+    private dynamic func screenshotQuickPresetRow(_ preset: ScreenshotQuickPreset) -> ViewPart<some View> { ViewPart {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 TextField(
@@ -361,7 +361,7 @@ extension SettingsPanelView {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
-    }
+    } }
 
     private func presetNameBinding(for id: UUID) -> Binding<String> {
         Binding {
