@@ -1115,6 +1115,7 @@ struct PastePlusCoreBehaviorTests {
     private static func menuBarIconSettingDefaultsAndPersists() throws {
         expectTrue(AppSettings().showMenuBarIcon, "menu bar icon shows by default")
         var settings = AppSettings()
+        settings.openSettingsHotKey = HotKey(keyCode: 43, modifierFlags: 0x0018_0000)
         settings.showMenuBarIcon = false
         let encoded = try JSONEncoder().encode(PersistentSettings(settings: settings))
         let decoded = try JSONDecoder().decode(PersistentSettings.self, from: encoded).domainSettings
@@ -1129,6 +1130,21 @@ struct PastePlusCoreBehaviorTests {
             AppSettingsChange(previous: AppSettings(), next: AppSettings()).menuBarIconChanged,
             "unchanged menu bar icon setting reports no change"
         )
+
+        // 没有「打开设置」快捷键时图标始终显示：读到这样的配置、快捷键被清空或被占用都会恢复。
+        let unreachable = try JSONDecoder().decode(
+            PersistentSettings.self,
+            from: Data(#"{"schemaVersion":1,"showMenuBarIcon":false}"#.utf8)
+        ).domainSettings
+        expectTrue(unreachable.showMenuBarIcon, "icon cannot stay hidden without an open-settings shortcut")
+        settings.normalizeMenuBarIcon()
+        expectFalse(settings.showMenuBarIcon, "icon stays hidden while the shortcut is assigned")
+        settings.openSettingsHotKey = .unset
+        settings.normalizeMenuBarIcon()
+        expectTrue(settings.showMenuBarIcon, "clearing the shortcut brings the icon back")
+        settings.openSettingsHotKey = HotKey(keyCode: 43, modifierFlags: 0x0018_0000)
+        settings.normalizeMenuBarIcon()
+        expectTrue(settings.showMenuBarIcon, "assigning a shortcut again does not hide the icon by itself")
     }
 
     private static func sqliteUpdateLastUsedPromotesRecordToFront() throws {

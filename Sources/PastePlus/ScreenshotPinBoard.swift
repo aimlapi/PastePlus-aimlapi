@@ -1136,6 +1136,8 @@ final class PinnedScreenshotWindow: NSPanel {
                     "已开启鼠标穿透（按 \(toggleKey.displayString) 或 ⌥⌘+点击 恢复）",
                     "Click-Through On (Press \(toggleKey.displayString) or ⌥⌘+Click to restore)"
                 )
+            } else if appState?.settings.showMenuBarIcon == false {
+                L("已开启鼠标穿透（⌥⌘+点击 恢复）", "Click-Through On (⌥⌘+Click to restore)")
             } else {
                 L(
                     "已开启鼠标穿透（⌥⌘+点击 或从菜单栏恢复）",

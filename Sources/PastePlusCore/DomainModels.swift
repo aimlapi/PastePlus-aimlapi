@@ -492,7 +492,7 @@ public struct AppSettings: Equatable, Sendable {
     public var historyLimits: ClipboardHistoryLimits
     public var isMonitoringPaused: Bool
     public var autoHidePanels: Bool
-    /// 在菜单栏（状态栏）显示 PastePlus 图标；关闭后不创建状态栏图标，仍可用历史快捷键打开面板。
+    /// 在菜单栏（状态栏）显示 PastePlus 图标；设置了「打开设置」快捷键才能关闭，见 `normalizeMenuBarIcon()`。
     public var showMenuBarIcon: Bool = true
     /// Compatibility accessors retained for existing UI integrations.
     public var retentionDays: Int {
@@ -959,6 +959,15 @@ public struct AppSettings: Equatable, Sendable {
         self.hasAcceptedRemoteAgentPrivacyNotice = hasAcceptedRemoteAgentPrivacyNotice
         self.screenshotTranslationProviderID = screenshotTranslationProviderID.trimmingCharacters(in: .whitespacesAndNewlines)
         normalizeHistoryTabs()
+        normalizeMenuBarIcon()
+    }
+
+    /// 图标是进入设置的主要入口：没有「打开设置」快捷键时始终显示，避免隐藏后找不到设置。
+    /// 快捷键被清空、恢复默认或被其他功能占用时，图标也随之恢复。
+    public mutating func normalizeMenuBarIcon() {
+        if !openSettingsHotKey.isAssigned {
+            showMenuBarIcon = true
+        }
     }
 
     public mutating func normalizeHistoryTabs() {

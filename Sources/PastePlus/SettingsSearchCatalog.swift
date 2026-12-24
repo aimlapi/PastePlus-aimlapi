@@ -67,8 +67,8 @@ enum SettingsSearchCatalog {
                 section: .general,
                 groupTitle: L("基本", "General"),
                 title: L("在菜单栏显示图标", "Show Icon in Menu Bar"),
-                summary: L("关闭后隐藏菜单栏图标，仍可用历史快捷键打开面板", "Hide the menu bar icon; the history shortcut still opens the panel"),
-                keywords: "menu bar icon status tray hide show 菜单栏 图标 隐藏 显示 状态栏",
+                summary: L("给「打开设置」设好快捷键后，可以隐藏菜单栏图标", "Hide the menu bar icon once Open Settings has a shortcut"),
+                keywords: "menu bar icon status tray hide show quit exit 菜单栏 图标 隐藏 显示 状态栏 退出",
                 targetID: "show_menu_bar_icon"
             ),
             SettingsSearchEntry(
@@ -199,7 +199,8 @@ enum SettingsSearchCatalog {
                 groupTitle: L("全局 · 待办、拼图与设置", "Global · Todos, Collage & Settings"),
                 title: L("打开设置快捷键", "Open Settings Shortcut"),
                 summary: L("在任何应用里打开设置窗口，再按一次收起", "Open the Settings window from any app; press again to close it"),
-                keywords: "open settings preferences window 打开 设置 偏好设置 窗口"
+                keywords: "open settings preferences window 打开 设置 偏好设置 窗口",
+                targetID: "open_settings_shortcut"
             ),
             SettingsSearchEntry(
                 id: "key.in_panel",

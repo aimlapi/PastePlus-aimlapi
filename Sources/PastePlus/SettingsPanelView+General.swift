@@ -59,17 +59,7 @@ extension SettingsPanelView {
 
                 SettingsDivider()
 
-                SettingsRow(
-                    title: L("在菜单栏显示图标", "Show Icon in Menu Bar"),
-                    detail: L(
-                        "关闭后菜单栏不再显示图标；可用历史快捷键打开面板，再从面板右上角的设置按钮进入设置",
-                        "Hide the PastePlus icon from the menu bar. Open the history panel with its shortcut and use its Settings button to change this later."
-                    ),
-                    isHighlighted: highlightedTargetID == "show_menu_bar_icon"
-                ) {
-                    SettingsToggle(isOn: showMenuBarIconBinding)
-                }
-                .id("show_menu_bar_icon")
+                menuBarIconRows
             }
 
             basicSoundFeedbackGroup
@@ -380,6 +370,54 @@ extension SettingsPanelView {
             appState.setLaunchAtLoginEnabled(value)
         }
     }
+
+    /// 设置了「打开设置」快捷键才能隐藏图标；隐藏后右键菜单也没有了，在这里补上退出。
+    private dynamic var menuBarIconRows: ViewPart<some View> { ViewPart {
+        let shortcut = appState.settings.openSettingsHotKey
+
+        SettingsRow(
+            title: L("在菜单栏显示图标", "Show Icon in Menu Bar"),
+            detail: shortcut.isAssigned
+                ? L(
+                    "关闭后按 \(shortcut.displayString) 打开设置，也可以从历史面板进入",
+                    "When off, press \(shortcut.displayString) to open Settings, or open it from the history panel"
+                )
+                : L(
+                    "要隐藏图标，先给「打开设置」设一个快捷键",
+                    "To hide the icon, set a shortcut for Open Settings first"
+                ),
+            isHighlighted: highlightedTargetID == "show_menu_bar_icon"
+        ) {
+            HStack(spacing: 12) {
+                if !shortcut.isAssigned {
+                    Button {
+                        navigateTo(section: .shortcuts, highlightID: "open_settings_shortcut")
+                    } label: {
+                        Text(L("设置快捷键 →", "Set Shortcut →"))
+                            .font(PanelDesign.captionFont.weight(.semibold))
+                            .foregroundStyle(PanelDesign.accent)
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(.plain)
+                }
+                SettingsToggle(isOn: showMenuBarIconBinding)
+                    .disabled(!shortcut.isAssigned)
+            }
+        }
+        .id("show_menu_bar_icon")
+
+        if !appState.settings.showMenuBarIcon {
+            SettingsDivider()
+
+            SettingsRow(
+                title: L("退出 PastePlus", "Quit PastePlus"),
+                detail: L("图标隐藏后，从这里退出应用", "With the icon hidden, quit the app from here")
+            ) {
+                Button(L("退出", "Quit")) { NSApp.terminate(nil) }
+                    .buttonStyle(CapsuleActionButtonStyle())
+            }
+        }
+    } }
 
     private var showMenuBarIconBinding: Binding<Bool> {
         Binding {

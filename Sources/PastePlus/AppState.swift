@@ -785,6 +785,7 @@ final class AppState: ObservableObject {
         next.historyLimits = validatedLimits
         next.soundFeedback = next.soundFeedback.clamped()
         next.normalizeHistoryTabs()
+        next.normalizeMenuBarIcon()
         if let currentLastTab = lastHistoryTab, !next.historyTabs.isVisible(currentLastTab) {
             let clamped = next.historyTabs.resolvedTab(for: currentLastTab)
             lastHistoryTab = clamped

@@ -98,11 +98,13 @@ extension SettingsPanelView {
 
                 SettingsRow(
                     title: L("打开设置", "Open Settings"),
-                    detail: L("在任何应用里打开这个窗口，再按一次收起", "Opens this window from any app; press again to close it")
+                    detail: L("在任何应用里打开这个窗口，再按一次收起", "Opens this window from any app; press again to close it"),
+                    isHighlighted: highlightedTargetID == "open_settings_shortcut"
                 ) {
                     ShortcutRecorderView(hotKey: assignmentBinding(for: .openSettings))
                         .frame(width: 170, height: 28)
                 }
+                .id("open_settings_shortcut")
             }
 
             SettingsAdvancedSection(
