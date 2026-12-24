@@ -429,13 +429,13 @@ struct SyncSettingsView: View {
             SettingsGroup {
                 deviceRow(
                     id: sync.status.deviceID, name: sync.status.deviceName, platform: .mac, isOnline: isEnabled,
-                    detail: L("这台电脑", "This computer"), isSelf: true
+                    detail: { _ in L("这台电脑", "This computer") }, isSelf: true
                 )
                 ForEach(sync.status.devices) { device in
                     SettingsDivider()
                     deviceRow(
                         id: device.id, name: device.name, platform: device.platform, isOnline: device.connection != .offline,
-                        detail: Self.describe(device), isSelf: false
+                        detail: { Self.describe(device, now: $0) }, isSelf: false
                     )
                 }
                 if isEnabled, sync.status.isLookingForDevices || sync.status.devices.contains(where: { $0.connection == .offline }) {
@@ -455,16 +455,16 @@ struct SyncSettingsView: View {
         .id("sync_devices")
     }
 
-    private static func describe(_ device: SyncDeviceStatus) -> String {
+    private static func describe(_ device: SyncDeviceStatus, now: Date) -> String {
         switch device.connection {
         case .lan: return L("已连接 · 局域网", "Connected · Local network")
         case .overlay: return L("已连接 · Tailscale 等组网", "Connected · Tailscale or VPN")
         case .offline:
             guard let lastSeen = device.lastSeen else { return L("还没有连上过", "Not connected yet") }
-            guard lastSeen.timeIntervalSinceNow < -60 else { return L("离线 · 刚刚还连着", "Offline · Connected moments ago") }
+            guard now.timeIntervalSince(lastSeen) > 60 else { return L("离线 · 刚刚还连着", "Offline · Connected moments ago") }
             let formatter = RelativeDateTimeFormatter()
             formatter.locale = AppLocalization.locale
-            let ago = formatter.localizedString(for: lastSeen, relativeTo: Date())
+            let ago = formatter.localizedString(for: lastSeen, relativeTo: now)
             return L("离线 · 上次连接：\(ago)", "Offline · Last connected \(ago)")
         }
     }
@@ -481,7 +481,9 @@ struct SyncSettingsView: View {
             .accessibilityHidden(true)
     }
 
-    private func deviceRow(id: String, name: String, platform: SyncPlatform, isOnline: Bool, detail: String, isSelf: Bool) -> some View {
+    private func deviceRow(
+        id: String, name: String, platform: SyncPlatform, isOnline: Bool, detail: @escaping (Date) -> String, isSelf: Bool
+    ) -> some View {
         HStack(spacing: 12) {
             deviceIcon(platform, isOnline: isOnline)
             if renamedDevice == id {
@@ -498,7 +500,8 @@ struct SyncSettingsView: View {
                         .font(PanelDesign.bodyFont.weight(.medium))
                         .foregroundStyle(PanelDesign.textPrimary)
                         .lineLimit(1)
-                    Text(detail)
+                    // 「刚刚还连着」「5 分钟前」会随时间变化。
+                    TimelineView(.periodic(from: .now, by: 30)) { context in Text(detail(context.date)) }
                         .font(PanelDesign.captionFont)
                         .foregroundStyle(PanelDesign.textMuted)
                 }
