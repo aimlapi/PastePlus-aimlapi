@@ -81,6 +81,14 @@ public struct ModelEndpointPreset: Identifiable, Equatable, Sendable {
             isLocalLoopback: false
         ),
         ModelEndpointPreset(
+            id: "aimlapi",
+            name: "AI/ML API",
+            baseURL: "https://api.aimlapi.com/v1",
+            protocolKind: .openAICompatible,
+            defaultModel: "openai/gpt-6-luna",
+            isLocalLoopback: false
+        ),
+        ModelEndpointPreset(
             id: "siliconflow",
             name: "SiliconFlow",
             baseURL: "https://api.siliconflow.cn/v1",

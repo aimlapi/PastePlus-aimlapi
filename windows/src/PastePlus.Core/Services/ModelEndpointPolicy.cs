@@ -50,6 +50,7 @@ public static class ModelEndpointPolicy
         new ModelEndpointPreset("anthropic", "Anthropic", "https://api.anthropic.com/v1", ModelProtocolKind.AnthropicMessages, "claude-sonnet-5-5", IsLocalLoopback: false),
         new ModelEndpointPreset("deepseek", "DeepSeek", "https://api.deepseek.com/v1", ModelProtocolKind.OpenAICompatible, "deepseek-chat", IsLocalLoopback: false),
         new ModelEndpointPreset("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", ModelProtocolKind.OpenAICompatible, "openai/gpt-6-luna", IsLocalLoopback: false),
+        new ModelEndpointPreset("aimlapi", "AI/ML API", "https://api.aimlapi.com/v1", ModelProtocolKind.OpenAICompatible, "openai/gpt-6-luna", IsLocalLoopback: false),
         new ModelEndpointPreset("siliconflow", "SiliconFlow", "https://api.siliconflow.cn/v1", ModelProtocolKind.OpenAICompatible, "Qwen/Qwen2.5-VL-72B-Instruct", IsLocalLoopback: false),
         new ModelEndpointPreset("zhipu-glm", "Zhipu GLM", "https://open.bigmodel.cn/api/paas/v4", ModelProtocolKind.OpenAICompatible, "glm-4v-flash", IsLocalLoopback: false),
     ];

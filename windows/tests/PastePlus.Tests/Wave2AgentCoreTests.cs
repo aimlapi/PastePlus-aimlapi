@@ -103,7 +103,7 @@ public sealed class Wave2AgentCoreTests
     public void BuiltInPresetsContainExpectedProviders()
     {
         var presets = ModelEndpointPolicy.BuiltInPresets;
-        Assert.Equal(8, presets.Count);
+        Assert.Equal(9, presets.Count);
         Assert.Equal(2, presets.Count(p => p.IsLocalLoopback));
 
         var anthropic = presets.Single(p => p.Id == "anthropic");
@@ -116,6 +116,17 @@ public sealed class Wave2AgentCoreTests
 
         var openRouter = presets.Single(p => p.Id == "openrouter");
         Assert.Equal("openai/gpt-6-luna", openRouter.DefaultModel);
+
+        var aimlApi = presets.Single(p => p.Id == "aimlapi");
+        Assert.Equal("AI/ML API", aimlApi.Name);
+        Assert.Equal("https://api.aimlapi.com/v1", aimlApi.BaseUrl);
+        Assert.Equal(ModelProtocolKind.OpenAICompatible, aimlApi.ProtocolKind);
+        Assert.Equal("openai/gpt-6-luna", aimlApi.DefaultModel);
+        Assert.False(aimlApi.IsLocalLoopback);
+        Assert.True(ModelEndpointPolicy.TryNormalize(aimlApi.BaseUrl, out var aimlApiUri, out _));
+        Assert.Equal("https://api.aimlapi.com/v1/chat/completions", aimlApiUri!.AbsoluteUri);
+        Assert.True(ModelEndpointPolicy.TryDeriveModelsEndpoint(aimlApiUri, out var aimlApiModels));
+        Assert.Equal("https://api.aimlapi.com/v1/models", aimlApiModels!.AbsoluteUri);
 
         Assert.False(ModelEndpointPolicy.SupportsCustomTemperature("gpt-6-luna"));
         Assert.False(ModelEndpointPolicy.SupportsCustomTemperature("openai/gpt-6-luna"));

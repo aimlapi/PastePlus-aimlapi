@@ -12992,6 +12992,11 @@ extension PastePlusCoreBehaviorTests {
         expectEqual(presetsByID["anthropic"]?.defaultModel, "claude-sonnet-5-5")
         expectEqual(presetsByID["openai"]?.defaultModel, "gpt-6-luna")
         expectEqual(presetsByID["openrouter"]?.defaultModel, "openai/gpt-6-luna")
+        expectEqual(presetsByID["aimlapi"]?.name, "AI/ML API")
+        expectEqual(presetsByID["aimlapi"]?.baseURL, "https://api.aimlapi.com/v1")
+        expectEqual(presetsByID["aimlapi"]?.protocolKind, .openAICompatible)
+        expectEqual(presetsByID["aimlapi"]?.defaultModel, "openai/gpt-6-luna")
+        expectEqual(presetsByID["aimlapi"]?.isLocalLoopback, false)
 
         // Next-gen OpenAI / reasoning models reject custom temperature & require max_completion_tokens
         expectFalse(ModelEndpointPolicy.supportsCustomTemperature(forModel: "gpt-6-luna"))
