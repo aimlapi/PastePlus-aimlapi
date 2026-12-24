@@ -1,3 +1,4 @@
+using PastePlus.Core.Localization;
 using PastePlus.Core.Services;
 using PastePlus.Sync;
 
@@ -118,6 +119,8 @@ public sealed class SyncHudTests
         var one = SyncHud.Label(new SyncClipSummary(SyncClipKind.Files, 1, [name], 1));
         Assert.EndsWith(".xlsx", one, StringComparison.Ordinal);
         Assert.Equal(35, one.Length);
-        Assert.Contains("3", SyncHud.Label(new SyncClipSummary(SyncClipKind.Files, 1, [name, "b", "c"], 3)), StringComparison.Ordinal);
+        var several = new SyncClipSummary(SyncClipKind.Files, 1, [name, "b", "c"], 3);
+        using (WithResolvedLanguage(ResolvedAppLanguage.ZhHans)) Assert.EndsWith("等 3 个", SyncHud.Label(several), StringComparison.Ordinal);
+        using (WithResolvedLanguage(ResolvedAppLanguage.En)) Assert.EndsWith("and 2 more", SyncHud.Label(several), StringComparison.Ordinal);
     }
 }

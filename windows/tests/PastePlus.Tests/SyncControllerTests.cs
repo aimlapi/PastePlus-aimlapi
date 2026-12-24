@@ -227,8 +227,9 @@ public sealed class SyncControllerTests : IDisposable
         var folder = _bench.NewFolder();
         for (var index = 0; index <= SyncProtocol.MaximumFileItems; index++) await File.WriteAllTextAsync(Path.Combine(folder, $"{index}"), "");
         a.Copy(new ClipboardPayload.Files([folder]));
+        // 英文界面写成 2,000，只比数字。
         await a.Until("说明太多", me => me.Controller.Hud.Messages.Any(message =>
-            message.Detail is { } detail && detail.Contains($"{SyncProtocol.MaximumFileItems}", StringComparison.Ordinal)));
+            string.Concat((message.Detail ?? "").Where(char.IsDigit)) == $"{SyncProtocol.MaximumFileItems}"));
         a.Copy("之后的照常");
         await b.ReceivedTextAsync("之后的照常");
     }
