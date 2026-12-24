@@ -308,7 +308,12 @@ function Assert-TestImage([System.Drawing.Image] $image, [System.Drawing.Color] 
     $picture = New-Object System.Drawing.Bitmap $image
     $isSame = $picture.Width -eq 220 -and $picture.Height -eq 140 -and
         $picture.GetPixel(100, 100).ToArgb() -eq $color.ToArgb() -and $picture.GetPixel(3, 5).ToArgb() -eq [System.Drawing.Color]::Black.ToArgb()
-    Assert $isSame "$message（$($picture.Width)×$($picture.Height)，$($picture.GetPixel(100, 100))）"
+    if (-not $isSame) {
+        $picture.Save((Join-Path $Out '98-sync-image.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+        $others = foreach ($y in 0..($picture.Height - 1)) { foreach ($x in 0..($picture.Width - 1)) { $pixel = $picture.GetPixel($x, $y); if ($pixel.ToArgb() -ne $color.ToArgb()) { "($x, $y) $($pixel.Name)" } } }
+        Write-Host "    $($picture.Width)×$($picture.Height)，$($image.PixelFormat)，$($image.HorizontalResolution) dpi；(100, 100) $($picture.GetPixel(100, 100).Name)；和底色不同的点：$(@($others).Count) 个，$(@($others) | Select-Object -First 12)"
+    }
+    Assert $isSame $message
     $picture.Dispose()
 }
 
