@@ -221,14 +221,14 @@
     - **命令行与 MCP**（默认关闭）：`PastePlus.exe cli …` / `PastePlus.exe mcp` 在启动界面之前处理（`AgentConsole`），经仅限当前用户的命名管道交给常驻进程（`AgentInboundHost`）。工具名和参数与 mac 相同，共 9 个；坐标是物理像素。终端里的 `pasteplus` 是放在 `%LOCALAPPDATA%\PastePlusCli` 的批处理：`pasteplus.exe` 与 `PastePlus.exe` 在 Windows 上重名，且 cmd 只在批处理里才会等图形程序结束。
     - **与 mac 的差异**：① 用户已打的马赛克会先画上再识别和发送，mac 发的是原图；② 打码动作同时带文字和矩形时两者都执行，并在有动作没找到位置时提醒用户检查；③ 管道只接受 PastePlus 自己的进程，因此没有 mac 的「允许 / 拒绝调用方」弹窗和授权列表；④ AI 正在打码时不能导出；⑤ 长截图与钉图编辑窗口里不提供 AI 助手。仍未做（非 AI 引擎类）：截屏背景框与窗口顶栏、离线聊天打码、译文覆盖原图。
     - **验证状态**：`PastePlus.Tests` 926/926（新增 58 项）；整个方案编译通过。命令行参数、标准输入和流解析已在 macOS 上用真实的 Claude Code 2.1.355 与 agy 1.6.2 跑通（读图、打码、圈按钮）；Codex 0.178.0 接受了参数，但本机配置的模型地址不通，没有拿到回复；Gemini CLI 未安装、OpenCode 需升级，均未得到回复。CI（Windows Server 2025，run 51096495852）实际运行确认：安装启动、命令行与 MCP 全部工具、中文、自动启动、拒绝其他程序直连；助手从刚加入 PATH 的 npm 外壳找到 CLI，提示词和截图都送到，标注、进度徽章、一次撤销正常；设置页外观正常。安装包比 0.21.0 大约 0.5 MB，连续截图 12 次内存不涨。踩坑：查找引擎期间输入框是收起的，这时取焦点会失败，按键会落到截图快捷键上。未验证：真实账号的 CLI 在 Windows 上登录后的调用、Windows 10、高缩放与多屏、其他主题。
-39. **跨设备同步第一期（分支 `feat/cross-device-sync`，未合并、未发布）**：同一局域网或 Tailscale 等组网里的 Mac 与 Windows 直接互传剪贴板，全程加密，不经过服务器。
+39. **跨设备同步第一期（分支 `feat/cross-device-sync`，未合并 `main`，发布 Beta `windows-v0.23.0-beta.1` / build 53）**：同一局域网或 Tailscale 等组网里的 Mac 与 Windows 直接互传剪贴板，全程加密，不经过我们的服务器。
     - **分层**：`PastePlus.Sync`（协议、配对、连接、传输，纯 .NET，与 mac 的 `PastePlusSync` 逐项对应）→ `Core/Services/SyncController`（接剪贴板、历史和设置）与 `SyncHud`（角落卡片显示什么）→ `Native/Sync`（局域网发现、密钥文件、判断是谁写的剪贴板）→ `SettingsWindow.Sync.cs` 与 `SyncHudWindow.cs`。
     - **没有加入同步的用户**：不创建引擎，不监听端口，不读密钥。
     - **收到的文件**：放在数据文件夹的 `Sync/Received`，7 天或 2 GB 后清理，收藏了的保留。更改数据位置后由 `HistoryStore.RelocateFiles` 改写历史里的路径。
     - **防火墙**：首次监听端口时 Windows 会询问；没有允许时这台只能主动连别人，两台都没有允许就连不上。设置页和「添加设备」旁边有说明。
     - **不打断粘贴**：正从历史粘贴时收到别处的内容，等 1 秒再写进剪贴板（`WindowsClipboard.IsAboutToPaste`）。立刻写的话，粘贴出去的会变成收到的那份。mac 同样处理。
-    - **检查方法**：`Scripts/test-sync-interop.sh` 让两端的核心在 Mac 上真实对连；`PastePlus.Tests` 里 `Sync*` 开头的是单元测试。打包工作流里另有两项在真实 Windows 上跑：`tools/PastePlus.MediaChecks/SyncChecks.cs` 查密钥文件、图片指纹和局域网发现，`scripts/ci/sync-regression.ps1` 操作安装好的应用，和一台模拟的电脑（`tools/PastePlus.SyncPeer`）配对、互传并截图。后者先设为失败不拦打包，在 Windows 上跑通后去掉 `continue-on-error`。
-    - **验证状态**：两端核心对连（配对、互传、断线续传、换钥匙、大文件）与单元测试通过，整个方案编译通过。**没有在 Windows 上运行过**，上面两项 Windows 检查也还没有跑过：局域网发现、密钥文件、剪贴板读写、判断是谁写的、防火墙询问、角落卡片与设置页外观都待核对。
+    - **检查方法**：`Scripts/test-sync-interop.sh` 让两端的核心在 Mac 上真实对连；`PastePlus.Tests` 里 `Sync*` 开头的是单元测试。打包工作流里另有两项在真实 Windows 上跑：`tools/PastePlus.MediaChecks/SyncChecks.cs` 查密钥文件、图片指纹和局域网发现，`scripts/ci/sync-regression.ps1` 操作安装好的应用，和一台模拟的电脑（`tools/PastePlus.SyncPeer`）配对、互传并截图。只改了后者的脚本时，用 `windows-ui-snapshots.yml` 加 `sync_only=true` 和已有的打包编号，约 2 分钟就能重跑。
+    - **验证状态**：两端核心对连（配对、互传、断线续传、换钥匙、大文件）与单元测试通过。CI（Windows Server 2025）上安装好的应用跑通了 `sync-regression.ps1` 全部 11 步，设置页和角落卡片看过截图；两台真实 Mac 走 Tailscale 互传也通过。未验证：用户自己的 Windows 电脑上的防火墙询问、Windows 10、高缩放与深色外观、和 Mac 在同一个 Wi-Fi 里互相找到。
 
 界面规格（字号、间距、圆角、配色、动效、交互、文案和取舍原则）整理在 [DESIGN.md](DESIGN.md)，数值来自 mac Swift 源码；
 两者不一致时以 mac 源码为准并修正 DESIGN.md。文末有 Swift ↔ C# 文件对照。
