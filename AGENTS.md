@@ -7,6 +7,7 @@ This is a dual-platform native desktop repository for **PastePlus**:
 - **macOS (Swift 6, macOS 14+):**
   - `Sources/PastePlus/` — AppKit/SwiftUI menu bar app: panels, hotkeys, clipboard monitoring, paste, screenshots, collage, pin-to-screen, recording, login items.
   - `Sources/PastePlusCore/` — Domain models, persistence, search, presentation policies (no app UI).
+  - `Sources/PastePlusSync/` — Cross-device sync engine: pairing, encryption, connections, transfers, loop prevention (no app UI).
   - `Sources/PastePlusCoreBehaviorTests/main.swift` — Behavior checks for core logic.
   - `Sources/PastePlusCLI/` — Debug-only local control-plane CLI (`#if PASTEPLUS_DEBUG_TOOLS`).
   - `Resources/` — App icon and menu bar icon sources bundled by the app builder.
@@ -14,6 +15,7 @@ This is a dual-platform native desktop repository for **PastePlus**:
   - `docs/` — User guide (`docs/user-guide/`), release notes (`docs/release-notes/`), and architecture specs (`docs/superpowers/specs/`).
 - **Windows (C# / .NET 10 / WinUI 3 Native AOT, code-only UI, no XAML):**
   - `windows/src/PastePlus.Core/` — Portable logic + SQLite (identical 7-table schema as macOS).
+  - `windows/src/PastePlus.Sync/` — Cross-device sync engine, wire-compatible with `PastePlusSync`.
   - `windows/src/PastePlus.Updates/` — Velopack + Ed25519 feed signature verification.
   - `windows/src/PastePlus.Native/` — Win32 interop via CsWin32.
   - `windows/src/PastePlus.App/` — WinUI 3 interface.
@@ -38,6 +40,11 @@ This is a dual-platform native desktop repository for **PastePlus**:
 - `dotnet test windows/tests/PastePlus.Tests`: run Windows Core & Updates unit tests (works on Windows, Linux, and macOS).
 - `dotnet run --project windows/src/PastePlus.App`: run the WinUI 3 app on Windows.
 - `bash windows/scripts/check-on-mac.sh`: run Windows unit tests and compile-check the entire Windows solution on macOS (runtime verification still requires Windows).
+
+### Cross-device sync
+
+- `Scripts/test-sync-interop.sh`: build both sync engines and connect them to each other on this Mac (needs the .NET SDK). Run it after changing the protocol on either side; both sides must change together.
+- Design, rules, and wire format: `docs/superpowers/specs/2026-12-23-cross-device-sync-design.md`.
 
 ### Self-debug tools (debug builds only)
 

@@ -17,7 +17,7 @@
 - 晾衣架重开与收藏夹拖拽：重新呼出晾衣架且搜索框非空时，Windows 会自动展开悬浮工具条（因 Windows 收起胶囊不含搜索框，与 `CanCollapseToolbar` 一致，区别于 macOS 始终展示 `PanelSearchField`）；从晾衣架收藏夹弹窗（`FolderGridWindow`）拖出卡片时，弹窗通过 `WS_EX_LAYERED | WS_EX_TRANSPARENT`（`LWA_ALPHA = 64`）变淡并点击穿透。
 - 跨设备同步（协议、规则与文案和 mac 相同，见设计文档 `docs/superpowers/specs/2026-12-23-cross-device-sync-design.md`）：
   - 密钥存成 DPAPI 加密的文件 `Sync/sync-secrets.bin`，不用凭据管理器（一条最多 2560 字节，放不下要保留 30 天的旧钥匙）。
-  - 是不是本人在这台电脑上复制：看写剪贴板的进程是否在前台、有键盘焦点或刚离开前台，以及是否正按着 Ctrl / 鼠标键；`rdpclip.exe` 等搬运工具永远不算。
+  - 是不是本人在这台电脑上复制：看写剪贴板的进程是否在前台、有键盘焦点或刚离开前台，以及是否正按着 Ctrl / 鼠标键；远程桌面、虚拟机、共用键鼠、手机互联的程序在后台写入的不算（名单在 `ClipboardActivity`）。
   - 收到的文件带「来自互联网」标记；Mac 发来的符号链接不还原；发送时跳过 `Thumbs.db` / `desktop.ini`。
   - 尊重应用写的 `CanUploadToCloudClipboard = 0`，不发送。
   - 设置页里复制版本号、邮箱、Agent 配置用的是系统剪贴板接口，会和普通复制一样入库并发送；mac 不发送。
@@ -226,8 +226,9 @@
     - **没有加入同步的用户**：不创建引擎，不监听端口，不读密钥。
     - **收到的文件**：放在数据文件夹的 `Sync/Received`，7 天或 2 GB 后清理，收藏了的保留。更改数据位置后由 `HistoryStore.RelocateFiles` 改写历史里的路径。
     - **防火墙**：首次监听端口时 Windows 会询问；没有允许时这台只能主动连别人，两台都没有允许就连不上。设置页和「添加设备」旁边有说明。
-    - **检查方法**：`Scripts/test-sync-interop.sh` 让两端的核心在 Mac 上真实对连；`PastePlus.Tests` 里 `Sync*` 开头的是单元测试。
-    - **验证状态**：两端核心对连（配对、互传、断线续传、换钥匙、大文件）与单元测试通过，整个方案编译通过。**没有在 Windows 上运行过**：局域网发现、密钥文件、剪贴板读写、判断是谁写的、角落卡片与设置页外观都待核对。
+    - **不打断粘贴**：正从历史粘贴时收到别处的内容，等 1 秒再写进剪贴板（`WindowsClipboard.IsAboutToPaste`）。立刻写的话，粘贴出去的会变成收到的那份。mac 同样处理。
+    - **检查方法**：`Scripts/test-sync-interop.sh` 让两端的核心在 Mac 上真实对连；`PastePlus.Tests` 里 `Sync*` 开头的是单元测试。打包工作流里另有两项在真实 Windows 上跑：`tools/PastePlus.MediaChecks/SyncChecks.cs` 查密钥文件、图片指纹和局域网发现，`scripts/ci/sync-regression.ps1` 操作安装好的应用，和一台模拟的电脑（`tools/PastePlus.SyncPeer`）配对、互传并截图。后者先设为失败不拦打包，在 Windows 上跑通后去掉 `continue-on-error`。
+    - **验证状态**：两端核心对连（配对、互传、断线续传、换钥匙、大文件）与单元测试通过，整个方案编译通过。**没有在 Windows 上运行过**，上面两项 Windows 检查也还没有跑过：局域网发现、密钥文件、剪贴板读写、判断是谁写的、防火墙询问、角落卡片与设置页外观都待核对。
 
 界面规格（字号、间距、圆角、配色、动效、交互、文案和取舍原则）整理在 [DESIGN.md](DESIGN.md)，数值来自 mac Swift 源码；
 两者不一致时以 mac 源码为准并修正 DESIGN.md。文末有 Swift ↔ C# 文件对照。

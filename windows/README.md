@@ -14,23 +14,26 @@ windows/
 ├── PastePlus.Windows.sln
 ├── src/
 │   ├── PastePlus.Core/        纯逻辑：模型、SQLite 存储、设置、搜索、本地化、预算清理、应用服务（跨平台可测）
+│   ├── PastePlus.Sync/        跨设备同步：配对、加密、连接与传输，与 macOS 版的 PastePlusSync 互通（跨平台可测）
 │   ├── PastePlus.Updates/     自动更新：Velopack + Ed25519 更新索引签名校验（跨平台可测）
 │   ├── PastePlus.Native/      Win32 封装：剪贴板、热键、模拟粘贴、托盘、单实例、录屏与截图采集
 │   ├── PastePlus.App/         WinUI 3 界面：历史面板、设置窗口、截图/录屏/拼图/待办窗口
 │   └── PastePlus.Installer/   自定义安装器外壳（支持选择程序目录与数据目录，内嵌 Velopack Setup.exe）
 ├── tests/PastePlus.Tests/     xUnit 单元测试（覆盖核心逻辑与中英双语）
-├── tools/PastePlus.FeedSigner/ 更新索引 Ed25519 密钥生成与签名工具
+├── tools/
+│   ├── PastePlus.FeedSigner/  更新索引 Ed25519 密钥生成与签名工具
+│   └── PastePlus.SyncPeer/    只有同步功能的命令行程序，测试时充当另一台电脑
 └── scripts/                   build.ps1 / check-on-mac.sh / ci/
 ```
 
-依赖方向：`App → Native / Updates → Core`。数据库结构与 macOS 版保持一致（7 张 SQLite 表，`user_version = 2`）。
+依赖方向：`App → Native / Updates → Core → Sync`。数据库结构与 macOS 版保持一致（7 张 SQLite 表，`user_version = 2`）。
 
 ### 数据存放位置
 
 | 路径 | 内容 |
 | :--- | :--- |
 | 程序目录（安装时可选，默认首个非系统盘 `X:\PastePlus\` 或 `%LOCALAPPDATA%\PastePlus\`） | 程序本体（升级时替换，卸载时删除） |
-| 数据目录（安装时可选，默认 `X:\PastePlusData\` 或 `%LOCALAPPDATA%\PastePlusData\`） | `database.sqlite3`、`Images\`、`Logs\`（卸载时保留） |
+| 数据目录（安装时可选，默认 `X:\PastePlusData\` 或 `%LOCALAPPDATA%\PastePlusData\`） | `database.sqlite3`、`Images\`、`Logs\`，开启同步后还有 `Sync\`（卸载时保留） |
 
 数据位置记录在 `HKCU\Software\PastePlus` 的 `DataDirectory`，可在「设置 › 历史与存储 › 数据位置」中安全迁移。命令行静默安装支持：
 `PastePlus-Setup.exe --silent --installto <程序位置> --datadir <数据位置>`。
