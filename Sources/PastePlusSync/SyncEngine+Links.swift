@@ -35,6 +35,8 @@ extension SyncEngine {
     /// 唤醒或网络变化后：检查现有连接，同时立刻拨号，不等检查结果。
     func reconnect() {
         guard isRunning else { return }
+        // 睡了几个小时的话，广播里的标签已经过期，别的设备认不出来。
+        transport.refreshAdvertisement()
         for device in vault.state.devices {
             let peer = peer(device.id)
             peer.saidGoodbye = false

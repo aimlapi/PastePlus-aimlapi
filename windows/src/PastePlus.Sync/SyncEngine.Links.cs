@@ -39,6 +39,7 @@ public sealed partial class SyncEngine
     private void Reconnect()
     {
         if (!_isRunning) return;
+        _transport.RestartDiscovery();
         foreach (var device in Vault.State.Devices)
         {
             var peer = Peer(device.Id);

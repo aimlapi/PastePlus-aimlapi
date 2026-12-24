@@ -89,6 +89,15 @@ internal sealed class SyncTransport(SyncEngine engine)
         ConfirmNearby();
     });
 
+    /// <summary>本机的地址变了，或者刚从睡眠中醒来。系统没有说明之前开始的广播和寻找这时还有没有效，所以重新开始。</summary>
+    public void RestartDiscovery()
+    {
+        if (_isBrowsing) Discovery?.StopBrowsing();
+        (_isBrowsing, _advertised) = (false, null);
+        UpdateBrowser();
+        RefreshAdvertisement();
+    }
+
     // MARK: 监听
 
     private void Listen(ushort requested, int attempt = 1)
@@ -215,7 +224,8 @@ internal sealed class SyncTransport(SyncEngine engine)
         };
         if (engine.AcceptsPairing)
         {
-            text[PairingNameKey] = Fit(engine.Vault.State.Name, 120);
+            // 写成十六进制：各个系统对广播里中文的处理不一样。
+            text[PairingNameKey] = Convert.ToHexStringLower(Encoding.UTF8.GetBytes(Fit(engine.Vault.State.Name, 120)));
             text[PlatformKey] = SyncPlatform.Windows.Value;
         }
         var isUnchanged = _advertised is { } current && current.Port == port && current.Text.Count == text.Count
@@ -234,6 +244,18 @@ internal sealed class SyncTransport(SyncEngine engine)
     {
         while (Encoding.UTF8.GetByteCount(text) > bytes) text = text[..^(char.IsLowSurrogate(text[^1]) ? 2 : 1)];
         return text;
+    }
+
+    private static string? ReadName(SyncService service)
+    {
+        try
+        {
+            return service.Text.GetValueOrDefault(PairingNameKey) is { Length: > 0 } hex ? Encoding.UTF8.GetString(Convert.FromHexString(hex)) : null;
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
     }
 
     // MARK: 发现
@@ -298,6 +320,9 @@ internal sealed class SyncTransport(SyncEngine engine)
             peer.Services = services;
             if (!isNew) continue;
             peer.SaidGoodbye = false;
+            // 正在拨的可能都是换网络之前的地址，不等它们一个个超时。
+            peer.Attempt?.Cancel();
+            peer.Attempt = null;
             engine.Dial(device.Id);
         }
     }
@@ -307,9 +332,9 @@ internal sealed class SyncTransport(SyncEngine engine)
         IReadOnlyList<SyncNearbyDevice> found = !_isBrowsingForPairing ? [] :
         [
             .. _services.Values
-                .Where(service => !string.IsNullOrEmpty(service.Text.GetValueOrDefault(PairingNameKey)))
+                .Where(service => ReadName(service) is not null)
                 .Select(service => new SyncNearbyDevice(
-                    service.Name, SyncEngine.CleanName(service.Text[PairingNameKey]),
+                    service.Name, SyncEngine.CleanName(ReadName(service)!),
                     service.Text.GetValueOrDefault(PlatformKey) is { } platform ? new SyncPlatform(platform) : SyncPlatform.Mac))
                 .OrderBy(device => device.Name, StringComparer.Ordinal).ThenBy(device => device.Id, StringComparer.Ordinal),
         ];

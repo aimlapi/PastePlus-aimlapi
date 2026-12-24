@@ -127,7 +127,8 @@ final class SyncTransport: @unchecked Sendable {
             Key.device: space.lanTag(hour: Self.hour, device: id),
         ]
         if engine.pairing.acceptsConnections {
-            text[Key.pairingName] = Self.fit(engine.vault.state.name, bytes: 120)
+            // 写成十六进制：各个系统对广播里中文的处理不一样。
+            text[Key.pairingName] = Data(Self.fit(engine.vault.state.name, bytes: 120).utf8).syncHex
             text[Key.platform] = SyncPlatform.mac.rawValue
         }
         if listener.service?.txtRecordObject?.dictionary != text {
@@ -219,6 +220,9 @@ final class SyncTransport: @unchecked Sendable {
             peer.services = services
             if isNew {
                 peer.saidGoodbye = false
+                // 正在拨的可能都是换网络之前的地址，不等它们一个个超时。
+                peer.attempt?.cancel()
+                peer.attempt = nil
                 engine.dial(device.id)
             }
         }
@@ -226,9 +230,9 @@ final class SyncTransport: @unchecked Sendable {
 
     private func publishNearby() {
         let found: [SyncNearbyDevice] = isBrowsingForPairing ? results.compactMap { name, result in
-            guard let label = result.text[Key.pairingName], !label.isEmpty else { return nil }
+            guard let label = result.text[Key.pairingName].flatMap(Data.init(syncHex:)), !label.isEmpty else { return nil }
             return SyncNearbyDevice(
-                id: name, name: SyncEngine.cleanName(label), platform: result.text[Key.platform].map(SyncPlatform.init(rawValue:)) ?? .mac
+                id: name, name: SyncEngine.cleanName(String(decoding: label, as: UTF8.self)), platform: result.text[Key.platform].map(SyncPlatform.init(rawValue:)) ?? .mac
             )
         }.sorted { ($0.name, $0.id) < ($1.name, $1.id) } : []
         guard found != nearby else { return }

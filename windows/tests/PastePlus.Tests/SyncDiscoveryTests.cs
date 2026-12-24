@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using PastePlus.Sync;
 
 namespace PastePlus.Tests;
@@ -15,16 +17,33 @@ public class SyncDiscoveryTests
         private readonly List<Radio> _radios = [];
         private int _count;
 
+        private bool _isSilent;
+
         /// <summary>到现在为止出现过多少个名字。</summary>
         public int Count => Volatile.Read(ref _count);
 
-        public SyncTestDevice Device(SyncTestBench bench, string name) => bench.Device(name, configuration => SyncTestBench.Isolated(configuration) with
+        /// <summary>谁也听不见谁，例如路由器拦下了组播。恢复之后马上听得见。</summary>
+        public bool IsSilent
         {
-            Discovery = new Radio(this),
-            DiscoversOnLoopback = true,
-        });
+            set
+            {
+                lock (_lock)
+                {
+                    _isSilent = value;
+                    foreach (var radio in _radios) radio.Tell();
+                }
+            }
+        }
 
-        private sealed class Radio(Air air) : ISyncDiscovery
+        /// <param name="canHear">关掉以后只广播，发现不了别人。</param>
+        public SyncTestDevice Device(SyncTestBench bench, string name, bool canHear = true) =>
+            bench.Device(name, configuration => SyncTestBench.Isolated(configuration) with
+            {
+                Discovery = new Radio(this, canHear),
+                DiscoversOnLoopback = true,
+            });
+
+        private sealed class Radio(Air air, bool canHear) : ISyncDiscovery
         {
             private readonly Dictionary<string, SyncService> _heard = [];
             private Action<IReadOnlyList<SyncService>>? _onChange;
@@ -85,7 +104,10 @@ public class SyncDiscoveryTests
                 }
             }
 
-            private void Tell() => _onChange?.Invoke([.. _heard.Values]);
+            public void Tell()
+            {
+                if (canHear && !air._isSilent) _onChange?.Invoke([.. _heard.Values]);
+            }
         }
     }
 
@@ -135,6 +157,29 @@ public class SyncDiscoveryTests
         await joiner.Until("配对完就看不到了", now => now.Nearby is []);
     }
 
+    /// <summary>换了网络之后，正在拨的旧地址要等几秒才超时，新发现的地址不能排在它后面。</summary>
+    [Fact]
+    public async Task NewAddressIsDialledAtOnce()
+    {
+        using var bench = new SyncTestBench();
+        var air = new Air { IsSilent = true };
+        var (a, b) = (air.Device(bench, "甲", canHear: false), air.Device(bench, "乙"));
+        await a.CreateSpaceAsync();
+        var cable = bench.Cable(a.Endpoint);
+        b.Join(a, cable.Endpoint);
+        await bench.ConnectedAsync(a, b);
+
+        // 乙记住的地址现在能连上，但没有人回话。
+        cable.Dispose();
+        using var hole = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        hole.Bind(new IPEndPoint(IPAddress.Loopback, cable.Endpoint.Port));
+        hole.Listen();
+        using var stuck = await hole.AcceptAsync();
+        Assert.False(b.IsConnectedTo(a));
+        air.IsSilent = false;
+        await bench.UntilAsync("马上改拨新地址", () => b.IsConnectedTo(a), within: 3);
+    }
+
     /// <summary>名字只跟着内容变，也不会把自己换下来的旧名字当成别的设备。</summary>
     [Fact]
     public async Task NameChangesOnlyWithTheContent()
@@ -156,6 +201,10 @@ public class SyncDiscoveryTests
         }
         await Task.Delay(300);
         Assert.Equal(7, air.Count);
+
+        // 唤醒之后重新开始广播。
+        device.Engine.RefreshConnections();
+        await bench.UntilAsync("重新广播", () => air.Count == 8);
         Assert.Equal(0, device.Engine.TotalLinkCount);
     }
 }
