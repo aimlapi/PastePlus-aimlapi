@@ -18,9 +18,26 @@ public enum SyncConnection
     Other,
 }
 
-/// <param name="Color">颜色的编号。没有选过的，是自动分到的那一种。</param>
-public sealed record SyncDeviceStatus(string Id, string Name, int Color, SyncPlatform Platform, SyncConnection Connection, DateTimeOffset? LastSeen)
+/// <summary>能不能指定发给一台设备。</summary>
+public enum SyncDirectSupport
 {
+    /// <summary>还没有连上，不知道。</summary>
+    Unknown,
+    Ready,
+    /// <summary>那台设备关了接收。</summary>
+    Off,
+    /// <summary>那台设备的版本太旧，不认识。</summary>
+    Outdated,
+}
+
+/// <param name="Color">颜色的编号。没有选过的，是自动分到的那一种。</param>
+public sealed record SyncDeviceStatus(
+    string Id, string Name, int Color, SyncPlatform Platform, SyncConnection Connection, DateTimeOffset? LastSeen,
+    SyncDirectSupport Direct = SyncDirectSupport.Unknown)
+{
+    /// <summary>现在就能指定发给它。</summary>
+    public bool TakesDeliveries => IsConnected && Direct == SyncDirectSupport.Ready;
+
     public bool IsConnected => Connection is SyncConnection.Lan or SyncConnection.Tailscale or SyncConnection.Other;
 }
 
@@ -89,9 +106,35 @@ public enum SyncTransferPhase
 /// <param name="BytesPerSecond">最近的速度。刚开始、或者没在传的时候说不准，是 null。</param>
 /// <param name="Failure">失败的原因，只在 <see cref="SyncTransferPhase.Failed"/> 时有。</param>
 /// <param name="IsRequested">由用户点了「接收」。</param>
+/// <param name="IsDirect">另一台设备上的人指定发到这里来的。</param>
 public sealed record SyncTransferStatus(
     SyncTimestamp Id, SyncClipOrigin Origin, SyncClipSummary Summary, long Completed, long? BytesPerSecond,
-    SyncTransferPhase Phase, SyncError? Failure, bool IsRequested);
+    SyncTransferPhase Phase, SyncError? Failure, bool IsRequested, bool IsDirect = false);
+
+public enum SyncDeliveryPhase
+{
+    Running,
+    /// <summary>对方刚断开，连上后继续。</summary>
+    Waiting,
+    /// <summary>对方已经收全。</summary>
+    Delivered,
+    /// <summary>对方关了接收。</summary>
+    Declined,
+    Cancelled,
+    CancelledByPeer,
+    Failed,
+}
+
+/// <summary>指定发给一台设备的内容，现在怎么样了。</summary>
+/// <param name="Id">发送时由界面层给的编号。</param>
+/// <param name="Total">要另外传的字节数。很小的内容一次就到，是 0。</param>
+/// <param name="Failure">
+/// 只在 <see cref="SyncDeliveryPhase.Failed"/> 时有。<see cref="SyncError.Closed"/> 是对方不在线，
+/// <see cref="SyncError.SourceUnavailable"/> 是原文件变了或不在了。
+/// </param>
+public sealed record SyncDeliveryStatus(
+    Guid Id, string DeviceId, long Total = 0, long Completed = 0, long? BytesPerSecond = null,
+    SyncDeliveryPhase Phase = SyncDeliveryPhase.Running, SyncError? Failure = null);
 
 /// <summary>正在等待配对的设备。</summary>
 public sealed record SyncNearbyDevice(string Id, string Name, SyncPlatform Platform);
@@ -139,6 +182,8 @@ public abstract record SyncEvent
     public sealed record OfferWithdrawn(SyncTimestamp Id) : SyncEvent;
 
     public sealed record TransferChanged(SyncTransferStatus Transfer) : SyncEvent;
+
+    public sealed record DeliveryChanged(SyncDeliveryStatus Delivery) : SyncEvent;
 
     public sealed record PairingChanged(SyncPairingState State) : SyncEvent;
 

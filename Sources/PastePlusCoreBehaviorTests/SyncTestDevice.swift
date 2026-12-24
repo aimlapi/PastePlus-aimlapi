@@ -63,6 +63,7 @@ final class SyncTestDevice: @unchecked Sendable {
         var offers: [SyncOffer] = []
         var withdrawn: [SyncTimestamp] = []
         var transfers: [SyncTransferStatus] = []
+        var deliveries: [SyncDeliveryStatus] = []
         var notices: [SyncNotice] = []
         var nearby: [SyncNearbyDevice] = []
     }
@@ -129,6 +130,7 @@ final class SyncTestDevice: @unchecked Sendable {
             case let .offer(offer): snapshot.offers.append(offer)
             case let .offerWithdrawn(id): snapshot.withdrawn.append(id)
             case let .transfer(status): snapshot.transfers.append(status)
+            case let .delivery(status): snapshot.deliveries.append(status)
             case let .nearby(devices): snapshot.nearby = devices
             case .clip: break
             }
@@ -224,6 +226,18 @@ final class SyncTestDevice: @unchecked Sendable {
     @discardableResult
     func copy(_ text: String, presence: SyncPresence = .acting) async throws -> String {
         try await copy(SyncClipContent(kind: .text, text: text), presence: presence)
+    }
+
+    /// 从历史里选一份内容，指定发给另一台设备。本机的剪贴板不变。
+    @discardableResult
+    func deliver(_ content: SyncClipContent, to other: SyncTestDevice) throws -> UUID { try deliver(content, to: other.status.deviceID) }
+
+    @discardableResult
+    func deliver(_ content: SyncClipContent, to device: String) throws -> UUID {
+        let clip = try SyncLocalClip.prepare(content, presence: .acting, capturedAt: SyncClock.now, application: "测试应用")!
+        let token = UUID()
+        engine.deliver(clip, to: device, as: token)
+        return token
     }
 
     /// 等到条件成立，太久就报错。

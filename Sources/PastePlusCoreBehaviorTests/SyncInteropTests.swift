@@ -3,14 +3,14 @@ import PastePlusSync
 
 /// Windows 版的同步核心，跑在单独的进程里，用逐行的 JSON 操控。见 windows/tools/PastePlus.SyncPeer。
 final class SyncWindowsPeer: @unchecked Sendable {
-    struct Device: Decodable { let id, name, platform: String; let color: Int; let isConnected: Bool }
+    struct Device: Decodable { let id, name, platform, direct: String; let color: Int; let isConnected: Bool }
 
     /// 各种事件共用一个类型，没有的字段就是空的。
     struct Event: Decodable {
         let event: String
         var id, name, text, state, digits, phase, fingerprint, kind, url, imageType, application, applicationID, reason: String?
         var html, rtf, native, image: Data?
-        var isConfigured, isCurrent, isSent: Bool?
+        var isConfigured, isCurrent, isSent, isDirect: Bool?
         var port: UInt16?
         var color: Int?
         var issues, files: [String]?
@@ -26,6 +26,7 @@ final class SyncWindowsPeer: @unchecked Sendable {
         var clipboard: String?
         var offers: [Event] = []
         var transfers: [Event] = []
+        var deliveries: [Event] = []
         /// 对命令的答复，按收到的顺序。
         var replies: [Event] = []
 
@@ -77,6 +78,7 @@ final class SyncWindowsPeer: @unchecked Sendable {
             case "pairing": snapshot.pairing = event
             case "offer": snapshot.offers.append(event)
             case "transfer": snapshot.transfers.append(event)
+            case "delivery": snapshot.deliveries.append(event)
             case "clip":
                 snapshot.clips.append(event)
                 if event.isCurrent == true { snapshot.clipboard = event.fingerprint }
@@ -156,6 +158,7 @@ enum SyncInteropTests {
         ("busy", busyDevicesConverge),
         ("removal", removalChangesTheKeyEverywhere),
         ("large content", largeContentWaitsForTheUser),
+        ("delivery", deliveriesWorkBothWays),
     ]
 
     private static func space(_ program: String, sharesAddresses: Bool = true, limit: Int64 = 1 << 30) async throws -> (SyncTestDevice, SyncWindowsPeer) {
@@ -196,6 +199,84 @@ enum SyncInteropTests {
     }
 
     private static func isSame(_ a: String, _ b: String) -> Bool { FileManager.default.contentsEqual(atPath: a, andPath: b) }
+
+    // MARK: - 指定发给一台设备
+
+    private static func deliveriesWorkBothWays(_ program: String) async throws -> String {
+        let (mac, pc) = try await connected(program, limit: 1 << 20)
+        let source = try folder()
+        defer {
+            mac.shutDown()
+            pc.shutDown()
+            try? FileManager.default.removeItem(at: source)
+        }
+        let onMac = try await mac.copy("Mac 上的")
+        await pc.expect("先同步一份") { $0.clipboard == onMac }
+        await mac.expect("PC 可以接收") { $0.status.devices.first?.takesDeliveries == true }
+        await pc.expect("Mac 可以接收") { $0.status?.devices?.first?.direct == "Ready" }
+
+        // 文字，以及超过自动接收上限的文件：直接收下，不再问。
+        let file = source.appendingPathComponent("影片 é.bin")
+        try write(30 << 20, to: file)
+        let texts = ["从 Mac 发来的 🍎", "从 PC 发来的 🪟"]
+        try mac.deliver(SyncClipContent(kind: .text, text: texts[0]), to: pc.id)
+        await pc.expect("收到文字") { $0.clips.last?.text == texts[0] && $0.clips.last?.isDirect == true && $0.clips.last?.isCurrent == true }
+        await mac.expect("得知送到") { $0.deliveries.last?.phase == .delivered }
+        try mac.deliver(SyncClipContent(kind: .files, files: [file]), to: pc.id)
+        await pc.expect("收到文件") { $0.clips.last?.files?.count == 1 }
+        expectTrue(isSame(file.path, pc.now.clips.last!.files![0]))
+        await mac.expect("得知送到") { $0.deliveries.last?.phase == .delivered && $0.deliveries.last?.completed == 30 << 20 }
+
+        func deliver(_ content: [String: Any]) -> String {
+            let token = UUID().uuidString.lowercased()
+            pc.run("deliver", content.merging(["to": mac.status.deviceID, "token": token]) { $1 })
+            return token
+        }
+        var token = deliver(["kind": "text", "text": texts[1]])
+        await mac.expect("收到文字") { $0.received.last?.content.text == texts[1] && $0.received.last?.isDirect == true }
+        await pc.expect("得知送到") { $0.deliveries.last?.id == token && $0.deliveries.last?.phase == "Delivered" }
+        token = deliver(["kind": "files", "files": [file.path]])
+        await mac.expect("收到文件") { $0.received.last?.content.files.count == 1 }
+        expectTrue(isSame(file.path, mac.now.received.last!.content.files[0].path))
+        await pc.expect("得知送到") { $0.deliveries.last?.id == token && $0.deliveries.last?.phase == "Delivered" && $0.deliveries.last?.completed == 30 << 20 }
+        expectTrue(mac.now.offers.isEmpty && pc.now.offers.isEmpty)
+
+        // 关了接收，对方看得出来，也会婉拒。
+        pc.run("receives", ["on": false])
+        await mac.expect("看得出它关了接收") { $0.status.devices.first?.direct == .off }
+        try mac.deliver(SyncClipContent(kind: .text, text: "请收下"), to: pc.id)
+        await mac.expect("被婉拒") { $0.deliveries.last?.phase == .declined }
+        mac.engine.update(preferences: .init(receives: false))
+        await pc.expect("看得出它关了接收") { $0.status?.devices?.first?.direct == "Off" }
+        _ = deliver(["kind": "text", "text": "请收下"])
+        await pc.expect("被婉拒") { $0.deliveries.last?.phase == "Declined" }
+        pc.run("receives", ["on": true])
+        mac.engine.update(preferences: .init())
+        await mac.expect("又可以发了") { $0.status.devices.first?.takesDeliveries == true }
+        await pc.expect("又可以发了") { $0.status?.devices?.first?.direct == "Ready" }
+
+        // 两边的发送方和接收方各取消一次；原文件没了要说明原因。
+        let big = source.appendingPathComponent("很大.bin")
+        FileManager.default.createFile(atPath: big.path, contents: nil)
+        try FileHandle(forWritingTo: big).truncate(atOffset: 3 << 30)
+        var sent = try mac.deliver(SyncClipContent(kind: .files, files: [big]), to: pc.id)
+        await pc.expect("开始收") { $0.transfers.last?.phase == "Running" && $0.transfers.last?.completed ?? 0 > 0 }
+        mac.engine.cancelDelivery(sent)
+        await pc.expect("停下") { $0.transfers.last?.phase == "Cancelled" }
+        sent = try mac.deliver(SyncClipContent(kind: .files, files: [big]), to: pc.id)
+        await pc.expect("又开始收") { $0.transfers.last?.phase == "Running" && $0.transfers.last?.completed ?? 0 > 0 }
+        pc.run("cancel", ["id": pc.now.transfers.last!.id!])
+        await mac.expect("得知对方不要") { $0.deliveries.last?.phase == .cancelledByPeer }
+        token = deliver(["kind": "files", "files": [big.path]])
+        await mac.expect("开始收") { $0.transfers.last.map { $0.phase == .running && $0.completed > 0 } ?? false }
+        pc.run("cancelDelivery", ["token": token])
+        await mac.expect("停下") { $0.transfers.last?.phase == .cancelled }
+        _ = deliver(["kind": "files", "files": [big.path]])
+        await mac.expect("又开始收") { $0.transfers.last.map { $0.phase == .running && $0.completed > 0 } ?? false }
+        try FileManager.default.removeItem(at: big)
+        await pc.expect("说明原因") { $0.deliveries.last?.phase == "Failed" && $0.deliveries.last?.reason == "SourceUnavailable" }
+        return "ok"
+    }
 
     // MARK: - 配对
 

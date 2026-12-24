@@ -20,6 +20,7 @@ internal abstract record SyncMessage
         SyncFetch value => (Tagged("fetch", value, SyncJson.Wire.SyncFetch), []),
         SyncDial => ("""{"type":"dial"}"""u8.ToArray(), []),
         SyncRekey value => (Tagged("rekey", value, SyncJson.Wire.SyncRekey), []),
+        SyncDirectReport value => (Tagged("direct", value, SyncJson.Wire.SyncDirectReport), []),
         SyncBye value => (Tagged("bye", new SyncByeReason(SyncJson.Name(value.Reason)), SyncJson.Wire.SyncByeReason), []),
         _ => throw new SyncException(SyncError.Malformed),
     };
@@ -34,6 +35,7 @@ internal abstract record SyncMessage
         "fetch" => SyncJson.Decode(meta, SyncJson.Wire.SyncFetch),
         "dial" => new SyncDial(),
         "rekey" => SyncJson.Decode(meta, SyncJson.Wire.SyncRekey),
+        "direct" => SyncJson.Decode(meta, SyncJson.Wire.SyncDirectReport),
         "bye" => new SyncBye(SyncJson.Rejection(SyncJson.Decode(meta, SyncJson.Wire.SyncByeReason).Reason)),
         // 更高版本新增的消息，忽略即可。
         _ => new SyncUnknownMessage(),
@@ -66,8 +68,10 @@ internal sealed record SyncHello(string Device, int Epoch, string KeyID, SyncLin
 /// <summary>确认是同一空间的设备以后才交换的内容。</summary>
 /// <param name="Clock">见过的最大时刻。两台电脑的时钟可能差几小时，对齐之后，后复制的才总是排在后面。</param>
 /// <param name="Latest">本机自己最近的一次复制，只在它仍是当前共享内容时才带上。</param>
+/// <param name="Receives">本机现在愿不愿意接收。没有这一项的是早期版本，还不认识「指定发给一台设备」。</param>
 internal sealed record SyncInfo(
-    IReadOnlyList<SyncDeviceRecord> Devices, IReadOnlyList<string> Removed, SyncTimestamp? Clock = null, SyncLatest? Latest = null) : SyncMessage;
+    IReadOnlyList<SyncDeviceRecord> Devices, IReadOnlyList<string> Removed, SyncTimestamp? Clock = null, SyncLatest? Latest = null,
+    bool? Receives = null) : SyncMessage;
 
 /// <param name="Age">多少毫秒以前复制的，由发送方按自己的时钟算好，不跨设备比较时钟。</param>
 internal sealed record SyncLatest(SyncTimestamp Id, long Age);
@@ -132,11 +136,70 @@ internal sealed record SyncDeviceRecord(
 }
 
 /// <summary>一次复制。</summary>
+/// <param name="Direct">用户指定发给这台设备的。没有这一项就是平时的同步。</param>
 internal sealed record SyncClipEvent(
     SyncTimestamp Id,
     [property: JsonPropertyName("fp")] string Fingerprint,
     [property: JsonPropertyName("reps")] IReadOnlyList<SyncRepresentation> Representations,
-    [property: JsonPropertyName("src")] SyncClipSource Source);
+    [property: JsonPropertyName("src")] SyncClipSource Source,
+    bool? Direct = null);
+
+internal enum SyncDirectState
+{
+    /// <summary>更高版本新增的状态，忽略即可。</summary>
+    Unknown,
+    Running,
+    Done,
+    /// <summary>关着接收。</summary>
+    Declined,
+    Cancelled,
+    Failed,
+}
+
+/// <summary>指定发给一台设备的内容现在怎么样了。发送的一方只会说「不发了」，其余都由接收的一方说。</summary>
+/// <param name="Received">已经收到多少字节。</param>
+internal sealed record SyncDirectReport(
+    SyncTimestamp Id,
+    [property: JsonPropertyName("state")] string StateName,
+    [property: JsonPropertyName("got")] long? Received = null,
+    string? Reason = null) : SyncMessage
+{
+    public static SyncDirectReport Create(SyncTimestamp id, SyncDirectState state, long? received = null, SyncError? error = null) => new(id, state switch
+    {
+        SyncDirectState.Running => "running",
+        SyncDirectState.Done => "done",
+        SyncDirectState.Declined => "declined",
+        SyncDirectState.Cancelled => "cancelled",
+        _ => "failed",
+    }, received, error switch
+    {
+        null => null,
+        SyncError.DiskFull => "diskFull",
+        SyncError.SourceUnavailable => "source",
+        SyncError.TimedOut => "timedOut",
+        _ => "malformed",
+    });
+
+    [JsonIgnore]
+    public SyncDirectState State => StateName switch
+    {
+        "running" => SyncDirectState.Running,
+        "done" => SyncDirectState.Done,
+        "declined" => SyncDirectState.Declined,
+        "cancelled" => SyncDirectState.Cancelled,
+        "failed" => SyncDirectState.Failed,
+        _ => SyncDirectState.Unknown,
+    };
+
+    [JsonIgnore]
+    public SyncError Error => Reason switch
+    {
+        "diskFull" => SyncError.DiskFull,
+        "source" => SyncError.SourceUnavailable,
+        "timedOut" => SyncError.TimedOut,
+        _ => SyncError.Malformed,
+    };
+}
 
 /// <param name="Id">Mac 应用的 Bundle ID。对方也装了这个应用的话，就能显示它的图标。</param>
 internal sealed record SyncClipSource(string? App = null, string? Id = null);

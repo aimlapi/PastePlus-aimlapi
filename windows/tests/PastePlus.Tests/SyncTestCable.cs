@@ -162,7 +162,9 @@ internal sealed class SyncTestCable : IDisposable
         {
             while (true)
             {
-                var count = await from.ReceiveAsync(_bytesPerSecond is null ? buffer : buffer.AsMemory(0, 4 << 10));
+                // 等待短于一毫秒会被当成不等，所以线路越快，一次搬得越多。
+                var step = _bytesPerSecond is { } limit ? Math.Clamp(limit / 100, 4 << 10, buffer.Length) : buffer.Length;
+                var count = await from.ReceiveAsync(buffer.AsMemory(0, step));
                 lock (_lock)
                 {
                     // 冻住的连接即使后来恢复，也不会再通。

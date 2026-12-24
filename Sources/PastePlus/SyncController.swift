@@ -169,6 +169,7 @@ final class SyncController: ObservableObject {
             hud.update(status)
             follow(status)
         case let .notice(notice): show(notice)
+        case .delivery: break
         }
     }
 

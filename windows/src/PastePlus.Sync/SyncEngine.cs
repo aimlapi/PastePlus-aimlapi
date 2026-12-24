@@ -83,7 +83,12 @@ public sealed partial class SyncEngine
         return true;
     });
 
-    public void Update(SyncPreferences preferences) => Queue.Post(() => _preferences = preferences);
+    public void Update(SyncPreferences preferences) => Queue.Post(() =>
+    {
+        var isNews = _preferences.Receives != preferences.Receives;
+        _preferences = preferences;
+        if (isNews) BroadcastInfo();
+    });
 
     /// <summary>在这台设备上新建同步空间。</summary>
     public void CreateSpace() => Queue.Post(() =>
@@ -318,6 +323,7 @@ public sealed partial class SyncEngine
         }
         foreach (var transfer in _transfers.Values.Where(transfer => transfer.PeerId == id).ToList()) Cancel(transfer);
         foreach (var offer in _offers.Where(offer => offer.Value.PeerId == id).Select(offer => offer.Key).ToList()) WithdrawOffer(offer);
+        FailDeliveries(id);
     }
 
     // MARK: 存盘与状态
@@ -361,7 +367,8 @@ public sealed partial class SyncEngine
 
         SyncDeviceStatus Describe(SyncDeviceRecord record) => new(
             record.Id, record.Name, colors[record.Id], record.Platform, ConnectionTo(record.Id),
-            Vault.State.LastSeen.TryGetValue(record.Id, out var seen) ? DateTimeOffset.FromUnixTimeMilliseconds(seen) : null);
+            Vault.State.LastSeen.TryGetValue(record.Id, out var seen) ? DateTimeOffset.FromUnixTimeMilliseconds(seen) : null,
+            _peers.GetValueOrDefault(record.Id)?.Direct ?? SyncDirectSupport.Unknown);
     }
 
     internal void Set(SyncIssue issue, bool isActive)
@@ -410,6 +417,7 @@ public sealed partial class SyncEngine
         _housekeeping?.Cancel();
         _housekeeping = null;
         foreach (var transfer in _transfers.Values.ToList()) Cancel(transfer);
+        CancelDeliveries();
         foreach (var id in _offers.Keys.ToList()) WithdrawOffer(id);
         foreach (var peer in _peers.Values)
         {
@@ -514,6 +522,11 @@ internal sealed class SyncPeer(string id)
 
     /// <summary>没有连接，或者现有的连接问了还没有回音。</summary>
     public bool NeedsDial => Main?.IsAwaitingPong ?? true;
+
+    public SyncDirectSupport Direct { get; set; }
+
+    /// <summary>它断开的时候取消的，等连上再告诉它。</summary>
+    public List<SyncTimestamp> Cancelled { get; } = [];
 
     /// <summary>自动发现得到的位置，按服务名区分。</summary>
     public Dictionary<string, IReadOnlyList<SyncEndpoint>> Services { get; set; } = [];

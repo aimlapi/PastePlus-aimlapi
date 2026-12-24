@@ -168,6 +168,27 @@ internal sealed class SyncRelayPolicy
         Note(fingerprint, now);
     }
 
+    /// <summary>指定发给一台设备。不算本机的新复制，但要记着见过：别的工具把它从那台设备搬回来时，不能再发给所有设备。</summary>
+    public SyncTimestamp StartDelivery(string fingerprint, double now, long wallMillis)
+    {
+        var id = SyncTimestamp.Next(Latest, wallMillis, Device);
+        Latest = id;
+        Remember(id);
+        Note(fingerprint, now);
+        return id;
+    }
+
+    /// <summary>对方收全了，搬运工具从这时起才看得到它。</summary>
+    public void DidDeliver(string fingerprint, double now) => Note(fingerprint, now);
+
+    /// <summary>另一台设备指定发来的：不比较先后，一律算最新的。</summary>
+    public void AcceptDelivery(SyncTimestamp id, string fingerprint, double now)
+    {
+        Remember(id);
+        Observe(id);
+        Share(id, fingerprint, now);
+    }
+
     /// <summary>得知其他设备见过的时刻。即使不接收它的内容也要跟上，否则时钟较慢的一方后复制的会被当成旧的。</summary>
     public void Observe(SyncTimestamp id)
     {

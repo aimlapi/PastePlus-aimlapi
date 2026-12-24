@@ -65,7 +65,222 @@ enum SyncEngineTests {
         ("unsaved keys", keysThatCannotBeSavedAreRetried),
         ("switches", sendingAndReceivingCanBeTurnedOff),
         ("busy", busyDevicesConverge),
+        ("delivery", deliveryReachesOnlyTheChosenDevice),
+        ("large delivery", largeDeliveryReportsProgress),
+        ("interrupted delivery", interruptedDeliveryContinues),
+        ("cancelled delivery", deliveryCanBeCancelledOnBothSides),
+        ("refused delivery", deliveryNeedsAWillingDevice),
+        ("merged delivery", deliveryJoinsTheRunningTransfer),
     ]
+
+    // MARK: - 指定发给一台设备
+
+    private static func phases(_ device: SyncTestDevice, _ token: UUID) -> [SyncDeliveryStatus.Phase] {
+        device.now.deliveries.filter { $0.id == token }.map(\.phase)
+    }
+
+    private static func expectDelivered(_ token: UUID, from device: SyncTestDevice, line: Int = #line) async {
+        await device.expect("对方收全", line: line) { $0.deliveries.last { $0.id == token }?.phase == .delivered }
+    }
+
+    /// 只有选中的那台收到，并且放进它的剪贴板；自己和别的设备都不受影响。
+    private static func deliveryReachesOnlyTheChosenDevice() async throws {
+        let devices = try await space("甲", "乙", "丙")
+        defer { devices.forEach { $0.shutDown() } }
+        let (a, b, c) = (devices[0], devices[1], devices[2])
+        let shared = try await a.copy("大家都有的")
+        for other in [b, c] { await other.expect("先同步一份") { $0.clipboard == shared } }
+        // 就算关着「发送」，用户自己指定的照样发。
+        a.engine.update(preferences: .init(sends: false))
+        let old = SyncClipContent(kind: .text, text: "以前复制的一段话")
+        let token = try a.deliver(old, to: b)
+        await expectDelivered(token, from: a)
+        await b.expect("收到") { text($0.received.last) == old.text && $0.received.last?.isDirect == true }
+        await b.expect("放进剪贴板") { $0.clipboard == SyncFingerprint.text(old.text!) }
+        expectEqual(b.now.received.last?.origin.application, "测试应用")
+        expectEqual(a.now.clipboard, shared, "自己的剪贴板不变")
+        a.engine.update(preferences: .init())
+
+        // 别的工具把它从乙搬回甲：不能当成新的复制再发给所有人。
+        let carried = try await a.capture(old, presence: .away, after: 5)
+        expectEqual(carried.publication.isSent, false)
+        // 之后不管谁复制，三台又都一样。
+        let next = try await c.copy("新的一份")
+        for other in [a, b] { await other.expect("跟上新的复制") { $0.clipboard == next } }
+        expectEqual(c.now.received.map { text($0) }, ["大家都有的"], "没有选中的设备什么也收不到")
+
+        // 一次发好几份，按顺序到。
+        let several = (1...5).map { "第 \($0) 份" }
+        let tokens = try several.map { try a.deliver(SyncClipContent(kind: .text, text: $0), to: b) }
+        for token in tokens { await expectDelivered(token, from: a) }
+        await b.expect("五份都到") { $0.received.suffix(5).map { text($0) } == several }
+        await b.expect("剪贴板上是最后一份") { $0.clipboard == SyncFingerprint.text(several.last!) }
+    }
+
+    /// 超过自动接收上限也直接传，不再问；之前正在问的收起来。两边的进度一致。
+    private static func largeDeliveryReportsProgress() async throws {
+        let devices = try await space("甲", "乙") { $0.preferences.automaticLimit = 1 << 20 }
+        let source = try temporaryFolder()
+        defer {
+            devices.forEach { $0.shutDown() }
+            try? FileManager.default.removeItem(at: source)
+        }
+        let (a, b) = (devices[0], devices[1])
+        let file = source.appendingPathComponent("大文件.bin")
+        let content = try write(40 << 20, to: file)
+        let clip = SyncClipContent(kind: .files, files: [file])
+        try await a.copy(clip)
+        await b.expect("先问要不要接收") { $0.offers.count == 1 }
+        let token = try a.deliver(clip, to: b)
+        await expectDelivered(token, from: a)
+        await b.expect("不用再问了") { $0.withdrawn == [$0.offers[0].id] }
+        await b.expect("收到文件") { $0.received.last?.content.files.count == 1 }
+        expectEqual(try Data(contentsOf: b.now.received.last!.content.files[0]), content)
+        let reports = a.now.deliveries.filter { $0.id == token }
+        expectEqual(reports.map(\.completed), reports.map(\.completed).sorted(), "进度不能往回走")
+        expectEqual(reports.last?.completed, Int64(content.count))
+        expectTrue(b.now.transfers.allSatisfy(\.isDirect))
+    }
+
+    /// 传到一半断线：两边都说在等，连回来以后接着传，不从头来。
+    private static func interruptedDeliveryContinues() async throws {
+        let (a, b) = (try SyncTestDevice("甲") { $0.sharesAddresses = false }, try SyncTestDevice("乙") { $0.sharesAddresses = false })
+        let source = try temporaryFolder()
+        defer {
+            [a, b].forEach { $0.shutDown() }
+            try? FileManager.default.removeItem(at: source)
+        }
+        await a.createSpace()
+        let cable = try await SyncTestCable(to: a.endpoint)
+        defer { cable.close() }
+        try b.engine.joinSpace(recoveryCode: a.engine.recoveryCode!)
+        b.engine.connect(to: cable.endpoint)
+        await expectConnected([a, b])
+        await expectSettled([a, b])
+        cable.slowDown(to: 4 << 20)
+        let file = source.appendingPathComponent("影片.bin")
+        let content = try write(12 << 20, to: file)
+        let token = try a.deliver(SyncClipContent(kind: .files, files: [file]), to: b)
+        await a.expect("看到进度") { $0.deliveries.last.map { $0.completed > 1 << 20 } ?? false }
+        cable.cut()
+        await a.expect("等对方回来") { $0.deliveries.last?.phase == .waiting }
+        let before = a.now.deliveries.last!.completed
+        cable.restore()
+        await a.expect("接着传") { $0.deliveries.last.map { $0.phase == .running && $0.completed >= before } ?? false }
+        await expectDelivered(token, from: a)
+        await b.expect("收到文件") { $0.received.count == 1 }
+        expectEqual(try Data(contentsOf: b.now.received[0].content.files[0]), content)
+        expectTrue(cable.carried < content.count * 3 / 2, "不能从头再传一遍")
+    }
+
+    /// 哪一边取消，另一边都马上知道；断线时取消的，连上以后也不会再传。
+    private static func deliveryCanBeCancelledOnBothSides() async throws {
+        let (a, b) = (try SyncTestDevice("甲") { $0.sharesAddresses = false }, try SyncTestDevice("乙") { $0.sharesAddresses = false })
+        let source = try temporaryFolder()
+        defer {
+            [a, b].forEach { $0.shutDown() }
+            try? FileManager.default.removeItem(at: source)
+        }
+        await a.createSpace()
+        let cable = try await SyncTestCable(to: a.endpoint)
+        defer { cable.close() }
+        try b.engine.joinSpace(recoveryCode: a.engine.recoveryCode!)
+        b.engine.connect(to: cable.endpoint)
+        await expectConnected([a, b])
+        await expectSettled([a, b])
+        cable.slowDown(to: 2 << 20)
+        func start(_ name: String) async throws -> UUID {
+            let file = source.appendingPathComponent(name)
+            _ = try write(30 << 20, to: file)
+            let before = b.now.transfers.count
+            let token = try a.deliver(SyncClipContent(kind: .files, files: [file]), to: b)
+            await b.expect("开始收") { $0.transfers.count > before && $0.transfers.last.map { $0.phase == .running && $0.completed > 0 } ?? false }
+            return token
+        }
+        var token = try await start("发的人取消.bin")
+        a.engine.cancelDelivery(token)
+        await a.expect("取消了") { $0.deliveries.last?.phase == .cancelled }
+        await b.expect("对方也停下") { $0.transfers.last?.phase == .cancelled }
+
+        token = try await start("收的人取消.bin")
+        b.engine.cancelTransfer(b.now.transfers.last!.id)
+        await a.expect("得知对方不要") { $0.deliveries.last.map { $0.id == token && $0.phase == .cancelledByPeer } ?? false }
+
+        token = try await start("断线时取消.bin")
+        cable.cut()
+        await a.expect("断开了") { $0.deliveries.last?.phase == .waiting }
+        await b.expect("断开了") { $0.transfers.last?.phase == .waiting }
+        a.engine.cancelDelivery(token)
+        await a.expect("取消了") { $0.deliveries.last?.phase == .cancelled }
+        cable.restore()
+        await b.expect("连上后得知取消") { $0.transfers.last?.phase == .cancelled }
+        expectTrue(b.now.received.isEmpty)
+    }
+
+    /// 关了接收的设备一眼看得出来，硬发也会被婉拒；不在线的马上报告。
+    private static func deliveryNeedsAWillingDevice() async throws {
+        let devices = try await space("甲", "乙")
+        defer { devices.forEach { $0.shutDown() } }
+        let (a, b) = (devices[0], devices[1])
+        let note = SyncClipContent(kind: .text, text: "请收下")
+        await a.expect("可以发") { $0.status.devices.first?.takesDeliveries == true }
+        b.engine.update(preferences: .init(receives: false))
+        await a.expect("看得出它关了接收") { $0.status.devices.first?.direct == .off }
+        var token = try a.deliver(note, to: b)
+        await a.expect("被婉拒") { $0.deliveries.last?.phase == .declined }
+        expectEqual(phases(a, token), [.running, .declined])
+        b.engine.update(preferences: .init())
+        await a.expect("又可以发了") { $0.status.devices.first?.takesDeliveries == true }
+
+        // 原文件已经不在：对方收不到内容，发送的人要知道原因。
+        let folder = try temporaryFolder()
+        let file = folder.appendingPathComponent("会消失.bin")
+        _ = try write(2 << 20, to: file)
+        let clip = try SyncLocalClip.prepare(SyncClipContent(kind: .files, files: [file]), presence: .acting, capturedAt: SyncClock.now, application: nil)!
+        try FileManager.default.removeItem(at: folder)
+        a.engine.deliver(clip, to: b.status.deviceID, as: UUID())
+        await a.expect("说明原因") { $0.deliveries.last?.phase == .failed(.sourceUnavailable) }
+
+        let id = b.status.deviceID
+        b.engine.stop()
+        await a.expect("离线") { $0.status.devices.first?.takesDeliveries == false }
+        token = UUID()
+        a.engine.deliver(try SyncLocalClip.prepare(note, presence: .acting, capturedAt: SyncClock.now, application: nil)!, to: id, as: token)
+        await a.expect("马上报告") { $0.deliveries.last?.phase == .failed(.closed) }
+        expectEqual(phases(a, token), [.failed(.closed)])
+        expectTrue(b.now.received.isEmpty)
+    }
+
+    /// 同一份文件正在自动同步：不传两遍，也照样报告结果。之后对方又复制了别的，传完只进历史。
+    private static func deliveryJoinsTheRunningTransfer() async throws {
+        let (a, b) = (try SyncTestDevice("甲") { $0.sharesAddresses = false }, try SyncTestDevice("乙") { $0.sharesAddresses = false })
+        let source = try temporaryFolder()
+        defer {
+            [a, b].forEach { $0.shutDown() }
+            try? FileManager.default.removeItem(at: source)
+        }
+        await a.createSpace()
+        let cable = try await SyncTestCable(to: a.endpoint)
+        defer { cable.close() }
+        try b.engine.joinSpace(recoveryCode: a.engine.recoveryCode!)
+        b.engine.connect(to: cable.endpoint)
+        await expectConnected([a, b])
+        await expectSettled([a, b])
+        cable.slowDown(to: 4 << 20)
+        let file = source.appendingPathComponent("正在同步.bin")
+        let content = try write(8 << 20, to: file)
+        let clip = SyncClipContent(kind: .files, files: [file])
+        try await a.copy(clip)
+        await b.expect("自动同步已经开始") { $0.transfers.last.map { $0.completed > 0 } ?? false }
+        let token = try a.deliver(clip, to: b)
+        await b.expect("算作指定发来的") { $0.transfers.last?.isDirect == true }
+        let newer = try await b.copy("乙自己又复制了一段")
+        await expectDelivered(token, from: a)
+        await b.expect("收到一份") { $0.received.count == 1 }
+        expectEqual(b.now.received[0].isDirect, true)
+        expectEqual(b.now.clipboard, newer, "不盖掉更新的复制")
+        expectTrue(cable.carried < content.count * 3 / 2, "同一份内容不传两遍")
+    }
 
     /// 走真实的网卡和 Bonjour，只靠自动发现找到彼此。需要「本地网络」权限，所以不在日常测试里：`--sync-discovery`。
     static func devicesFindEachOtherOnTheLocalNetwork() async throws {

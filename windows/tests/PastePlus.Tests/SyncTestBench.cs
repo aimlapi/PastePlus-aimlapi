@@ -136,9 +136,9 @@ internal sealed class SyncTestDevice : IDisposable
     public sealed record Snapshot(
         SyncStatus Status, SyncPairingState Pairing, string? Clipboard,
         ImmutableList<SyncIncomingClip> Received, ImmutableList<SyncEvent.Offered> Offers, ImmutableList<SyncTimestamp> Withdrawn,
-        ImmutableList<SyncTransferStatus> Transfers, ImmutableList<SyncEvent.Notice> Notices, IReadOnlyList<SyncNearbyDevice> Nearby)
+        ImmutableList<SyncTransferStatus> Transfers, ImmutableList<SyncDeliveryStatus> Deliveries, ImmutableList<SyncEvent.Notice> Notices, IReadOnlyList<SyncNearbyDevice> Nearby)
     {
-        public static readonly Snapshot Empty = new(SyncStatus.Empty, new SyncPairingState.Idle(), null, [], [], [], [], [], []);
+        public static readonly Snapshot Empty = new(SyncStatus.Empty, new SyncPairingState.Idle(), null, [], [], [], [], [], [], []);
 
         /// <summary>名单里叫这个名字的设备。</summary>
         public SyncDeviceStatus? Device(string name) => Status.Devices.FirstOrDefault(device => device.Name == name);
@@ -227,6 +227,7 @@ internal sealed class SyncTestDevice : IDisposable
                 SyncEvent.Offered offer => now with { Offers = now.Offers.Add(offer) },
                 SyncEvent.OfferWithdrawn(var id) => now with { Withdrawn = now.Withdrawn.Add(id) },
                 SyncEvent.TransferChanged(var transfer) => now with { Transfers = now.Transfers.Add(transfer) },
+                SyncEvent.DeliveryChanged(var delivery) => now with { Deliveries = now.Deliveries.Add(delivery) },
                 SyncEvent.NearbyChanged(var devices) => now with { Nearby = devices },
                 SyncEvent.ClipReceived(var clip) => now with { Received = now.Received.Add(clip), Clipboard = isCurrent ? clip.Fingerprint : now.Clipboard },
                 _ => now,
@@ -295,6 +296,17 @@ internal sealed class SyncTestDevice : IDisposable
         // 先后按毫秒比较。真实的人不可能在一毫秒内换一台电脑再复制一次。
         await Task.Delay(2);
         return (clip.Fingerprint, publication);
+    }
+
+    /// <summary>从历史里选一份内容，指定发给另一台设备。本机的剪贴板不变。</summary>
+    /// <param name="prepared">读完文件清单、发送之前要做的事。</param>
+    public Guid Deliver(SyncClipContent content, SyncTestDevice other, Action<SyncLocalClip>? prepared = null)
+    {
+        var clip = SyncLocalClip.Prepare(content, SyncPresence.Acting, SyncClock.Now, "测试应用", image => SyncFingerprint.Pixels(30, 20, image.Data))!;
+        prepared?.Invoke(clip);
+        var token = Guid.NewGuid();
+        Engine.Deliver(clip, other.Id, token);
+        return token;
     }
 
     public Task<string> CopyAsync(string text) => CopyAsync(new SyncClipContent { Kind = SyncClipKind.Text, Text = text });

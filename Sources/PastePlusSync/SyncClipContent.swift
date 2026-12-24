@@ -124,4 +124,6 @@ public struct SyncIncomingClip: Sendable {
     public let origin: SyncClipOrigin
     /// 由用户点了「接收」才传的大内容。
     public let wasRequested: Bool
+    /// 另一台设备上的人指定发到这里来的。
+    public let isDirect: Bool
 }

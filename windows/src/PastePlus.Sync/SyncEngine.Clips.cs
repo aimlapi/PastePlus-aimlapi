@@ -108,6 +108,9 @@ internal sealed class SyncTransfer(SyncClipEvent clip, SyncClipDraft draft, stri
     /// <summary>由用户点了「接收」。</summary>
     public bool IsRequested { get; } = isRequested;
 
+    /// <summary>对方指定发来的编号，每一个都要回报结果。平时的同步是空的。</summary>
+    public List<SyncTimestamp> Directs { get; } = [];
+
     public SyncTransferStatus Status { get; set; } = new(
         clip.Id, origin, draft.Summary, Completed: 0, BytesPerSecond: null, SyncTransferPhase.Running, Failure: null, isRequested);
 
@@ -143,6 +146,7 @@ internal sealed class SyncTransfer(SyncClipEvent clip, SyncClipDraft draft, stri
     public SyncDelayedAction? Fallback { get; set; }
     public bool IsOver { get; set; }
     public double ReportedAt { get; set; }
+    public double ToldAt { get; set; }
 }
 
 public sealed partial class SyncEngine
@@ -196,7 +200,7 @@ public sealed partial class SyncEngine
     private int InlineBudget => Configuration.InlineBudget
         ?? (MainLinks().Exists(link => SyncAddress.Kind(link.RemoteHost ?? "") == SyncNetworkKind.Overlay) ? 12 << 10 : SyncProtocol.InlineBudget);
 
-    private SyncOutgoingStore.Entry Pack(SyncLocalClip clip, SyncTimestamp id)
+    private SyncOutgoingStore.Entry Pack(SyncLocalClip clip, SyncTimestamp id, bool isDirect = false)
     {
         var budget = InlineBudget;
         List<SyncRepresentation> representations = [];
@@ -226,7 +230,7 @@ public sealed partial class SyncEngine
         if (content.Kind != SyncClipKind.Image) Add(content.Image?.Type, content.Image?.Data);
         Add(SyncFormat.Native, content.Native);
         return new SyncOutgoingStore.Entry(
-            new SyncClipEvent(id, clip.Fingerprint, representations, new SyncClipSource(clip.Application)), body.ToArray(), SyncClock.Now, blobs,
+            new SyncClipEvent(id, clip.Fingerprint, representations, new SyncClipSource(clip.Application), isDirect ? true : null), body.ToArray(), SyncClock.Now, blobs,
             takers: _peers.Values.Where(peer => peer.Main is not null).Select(peer => peer.Id));
 
         static byte[]? Utf8(string? text) => text is null ? null : Encoding.UTF8.GetBytes(text);
@@ -256,7 +260,7 @@ public sealed partial class SyncEngine
 
     private void Serve(SyncFetch fetch, SyncLink link)
     {
-        if (_outgoing.Blob(fetch.Blob) is not { } blob || fetch.Index < 0 || fetch.Index >= blob.Reference.ChunkCount)
+        if ((_outgoing.Blob(fetch.Blob) ?? DeliveredBlob(fetch.Blob)) is not { } blob || fetch.Index < 0 || fetch.Index >= blob.Reference.ChunkCount)
         {
             link.SendMissingChunk(fetch.Blob, fetch.Index);
             return;
@@ -281,6 +285,7 @@ public sealed partial class SyncEngine
     private void ExpireOutgoing(double now)
     {
         _outgoing.Expire(now);
+        ExpireDeliveries(now);
         foreach (var id in _offers.Where(offer => now - offer.Value.OfferedAt > CatchUpWindow).Select(offer => offer.Key).ToList()) WithdrawOffer(id);
         foreach (var transfer in _transfers.Values.Where(transfer => now - transfer.WaitingSince > Configuration.Timing.TransferPatience).ToList())
         {
@@ -296,6 +301,11 @@ public sealed partial class SyncEngine
         var clip = message.Event;
         if (clip.Id.Device != id) return;
         Send(new SyncAck(clip.Id), link);
+        if (clip.Direct == true)
+        {
+            ReceiveDirect(message, id, link);
+            return;
+        }
         if (!_preferences.Receives)
         {
             Log($"ignored a copy from {id}: receiving is off");
@@ -642,7 +652,8 @@ public sealed partial class SyncEngine
         _transfers.Remove(transfer.Event.Id);
         _policy.DidArrive(transfer.Event.Fingerprint, SyncClock.Now);
         Emit(new SyncEvent.ClipReceived(new SyncIncomingClip(
-            transfer.Event.Id, transfer.Event.Fingerprint, content, OriginOf(transfer.Event), transfer.IsRequested)));
+            transfer.Event.Id, transfer.Event.Fingerprint, content, OriginOf(transfer.Event), transfer.IsRequested, transfer.Directs.Count > 0)));
+        Conclude(transfer.Directs, transfer.PeerId, SyncDirectState.Done);
         if (transfer.Jobs.Count == 0) return;
         var isEarly = transfer.Job is not null;
         Report(transfer, SyncTransferPhase.Finished);
@@ -696,6 +707,7 @@ public sealed partial class SyncEngine
         _transfers.Remove(transfer.Event.Id);
         Discard(transfer.Jobs);
         Report(transfer, phase, failure);
+        Conclude(transfer.Directs, transfer.PeerId, phase == SyncTransferPhase.Failed ? SyncDirectState.Failed : SyncDirectState.Cancelled, failure);
         if (transfer.Draft.TransferSize > 0)
         {
             Log($"stopped receiving from {transfer.PeerId} at {transfer.Status.Completed} of {transfer.Draft.TransferSize} bytes: {phase} {failure}");
@@ -719,14 +731,17 @@ public sealed partial class SyncEngine
     }
 
     /// <summary>进度每秒最多报 10 次，状态变化立即报。</summary>
-    private void Report(SyncTransfer transfer, SyncTransferPhase phase, SyncError? failure = null)
+    private void Report(SyncTransfer transfer, SyncTransferPhase phase, SyncError? failure = null, bool isForced = false)
     {
         var now = SyncClock.Now;
-        if (phase == transfer.Status.Phase && now - transfer.ReportedAt < 0.1) return;
+        if (!isForced && phase == transfer.Status.Phase && now - transfer.ReportedAt < 0.1) return;
         var speed = phase == SyncTransferPhase.Running ? transfer.Pace.BytesPerSecond(now) : null;
         transfer.Status = transfer.Status with { Phase = phase, Failure = failure, BytesPerSecond = speed };
         transfer.ReportedAt = now;
         Emit(new SyncEvent.TransferChanged(transfer.Status));
+        if (phase != SyncTransferPhase.Running || (!isForced && now - transfer.ToldAt < 0.25)) return;
+        transfer.ToldAt = now;
+        TellSender(transfer);
     }
 
     // MARK: 清理

@@ -82,6 +82,9 @@ async Task RunAsync(JsonObject command)
         case "accept": engine!.AcceptOffer(SyncTimestamp.Parse(Text("id")!)!.Value); break;
         case "cancel": engine!.CancelTransfer(SyncTimestamp.Parse(Text("id")!)!.Value); break;
         case "copy": await CopyAsync(); break;
+        case "deliver": engine!.Deliver(Prepare(), Text("to")!, Guid.Parse(Text("token")!)); break;
+        case "cancelDelivery": engine!.CancelDelivery(Guid.Parse(Text("token")!)); break;
+        case "receives": engine!.Update(new SyncPreferences(Receives: command["on"]!.GetValue<bool>())); break;
         case "usage":
             Send("usage", new() { ["links"] = engine!.OpenLinkCount, ["memory"] = Environment.WorkingSet, ["collections"] = GC.CollectionCount(2) });
             break;
@@ -94,6 +97,12 @@ async Task RunAsync(JsonObject command)
 
     async Task CopyAsync()
     {
+        var clip = Prepare();
+        Send("copied", new() { ["fingerprint"] = clip.Fingerprint, ["isSent"] = (await engine!.PublishAsync(clip)).IsSent });
+    }
+
+    SyncLocalClip Prepare()
+    {
         var files = command["files"]?.AsArray().Select(item => item!.GetValue<string>()).ToList() ?? [];
         var content = new SyncClipContent
         {
@@ -103,8 +112,7 @@ async Task RunAsync(JsonObject command)
             Files = files,
         };
         // 解码图片要靠 Windows 自带的组件，这里由测试程序给出指纹。
-        var clip = SyncLocalClip.Prepare(content, SyncPresence.Acting, SyncClock.Now, "测试应用", _ => Text("fingerprint"))!;
-        Send("copied", new() { ["fingerprint"] = clip.Fingerprint, ["isSent"] = (await engine!.PublishAsync(clip)).IsSent });
+        return SyncLocalClip.Prepare(content, SyncPresence.Acting, SyncClock.Now, "测试应用", _ => Text("fingerprint"))!;
     }
 }
 
@@ -129,14 +137,14 @@ async Task ReadAsync(SyncEngine from)
                     ["devices"] = new JsonArray([.. status.Devices.Select(device => new JsonObject
                     {
                         ["id"] = device.Id, ["name"] = device.Name, ["platform"] = device.Platform.ToString(),
-                        ["color"] = device.Color, ["isConnected"] = device.IsConnected,
+                        ["color"] = device.Color, ["isConnected"] = device.IsConnected, ["direct"] = device.Direct.ToString(),
                     })]),
                 });
                 break;
             case SyncEvent.ClipReceived(var clip):
                 Send("clip", new()
                 {
-                    ["id"] = clip.Id.ToString(), ["fingerprint"] = clip.Fingerprint, ["isCurrent"] = await from.IsCurrentAsync(clip.Id),
+                    ["id"] = clip.Id.ToString(), ["fingerprint"] = clip.Fingerprint, ["isCurrent"] = await from.IsCurrentAsync(clip.Id), ["isDirect"] = clip.IsDirect,
                     ["name"] = clip.Origin.DeviceName, ["application"] = clip.Origin.Application, ["applicationID"] = clip.Origin.ApplicationId,
                     ["kind"] = clip.Content.Kind.ToString().ToLowerInvariant(), ["text"] = clip.Content.Text, ["url"] = clip.Content.Url,
                     ["html"] = Base64(clip.Content.Html), ["rtf"] = Base64(clip.Content.Rtf), ["native"] = Base64(clip.Content.Native),
@@ -149,6 +157,13 @@ async Task ReadAsync(SyncEngine from)
                 break;
             case SyncEvent.TransferChanged(var transfer):
                 Send("transfer", new() { ["id"] = transfer.Id.ToString(), ["phase"] = transfer.Phase.ToString(), ["completed"] = transfer.Completed });
+                break;
+            case SyncEvent.DeliveryChanged(var delivery):
+                Send("delivery", new()
+                {
+                    ["id"] = delivery.Id.ToString(), ["phase"] = delivery.Phase.ToString(), ["completed"] = delivery.Completed,
+                    ["size"] = delivery.Total, ["reason"] = delivery.Failure?.ToString(),
+                });
                 break;
             case SyncEvent.PairingChanged(var state):
                 Send("pairing", new()

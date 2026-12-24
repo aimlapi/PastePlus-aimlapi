@@ -22,6 +22,7 @@ namespace PastePlus.Sync;
 [JsonSerializable(typeof(SyncClipEvent))]
 [JsonSerializable(typeof(SyncFetch))]
 [JsonSerializable(typeof(SyncRekey))]
+[JsonSerializable(typeof(SyncDirectReport))]
 [JsonSerializable(typeof(SyncPairingMessage))]
 [JsonSerializable(typeof(SyncState))]
 [JsonSerializable(typeof(SyncSecrets))]

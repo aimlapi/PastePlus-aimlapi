@@ -139,6 +139,25 @@ package struct SyncRelayPolicy: Sendable {
         note(fingerprint, now)
     }
 
+    /// 指定发给一台设备。不算本机的新复制，但要记着见过：别的工具把它从那台设备搬回来时，不能再发给所有设备。
+    package mutating func startDelivery(_ fingerprint: String, now: TimeInterval, wallMillis: Int64) -> SyncTimestamp {
+        let id = SyncTimestamp.next(after: latest, nowMillis: wallMillis, device: device)
+        latest = id
+        remember(id)
+        note(fingerprint, now)
+        return id
+    }
+
+    /// 对方收全了，搬运工具从这时起才看得到它。
+    package mutating func didDeliver(_ fingerprint: String, now: TimeInterval) { note(fingerprint, now) }
+
+    /// 另一台设备指定发来的：不比较先后，一律算最新的。
+    package mutating func acceptDelivery(_ id: SyncTimestamp, _ fingerprint: String, now: TimeInterval) {
+        remember(id)
+        observe(id)
+        share(id, fingerprint, now)
+    }
+
     /// 得知其他设备见过的时刻。即使不接收它的内容也要跟上，否则时钟较慢的一方后复制的会被当成旧的。
     package mutating func observe(_ id: SyncTimestamp) { latest = max(latest ?? id, id) }
 

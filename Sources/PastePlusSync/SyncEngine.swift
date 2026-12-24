@@ -93,6 +93,10 @@ public final class SyncEngine: @unchecked Sendable {
     var outgoing = SyncOutgoingStore()
     var transfers: [SyncTimestamp: SyncTransfer] = [:]
     var offers: [SyncTimestamp: SyncPendingOffer] = [:]
+    /// 指定发给某一台设备、还没有结果的内容。
+    var deliveries: [SyncTimestamp: SyncDelivery] = [:]
+    /// 别的设备指定发来的内容最后怎么样了。对方没听到时会再问。
+    var directOutcomes: [SyncDirectReport] = []
     /// 当前内容如果是其他设备复制的，这里记着是哪一次。
     var currentArrival: SyncClipEvent?
     /// 本机剪贴板上最近一次出现的内容。文件不记：别的工具搬来的可能只是个空壳。
@@ -139,7 +143,11 @@ public final class SyncEngine: @unchecked Sendable {
     }
 
     public func update(preferences: SyncPreferences) {
-        queue.async { self.preferences = preferences }
+        queue.async {
+            let isNews = self.preferences.receives != preferences.receives
+            self.preferences = preferences
+            if isNews { self.broadcastInfo() }
+        }
     }
 
     /// 在这台设备上新建同步空间。
@@ -359,6 +367,7 @@ public final class SyncEngine: @unchecked Sendable {
         peers[id]?.close()
         peers[id] = nil
         for transfer in Array(transfers.values) where transfer.peerID == id { cancel(transfer) }
+        failDeliveries(to: id)
         for (offer, pending) in offers where pending.peerID == id { withdrawOffer(offer) }
     }
 
@@ -406,7 +415,8 @@ public final class SyncEngine: @unchecked Sendable {
             SyncDeviceStatus(
                 id: record.id, name: record.name, color: colors[record.id] ?? 0, platform: record.platform,
                 connection: connection(to: record.id),
-                lastSeen: vault.state.lastSeen[record.id].map { Date(timeIntervalSince1970: Double($0) / 1000) }
+                lastSeen: vault.state.lastSeen[record.id].map { Date(timeIntervalSince1970: Double($0) / 1000) },
+                direct: peers[record.id]?.direct ?? .unknown
             )
         }
         guard status != lastStatus else { return }
@@ -456,6 +466,7 @@ public final class SyncEngine: @unchecked Sendable {
         housekeeping?.cancel()
         housekeeping = nil
         for transfer in Array(transfers.values) { cancel(transfer) }
+        cancelDeliveries()
         for id in Array(offers.keys) { withdrawOffer(id) }
         for peer in peers.values {
             if let reason, let link = peer.main { reject(link, reason) }
@@ -537,6 +548,9 @@ final class SyncPeer: @unchecked Sendable {
     var saidGoodbye = false
     /// 没有连接，或者现有的连接问了还没有回音。
     var needsDial: Bool { main?.isAwaitingPong ?? true }
+    var direct = SyncDeviceStatus.Direct.unknown
+    /// 它断开的时候取消的，等连上再告诉它。
+    var cancelled: [SyncTimestamp] = []
     /// 自动发现得到的位置，按服务名区分。
     var services: [String: NWEndpoint] = [:]
 

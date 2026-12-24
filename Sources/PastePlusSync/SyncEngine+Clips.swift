@@ -130,6 +130,8 @@ final class SyncTransfer: @unchecked Sendable {
     let peerID: String
     let isRequested: Bool
     var status: SyncTransferStatus
+    /// 对方指定发来的编号，每一个都要回报结果。平时的同步是空的。
+    var directs: [SyncTimestamp] = []
     /// 开始等待对方上线的时间。
     var waitingSince: TimeInterval?
 
@@ -147,6 +149,7 @@ final class SyncTransfer: @unchecked Sendable {
     fileprivate var fallback: DispatchWorkItem?
     fileprivate var isOver = false
     fileprivate var reportedAt: TimeInterval = 0
+    fileprivate var toldAt: TimeInterval = 0
 
     init(event: SyncClipEvent, draft: SyncClipDraft, peerID: String, origin: SyncClipOrigin, isRequested: Bool) {
         self.event = event
@@ -209,7 +212,7 @@ extension SyncEngine {
         return .init(isSent: true, origin: origin)
     }
 
-    private func origin(of event: SyncClipEvent) -> SyncClipOrigin {
+    func origin(of event: SyncClipEvent) -> SyncClipOrigin {
         SyncClipOrigin(
             deviceID: event.id.device, deviceName: name(of: event.id.device), application: event.source.app, applicationID: event.source.id
         )
@@ -222,7 +225,7 @@ extension SyncEngine {
         return isRemote ? 12 << 10 : SyncProtocol.inlineBudget
     }
 
-    private func entry(for clip: SyncLocalClip, id: SyncTimestamp) -> SyncOutgoingStore.Entry {
+    func entry(for clip: SyncLocalClip, id: SyncTimestamp, isDirect: Bool = false) -> SyncOutgoingStore.Entry {
         let inlineBudget = inlineBudget
         typealias Format = SyncRepresentation.Format
         var representations: [SyncRepresentation] = []
@@ -260,7 +263,7 @@ extension SyncEngine {
         add(Format.native(.mac), content.native)
         let event = SyncClipEvent(
             id: id, fingerprint: clip.fingerprint, representations: representations,
-            source: .init(app: clip.application, id: clip.applicationID)
+            source: .init(app: clip.application, id: clip.applicationID), direct: isDirect ? true : nil
         )
         return .init(
             event: event, body: body, sentAt: SyncClock.now, blobs: blobs.map { ($0.0, $0.1) },
@@ -276,7 +279,7 @@ extension SyncEngine {
     }
 
     func serve(_ fetch: SyncFetch, on link: SyncLink) {
-        guard let blob = outgoing.blob(fetch.blob), fetch.index >= 0, fetch.index < blob.reference.chunkCount else {
+        guard let blob = outgoing.blob(fetch.blob) ?? deliveredBlob(fetch.blob), fetch.index >= 0, fetch.index < blob.reference.chunkCount else {
             return link.send(chunk: nil, blob: fetch.blob, index: fetch.index)
         }
         let (reference, source) = blob
@@ -292,6 +295,7 @@ extension SyncEngine {
 
     func expireOutgoing(now: TimeInterval) {
         outgoing.expire(now: now)
+        expireDeliveries(now: now)
         for (id, offer) in offers where now - offer.offeredAt > Self.catchUpWindow { withdrawOffer(id) }
         for transfer in Array(transfers.values) {
             if let since = transfer.waitingSince, now - since > configuration.timing.transferPatience { fail(transfer, SyncError.timedOut) }
@@ -304,6 +308,7 @@ extension SyncEngine {
         // 只接受最初复制的那台设备自己发来的。
         guard event.id.device == id else { return }
         send(.ack(event.id), on: link)
+        if event.direct == true { return receiveDirect(event, body: body, from: id, on: link) }
         guard preferences.receives else {
             log("ignored a copy from \(id): receiving is off")
             return policy.observe(event.id)
@@ -394,7 +399,7 @@ extension SyncEngine {
     /// 收到的文件放在这里，剪贴板和历史引用的就是它们。
     public var receivedDirectory: URL { configuration.directory.appendingPathComponent("Received", isDirectory: true) }
 
-    private func begin(_ transfer: SyncTransfer) {
+    func begin(_ transfer: SyncTransfer) {
         transfers[transfer.event.id] = transfer
         if transfer.draft.transferSize > 0 { log("receiving \(transfer.draft.transferSize) bytes from \(transfer.peerID)") }
         let stamp = Self.folderName(for: transfer.event)
@@ -614,7 +619,7 @@ extension SyncEngine {
         }
     }
 
-    private func deliver(_ content: SyncClipContent, _ transfer: SyncTransfer) {
+    func deliver(_ content: SyncClipContent, _ transfer: SyncTransfer) {
         guard !transfer.isOver else { return }
         transfer.isOver = true
         transfer.fallback?.cancel()
@@ -622,8 +627,9 @@ extension SyncEngine {
         policy.didArrive(transfer.event.fingerprint, now: SyncClock.now)
         emitter.yield(.clip(SyncIncomingClip(
             id: transfer.event.id, fingerprint: transfer.event.fingerprint, content: content,
-            origin: origin(of: transfer.event), wasRequested: transfer.isRequested
+            origin: origin(of: transfer.event), wasRequested: transfer.isRequested, isDirect: !transfer.directs.isEmpty
         )))
+        conclude(transfer, .done)
         guard !transfer.jobs.isEmpty else { return }
         let isEarly = transfer.blob != nil
         report(transfer, .finished)
@@ -651,6 +657,7 @@ extension SyncEngine {
         let sinks = transfer.jobs.map(\.sink)
         files.async { sinks.forEach { $0.discard() } }
         report(transfer, phase)
+        if case let .failed(error) = phase { conclude(transfer, .failed, error: error) } else { conclude(transfer, .cancelled) }
         if transfer.draft.transferSize > 0 {
             log("stopped receiving from \(transfer.peerID) at \(transfer.status.completed) of \(transfer.draft.transferSize) bytes: \(phase)")
         }
@@ -671,13 +678,16 @@ extension SyncEngine {
     }
 
     /// 进度每秒最多报 10 次，状态变化立即报。
-    func report(_ transfer: SyncTransfer, _ phase: SyncTransferStatus.Phase) {
+    func report(_ transfer: SyncTransfer, _ phase: SyncTransferStatus.Phase, isForced: Bool = false) {
         let now = SyncClock.now
-        guard phase != transfer.status.phase || now - transfer.reportedAt >= 0.1 else { return }
+        guard isForced || phase != transfer.status.phase || now - transfer.reportedAt >= 0.1 else { return }
         transfer.status.phase = phase
         transfer.status.bytesPerSecond = phase == .running ? transfer.pace.bytesPerSecond(at: now) : nil
         transfer.reportedAt = now
         emitter.yield(.transfer(transfer.status))
+        guard phase == .running, isForced || now - transfer.toldAt >= 0.25 else { return }
+        transfer.toldAt = now
+        tellSender(of: transfer)
     }
 
     /// 上次没传完就退出时留下的临时文件。

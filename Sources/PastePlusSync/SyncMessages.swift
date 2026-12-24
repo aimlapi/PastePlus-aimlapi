@@ -3,7 +3,7 @@ import Foundation
 // 信封里的消息。字段名尽量短，两端必须一致；新增字段要允许缺省，旧版本会忽略不认识的字段和类型。
 
 package enum SyncMessageType: String {
-    case hello, info, clip, ack, want, fetch, dial, rekey, bye
+    case hello, info, clip, ack, want, fetch, dial, rekey, bye, direct
 }
 
 private struct SyncMessageTag: Decodable {
@@ -24,6 +24,8 @@ package enum SyncMessage: Sendable {
     case dial
     case rekey(SyncRekey)
     case bye(SyncRejection)
+    /// 指定发给一台设备的内容，两边互相告诉进展。
+    case direct(SyncDirectReport)
     /// 更高版本新增的消息，忽略即可。
     case unknown
 
@@ -51,6 +53,7 @@ package enum SyncMessage: Sendable {
         case .dial: (try SyncJSON.encode(Tagged(type: .dial, value: Empty())), Data())
         case let .rekey(value): (try SyncJSON.encode(Tagged(type: .rekey, value: value)), Data())
         case let .bye(reason): (try SyncJSON.encode(Tagged(type: .bye, value: Bye(reason: reason.rawValue))), Data())
+        case let .direct(value): (try SyncJSON.encode(Tagged(type: .direct, value: value)), Data())
         case .unknown: throw SyncError.malformed
         }
     }
@@ -72,6 +75,7 @@ package enum SyncMessage: Sendable {
         case .bye:
             let reason = try SyncJSON.decode(Bye.self, from: meta).reason
             self = .bye(SyncRejection(rawValue: reason) ?? .stopped)
+        case .direct: self = .direct(try SyncJSON.decode(SyncDirectReport.self, from: meta))
         }
     }
 }
@@ -120,12 +124,15 @@ package struct SyncInfo: Codable, Equatable, Sendable {
     package var clock: SyncTimestamp?
     /// 本机自己最近的一次复制，只在它仍是当前共享内容时才带上。
     package var latest: Latest?
+    /// 本机现在愿不愿意接收。没有这一项的是早期版本，还不认识「指定发给一台设备」。
+    package var receives: Bool?
 
-    package init(devices: [SyncDeviceRecord], removed: [String], clock: SyncTimestamp?, latest: Latest?) {
+    package init(devices: [SyncDeviceRecord], removed: [String], clock: SyncTimestamp?, latest: Latest?, receives: Bool? = nil) {
         self.devices = devices
         self.removed = removed
         self.clock = clock
         self.latest = latest
+        self.receives = receives
     }
 }
 
@@ -226,17 +233,52 @@ package struct SyncClipEvent: Codable, Equatable, Sendable {
     package var fingerprint: String
     package var representations: [SyncRepresentation]
     package var source: Source
+    /// 用户指定发给这台设备的。没有这一项就是平时的同步。
+    package var direct: Bool?
 
-    package init(id: SyncTimestamp, fingerprint: String, representations: [SyncRepresentation], source: Source) {
+    package init(id: SyncTimestamp, fingerprint: String, representations: [SyncRepresentation], source: Source, direct: Bool? = nil) {
         self.id = id
         self.fingerprint = fingerprint
         self.representations = representations
         self.source = source
+        self.direct = direct
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, fingerprint = "fp", representations = "reps", source = "src"
+        case id, fingerprint = "fp", representations = "reps", source = "src", direct
     }
+}
+
+/// 指定发给一台设备的内容现在怎么样了。发送的一方只会说「不发了」，其余都由接收的一方说。
+package struct SyncDirectReport: Codable, Equatable, Sendable {
+    package enum State: String, Sendable {
+        case running, done
+        /// 关着接收。
+        case declined
+        case cancelled, failed
+    }
+
+    package var id: SyncTimestamp
+    private var stateName: String
+    /// 已经收到多少字节。
+    package var received: Int64?
+    private var reason: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, stateName = "state", received = "got", reason
+    }
+
+    package init(id: SyncTimestamp, state: State, received: Int64? = nil, error: SyncError? = nil) {
+        (self.id, stateName, self.received) = (id, state.rawValue, received)
+        reason = error.map { Self.reasons[$0] ?? "malformed" }
+    }
+
+    /// 更高版本新增的状态是 nil，忽略即可。
+    package var state: State? { State(rawValue: stateName) }
+
+    package var error: SyncError { Self.reasons.first { $0.value == reason }?.key ?? .malformed }
+
+    private static let reasons: [SyncError: String] = [.diskFull: "diskFull", .sourceUnavailable: "source", .timedOut: "timedOut"]
 }
 
 package struct SyncRepresentation: Codable, Equatable, Sendable {

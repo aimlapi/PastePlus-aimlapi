@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 /// 跨设备同步的错误。界面按类型给出说明，日志只写类型，不写内容。
-public enum SyncError: Error, Equatable, Sendable {
+public enum SyncError: Error, Hashable, Sendable {
     /// 格式不对或被截断。
     case malformed
     /// 解不开：钥匙不对，或内容被改过。

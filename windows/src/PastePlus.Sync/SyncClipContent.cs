@@ -87,8 +87,9 @@ public sealed record SyncClipOrigin(string DeviceId, string DeviceName, string? 
 
 /// <summary>从其他设备收到、已经完整的一次复制。</summary>
 /// <param name="WasRequested">由用户点了「接收」才传的大内容。</param>
+/// <param name="IsDirect">另一台设备上的人指定发到这里来的。</param>
 public sealed record SyncIncomingClip(
-    SyncTimestamp Id, string Fingerprint, SyncClipContent Content, SyncClipOrigin Origin, bool WasRequested);
+    SyncTimestamp Id, string Fingerprint, SyncClipContent Content, SyncClipOrigin Origin, bool WasRequested, bool IsDirect = false);
 
 public static class SyncClock
 {

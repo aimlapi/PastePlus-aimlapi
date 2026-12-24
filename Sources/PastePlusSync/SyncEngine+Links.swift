@@ -332,6 +332,7 @@ extension SyncEngine {
         saveSoon()
         emitStatus()
         resumeTransfers(from: id)
+        resumeDeliveries(to: id, on: link)
     }
 
     private func didClose(_ link: SyncLink, _ reason: SyncError) {
@@ -346,6 +347,7 @@ extension SyncEngine {
             vault.state.lastSeen[id] = SyncClock.wallMillis
             saveSoon()
             emitStatus()
+            pauseDeliveries(to: id)
             // 编号较小的一方先拨，另一方稍等，减少同时拨通两条的情况。
             scheduleDial(id, after: peer.saidGoodbye ? retryDelay(for: peer) : vault.identity.id < id ? 0.1 : 0.6)
         } else if link.isInitiator, link.purpose == .main, peer.main == nil, peer.attempt == nil, isRunning {
@@ -429,6 +431,7 @@ extension SyncEngine {
         case let .want(event): resend(event, on: link)
         case let .fetch(fetch): serve(fetch, on: link)
         case .dial: openBulk(to: id)
+        case let .direct(report): receive(report, from: id)
         case .hello, .rekey, .bye, .unknown: break
         }
     }
@@ -437,7 +440,8 @@ extension SyncEngine {
 
     func sendInfo(on link: SyncLink) {
         send(.info(SyncInfo(
-            devices: [selfRecord] + vault.state.devices, removed: vault.state.removed, clock: policy.latest, latest: outgoing.latestInfo(policy)
+            devices: [selfRecord] + vault.state.devices, removed: vault.state.removed, clock: policy.latest, latest: outgoing.latestInfo(policy),
+            receives: preferences.receives
         )), on: link)
     }
 
@@ -450,10 +454,12 @@ extension SyncEngine {
             return link.close(.authenticationFailed)
         }
         if let clock = info.clock { policy.observe(clock) }
+        peer(id).direct = info.receives.map { $0 ? .ready : .off } ?? .outdated
         merge(devices: info.devices, removed: info.removed, from: id)
         if vault.state.reachable[id] == nil, let host = link.lastingHost, let port = own.addresses.first?.port {
             vault.state.reachable[id] = SyncEndpoint(host: host, port: port)
         }
+        emitStatus()
         // 断线期间对方有新的复制，而且还不算久，就要过来。本机加入之前复制的不要：只同步新内容，不传以前的。
         if let latest = info.latest, preferences.receives, latest.id.device == id,
            latest.age >= 0, Double(latest.age) <= Self.catchUpWindow * 1000,

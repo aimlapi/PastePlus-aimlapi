@@ -35,6 +35,17 @@ public struct SyncDeviceStatus: Sendable, Equatable, Identifiable {
         }
     }
 
+    /// 能不能指定发给它。
+    public enum Direct: Sendable, Equatable {
+        /// 还没有连上，不知道。
+        case unknown
+        case ready
+        /// 那台设备关了接收。
+        case off
+        /// 那台设备的版本太旧，不认识。
+        case outdated
+    }
+
     public let id: String
     public var name: String
     /// 颜色的编号。没有选过的，是自动分到的那一种。
@@ -42,6 +53,10 @@ public struct SyncDeviceStatus: Sendable, Equatable, Identifiable {
     public var platform: SyncPlatform
     public var connection: Connection
     public var lastSeen: Date?
+    public var direct = Direct.unknown
+
+    /// 现在就能发给它。
+    public var takesDeliveries: Bool { connection.isConnected && direct == .ready }
 }
 
 /// 需要用户处理的问题，一直显示到解决为止。
@@ -120,6 +135,38 @@ public struct SyncTransferStatus: Sendable, Equatable, Identifiable {
     public var phase: Phase
     /// 由用户点了「接收」。
     public let isRequested: Bool
+    /// 另一台设备上的人指定发到这里来的。
+    public var isDirect = false
+}
+
+/// 指定发给一台设备的内容，现在怎么样了。
+public struct SyncDeliveryStatus: Sendable, Equatable, Identifiable {
+    public enum Phase: Sendable, Equatable {
+        case running
+        /// 对方刚断开，连上后继续。
+        case waiting
+        /// 对方已经收全。
+        case delivered
+        /// 对方关了接收。
+        case declined
+        case cancelled
+        case cancelledByPeer
+        /// `.closed` 是对方不在线，`.sourceUnavailable` 是原文件变了或不在了。
+        case failed(SyncError)
+    }
+
+    /// 发送时由界面层给的编号。
+    public let id: UUID
+    public let deviceID: String
+    /// 要另外传的字节数。很小的内容一次就到，是 0。
+    public var total: Int64 = 0
+    public var completed: Int64 = 0
+    public var bytesPerSecond: Int64?
+    public var phase = Phase.running
+
+    public init(id: UUID, deviceID: String) {
+        (self.id, self.deviceID) = (id, deviceID)
+    }
 }
 
 /// 正在等待配对的设备。
@@ -157,6 +204,7 @@ public enum SyncEvent: Sendable {
     /// 有了更新的复制，或内容已经开始接收，之前的卡片可以收起。
     case offerWithdrawn(SyncTimestamp)
     case transfer(SyncTransferStatus)
+    case delivery(SyncDeliveryStatus)
     case pairing(SyncPairingState)
     case nearby([SyncNearbyDevice])
 }

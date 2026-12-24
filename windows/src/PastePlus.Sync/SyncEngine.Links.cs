@@ -385,6 +385,7 @@ public sealed partial class SyncEngine
         SaveSoon();
         EmitStatus();
         ResumeTransfers(id);
+        ResumeDeliveries(peer, link);
     }
 
     private void DidClose(SyncLink link, SyncError reason)
@@ -399,6 +400,7 @@ public sealed partial class SyncEngine
             Vault.State.LastSeen[id] = SyncClock.WallMillis;
             SaveSoon();
             EmitStatus();
+            PauseDeliveries(id);
             // 编号较小的一方先拨，另一方稍等，减少同时拨通两条的情况。
             ScheduleDial(id, peer.SaidGoodbye ? RetryDelay(peer) : IsLower(Vault.Identity.Id, id) ? 0.1 : 0.6);
         }
@@ -499,13 +501,14 @@ public sealed partial class SyncEngine
             case SyncWant want: Resend(want.Id, link); break;
             case SyncFetch fetch: Serve(fetch, link); break;
             case SyncDial: OpenBulk(id); break;
+            case SyncDirectReport report: Receive(report, id); break;
         }
     }
 
     // MARK: 名单、改名与换钥匙
 
     private void SendInfo(SyncLink link) => Send(
-        new SyncInfo([SelfRecord, .. Vault.State.Devices], Vault.State.Removed, _policy.Latest, _outgoing.LatestInfo(_policy)), link);
+        new SyncInfo([SelfRecord, .. Vault.State.Devices], Vault.State.Removed, _policy.Latest, _outgoing.LatestInfo(_policy), _preferences.Receives), link);
 
     private void BroadcastInfo(string? except = null)
     {
@@ -521,11 +524,18 @@ public sealed partial class SyncEngine
             return;
         }
         if (info.Clock is { } clock) _policy.Observe(clock);
+        Peer(id).Direct = info.Receives switch
+        {
+            true => SyncDirectSupport.Ready,
+            false => SyncDirectSupport.Off,
+            null => SyncDirectSupport.Outdated,
+        };
         Merge(info.Devices, info.Removed, id);
         if (!Vault.State.Reachable.ContainsKey(id) && link.LastingHost is { } host && own.Addresses.Count > 0)
         {
             Vault.State.Reachable[id] = new SyncEndpoint(host, own.Addresses[0].Port);
         }
+        EmitStatus();
         // 断线期间对方有新的复制，而且还不算久，就要过来。本机加入之前复制的不要：只同步新内容，不传以前的。
         if (info.Latest is { Age: >= 0 } latest && _preferences.Receives && latest.Id.Device == id
             && latest.Age <= CatchUpWindow * 1000 && latest.Age <= SyncClock.WallMillis - Vault.State.JoinedAt
