@@ -120,9 +120,13 @@ internal sealed class SyncTestBench : IDisposable
 internal sealed class SyncMemorySecrets : ISyncSecretStore
 {
     private volatile byte[]? _data;
+    private volatile bool _isReadOnly;
+
+    /// <summary>像磁盘写满时一样，读得出来但存不进去。</summary>
+    public bool IsReadOnly { get => _isReadOnly; set => _isReadOnly = value; }
 
     public byte[]? Read() => _data;
-    public void Write(byte[] data) => _data = data;
+    public void Write(byte[] data) => _data = _isReadOnly ? throw new IOException("存不进去") : data;
 }
 
 /// <summary>一台「设备」：真实的引擎加一块假剪贴板，设备之间走本机回环的真实连接。</summary>
@@ -179,6 +183,23 @@ internal sealed class SyncTestDevice : IDisposable
     public string Id => Status.DeviceId;
     public SyncEndpoint Endpoint => new("127.0.0.1", (ushort)(Status.Port ?? 0));
     public string? RecoveryCode => Engine.RecoveryCodeAsync().GetAwaiter().GetResult();
+
+    /// <summary>存盘的名单里已经有这段文字。</summary>
+    public bool HasSaved(string text)
+    {
+        try
+        {
+            // 不妨碍引擎同时替换这个文件。
+            using var file = new FileStream(
+                Path.Combine(Configuration.Directory, "sync-state.json"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(file);
+            return reader.ReadToEnd().Contains(text, StringComparison.Ordinal);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
 
     public bool IsConnectedTo(SyncTestDevice other) =>
         Status.Devices.Any(device => device.Id == other.Id && device.Connection != SyncConnection.Offline);

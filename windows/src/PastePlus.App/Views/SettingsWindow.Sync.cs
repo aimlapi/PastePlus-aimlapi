@@ -340,6 +340,8 @@ public sealed partial class SettingsWindow
             {
                 SyncIssue.Removed => L("这台电脑已被其他设备移出同步。需要的话可以重新加入。", "This computer was removed from sync by another device. You can join again."),
                 SyncIssue.OutdatedCode => L("这个恢复码已经换过了，请在其他设备上查看新的恢复码。", "This recovery code has been replaced. Get the new one from another device."),
+                SyncIssue.CannotSave => L("同步信息没能保存到这台电脑上，正在重试。现在退出 PastePlus 的话，可能要重新加入。",
+                    "Sync details couldn't be saved on this computer. Retrying. If you quit PastePlus now, you may have to join again."),
                 _ => L("无法接受其他设备的连接，正在重试。", "Can't accept connections from other devices. Retrying."),
             });
         }

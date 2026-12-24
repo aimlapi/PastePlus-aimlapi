@@ -407,11 +407,11 @@ public sealed partial class SyncEngine
     private void RenewIdentity()
     {
         foreach (var link in _links.Values.ToList()) link.Close();
-        Persist(Vault.RenewIdentity);
+        Vault.RenewIdentity();
         _policy = new SyncRelayPolicy(Vault.Identity.Id, _policy.Latest, _policy.Remembered);
         Vault.State.JoinedAt = SyncClock.WallMillis;
+        SaveNow();
         _transport.RefreshAdvertisement();
-        SaveSoon();
         EmitStatus();
         Reconnect();
     }
@@ -548,7 +548,7 @@ public sealed partial class SyncEngine
             link.Close(SyncError.Malformed);
             return;
         }
-        Persist(() => Vault.Adopt(key, rekey.Epoch, SyncClock.WallMillis));
+        Vault.Adopt(key, rekey.Epoch, SyncClock.WallMillis);
         // 名单以换钥匙的那台为准。它不认识的设备可能是被移除的设备拿着旧恢复码重新加入的，一律请出去。
         var trusted = rekey.Devices.Select(device => device.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var device in Vault.State.Devices.Where(device => !trusted.Contains(device.Id)).ToList()) Drop(device.Id);
@@ -563,7 +563,7 @@ public sealed partial class SyncEngine
         SendHello(link);
         if (!link.IsRegistered && link.RemoteHello is { } hello) Receive(hello, link);
         DialEveryone();
-        SaveSoon();
+        SaveNow();
         EmitStatus();
     }
 

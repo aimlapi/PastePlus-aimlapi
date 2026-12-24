@@ -39,6 +39,7 @@ public sealed partial class SyncEngine
     private int _nextLinkNumber;
     private SyncDelayedAction? _housekeeping;
     private SyncDelayedAction? _pendingSave;
+    private bool _hasFailedToSave;
     private SyncStatus? _lastStatus;
     private double? _lastCarrierNotice;
     private double? _lastCarrierSighting;
@@ -147,7 +148,8 @@ public sealed partial class SyncEngine
         Vault.State.Devices = [.. devices.Where(device => device.Id != Vault.Identity.Id)];
         Vault.State.Removed = [.. removed];
         _issues.RemoveAll(issue => issue is SyncIssue.Removed or SyncIssue.OutdatedCode);
-        Persist(() => Vault.Adopt(key, epoch, now));
+        Vault.Adopt(key, epoch, now);
+        SaveNow();
         if (_isRunning) _transport.RefreshAdvertisement(); else StartNetwork();
         DialEveryone();
         EmitStatus();
@@ -156,11 +158,12 @@ public sealed partial class SyncEngine
     private void ForgetSpace(SyncRejection? telling)
     {
         StopNetwork(telling);
-        Persist(Vault.Forget);
+        Vault.Forget();
         _policy = new SyncRelayPolicy(Vault.Identity.Id, Vault.State.Latest);
         _manualEndpoints.Clear();
         _outgoing.Clear();
         _issues.RemoveAll(issue => issue is not (SyncIssue.Removed or SyncIssue.OutdatedCode));
+        SaveNow();
         EmitStatus();
     }
 
@@ -169,7 +172,8 @@ public sealed partial class SyncEngine
         if (!Vault.IsConfigured) return;
         Log($"changing key after epoch {Vault.State.Epoch}, removing {removing ?? "nobody"}");
         if (removing is not null) Drop(removing);
-        Persist(() => Vault.Adopt(SyncSpaceKey.Create(), Vault.State.Epoch + 1, SyncClock.WallMillis));
+        Vault.Adopt(SyncSpaceKey.Create(), Vault.State.Epoch + 1, SyncClock.WallMillis);
+        SaveNow();
         foreach (var link in MainLinks()) SendRekey(link);
         _transport.RefreshAdvertisement();
         DialEveryone();
@@ -269,7 +273,7 @@ public sealed partial class SyncEngine
 
     // MARK: 存盘与状态
 
-    private void SaveSoon() => _pendingSave ??= Queue.PostDelayed(1, SaveNow);
+    private void SaveSoon(double delay = 1) => _pendingSave ??= Queue.PostDelayed(delay, SaveNow);
 
     private void SaveNow()
     {
@@ -277,19 +281,20 @@ public sealed partial class SyncEngine
         _pendingSave = null;
         Vault.State.Latest = _policy.Latest;
         Vault.State.Seen = [.. _policy.Remembered];
-        Persist(Vault.Save);
-    }
-
-    /// <summary>写不进磁盘时只记日志：内存里的状态仍然有效，这次运行期间照常同步。</summary>
-    private void Persist(Action save)
-    {
         try
         {
-            save();
+            Vault.Save();
+            _hasFailedToSave = false;
+            Set(SyncIssue.CannotSave, isActive: false);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            Log($"cannot save the state: {error.GetType().Name}");
+            // 内存里的仍然有效，这次运行期间照常同步。隔一会儿再试，直到存进去为止。
+            // 第一次不行多半只是文件一时被占用（例如杀毒软件正在检查），第二次还不行才告诉用户。
+            if (!_hasFailedToSave) Log($"cannot save: {error.GetType().Name}");
+            Set(SyncIssue.CannotSave, isActive: _hasFailedToSave);
+            _hasFailedToSave = true;
+            SaveSoon(Configuration.Timing.Housekeeping);
         }
     }
 

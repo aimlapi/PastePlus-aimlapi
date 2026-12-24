@@ -46,6 +46,8 @@ internal sealed class SyncVault
     private readonly string _file;
     private readonly ISyncSecretStore _secrets;
     private readonly List<(SyncSpaceKey Key, long RetiredAt)> _retired = [];
+    /// <summary>身份或钥匙变了，还没有存进密钥文件。</summary>
+    private bool _hasUnsavedSecrets;
 
     public SyncVault(string directory, ISyncSecretStore secrets, string name, string host, long now)
     {
@@ -67,7 +69,7 @@ internal sealed class SyncVault
         // 第一次使用，或者这份数据是从另一台电脑迁移过来的：两台电脑不能共用一个身份。
         Identity = SyncDeviceIdentity.Create();
         if (State.Host != host) (State.Host, State.Name, State.RenamedAt) = (host, name, now);
-        SaveSecrets();
+        _hasUnsavedSecrets = true;
         Save();
     }
 
@@ -83,6 +85,8 @@ internal sealed class SyncVault
 
     public SyncSpaceKey? Key(string id) => UsableKeys.FirstOrDefault(key => key.KeyId == id);
 
+    // 下面几个只改内存，改完要调用 Save。
+
     public void Adopt(SyncSpaceKey key, int epoch, long now)
     {
         if (Space is { } old && !old.Equals(key)) _retired.Insert(0, (old, now));
@@ -90,8 +94,7 @@ internal sealed class SyncVault
         if (_retired.Count > MaximumRetiredKeys) _retired.RemoveRange(MaximumRetiredKeys, _retired.Count - MaximumRetiredKeys);
         Space = key;
         State.Epoch = epoch;
-        SaveSecrets();
-        Save();
+        _hasUnsavedSecrets = true;
     }
 
     /// <summary>退出同步：忘掉钥匙和名单，换一个新身份，以后重新加入时就是一台新设备。</summary>
@@ -101,22 +104,25 @@ internal sealed class SyncVault
         _retired.Clear();
         Identity = SyncDeviceIdentity.Create();
         State = new SyncState { Name = State.Name, RenamedAt = State.RenamedAt, Host = State.Host, Latest = State.Latest };
-        SaveSecrets();
-        Save();
+        _hasUnsavedSecrets = true;
     }
 
     public void RenewIdentity()
     {
         Identity = SyncDeviceIdentity.Create();
-        SaveSecrets();
+        _hasUnsavedSecrets = true;
     }
 
-    private void SaveSecrets() => _secrets.Write(SyncJson.Encode(
-        new SyncSecrets(Identity.Id, Identity.PrivateKey.GetEncoded(), Space?.Seed, [.. _retired.Select(item => new SyncRetiredKey(item.Key.Seed, item.RetiredAt))]),
-        SyncJson.Wire.SyncSecrets));
-
+    /// <summary>先存钥匙，再存名单。钥匙存不进去时名单也不动，重启后读到的两份才对得上。</summary>
     public void Save()
     {
+        if (_hasUnsavedSecrets)
+        {
+            var secrets = new SyncSecrets(
+                Identity.Id, Identity.PrivateKey.GetEncoded(), Space?.Seed, [.. _retired.Select(item => new SyncRetiredKey(item.Key.Seed, item.RetiredAt))]);
+            _secrets.Write(SyncJson.Encode(secrets, SyncJson.Wire.SyncSecrets));
+            _hasUnsavedSecrets = false;
+        }
         // 先写到旁边再替换，写到一半断电也不会留下残缺的文件。
         var temporary = _file + ".new";
         File.WriteAllBytes(temporary, SyncJson.Encode(State, SyncJson.Wire.SyncState));

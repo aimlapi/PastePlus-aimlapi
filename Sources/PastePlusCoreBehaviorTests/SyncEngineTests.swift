@@ -51,6 +51,7 @@ enum SyncEngineTests {
         ("retired keys", retiredKeysAreLimited),
         ("leaving", leavingForgetsEverything),
         ("cloned identity", clonedIdentityIsReplaced),
+        ("unsaved keys", keysThatCannotBeSavedAreRetried),
         ("switches", sendingAndReceivingCanBeTurnedOff),
         ("busy", busyDevicesConverge),
     ]
@@ -1043,7 +1044,7 @@ enum SyncEngineTests {
         let devices = try await space("甲", "乙")
         let (a, b) = (devices[0], devices[1])
         defer { devices.forEach { $0.shutDown() } }
-        await waitUntil("名单已经存盘") { (try? String(contentsOf: a.directory.appendingPathComponent("sync-state.json"), encoding: .utf8))?.contains("乙") == true }
+        await waitUntil("名单已经存盘") { a.hasSaved("乙") }
         // 整个用户目录连同钥匙串被搬到了另一台电脑。
         let moved = try SyncTestDevice("迁移到新电脑", copyOf: a) { $0.host = "另一块主板" }
         // 虚拟机快照之类，连主板编号都一样。
@@ -1056,6 +1057,42 @@ enum SyncEngineTests {
         clone.engine.connect(to: a.endpoint)
         await expectConnected([a, b, moved, clone])
         expectEqual(Set([a, b, moved, clone].map(\.status.deviceID)).count, 4)
+    }
+
+    /// 系统一时存不了钥匙：照常同步，告诉用户，并一直重试到存好为止。
+    private static func keysThatCannotBeSavedAreRetried() async throws {
+        let (a, b, c) = (try SyncTestDevice("甲"), try SyncTestDevice("乙"), try SyncTestDevice("丙"))
+        defer { [a, b, c].forEach { $0.shutDown() } }
+        a.secrets.isReadOnly = true
+        await a.createSpace()
+        await a.expect("提示没有存好") { $0.status.issues == [.cannotSave] }
+        for device in [b, c] {
+            try device.engine.joinSpace(recoveryCode: a.engine.recoveryCode!)
+            device.engine.connect(to: a.endpoint)
+        }
+        await expectConnected([a, b, c])
+        a.secrets.isReadOnly = false
+        await a.expect("存好以后提示消失") { $0.status.issues.isEmpty }
+        try await a.restart()
+        await expectConnected([a, b, c])
+
+        // 换钥匙时乙存不进去。它重启后手里还是旧钥匙，要能重新领到新的。
+        await waitUntil("乙记下了甲的新地址") { b.hasSaved("\(a.status.port!)") }
+        b.secrets.isReadOnly = true
+        a.engine.remove(device: c.status.deviceID)
+        await waitUntil("乙换成新钥匙") { b.status.devices.count == 1 && b.engine.recoveryCode == a.engine.recoveryCode }
+        await b.expect("提示没有存好") { $0.status.issues == [.cannotSave] }
+        try await b.restart()
+        await waitUntil("乙重新领到新钥匙") { b.engine.recoveryCode == a.engine.recoveryCode }
+        await expectConnected([a, b])
+
+        // 退出同步也要存进去，否则重启后又回来了。
+        b.engine.leaveSpace()
+        await b.expect("退出了，但没有存好") { !$0.status.isConfigured && $0.status.issues == [.cannotSave] }
+        b.secrets.isReadOnly = false
+        await b.expect("存好以后提示消失") { $0.status.issues.isEmpty }
+        try await b.restart()
+        expectEqual(b.status.isConfigured, false)
     }
 
     // MARK: - 开关与繁忙

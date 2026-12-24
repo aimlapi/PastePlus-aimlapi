@@ -79,6 +79,7 @@ public final class SyncEngine: @unchecked Sendable {
     private var nextLinkNumber = 0
     private var housekeeping: DispatchSourceTimer?
     private var pendingSave: DispatchWorkItem?
+    private var hasFailedToSave = false
     private var lastStatus: SyncStatus?
     private var lastCarrierNotice: TimeInterval?
     private var lastCarrierSighting: TimeInterval?
@@ -187,11 +188,8 @@ public final class SyncEngine: @unchecked Sendable {
         vault.state.devices = devices.filter { $0.id != vault.identity.id }
         vault.state.removed = removed
         issues.removeAll { $0 == .removed || $0 == .outdatedCode }
-        do {
-            try vault.adopt(key, epoch: epoch, now: now)
-        } catch {
-            return emitStatus()
-        }
+        vault.adopt(key, epoch: epoch, now: now)
+        saveNow()
         isRunning ? transport.refreshAdvertisement() : startNetwork()
         dialEveryone()
         emitStatus()
@@ -199,11 +197,12 @@ public final class SyncEngine: @unchecked Sendable {
 
     func forgetSpace(telling reason: SyncRejection?) {
         stopNetwork(telling: reason)
-        try? vault.forget(now: SyncClock.wallMillis)
+        vault.forget()
         policy = SyncRelayPolicy(device: vault.identity.id, latest: vault.state.latest)
         manualEndpoints = []
         outgoing = SyncOutgoingStore()
         issues.removeAll { $0 != .removed && $0 != .outdatedCode }
+        saveNow()
         emitStatus()
     }
 
@@ -211,11 +210,8 @@ public final class SyncEngine: @unchecked Sendable {
         guard vault.isConfigured else { return }
         log("changing key after epoch \(vault.state.epoch), removing \(removedID ?? "nobody")")
         if let removedID { drop(device: removedID) }
-        do {
-            try vault.adopt(SyncSpaceKey(), epoch: vault.state.epoch + 1, now: SyncClock.wallMillis)
-        } catch {
-            return
-        }
+        vault.adopt(SyncSpaceKey(), epoch: vault.state.epoch + 1, now: SyncClock.wallMillis)
+        saveNow()
         for peer in peers.values { if let link = peer.main { sendRekey(on: link) } }
         transport.refreshAdvertisement()
         dialEveryone()
@@ -296,19 +292,30 @@ public final class SyncEngine: @unchecked Sendable {
 
     // MARK: - 存盘与状态
 
-    func saveSoon() {
+    func saveSoon(after delay: TimeInterval = 1) {
         guard pendingSave == nil else { return }
         let work = DispatchWorkItem { [weak self] in self?.saveNow() }
         pendingSave = work
-        queue.asyncAfter(deadline: .now() + 1, execute: work)
+        queue.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
-    private func saveNow() {
+    func saveNow() {
         pendingSave?.cancel()
         pendingSave = nil
         vault.state.latest = policy.latest
         vault.state.seen = policy.remembered
-        try? vault.save()
+        do {
+            try vault.save()
+            hasFailedToSave = false
+            set(.cannotSave, active: false)
+        } catch {
+            // 内存里的仍然有效，这次运行期间照常同步。隔一会儿再试，直到存进去为止。
+            // 第一次不行多半只是文件一时被占用，第二次还不行才告诉用户。
+            if !hasFailedToSave { log("cannot save: \(error.localizedDescription)") }
+            set(.cannotSave, active: hasFailedToSave)
+            hasFailedToSave = true
+            saveSoon(after: configuration.timing.housekeeping)
+        }
     }
 
     func emitStatus() {

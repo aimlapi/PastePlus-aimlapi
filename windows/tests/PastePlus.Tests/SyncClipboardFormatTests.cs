@@ -62,11 +62,11 @@ public sealed class SyncClipboardFormatTests
     }
 
     [Fact]
-    public void LineEndingsFollowEachSystem()
+    public async Task LineEndingsFollowEachSystem()
     {
         var outgoing = ClipboardSyncContent.Outgoing(new ClipboardPayload.Text("a\r\nb\nc"));
         Assert.Equal("a\nb\nc", outgoing.Text);
-        var incoming = ClipboardSyncContent.IncomingAsync(new SyncClipContent { Kind = SyncClipKind.Text, Text = "a\nb\r\nc" }, _ => throw new InvalidOperationException()).Result;
+        var incoming = await ClipboardSyncContent.IncomingAsync(new SyncClipContent { Kind = SyncClipKind.Text, Text = "a\nb\r\nc" }, _ => throw new InvalidOperationException());
         Assert.Equal("a\r\nb\r\nc", Assert.IsType<ClipboardPayload.Text>(incoming).Value);
     }
 

@@ -23,6 +23,8 @@ public enum SyncIssue
     /// <summary>输入的恢复码已经更换。</summary>
     OutdatedCode,
     CannotListen,
+    /// <summary>名单或钥匙存不进磁盘。这次运行期间照常同步，并且一直在重试。</summary>
+    CannotSave,
 }
 
 /// <param name="IsLookingForDevices">用恢复码加入后，还没有连上过任何设备。</param>

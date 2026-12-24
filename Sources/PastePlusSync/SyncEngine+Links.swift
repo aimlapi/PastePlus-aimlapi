@@ -351,11 +351,11 @@ extension SyncEngine {
 
     private func renewIdentity() {
         for link in Array(links.values) { link.close() }
-        try? vault.renewIdentity()
+        vault.renewIdentity()
         policy = SyncRelayPolicy(device: vault.identity.id, latest: policy.latest, seen: policy.remembered)
         vault.state.joinedAt = SyncClock.wallMillis
+        saveNow()
         transport.refreshAdvertisement()
-        saveSoon()
         emitStatus()
         reconnect()
     }
@@ -470,11 +470,7 @@ extension SyncEngine {
         guard let key = SyncSpaceKey(seed: rekey.seed), SyncProtocol.epochs.contains(rekey.epoch), !rekey.removed.contains(vault.identity.id) else {
             return link.close(.malformed)
         }
-        do {
-            try vault.adopt(key, epoch: rekey.epoch, now: SyncClock.wallMillis)
-        } catch {
-            return link.close()
-        }
+        vault.adopt(key, epoch: rekey.epoch, now: SyncClock.wallMillis)
         // 名单以换钥匙的那台为准。它不认识的设备可能是被移除的设备拿着旧恢复码重新加入的，一律请出去。
         let trusted = Set(rekey.devices.map(\.id))
         for device in vault.state.devices where !trusted.contains(device.id) { drop(device: device.id) }
@@ -489,7 +485,7 @@ extension SyncEngine {
         sendHello(on: link)
         if !link.isRegistered, let hello = link.remoteHello { receive(hello, on: link) }
         dialEveryone()
-        saveSoon()
+        saveNow()
         emitStatus()
     }
 

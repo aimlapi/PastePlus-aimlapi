@@ -364,6 +364,11 @@ struct SyncSettingsView: View {
                 warning(L("这个恢复码已经换过了，请在其他设备上查看新的恢复码。", "This recovery code has been replaced. Get the new one from another device."))
             case .cannotListen:
                 warning(L("无法接受其他设备的连接，正在重试。", "Can't accept connections from other devices. Retrying."))
+            case .cannotSave:
+                warning(L(
+                    "同步信息没能保存到这台电脑上，正在重试。现在退出 PastePlus 的话，可能要重新加入。",
+                    "Sync details couldn't be saved on this computer. Retrying. If you quit PastePlus now, you may have to join again."
+                ))
             case .localNetworkDenied:
                 warning(
                     L("没有“本地网络”权限，找不到同一局域网里的设备。", "Without Local Network access, devices on your network can't be found."),

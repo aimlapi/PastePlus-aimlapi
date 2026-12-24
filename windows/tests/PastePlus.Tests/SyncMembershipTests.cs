@@ -151,7 +151,7 @@ public class SyncMembershipTests
         using var bench = new SyncTestBench();
         var devices = await bench.SpaceAsync(["甲", "乙"]);
         var (a, b) = (devices[0], devices[1]);
-        await bench.UntilAsync("名单已经存盘", () => File.ReadAllText(Path.Combine(a.Configuration.Directory, "sync-state.json")).Contains('乙'));
+        await bench.UntilAsync("名单已经存盘", () => a.HasSaved("乙"));
         // 整个用户目录连同密钥被搬到了另一台电脑。
         var moved = bench.Device("迁移到新电脑", configuration => configuration with { Host = "另一台电脑" }, copyOf: a);
         // 虚拟机快照之类，连系统编号都一样。
@@ -163,6 +163,44 @@ public class SyncMembershipTests
         clone.Engine.Connect(a.Endpoint);
         await bench.ConnectedAsync(a, b, moved, clone);
         Assert.Equal(4, new[] { a, b, moved, clone }.Select(device => device.Id).Distinct().Count());
+    }
+
+    /// <summary>系统一时存不了钥匙：照常同步，告诉用户，并一直重试到存好为止。</summary>
+    [Fact]
+    public async Task KeysThatCannotBeSavedAreRetried()
+    {
+        using var bench = new SyncTestBench();
+        var (a, b, c) = (bench.Device("甲"), bench.Device("乙"), bench.Device("丙"));
+        a.Secrets.IsReadOnly = true;
+        await a.CreateSpaceAsync();
+        await a.Until("提示没有存好", IsUnsaved);
+        b.Join(a, a.Endpoint);
+        c.Join(a, a.Endpoint);
+        await bench.ConnectedAsync(a, b, c);
+        a.Secrets.IsReadOnly = false;
+        await a.Until("存好以后提示消失", now => now.Status.Issues.Count == 0);
+        await a.RestartAsync();
+        await bench.ConnectedAsync(a, b, c);
+
+        // 换钥匙时乙存不进去。它重启后手里还是旧钥匙，要能重新领到新的。
+        await bench.UntilAsync("乙记下了甲的新地址", () => b.HasSaved($"{a.Status.Port}"));
+        b.Secrets.IsReadOnly = true;
+        a.Engine.Remove(c.Id);
+        await bench.UntilAsync("乙换成新钥匙", () => Names(b).SequenceEqual(["甲"]) && b.RecoveryCode == a.RecoveryCode);
+        await b.Until("提示没有存好", IsUnsaved);
+        await b.RestartAsync();
+        await bench.UntilAsync("乙重新领到新钥匙", () => b.RecoveryCode == a.RecoveryCode);
+        await bench.ConnectedAsync(a, b);
+
+        // 退出同步也要存进去，否则重启后又回来了。
+        b.Engine.LeaveSpace();
+        await b.Until("退出了，但没有存好", now => !now.Status.IsConfigured && IsUnsaved(now));
+        b.Secrets.IsReadOnly = false;
+        await b.Until("存好以后提示消失", now => now.Status.Issues.Count == 0);
+        await b.RestartAsync();
+        Assert.False(b.Status.IsConfigured);
+
+        static bool IsUnsaved(SyncTestDevice.Snapshot now) => now.Status.Issues.SequenceEqual([SyncIssue.CannotSave]);
     }
 
     [Fact]

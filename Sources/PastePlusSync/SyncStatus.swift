@@ -39,6 +39,8 @@ public enum SyncIssue: Sendable, Equatable {
     /// macOS「本地网络」权限被拒绝。
     case localNetworkDenied
     case cannotListen
+    /// 名单或钥匙存不进磁盘、钥匙串。这次运行期间照常同步，并且一直在重试。
+    case cannotSave
 }
 
 public struct SyncStatus: Sendable, Equatable {

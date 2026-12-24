@@ -26,11 +26,25 @@ final class SyncTestLog: @unchecked Sendable {
 
 /// 测试用的密钥存放处，不碰真实的钥匙串。
 final class SyncMemorySecrets: SyncSecretStore, @unchecked Sendable {
+    struct Refused: Error {}
+
     private let lock = NSLock()
     private var data: Data?
+    private var refuses = false
+
+    /// 像钥匙串锁着时一样，读得出来但存不进去。
+    var isReadOnly: Bool {
+        get { lock.withLock { refuses } }
+        set { lock.withLock { refuses = newValue } }
+    }
 
     func read() throws -> Data? { lock.withLock { data } }
-    func write(_ data: Data) throws { lock.withLock { self.data = data } }
+    func write(_ data: Data) throws {
+        try lock.withLock {
+            if refuses { throw Refused() }
+            self.data = data
+        }
+    }
 }
 
 /// 一台「设备」：真实的引擎加一块假剪贴板，设备之间走本机回环的真实连接。
@@ -115,6 +129,11 @@ final class SyncTestDevice: @unchecked Sendable {
     var now: Snapshot { lock.withLock { snapshot } }
     var status: SyncStatus { now.status }
     var endpoint: SyncEndpoint { SyncEndpoint(host: "127.0.0.1", port: status.port ?? 0) }
+
+    /// 存盘的名单里已经有这段文字。
+    func hasSaved(_ text: String) -> Bool {
+        (try? String(contentsOf: directory.appendingPathComponent("sync-state.json"), encoding: .utf8))?.contains(text) == true
+    }
 
     func isConnected(to other: SyncTestDevice) -> Bool {
         let id = other.status.deviceID

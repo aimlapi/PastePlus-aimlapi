@@ -53,6 +53,8 @@ final class SyncVault {
     private(set) var space: SyncSpaceKey?
     private(set) var retired: [(key: SyncSpaceKey, retiredAt: Int64)] = []
     var state: SyncState
+    /// 身份或钥匙变了，还没有存进钥匙串。
+    private var hasUnsavedSecrets = false
 
     init(directory: URL, secrets: SyncSecretStore, name: String, host: String, now: Int64) throws {
         file = directory.appendingPathComponent("sync-state.json")
@@ -71,7 +73,7 @@ final class SyncVault {
             // 第一次使用，或者这份数据是从另一台电脑迁移过来的：两台电脑不能共用一个身份。
             identity = SyncDeviceIdentity()
             if state.host != host { (state.host, state.name, state.renamedAt) = (host, name, now) }
-            try saveSecrets()
+            hasUnsavedSecrets = true
             try save()
         }
     }
@@ -84,40 +86,41 @@ final class SyncVault {
 
     func key(withID id: String) -> SyncSpaceKey? { usableKeys.first { $0.keyID == id } }
 
-    func adopt(_ key: SyncSpaceKey, epoch: Int, now: Int64) throws {
+    // 下面几个只改内存，改完要调用 `save()`。
+
+    func adopt(_ key: SyncSpaceKey, epoch: Int, now: Int64) {
         if let space, space != key { retired.insert((space, now), at: 0) }
         retired.removeAll { $0.key == key || now - $0.retiredAt >= Self.retiredKeyLifetime }
         retired = Array(retired.prefix(Self.maximumRetiredKeys))
         space = key
         state.epoch = epoch
-        try saveSecrets()
-        try save()
+        hasUnsavedSecrets = true
     }
 
     /// 退出同步：忘掉钥匙和名单，换一个新身份，以后重新加入时就是一台新设备。
-    func forget(now: Int64) throws {
+    func forget() {
         space = nil
         retired = []
         identity = SyncDeviceIdentity()
         state = SyncState(name: state.name, renamedAt: state.renamedAt, host: state.host, latest: state.latest)
-        try saveSecrets()
-        try save()
+        hasUnsavedSecrets = true
     }
 
-    func renewIdentity() throws {
+    func renewIdentity() {
         identity = SyncDeviceIdentity()
-        try saveSecrets()
+        hasUnsavedSecrets = true
     }
 
-    private func saveSecrets() throws {
-        let secrets = SyncSecrets(
-            deviceID: identity.id, privateKey: identity.privateKey.rawRepresentation, seed: space?.seed,
-            retired: retired.map { .init(seed: $0.key.seed, retiredAt: $0.retiredAt) }
-        )
-        try secretStore.write(JSONEncoder().encode(secrets))
-    }
-
+    /// 先存钥匙，再存名单。钥匙存不进去时名单也不动，重启后读到的两份才对得上。
     func save() throws {
+        if hasUnsavedSecrets {
+            let secrets = SyncSecrets(
+                deviceID: identity.id, privateKey: identity.privateKey.rawRepresentation, seed: space?.seed,
+                retired: retired.map { .init(seed: $0.key.seed, retiredAt: $0.retiredAt) }
+            )
+            try secretStore.write(JSONEncoder().encode(secrets))
+            hasUnsavedSecrets = false
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         try encoder.encode(state).write(to: file, options: .atomic)
