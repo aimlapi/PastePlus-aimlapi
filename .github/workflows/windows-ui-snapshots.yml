@@ -13,6 +13,10 @@ on:
       run_id:
         description: 'Windows x64 package 的 run id（留空取最近一次成功的）'
         required: false
+      sync_only:
+        description: '只跑跨设备同步回归'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -62,13 +66,13 @@ jobs:
           Start-Sleep -Seconds 5
           Get-Process PastePlus -ErrorAction SilentlyContinue | Stop-Process -Force
       - name: Pin size check
-        if: always()
+        if: always() && !inputs.sync_only
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'pp-ui'
           pwsh -NoProfile -STA -File scripts/ci/pin-size-check.ps1 -Exe (Join-Path $root 'App/current/PastePlus.exe') -Data (Join-Path $root 'Data')
           if ($LASTEXITCODE -ne 0) { throw '钉图尺寸检查失败' }
       - name: Favorite regression
-        if: always()
+        if: always() && !inputs.sync_only
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'pp-ui'
           pwsh -NoProfile -STA -File scripts/ci/history-favorite-regression.ps1 -Exe (Join-Path $root 'App/current/PastePlus.exe') -Data (Join-Path $root 'Data')
@@ -87,7 +91,7 @@ jobs:
           pwsh -NoProfile -STA -File scripts/ci/sync-regression.ps1 -Exe (Join-Path $root 'App/current/PastePlus.exe') -Data (Join-Path $root 'Data') -Peer sync-peer/PastePlus.SyncPeer.dll -Out (Join-Path $env:RUNNER_TEMP 'ui-snapshots')
           if ($LASTEXITCODE -ne 0) { throw '跨设备同步回归失败' }
       - name: UI snapshots
-        if: always()
+        if: always() && !inputs.sync_only
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'pp-ui'
           pwsh -NoProfile -STA -File scripts/ci/ui-snapshots.ps1 -Exe (Join-Path $root 'App/current/PastePlus.exe') -Data (Join-Path $root 'Data') -Out (Join-Path $env:RUNNER_TEMP 'ui-snapshots')

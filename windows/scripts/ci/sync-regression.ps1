@@ -195,8 +195,13 @@ function Start-App {
 }
 
 function Show-SyncPage {
-    Start-Process $Exe -ArgumentList '--settings', 'sync'
-    [void](Require-Element $settings '跨设备剪贴板|Clipboard Across Devices|我的设备|My Devices' '打开了同步页' 15000)
+    # 刚启动的 PastePlus 可能还没准备好接收命令，没打开就再说一次。
+    for ($try = 1; $try -le 5; $try++) {
+        Start-Process $Exe -ArgumentList '--settings', 'sync'
+        $page = Find-Element $settings '跨设备剪贴板|Clipboard Across Devices|我的设备|My Devices' 4000
+        if ($null -ne $page) { break }
+    }
+    Assert ($null -ne $page) '打开了同步页'
     Wait-Briefly 800
 }
 
