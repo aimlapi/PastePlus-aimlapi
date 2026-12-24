@@ -84,7 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.applyThemeSetting()
         }
         applyThemeSetting()
-        if integrations.statusItem {
+        if integrations.statusItem && appState.settings.showMenuBarIcon {
             configureStatusItem()
         }
         applyLanguageSetting()
@@ -181,6 +181,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if change.panelPlacementChanged {
                 self?.applyPanelPlacementSettings()
+            }
+            if change.menuBarIconChanged {
+                self?.applyMenuBarIconSetting()
             }
         }
         appState.onReclaimIdleMemory = { [weak self] in
@@ -460,6 +463,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             self?.logStatusItemPlacement()
         }
+    }
+
+    /// 按设置创建或移除菜单栏图标。调试版禁用状态栏集成时不动真实图标。
+    private func applyMenuBarIconSetting() {
+        guard systemIntegrations.statusItem else { return }
+        if appState.settings.showMenuBarIcon {
+            guard statusItem == nil else { return }
+            configureStatusItem()
+        } else {
+            removeStatusItem()
+        }
+    }
+
+    private func removeStatusItem() {
+        menuBarDropdown?.hide()
+        if let item = statusItem {
+            NSStatusBar.system.removeStatusItem(item)
+        }
+        statusItem = nil
+        statusItemRightClickMenu = nil
     }
 
     private func logStatusItemPlacement() {

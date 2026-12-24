@@ -56,6 +56,20 @@ extension SettingsPanelView {
                     SettingsToggle(isOn: launchAtLoginBinding)
                         .disabled(!appState.launchAtLoginStatus.canToggle)
                 }
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title: L("在菜单栏显示图标", "Show Icon in Menu Bar"),
+                    detail: L(
+                        "关闭后菜单栏不再显示图标；可用历史快捷键打开面板，再从面板右上角的设置按钮进入设置",
+                        "Hide the PastePlus icon from the menu bar. Open the history panel with its shortcut and use its Settings button to change this later."
+                    ),
+                    isHighlighted: highlightedTargetID == "show_menu_bar_icon"
+                ) {
+                    SettingsToggle(isOn: showMenuBarIconBinding)
+                }
+                .id("show_menu_bar_icon")
             }
 
             basicSoundFeedbackGroup
@@ -364,6 +378,14 @@ extension SettingsPanelView {
             appState.launchAtLoginStatus.isSwitchOn
         } set: { value in
             appState.setLaunchAtLoginEnabled(value)
+        }
+    }
+
+    private var showMenuBarIconBinding: Binding<Bool> {
+        Binding {
+            appState.settings.showMenuBarIcon
+        } set: { value in
+            appState.updateSettings { $0.showMenuBarIcon = value }
         }
     }
 

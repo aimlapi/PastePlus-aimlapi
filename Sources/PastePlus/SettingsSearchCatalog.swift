@@ -63,6 +63,15 @@ enum SettingsSearchCatalog {
                 keywords: "login startup autostart 自启 开机"
             ),
             SettingsSearchEntry(
+                id: "gen.menu_bar_icon",
+                section: .general,
+                groupTitle: L("基本", "General"),
+                title: L("在菜单栏显示图标", "Show Icon in Menu Bar"),
+                summary: L("关闭后隐藏菜单栏图标，仍可用历史快捷键打开面板", "Hide the menu bar icon; the history shortcut still opens the panel"),
+                keywords: "menu bar icon status tray hide show 菜单栏 图标 隐藏 显示 状态栏",
+                targetID: "show_menu_bar_icon"
+            ),
+            SettingsSearchEntry(
                 id: "gen.sound",
                 section: .general,
                 groupTitle: L("操作音效", "Sound Feedback"),

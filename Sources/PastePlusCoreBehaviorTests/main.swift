@@ -50,6 +50,7 @@ struct PastePlusCoreBehaviorTests {
         try historyBudgetInputValidationIsStrict()
         try sqliteIncrementalCRUDAndMigrationRollback()
         try sqliteUpdateLastUsedPromotesRecordToFront()
+        try menuBarIconSettingDefaultsAndPersists()
         try historyPanelItemsMergeGroupsIntoTimeline()
         try historyPanelItemsListTodosQRCodesAndExpandedMembers()
         try clipboardGroupPaletteRotatesAndNamesGroups()
@@ -1079,6 +1080,26 @@ struct PastePlusCoreBehaviorTests {
         } catch HistoryBudgetInputError.overflow {
             // expected
         }
+    }
+
+    /// 菜单栏图标开关：默认开启，关闭后能随设置持久化往返；旧配置缺字段时也默认开启。
+    private static func menuBarIconSettingDefaultsAndPersists() throws {
+        expectTrue(AppSettings().showMenuBarIcon, "menu bar icon shows by default")
+        var settings = AppSettings()
+        settings.showMenuBarIcon = false
+        let encoded = try JSONEncoder().encode(PersistentSettings(settings: settings))
+        let decoded = try JSONDecoder().decode(PersistentSettings.self, from: encoded).domainSettings
+        expectFalse(decoded.showMenuBarIcon, "hidden menu bar icon setting round-trips")
+        let legacy = try JSONDecoder().decode(PersistentSettings.self, from: Data(#"{"schemaVersion":1}"#.utf8)).domainSettings
+        expectTrue(legacy.showMenuBarIcon, "legacy settings default to visible icon")
+        expectTrue(
+            AppSettingsChange(previous: AppSettings(), next: settings).menuBarIconChanged,
+            "toggling menu bar icon is reported as a settings change"
+        )
+        expectFalse(
+            AppSettingsChange(previous: AppSettings(), next: AppSettings()).menuBarIconChanged,
+            "unchanged menu bar icon setting reports no change"
+        )
     }
 
     private static func sqliteUpdateLastUsedPromotesRecordToFront() throws {
