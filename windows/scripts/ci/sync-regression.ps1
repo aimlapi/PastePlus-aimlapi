@@ -319,7 +319,10 @@ function Assert-TestImage([System.Drawing.Image] $image, [System.Drawing.Color] 
     $picture.Dispose()
 }
 
+$shell = New-Object -ComObject Shell.Application
 try {
+    # 重启后的 PastePlus 不在前台，设置窗口会开在终端后面，截图里就看不到。
+    $shell.MinimizeAll()
     if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
     New-Item -ItemType Directory -Force $work | Out-Null
     $received = Join-Path $Data 'Sync'
@@ -524,6 +527,7 @@ catch {
 }
 finally {
     $editor.Close()
+    $shell.UndoMinimizeALL()
     if ($null -ne $script:peerProcess -and -not $script:peerProcess.HasExited) { $script:peerProcess.Kill() }
     Stop-App
     Remove-Item (Join-Path $Data 'Sync') -Recurse -Force -ErrorAction SilentlyContinue
