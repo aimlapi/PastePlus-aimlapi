@@ -77,6 +77,19 @@ public sealed class WindowsClipboard : IClipboard, ISyncClipboard, IDisposable
         return sequence;
     }
 
+    /// <summary>写完后关闭剪贴板，并记成处理过的，不会当成新的复制再读一遍。</summary>
+    private void CloseWritten()
+    {
+        var written = MarkSeen();
+        PInvoke.CloseClipboard();
+        // 关闭时系统会补上别的格式（ANSI 文字、其他位图），序号又变大。剪贴板还归我们，就没有别的程序写过。
+        var closed = Sequence;
+        if (IsOwn) Interlocked.CompareExchange(ref _seenSequence, closed, written);
+    }
+
+    /// <summary>剪贴板里是 PastePlus 写的内容。</summary>
+    private bool IsOwn => PInvoke.GetClipboardOwner() == _window.Hwnd;
+
     private bool OnMessage(uint message, nuint wParam, nint lParam)
     {
         if (message != PInvoke.WM_CLIPBOARDUPDATE) return false;
@@ -200,7 +213,7 @@ public sealed class WindowsClipboard : IClipboard, ISyncClipboard, IDisposable
         uint sequence;
         try
         {
-            if (Sequence != SeenSequence && ReadOpenClipboard(limits) is { } read) snapshot = read with { IsLocalOnly = IsTurnedOff(_canUpload) };
+            if (Sequence != SeenSequence && !IsOwn && ReadOpenClipboard(limits) is { } read) snapshot = read with { IsLocalOnly = IsTurnedOff(_canUpload) };
         }
         finally
         {
@@ -486,8 +499,7 @@ public sealed class WindowsClipboard : IClipboard, ISyncClipboard, IDisposable
             }
             finally
             {
-                MarkSeen();
-                PInvoke.CloseClipboard();
+                CloseWritten();
             }
             return true;
         }
@@ -596,9 +608,8 @@ public sealed class WindowsClipboard : IClipboard, ISyncClipboard, IDisposable
         }
         finally
         {
-            MarkSeen();
+            CloseWritten();
             _ownWriteAt = Environment.TickCount64;
-            PInvoke.CloseClipboard();
         }
     }
 

@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using PastePlus.Native.Capture;
+using PastePlus.Native.Clipboard;
 using PastePlus.Native.Sync;
 using PastePlus.Native.Windowing;
 using PastePlus.Sync;
@@ -27,7 +28,19 @@ internal static class SyncChecks
             require(fingerprint == SyncFingerprint.Pixels(2, 1, [10, 20, 30, 255, 51, 0, 0, 51]), $"Image fingerprint uses premultiplied RGBA ({fingerprint})");
         }
 
+        CheckOwnWrites(require);
         await FindItselfAsync();
+    }
+
+    /// <summary>写完剪贴板，系统会补上别的格式，序号又变大。自己写的内容不能因此当成一次新的复制。</summary>
+    private static void CheckOwnWrites(Action<bool, string> require)
+    {
+        using var window = new MessageWindow();
+        using var clipboard = new WindowsClipboard(window);
+        var before = clipboard.Sequence;
+        clipboard.WriteText("PastePlus");
+        require(clipboard.Sequence != before && clipboard.Sequence == clipboard.SeenSequence,
+            $"Own clipboard writes do not count as new copies ({before}, {clipboard.SeenSequence}, {clipboard.Sequence})");
     }
 
     /// <summary>再也解不开的钥匙要当作没有保存过，否则每次启动都出错，同步再也打不开。系统返回什么错误取决于坏在哪里，所以每种都试。</summary>

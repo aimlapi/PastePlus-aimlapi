@@ -61,6 +61,7 @@ $script:peerPairing = $null
 $script:clips = New-Object System.Collections.Generic.List[object]
 # 这台一共复制了几次，另一台就应该收到几份。
 $script:copies = 0
+$script:peerCopies = 0
 $script:oldLogLength = 0
 
 function Fail([string] $message) { throw "同步回归失败：$message" }
@@ -273,6 +274,7 @@ function Receive-Clip([string] $what) {
 # 在另一台上复制，等它写进这台的剪贴板。
 function Copy-OnPeer([hashtable] $content) {
     $sequence = [SyncInput]::GetClipboardSequenceNumber()
+    $script:peerCopies++
     $clock = [Diagnostics.Stopwatch]::StartNew()
     Send-Peer (@{ do = 'copy' } + $content)
     [void](Wait-Until '写进剪贴板' { [SyncInput]::GetClipboardSequenceNumber() -ne $sequence })
@@ -435,6 +437,7 @@ try {
     foreach ($index in 1..16) { $block[0] = $index; $stream.Write($block, 0, $block.Length) }
     $stream.Dispose()
     $sequence = [SyncInput]::GetClipboardSequenceNumber()
+    $script:peerCopies++
     Send-Peer @{ do = 'copy'; kind = 'files'; files = @($big) }
     [void](Require-Element $cards '来自「办公室的电脑」|From “办公室的电脑”' '大文件先问要不要接收')
     Snap '26-sync-offer'
@@ -479,12 +482,15 @@ try {
     Snap '31-sync-chinese-bottom'
 
     # 10. 历史和日志
-    $count = python -I -X utf8 -c @"
+    $rows = @(python -I -X utf8 -c @"
 import sqlite3, sys
-db = sqlite3.connect(sys.argv[1])
-print(db.execute('SELECT count(*) FROM clipboard_records WHERE source_name = ?', (sys.argv[2],)).fetchone()[0])
-"@ (Join-Path $Data 'database.sqlite3') '办公室的电脑 · 测试应用'
-    Assert ([int]$count -ge 8) "收到的内容记进了历史（$count 条）"
+for row in sqlite3.connect(sys.argv[1]).execute('SELECT source_name, kind, preview FROM clipboard_records WHERE created_at >= ? ORDER BY created_at', (float(sys.argv[2]),)):
+    print(*(' '.join(str(value).split()) for value in row), sep=' | ')
+"@ (Join-Path $Data 'database.sqlite3') (([DateTimeOffset]$started).ToUnixTimeMilliseconds() / 1000))
+    $fromPeer = @($rows -like '办公室的电脑 · 测试应用 |*').Count
+    if ($fromPeer -ne $script:peerCopies -or $rows.Count -ne $script:peerCopies + $script:copies) { $rows | ForEach-Object { Write-Host "    $_" } }
+    Assert ($fromPeer -eq $script:peerCopies) "收到的 $($script:peerCopies) 份都记进了历史，来源是另一台（$fromPeer 条）"
+    Assert ($rows.Count -eq $script:peerCopies + $script:copies) "两台一共复制 $($script:peerCopies + $script:copies) 次，历史没有多记（$($rows.Count) 条）"
     Assert-Alive
     $log = Read-AppLog
     $log -split "`n" | Where-Object { $_ -match '同步' } | Select-Object -Last 60 | Out-Host

@@ -296,6 +296,7 @@
 | 录屏声音比画面早 / 晚几百毫秒 | 音频时间轴的起点要和画面时钟同一刻定下：打开声卡、编码器都要时间，起点早于画面时钟就会整段错位。`_audioOrigin` 在画面时钟启动时才设，之前到达的音频包丢掉 |
 | 低级键盘 / 鼠标钩子线程偶发 `ObjectDisposedException` | 钩子线程启动慢时会晚于 `Dispose` 才 `Set` 就绪信号。`ManualResetEventSlim` 不释放（`InputMonitor`、`AudioCapture`） |
 | 读 GIF 像素颜色通道错位 | `BitmapDecoder.GetPixelDataAsync()` 不指定格式时 GIF 返回 RGBA。读像素时显式要 `BitmapPixelFormat.Bgra8`（MediaChecks） |
+| 从历史复制后，记录的来源变成了前台应用；收到其他设备的图片会多记一条 | 写完后 `CloseClipboard` 会补上别的格式（`CF_LOCALE`、`CF_TEXT`、`CF_BITMAP` 等），序号随之又变大，关闭之前记下的已经过时，自己写的内容就被当成新的复制再读一遍。`WindowsClipboard.CloseWritten` 在关闭之后、剪贴板仍归自己所有时再记一次；MediaChecks 有检查 |
 
 ### 离线 OCR（lw.PPOCR.C）
 
