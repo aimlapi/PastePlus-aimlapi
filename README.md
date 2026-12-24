@@ -79,7 +79,7 @@ Most desktop workflows piece together 3–4 separate paid apps—a clipboard man
 | **Favorite Folders** | Color-coded folders, **Collecting Mode** (auto-file new copies), multi-select batch actions | ✅ | ✅ |
 | **Screenshot & Annotate** | Multi-monitor cross-screen snap, **occluded lower-window snap with live x-ray preview**, HDR tone mapping, direct post-selection presets, step stamps, ellipse, highlighter, eraser, curved arrows, mosaic, corner/padding/shadow, **Long Scrolling Capture** | ✅ | ✅ |
 | **OCR & Translation** | Native on-device OCR (plus optional offline PP-OCRv6 on Windows x64) + system/OpenAI-compatible HTTPS translation (dedicated toolbar button `T` / `Ctrl+T`) | ✅ | ✅ |
-| **Sync Across Devices** | Copy on one computer, paste on another: text, rich text, images, files & folders go directly between your Macs and Windows PCs over the local network or Tailscale, end-to-end encrypted, no server or account | ✅ | ✅ |
+| **Sync Across Devices** | Copy on one computer, paste on another: text, rich text, images, files & folders go directly between your Macs and Windows PCs over the local network or Tailscale, end-to-end encrypted, no PastePlus server or account | ✅ | ✅ |
 | **Region Recording** | MP4 & GIF, system audio + microphone mixed track, cursor/click/key overlays, **Auto-Zoom** with adjustable zoom & trigger sensitivity | ✅ | ✅ |
 | **Pin-to-Screen & Collage** | Float pins with scroll-zoom, opacity, click-through (`⇧⌥⌘P` / `Ctrl+Alt+Shift+P`), editable annotations & launch restore; 10-layout collage builder (1x–3x export) with **smart long-image paging** | ✅ | ✅ |
 | **Local Todo & QR** | Local task categories, priorities, due dates, QR generator & decoder | ✅ | ✅ |
@@ -143,7 +143,7 @@ macOS TCC ties permissions to the binary's code signature:
 - **Backup & Migration**: Quit PastePlus and copy the entire data directory (SQLite database, images, QR codes, and capture snapshots; both platforms share the same 7-table SQLite schema).
 
 **5. How does cross-device sync work, and does anything go through a server?**
-- **Off by default, no server**: nothing is sent until you add a device in **Settings → Sync**. After that, new copies go directly between your computers over the local network, or over Tailscale and similar tools when they are in different places. Existing history isn't transferred. Everything is end-to-end encrypted, and no account is needed.
+- **Off by default, no PastePlus server**: nothing is sent until you add a device in **Settings → Sync**. After that, new copies go directly between your computers over the local network, or over Tailscale and similar tools when they are in different places (those may relay the traffic through their own servers, which see only ciphertext). Existing history isn't transferred. Everything is end-to-end encrypted, and no account is needed.
 - **What stays on this computer**: content marked confidential (such as from password managers) and anything copied while clipboard monitoring is paused. You can turn off sending and receiving separately.
 - **Can't connect?** Allow **Local Network** access on macOS and the **firewall** prompt on Windows. Guest and office Wi-Fi often block devices from reaching each other; use Tailscale there.
 

@@ -136,8 +136,8 @@ public sealed partial class SettingsWindow
         return GroupWithBadge(
             L("跨设备剪贴板", "Clipboard Across Devices"),
             // 首次监听端口时 Windows 会弹出防火墙询问，mac 没有这一步。
-            L("内容在你的电脑之间直接传送，全程加密，不经过任何服务器。电脑要在同一个局域网里，或者都装了 Tailscale 之类的组网工具。Windows 询问是否允许 PastePlus 通过防火墙时，请选择允许。",
-              "Content goes directly between your computers, end-to-end encrypted, without any server. They need to be on the same local network, or on Tailscale or a similar VPN. If Windows asks whether to let PastePlus through the firewall, choose Allow."),
+            L("内容在你的电脑之间直接传送，全程加密，不经过我们的服务器。电脑要在同一个局域网里，或者都装了 Tailscale 之类的组网工具。Windows 询问是否允许 PastePlus 通过防火墙时，请选择允许。",
+              "Content goes directly between your computers, end-to-end encrypted, never through our servers. The computers need to be on the same local network, or on Tailscale or a similar VPN. If Windows asks whether to let PastePlus through the firewall, choose Allow."),
             showNewBadge: IsFeatureUnseen(FeatureBadgeCatalog.DeviceSyncId), help: null, content);
     }
 
