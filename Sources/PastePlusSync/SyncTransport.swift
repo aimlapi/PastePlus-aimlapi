@@ -19,8 +19,8 @@ final class SyncTransport: @unchecked Sendable {
     private var browser: NWBrowser?
     private var monitor: NWPathMonitor?
     private var hourly: DispatchSourceTimer?
-    /// 每次启动都换一个，不包含设备信息。
-    private let instanceName = "pp-" + Data.syncRandom(4).syncHex
+    /// 本机用过的广播名字，都是随机的，不包含设备信息。
+    private var ownNames: Set<String> = []
     private var results: [String: (endpoint: NWEndpoint, text: [String: String])] = [:]
     private var lastUnknownDial: [String: TimeInterval] = [:]
     private var nearby: [SyncNearbyDevice] = []
@@ -117,6 +117,7 @@ final class SyncTransport: @unchecked Sendable {
 
     private static var hour: Int { Int(Date().timeIntervalSince1970 / 3600) }
 
+    /// 更新广播。内容一变就换一个新名字：Windows 只通知新出现的名字，不通知内容的变化；别人也更难靠名字长期跟踪。
     func refreshAdvertisement() {
         guard let listener, !engine.configuration.isLoopbackOnly, let space = engine.vault.space else { return }
         let id = engine.vault.identity.id
@@ -129,9 +130,11 @@ final class SyncTransport: @unchecked Sendable {
             text[Key.pairingName] = Self.fit(engine.vault.state.name, bytes: 120)
             text[Key.platform] = SyncPlatform.mac.rawValue
         }
-        listener.service = NWListener.Service(
-            name: instanceName, type: SyncProtocol.serviceType, domain: nil, txtRecord: NWTXTRecord(text)
-        )
+        if listener.service?.txtRecordObject?.dictionary != text {
+            let name = "pp-" + Data.syncRandom(4).syncHex
+            ownNames.insert(name)
+            listener.service = .init(name: name, type: SyncProtocol.serviceType, domain: nil, txtRecord: NWTXTRecord(text))
+        }
         evaluateServices()
     }
 
@@ -175,7 +178,7 @@ final class SyncTransport: @unchecked Sendable {
             guard let self else { return }
             var found: [String: (NWEndpoint, [String: String])] = [:]
             for result in results {
-                guard case let .service(name, type, domain, _) = result.endpoint, name != self.instanceName,
+                guard case let .service(name, type, domain, _) = result.endpoint, !self.ownNames.contains(name),
                       case let .bonjour(record) = result.metadata
                 else { continue }
                 found[name] = (.service(name: name, type: type, domain: domain, interface: nil), record.dictionary)

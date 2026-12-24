@@ -45,6 +45,7 @@ final class SyncTestDevice: @unchecked Sendable {
         var withdrawn: [SyncTimestamp] = []
         var transfers: [SyncTransferStatus] = []
         var notices: [SyncNotice] = []
+        var nearby: [SyncNearbyDevice] = []
     }
 
     let name: String
@@ -105,7 +106,8 @@ final class SyncTestDevice: @unchecked Sendable {
             case let .offer(offer): snapshot.offers.append(offer)
             case let .offerWithdrawn(id): snapshot.withdrawn.append(id)
             case let .transfer(status): snapshot.transfers.append(status)
-            case .clip, .nearby: break
+            case let .nearby(devices): snapshot.nearby = devices
+            case .clip: break
             }
         }
     }

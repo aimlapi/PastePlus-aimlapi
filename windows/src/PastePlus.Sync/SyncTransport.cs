@@ -20,13 +20,16 @@ internal sealed class SyncTransport(SyncEngine engine)
     private const string PlatformKey = "o";
     private const string PairingNameKey = "p";
 
-    /// <summary>每次启动都换一个，不包含设备信息。</summary>
-    private readonly string _instanceName = "pp-" + SyncBytes.RandomId()[..8];
+    /// <summary>本机用过的广播名字，都是随机的，不包含设备信息。</summary>
+    private readonly HashSet<string> _ownNames = new(StringComparer.Ordinal);
     private readonly Dictionary<string, double> _lastUnknownDial = new(StringComparer.Ordinal);
     private Dictionary<string, SyncService> _services = new(StringComparer.Ordinal);
     private IReadOnlyList<SyncNearbyDevice> _nearby = [];
     private Socket? _listener;
+    /// <summary>正在广播的内容；没有在广播时是 null。</summary>
+    private (ushort Port, Dictionary<string, string> Text)? _advertised;
     private SyncDelayedAction? _hourly;
+    private SyncDelayedAction? _confirming;
     private bool _isActive;
     private bool _isBrowsing;
     private bool _isBrowsingForPairing;
@@ -51,6 +54,7 @@ internal sealed class SyncTransport(SyncEngine engine)
         _hourly?.Cancel();
         _hourly = null;
         CloseListener();
+        _advertised = null;
         Discovery?.StopAdvertising();
         UpdateBrowser();
     }
@@ -74,7 +78,16 @@ internal sealed class SyncTransport(SyncEngine engine)
         _isBrowsingForPairing = isEnabled;
         UpdateBrowser();
         PublishNearby();
+        _confirming?.Cancel();
+        if (isEnabled) ConfirmNearby();
     }
+
+    /// <summary>系统不会通知哪台设备已经关掉配对窗口，列表显示着的时候要一直确认。</summary>
+    private void ConfirmNearby() => _confirming = engine.Queue.PostDelayed(engine.Configuration.Timing.Housekeeping, () =>
+    {
+        Discovery?.Confirm();
+        ConfirmNearby();
+    });
 
     // MARK: 监听
 
@@ -190,6 +203,7 @@ internal sealed class SyncTransport(SyncEngine engine)
 
     private static long Hour => DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 3600;
 
+    /// <summary>更新广播。内容一变就换一个新名字：Windows 只通知新出现的名字，不通知内容的变化；别人也更难靠名字长期跟踪。</summary>
     public void RefreshAdvertisement()
     {
         if (Discovery is not { } discovery || Port is not { } port || engine.Vault.Space is not { } space) return;
@@ -204,7 +218,15 @@ internal sealed class SyncTransport(SyncEngine engine)
             text[PairingNameKey] = Fit(engine.Vault.State.Name, 120);
             text[PlatformKey] = SyncPlatform.Windows.Value;
         }
-        discovery.Advertise(_instanceName, port, text);
+        var isUnchanged = _advertised is { } current && current.Port == port && current.Text.Count == text.Count
+            && text.All(pair => current.Text.GetValueOrDefault(pair.Key) == pair.Value);
+        if (!isUnchanged)
+        {
+            var name = "pp-" + SyncBytes.RandomId()[..8];
+            _ownNames.Add(name);
+            _advertised = (port, text);
+            discovery.Advertise(name, port, text);
+        }
         EvaluateServices();
     }
 
@@ -235,7 +257,7 @@ internal sealed class SyncTransport(SyncEngine engine)
     private void DidFind(IReadOnlyList<SyncService> services)
     {
         if (!_isBrowsing) return;
-        _services = services.Where(service => service.Name != _instanceName).ToDictionary(service => service.Name, StringComparer.Ordinal);
+        _services = services.Where(service => !_ownNames.Contains(service.Name)).ToDictionary(service => service.Name, StringComparer.Ordinal);
         EvaluateServices();
     }
 

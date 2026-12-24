@@ -55,6 +55,54 @@ enum SyncEngineTests {
         ("busy", busyDevicesConverge),
     ]
 
+    /// 走真实的网卡和 Bonjour，只靠自动发现找到彼此。需要「本地网络」权限，所以不在日常测试里：`--sync-discovery`。
+    static func devicesFindEachOtherOnTheLocalNetwork() async throws {
+        func device(_ name: String) throws -> SyncTestDevice {
+            try SyncTestDevice(name) {
+                $0.isLoopbackOnly = false
+                $0.sharesAddresses = false
+            }
+        }
+        func measure(_ what: String, _ action: () async throws -> Void) async rethrows {
+            let start = SyncClock.now
+            try await action()
+            print("\(what): \(String(format: "%.1f", SyncClock.now - start)) s")
+        }
+        let (a, b, c) = (try device("甲"), try device("乙"), try device("丙"))
+        defer { for device in [a, b, c] { device.shutDown() } }
+        await a.createSpace()
+        try await measure("recovery code") {
+            try b.engine.joinSpace(recoveryCode: a.engine.recoveryCode!)
+            await expectConnected([a, b])
+        }
+        // 重启后换了端口，旧地址不能用了。
+        try await measure("restart") {
+            try await a.restart()
+            await expectConnected([a, b])
+        }
+        await c.start()
+        c.engine.browseForNearbyDevices(true)
+        await measure("pairing window opened") {
+            a.engine.openPairingWindow()
+            await c.expect("看到等待配对的设备") { $0.nearby.map(\.name) == ["甲"] }
+        }
+        await measure("pairing window closed") {
+            a.engine.cancelPairing()
+            await c.expect("关掉窗口就看不到了") { $0.nearby.isEmpty }
+        }
+        a.engine.openPairingWindow()
+        await c.expect("看到等待配对的设备") { $0.nearby.map(\.name) == ["甲"] }
+        await measure("pairing") {
+            c.engine.pair(withNearby: c.now.nearby[0].id)
+            await waitUntil("两边都显示数字") { verification(a) != nil && verification(c) != nil }
+            c.engine.confirmPairing(matches: true)
+            a.engine.confirmPairing(matches: true)
+            await expectConnected([a, b, c])
+        }
+        await c.expect("配对完就看不到了") { $0.nearby.isEmpty }
+        print("Sync discovery checks passed")
+    }
+
     // MARK: - 辅助
 
     /// 用恢复码把几台设备连成一个空间。
