@@ -332,6 +332,11 @@ $shell = New-Object -ComObject Shell.Application
 try {
     # 重启后的 PastePlus 不在前台，设置窗口会开在终端后面，截图里就看不到。
     $shell.MinimizeAll()
+    # runner 开机时弹出的分页文件提示不能最小化，会挡住设置窗口。
+    $byName = New-Object System.Windows.Automation.PropertyCondition($UIA::NameProperty, 'System Properties')
+    foreach ($dialog in $UIA::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $byName)) {
+        $dialog.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
+    }
     if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
     New-Item -ItemType Directory -Force $work | Out-Null
     $received = Join-Path $Data 'Sync'
