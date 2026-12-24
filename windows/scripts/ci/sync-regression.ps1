@@ -1,5 +1,6 @@
 ﻿# 在 Windows runner 上检查跨设备同步：安装好的 PastePlus 和一台模拟的「另一台电脑」（tools/PastePlus.SyncPeer）
 # 真实配对，互传文字、富文本、图片和文件，接收要先询问的大文件，重启后自动连上，停手后不再有自动发送。
+# 再把线路变慢，看没传完的内容怎样在三种历史面板里占着位置、传完后换成真正的记录。
 # 两边都在这台机器上，走 127.0.0.1：局域网发现、防火墙和睡眠唤醒仍要用两台真机检查。
 # 每个状态截一张图放进 -Out。结束时退出同步并删掉这次的数据，不影响后面的检查。
 param(
@@ -28,10 +29,12 @@ public static class SyncInput {
         Array.Reverse(keys);
         foreach (var key in keys) keybd_event(key, 0, 2, UIntPtr.Zero);
     }
-    public static void Click(int x, int y) {
+    public static void Click(int x, int y) { Press(x, y, 2, 4); }
+    public static void RightClick(int x, int y) { Press(x, y, 8, 16); }
+    static void Press(int x, int y, uint down, uint up) {
         SetCursorPos(x, y); System.Threading.Thread.Sleep(80);
-        mouse_event(2, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(40);
-        mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+        mouse_event(down, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(40);
+        mouse_event(up, 0, 0, 0, UIntPtr.Zero);
     }
     public static void Wheel(int x, int y, int delta) {
         SetCursorPos(x, y); System.Threading.Thread.Sleep(40);
@@ -58,6 +61,8 @@ $script:peerProcess = $null
 $script:reading = $null
 $script:peerStatus = $null
 $script:peerPairing = $null
+$script:peerLine = $null
+$script:peerRoute = $null
 $script:clips = New-Object System.Collections.Generic.List[object]
 # 这台一共复制了几次，另一台就应该收到几份。
 $script:copies = 0
@@ -112,7 +117,11 @@ function Read-Peer {
         if ($null -eq $line) { Fail '模拟的另一台电脑退出了' }
         $message = $line | ConvertFrom-Json
         if ($message.event -eq 'failed') { Fail "模拟的另一台电脑出错：$($message.reason)" }
-        if ($message.event -eq 'log') { Write-Host "    另一台：$($message.text)" }
+        if ($message.event -eq 'log') {
+            Write-Host "    另一台：$($message.text)"
+            if ($message.text -match 'connected #\d+ .* via (\w+)') { $script:peerRoute = $Matches[1] }
+        }
+        if ($message.event -eq 'line') { $script:peerLine = $message.port }
         if ($message.event -eq 'status') { $script:peerStatus = $message }
         if ($message.event -eq 'pairing') { $script:peerPairing = $message }
         if ($message.event -eq 'clip') { $script:clips.Add($message) }
@@ -173,11 +182,14 @@ function Press([string] $named) {
     $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
-# 角落的卡片不抢焦点，只能用鼠标点。
-function Click-Card([string] $named) {
-    $area = (Require-Element $cards $named "卡片上有 $named").Current.BoundingRectangle
-    [SyncInput]::Click([int]($area.X + $area.Width / 2), [int]($area.Y + $area.Height / 2))
+# 有些地方只能用鼠标点，例如角落的卡片不抢焦点，没传完的内容也不是按钮。
+function Click-Element($element, [switch] $Right) {
+    $area = $element.Current.BoundingRectangle
+    $x = [int]($area.X + $area.Width / 2); $y = [int]($area.Y + $area.Height / 2)
+    if ($Right) { [SyncInput]::RightClick($x, $y) } else { [SyncInput]::Click($x, $y) }
 }
+
+function Click-Card([string] $named) { Click-Element (Require-Element $cards $named "卡片上有 $named") }
 
 function Scroll-Page([int] $delta) {
     $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -206,17 +218,17 @@ function Show-SyncPage {
     Wait-Briefly 800
 }
 
-function Set-Language([string] $language) {
+function Set-Setting([string] $name, [string] $value) {
     python -I -c @"
 import json, sqlite3, sys, time
 db = sqlite3.connect(sys.argv[1])
 row = db.execute('SELECT payload FROM settings WHERE id = 1').fetchone()
 data = json.loads(row[0]) if row else {}
-data['language'] = sys.argv[2]
+data[sys.argv[2]] = sys.argv[3]
 db.execute('INSERT OR REPLACE INTO settings(id, payload, updated_at) VALUES(1, ?, ?)', (json.dumps(data).encode(), time.time()))
 db.commit()
-"@ (Join-Path $Data 'database.sqlite3') $language
-    if ($LASTEXITCODE -ne 0) { Fail '无法更改语言' }
+"@ (Join-Path $Data 'database.sqlite3') $name $value
+    if ($LASTEXITCODE -ne 0) { Fail "无法更改设置 $name" }
 }
 
 # 这次运行期间的日志。前面几步检查用的是同一个数据目录，它们留下的不算。
@@ -362,7 +374,9 @@ try {
     Send-Peer @{ do = 'open'; directory = (Join-Path $work 'peer'); name = '办公室的电脑'; limit = 1GB; sharesAddresses = $false }
     # 正式版不理会从本机回环来的连接，所以和用户手动输入一样，用页面上写的地址。
     $hint = Require-Element $settings '输入这台电脑的地址|enter this computer.s address' '页面上写着这台电脑的地址'
-    Send-Peer @{ do = 'pair'; host = [regex]::Match($hint.Current.Name, '\d+(\.\d+){3}').Value; port = 47823 }
+    # 中间隔一条线路，后面要让它变慢。
+    Send-Peer @{ do = 'line'; host = [regex]::Match($hint.Current.Name, '\d+(\.\d+){3}').Value; port = 47823 }
+    Send-Peer @{ do = 'pair'; port = (Wait-Until '接好线路' { $script:peerLine }) }
     $digits = Wait-Until '另一台显示数字' { $script:peerPairing.digits }
     [void](Require-Element $settings "^$($digits.ToCharArray() -join ' ')$" "两边的数字一致：$digits")
     Snap '23-sync-digits'
@@ -459,7 +473,7 @@ try {
     Assert ([SyncInput]::GetClipboardSequenceNumber() -eq $sequence) '还没接收时不动剪贴板'
     Click-Card '^(接收|Receive)$'
     # 磁盘快的机器上可能一眨眼就传完，看不到进度不算失败。
-    if ($null -ne (Find-Element $cards '正在接收|Receiving from' 2000)) { Snap '27-sync-progress' } else { Write-Host '    没来得及看到接收进度' }
+    if ($null -ne (Find-Element $cards '正在接收|Receiving' 2000)) { Snap '27-sync-progress' } else { Write-Host '    没来得及看到接收进度' }
     [void](Wait-Until '大文件写进剪贴板' { [SyncInput]::GetClipboardSequenceNumber() -ne $sequence } 60000)
     [void](Require-Element $cards '已收到，可以粘贴了|Ready to paste' '大文件收完')
     Snap '28-sync-done'
@@ -481,7 +495,7 @@ try {
     Send-Peer @{ do = 'start' }
     [void](Wait-Until '重新连上' { Test-Connected })
     Stop-App
-    Set-Language 'zh-Hans'
+    Set-Setting 'language' 'zh-Hans'
     [void](Wait-Until '另一台发现断开' { -not (Test-Connected) })
     $clock = [Diagnostics.Stopwatch]::StartNew()
     Start-App
@@ -496,7 +510,62 @@ try {
     Scroll-Page -120
     Snap '31-sync-chinese-bottom'
 
-    # 10. 历史和日志
+    # 10. 慢线路上的大内容：在三种历史面板里都先占着位置，传完后换成真正的记录。默认的卡片栏放在最后，不用再改回来
+    $video = Join-Path $work '会议录像.mp4'
+    foreach ($style in 'cursor', 'clothesline', 'cards') {
+        Stop-App
+        Set-Setting 'historyPanelStyle' $style
+        [void](Wait-Until '另一台发现断开' { -not (Test-Connected) })
+        Start-App
+        [void](Wait-Until '重启后连上' { Test-Connected } 30000)
+        # 另一台也知道这台的真实地址，重启时哪条路先通不一定。这台开着时重拨，先通的总是中间那条线路。
+        Send-Peer @{ do = 'stop' }
+        [void](Wait-Until '另一台断开' { -not (Test-Connected) })
+        Send-Peer @{ do = 'start' }
+        [void](Wait-Until '重新连上' { Test-Connected })
+        Assert ($script:peerRoute -eq 'Loopback') "走的是能变慢的线路（$($script:peerRoute)）"
+        Send-Peer @{ do = 'speed'; rate = 150KB }
+
+        [IO.File]::WriteAllBytes($video, [Security.Cryptography.RandomNumberGenerator]::GetBytes(3MB))
+        $sequence = [SyncInput]::GetClipboardSequenceNumber()
+        $script:peerCopies++
+        Send-Peer @{ do = 'copy'; kind = 'files'; files = @($video) }
+        [void](Require-Element $cards '正在接收 · 办公室的电脑' "${style}：角落里有进度")
+        $panel = if ($style -eq 'cursor') { '^PastePlus 托盘$' } else { '^PastePlus$' }
+        Start-Process $Exe
+        $locked = Require-Element $panel '^正在接收' "${style}：没传完的内容占着位置"
+        Wait-Briefly 800 # 等入场动画放完，不然会点偏
+        if ($style -ne 'cursor') {
+            Click-Element $locked
+            [void](Require-Element $panel '「会议录像.mp4」还没传完' "${style}：点一下会说明还没传完")
+        }
+        Snap "33-sync-locked-$style"
+        Assert ([SyncInput]::GetClipboardSequenceNumber() -eq $sequence) "${style}：没传完时不动剪贴板"
+        [void](Wait-Until "${style}：传完" { [SyncInput]::GetClipboardSequenceNumber() -ne $sequence } 90000)
+        [void](Wait-Until "${style}：占着的位置让出来" { $null -eq (Find-Element $panel '^正在接收' 1) })
+        [void](Require-Element $panel '会议录像' "${style}：换成了真正的记录")
+        Snap "34-sync-arrived-$style"
+        $files = @(Read-Clipboard { $Clipboard::GetFileDropList() })
+        Assert ((Get-FileHash -LiteralPath $files[0]).Hash -eq (Get-FileHash -LiteralPath $video).Hash) "${style}：内容一致"
+        Send-Peer @{ do = 'speed' }
+    }
+    # 右键可以取消，取消后什么也不留下
+    Send-Peer @{ do = 'speed'; rate = 150KB }
+    $unwanted = Join-Path $work '不要的录像.mp4'
+    [IO.File]::WriteAllBytes($unwanted, [Security.Cryptography.RandomNumberGenerator]::GetBytes(3MB))
+    $sequence = [SyncInput]::GetClipboardSequenceNumber()
+    Send-Peer @{ do = 'copy'; kind = 'files'; files = @($unwanted) }
+    $locked = Require-Element $panel '^正在接收' '又有内容占着位置'
+    Wait-Briefly 800
+    Click-Element $locked -Right
+    $cancel = Require-Element '' '^取消接收$' '右键菜单里有取消接收'
+    Snap '35-sync-cancel'
+    Click-Element $cancel
+    [void](Wait-Until '取消后位置让出来' { $null -eq (Find-Element $panel '^正在接收' 1) })
+    Assert ([SyncInput]::GetClipboardSequenceNumber() -eq $sequence) '取消的内容不进剪贴板'
+    Send-Peer @{ do = 'speed' }
+
+    # 11. 历史和日志
     $rows = @(python -I -X utf8 -c @"
 import sqlite3, sys
 for row in sqlite3.connect(sys.argv[1]).execute('SELECT source_name, kind, preview FROM clipboard_records WHERE created_at >= ? ORDER BY created_at', (float(sys.argv[2]),)):
@@ -511,10 +580,11 @@ for row in sqlite3.connect(sys.argv[1]).execute('SELECT source_name, kind, previ
     $log -split "`n" | Where-Object { $_ -match '同步' } | Select-Object -Last 60 | Out-Host
     Assert ($log -notmatch '\[ERROR\]') '日志里没有错误'
 
-    # 11. 另一台把这台移出同步
+    # 12. 另一台把这台移出同步
+    Show-SyncPage
     Send-Peer @{ do = 'remove'; id = $script:peerStatus.devices[0].id }
     [void](Require-Element $settings '已被其他设备移出同步|was removed from sync' '被移出后有提示')
-    Snap '32-sync-removed'
+    Snap '36-sync-removed'
     Write-Host '同步回归通过'
 }
 catch {
@@ -544,5 +614,5 @@ finally {
     Stop-App
     Remove-Item (Join-Path $Data 'Sync') -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
-    if (Test-Path (Join-Path $Data 'database.sqlite3')) { Set-Language 'system' }
+    if (Test-Path (Join-Path $Data 'database.sqlite3')) { Set-Setting 'language' 'system' }
 }
