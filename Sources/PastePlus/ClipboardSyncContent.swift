@@ -44,6 +44,27 @@ enum ClipboardSyncContent {
         }
     }
 
+    /// 历史里的一条记录。要读文件，在后台调用。
+    static func outgoing(_ record: ClipboardRecord) throws -> SyncClipContent {
+        switch record.kind {
+        case .text, .link:
+            return SyncClipContent(kind: .text, text: record.text ?? record.urlString ?? record.preview)
+        case .image:
+            guard let path = record.imagePath, let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else {
+                throw SyncError.sourceUnavailable
+            }
+            let url = URL(fileURLWithPath: path)
+            // 设计软件等复制的图片，旁边存着原来的私有格式。
+            let native = url.deletingPathExtension().pathExtension == "source"
+                ? try? Data(contentsOf: ClipboardImageStorage.pasteboardURL(for: url)) : nil
+            return SyncClipContent(kind: .image, image: .init(type: mimeType(url.pathExtension.lowercased()), data: data), native: native)
+        case .file:
+            let files = FileRecordSupport.existingURLs(for: record)
+            guard !files.isEmpty else { throw SyncError.sourceUnavailable }
+            return SyncClipContent(kind: .files, files: files)
+        }
+    }
+
     /// 发送前的整理，可能要几百毫秒，在后台调用。
     static func prepared(_ content: SyncClipContent) -> SyncClipContent {
         guard let image = content.image else { return content }

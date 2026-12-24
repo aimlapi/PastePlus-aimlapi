@@ -240,25 +240,7 @@ struct SyncDeviceTile: View {
         )
         .saturation(light == .off ? 0.25 : 1)
         .opacity(light == .off ? 0.7 : 1)
-        .overlay {
-            if !reduceMotion {
-                RoundedRectangle(cornerRadius: size * 0.29, style: .continuous)
-                    .stroke(color, lineWidth: 1.5)
-                    .keyframeAnimator(initialValue: Ripple(), trigger: arrivals) { view, ripple in
-                        view.scaleEffect(ripple.scale).opacity(ripple.opacity)
-                    } keyframes: { _ in
-                        KeyframeTrack(\.scale) {
-                            LinearKeyframe(1, duration: 0.01)
-                            LinearKeyframe(1.42, duration: 0.6, timingCurve: .easeOut)
-                            LinearKeyframe(1, duration: 0.01)
-                        }
-                        KeyframeTrack(\.opacity) {
-                            LinearKeyframe(light == .on ? 0.65 : 0, duration: 0.01)
-                            LinearKeyframe(0, duration: 0.6, timingCurve: .easeOut)
-                        }
-                    }
-            }
-        }
+        .overlay { SyncRipple(color: color, corner: size * 0.29, trigger: arrivals, isEnabled: light == .on) }
         .overlay(alignment: .bottomTrailing) {
             Circle()
                 .fill(light.color)
@@ -269,10 +251,41 @@ struct SyncDeviceTile: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: light)
         .accessibilityHidden(true)
     }
+}
+
+/// 图标外面荡开的一圈，表示有东西到了。
+struct SyncRipple: View {
+    let color: Color
+    let corner: CGFloat
+    var scale = 1.42
+    let trigger: Int
+    var isEnabled = true
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private struct Ripple {
         var scale = 1.0
         var opacity = 0.0
+    }
+
+    var body: some View {
+        if !reduceMotion {
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .stroke(color, lineWidth: 1.5)
+                .keyframeAnimator(initialValue: Ripple(), trigger: trigger) { view, ripple in
+                    view.scaleEffect(ripple.scale).opacity(ripple.opacity)
+                } keyframes: { _ in
+                    KeyframeTrack(\.scale) {
+                        LinearKeyframe(1, duration: 0.01)
+                        LinearKeyframe(scale, duration: 0.6, timingCurve: .easeOut)
+                        LinearKeyframe(1, duration: 0.01)
+                    }
+                    KeyframeTrack(\.opacity) {
+                        LinearKeyframe(isEnabled ? 0.65 : 0, duration: 0.01)
+                        LinearKeyframe(0, duration: 0.6, timingCurve: .easeOut)
+                    }
+                }
+        }
     }
 }
 

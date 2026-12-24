@@ -229,6 +229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBarDropdown = MenuBarDropdownController()
         applyAutoHideSetting()
 
+        RecordDrop.fallbackTarget = { [weak self] in self?.resolvedPasteTarget }
         configureHistoryPanelContent()
         scheduleHistoryPanelPrewarm()
         menuBarDropdown?.setContent(
@@ -657,6 +658,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                     self.menuBarDropdown?.hide()
                     self.historyPanel?.hide(reason: "quickAction")
+                case .sendToDevice:
+                    // 面板开着就在面板上演示送过去，不收起。
+                    DeviceBar.shared.sendFromShortcut(record, to: binding.deviceID)
                 case .sendToPreferredAgent:
                     self.menuBarDropdown?.hide()
                     self.historyPanel?.hide(reason: "quickAction")
@@ -1014,9 +1018,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     onOpenSettings: onOpenSettings,
                     onClose: onClose,
                     onAutoHideSuspensionChange: onAutoHideSuspensionChange,
-                    onResolveFallbackPasteTarget: { [weak self] in
-                        self?.resolvedPasteTarget
-                    },
                     onDragWindowStateChange: { [weak self] isDragging in
                         self?.historyPanel?.setMouseEventsEnabled(!isDragging)
                     },

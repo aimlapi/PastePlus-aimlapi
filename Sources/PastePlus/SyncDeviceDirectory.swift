@@ -25,6 +25,10 @@ final class SyncDeviceDirectory: ObservableObject {
     /// 已经不在名单里的设备是灰色。
     func color(of device: ClipboardSource.Device) -> Color { ClipboardGroupColors.color(entries[device.id]?.color ?? -1) }
 
+    func name(ofDevice id: String) -> String { entries[id]?.name ?? L("另一台设备", "The other device") }
+
+    func color(ofDevice id: String) -> Color { ClipboardGroupColors.color(entries[id]?.color ?? -1) }
+
     /// 「设备名 · 应用名」，设备用现在的名字。
     func label(for source: ClipboardSource) -> String {
         var source = source

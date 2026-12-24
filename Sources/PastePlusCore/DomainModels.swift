@@ -1952,10 +1952,12 @@ public enum ClotheslineDropPolicy {
     ///   - dropDistance: 落点与拖拽起点的距离。
     ///   - reason: 拖放结束的原因。系统取消与目标拒收必须区分：
     ///     用户按 Esc 明确表示放弃，此时不应该把内容塞进别的应用。
+    ///   - isInsidePanel: 在不透明的历史面板里松手。它盖住了下面的应用，用户没有把内容拖给谁。
     public static func outcome(
         operationAccepted: Bool,
         dropDistance: Double,
-        reason: EndReason = .rejectedByTarget
+        reason: EndReason = .rejectedByTarget,
+        isInsidePanel: Bool = false
     ) -> Outcome {
         // 目标已原生接收，不需要也不应该再粘贴一次。
         if operationAccepted {
@@ -1966,7 +1968,7 @@ public enum ClotheslineDropPolicy {
             return .cancelled
         }
         // 落点几乎与起点重合，说明是原地松手，属于取消。
-        if dropDistance < cancelDistance {
+        if dropDistance < cancelDistance || isInsidePanel {
             return .cancelled
         }
         return .needsSynthesizedPaste

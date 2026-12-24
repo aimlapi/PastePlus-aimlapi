@@ -17,15 +17,20 @@ final class SyncHUDController: ObservableObject {
         var detail: String?
         let symbol: String
         var action: Action?
+        /// 指定发来内容的设备。
+        var sender: String?
     }
 
     @Published private(set) var offers: [SyncOffer] = []
     @Published private(set) var transfers: [SyncTransferStatus] = []
     @Published private(set) var messages: [Message] = []
+    /// 用快捷键发出去的内容。面板没有打开，进度和结果都在这里说。
+    @Published private(set) var outgoing: [OutgoingDelivery] = []
 
     var onAccept: (SyncTimestamp) -> Void = { _ in }
     var onDismiss: (SyncTimestamp) -> Void = { _ in }
     var onCancel: (SyncTimestamp) -> Void = { _ in }
+    var onCancelDelivery: (OutgoingDelivery) -> Void = { _ in }
     var onOpenSettings: () -> Void = {}
 
     /// 全部进行中的传输。一秒内能传完的不显示，用户收起来的也不再显示，所以和 `transfers` 分开。
@@ -33,6 +38,8 @@ final class SyncHUDController: ObservableObject {
     /// 显示过的传输。就算后来收起来了，结果也要说一声。
     private var shown: Set<SyncTimestamp> = []
     private var received: [SyncTimestamp: (isOnClipboard: Bool, files: [URL])] = [:]
+    /// 同一台设备接连指定发来几份时合在一起说。
+    private var announced: (device: String, count: Int, at: TimeInterval)?
     private var panel: NSPanel?
     private var size = CGSize.zero
     #if PASTEPLUS_DEBUG_TOOLS
@@ -82,7 +89,8 @@ final class SyncHUDController: ObservableObject {
         case .finished:
             let wasShown = finish(id)
             let arrival = received.removeValue(forKey: id)
-            guard wasShown else { return }
+            // 指定发来的内容，到的时候已经说过了。
+            guard wasShown, !transfer.isDirect else { return }
             show(
                 arrival?.isOnClipboard == false ? L("已收到，在历史里可以找到", "Saved to History") : L("已收到，可以粘贴了", "Ready to paste"),
                 detail: transfer.summary.line, symbol: "checkmark.circle",
@@ -108,6 +116,52 @@ final class SyncHUDController: ObservableObject {
         received[clip.id] = (isOnClipboard, clip.content.files)
     }
 
+    /// 有人在另一台设备上指定发到这里来的。人可能不在那台设备旁边，所以再小也说一声是谁发来的。
+    func announce(_ clip: SyncIncomingClip, isOnClipboard: Bool) {
+        let device = clip.origin.deviceID
+        let now = SyncClock.now
+        let count = announced.map { $0.device == device && now - $0.at < 6 ? $0.count + 1 : 1 } ?? 1
+        announced = (device, count, now)
+        let name = SyncDeviceDirectory.shared.name(of: .init(id: device, name: clip.origin.deviceName))
+        messages.removeAll { $0.sender == device }
+        show(
+            count > 1 ? L("“\(name)”发来 \(count) 条内容", "\(count) items from “\(name)”") : L("“\(name)”发来\(clip.label)", "\(clip.label) from “\(name)”"),
+            detail: isOnClipboard
+                ? (count > 1 ? L("最后一条可以直接粘贴，其余的在历史里", "The last one is ready to paste. The rest are in History.") : L("可以粘贴了", "Ready to paste"))
+                : L("已放进历史，你刚复制的内容没有动", "Saved to History. What you just copied is untouched."),
+            symbol: clip.symbol, action: clip.content.files.isEmpty ? nil : .reveal(clip.content.files), sender: device
+        )
+    }
+
+    // MARK: - 发出去的内容
+
+    func follow(_ delivery: OutgoingDelivery) {
+        delivery.isInHUD = true
+        outgoing.append(delivery)
+        refresh()
+    }
+
+    /// - Parameter isPanelVisible: 历史面板还开着的话，送到了由卡片上的勾来说，这里只说没送到的。
+    func didFinish(_ delivery: OutgoingDelivery, isPanelVisible: Bool) {
+        if delivery.isInHUD {
+            let isFailed = if case .failed = delivery.phase { true } else { false }
+            Task {
+                try? await Task.sleep(for: .seconds(delivery.phase == .cancelled ? 0 : isFailed ? 6 : 2.4))
+                outgoing.removeAll { $0 === delivery }
+                refresh()
+            }
+            return
+        }
+        let name = SyncDeviceDirectory.shared.name(ofDevice: delivery.deviceID)
+        switch delivery.phase {
+        case let .failed(reason):
+            show(L("没有送到“\(name)”", "Not delivered to “\(name)”"), detail: delivery.count > 1 ? reason : "\(delivery.label)\n\(reason)", symbol: "exclamationmark.triangle")
+        case .delivered where !isPanelVisible:
+            show(L("已送到“\(name)”", "Delivered to “\(name)”"), detail: delivery.label, symbol: "checkmark.circle")
+        default: break
+        }
+    }
+
     /// - Returns: 有没有显示过。
     @discardableResult
     private func finish(_ id: SyncTimestamp) -> Bool {
@@ -127,8 +181,8 @@ final class SyncHUDController: ObservableObject {
 
     // MARK: - 提示
 
-    func show(_ title: String, detail: String? = nil, symbol: String, action: Action? = nil) {
-        let message = Message(title: title, detail: detail, symbol: symbol, action: action)
+    func show(_ title: String, detail: String? = nil, symbol: String, action: Action? = nil, sender: String? = nil) {
+        let message = Message(title: title, detail: detail, symbol: symbol, action: action, sender: sender)
         messages.removeAll { $0.title == title }
         messages = messages.suffix(2) + [message]
         refresh()
@@ -156,7 +210,7 @@ final class SyncHUDController: ObservableObject {
     // MARK: - 窗口
 
     private func refresh() {
-        guard !offers.isEmpty || !transfers.isEmpty || !messages.isEmpty else {
+        guard !offers.isEmpty || !transfers.isEmpty || !messages.isEmpty || !outgoing.isEmpty else {
             panel?.orderOut(nil)
             return
         }
@@ -221,7 +275,7 @@ private struct SyncHUDView: View {
         let _ = theme.revision
         VStack(spacing: 8) {
             ForEach(hud.offers) { offer in
-                card(offer.summary.symbol, L("来自“\(offer.origin.deviceName)”", "From “\(offer.origin.deviceName)”"), detail: offer.summary.line) {
+                SyncHUDCard(offer.summary.symbol, L("来自“\(offer.origin.deviceName)”", "From “\(offer.origin.deviceName)”"), detail: offer.summary.line) {
                     Button(L("接收", "Receive")) { hud.accept(offer) }
                         .buttonStyle(SyncHUDPrimaryButtonStyle())
                     closeButton(L("忽略", "Ignore")) { hud.dismiss(offer) }
@@ -230,7 +284,7 @@ private struct SyncHUDView: View {
             let shown = hud.transfers.suffix(Self.maximumTransfers)
             ForEach(shown) { transfer in
                 VStack(alignment: .leading, spacing: 2) {
-                    card(transfer.summary.symbol, title(transfer), detail: progress(transfer), isBare: true) {
+                    SyncHUDCard(transfer.summary.symbol, title(transfer), detail: progress(transfer), isBare: true) {
                         Button(L("取消", "Cancel")) { hud.onCancel(transfer.id) }
                             .buttonStyle(CapsuleActionButtonStyle())
                         closeButton(L("收起，继续在后台接收", "Hide and keep receiving")) { hud.hide(transfer.id) }
@@ -250,8 +304,11 @@ private struct SyncHUDView: View {
                     .padding(.vertical, 6)
                     .modifier(SyncHUDCardSurface())
             }
+            ForEach(hud.outgoing) { delivery in
+                SyncHUDOutgoingCard(delivery: delivery) { hud.onCancelDelivery(delivery) }
+            }
             ForEach(hud.messages) { message in
-                card(message.symbol, message.title, detail: message.detail) {
+                SyncHUDCard(message.symbol, message.title, detail: message.detail) {
                     if let action = message.action {
                         Button(action == .openSettings ? L("查看", "View") : L("查看文件", "Show File")) {
                             hud.perform(action, for: message)
@@ -285,13 +342,32 @@ private struct SyncHUDView: View {
     private func closeButton(_ label: String, action: @escaping () -> Void) -> some View {
         PanelToolbarIconButton(systemName: "xmark", helpText: label, action: action)
     }
+}
 
-    @ViewBuilder
-    private func card(
-        _ symbol: String, _ title: String, detail: String?, isBare: Bool = false, @ViewBuilder actions: () -> some View
-    ) -> some View {
-        let content = HStack(spacing: 10) {
-            AppIcon(systemName: symbol, size: .md, style: .plain, foregroundColor: PanelDesign.accent)
+/// 一张小卡片：图标、标题、说明和右边的按钮。
+private struct SyncHUDCard<Actions: View>: View {
+    let symbol: String
+    let title: String
+    let detail: String?
+    var tint = PanelDesign.accent
+    var isBare = false
+    let actions: Actions
+
+    init(
+        _ symbol: String, _ title: String, detail: String?, tint: Color = PanelDesign.accent, isBare: Bool = false,
+        @ViewBuilder actions: () -> Actions
+    ) {
+        (self.symbol, self.title, self.detail, self.tint, self.isBare, self.actions) = (symbol, title, detail, tint, isBare, actions())
+    }
+
+    var body: some View {
+        if isBare { content } else { content.modifier(SyncHUDCardSurface()) }
+    }
+
+    private var content: some View {
+        HStack(spacing: 10) {
+            AppIcon(systemName: symbol, size: .md, style: .plain, foregroundColor: tint)
+                .contentTransition(.symbolEffect(.replace))
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.system(size: 12.5, weight: .semibold))
@@ -306,12 +382,75 @@ private struct SyncHUDView: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            actions()
+            actions
         }
         .padding(.leading, 12)
         .padding(.trailing, 8)
         .padding(.vertical, 10)
-        if isBare { content } else { content.modifier(SyncHUDCardSurface()) }
+    }
+}
+
+/// 正在发给另一台设备的内容。送到以后原地变成勾，不另弹一张。
+private struct SyncHUDOutgoingCard: View {
+    @ObservedObject var delivery: OutgoingDelivery
+    let onCancel: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            SyncHUDCard(symbol, title, detail: detail, tint: tint, isBare: true) {
+                if !delivery.phase.isFinished {
+                    Button(L("取消", "Cancel"), action: onCancel).buttonStyle(CapsuleActionButtonStyle())
+                }
+            }
+            if !delivery.phase.isFinished {
+                ProgressView(value: delivery.fraction)
+                    .progressViewStyle(SyncProgressBarStyle(tint: tint))
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 12)
+            }
+        }
+        .modifier(SyncHUDCardSurface())
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: delivery.phase)
+    }
+
+    private var name: String { SyncDeviceDirectory.shared.name(ofDevice: delivery.deviceID) }
+
+    private var title: String {
+        switch delivery.phase {
+        case .sending: L("正在发送到“\(name)”", "Sending to “\(name)”")
+        case .waiting: L("“\(name)”不在线", "“\(name)” is offline")
+        case .delivered: L("已送到“\(name)”", "Delivered to “\(name)”")
+        case .cancelled: L("已取消发送", "Sending cancelled")
+        case .failed: L("没有送到“\(name)”", "Not delivered to “\(name)”")
+        }
+    }
+
+    private var detail: String {
+        switch delivery.phase {
+        case let .failed(reason): delivery.count > 1 ? reason : "\(delivery.label)\n\(reason)"
+        case .waiting: "\(delivery.label)\n\(L("对方上线后继续", "Resumes when it's back online"))"
+        default: [delivery.label, delivery.percent].compactMap(\.self).joined(separator: " · ")
+        }
+    }
+
+    private var symbol: String {
+        switch delivery.phase {
+        case .sending, .waiting: "paperplane"
+        case .delivered: "checkmark.circle"
+        case .cancelled: "xmark.circle"
+        case .failed: "exclamationmark.triangle"
+        }
+    }
+
+    private var tint: Color {
+        switch delivery.phase {
+        case .sending, .waiting: SyncDeviceDirectory.shared.color(ofDevice: delivery.deviceID)
+        case .delivered: PanelDesign.success
+        case .cancelled: PanelDesign.textMuted
+        case .failed: PanelDesign.danger
+        }
     }
 }
 
@@ -357,13 +496,16 @@ extension SyncClipSummary {
     /// 例如「报告.pdf 等 3 个」。
     var label: String {
         switch kind {
-        case .text: return L("一段文字", "Text")
-        case .image: return L("一张图片", "Image")
-        case let .files(names, count):
-            var first = names.first ?? L("文件", "File")
-            if first.count > 36 { first = first.prefix(22) + "…" + first.suffix(12) }
-            return count > 1 ? L("“\(first)”等 \(count) 个", "“\(first)” and \(count - 1) more") : first
+        case .text: L("一段文字", "Text")
+        case .image: L("一张图片", "Image")
+        case let .files(names, count): Self.label(names: names, count: count)
         }
+    }
+
+    static func label(names: [String], count: Int) -> String {
+        var first = names.first ?? L("文件", "File")
+        if first.count > 36 { first = first.prefix(22) + "…" + first.suffix(12) }
+        return count > 1 ? L("“\(first)”等 \(count) 个", "“\(first)” and \(count - 1) more") : first
     }
 
     var line: String { "\(label) · \(Self.format(size))" }
@@ -374,6 +516,24 @@ extension SyncClipSummary {
         formatter.allowsNonnumericFormatting = false
         // 数字和单位不拆到两行。
         return formatter.string(fromByteCount: bytes).replacingOccurrences(of: " ", with: "\u{00A0}")
+    }
+}
+
+private extension SyncIncomingClip {
+    var symbol: String {
+        switch content.kind {
+        case .text: "text.alignleft"
+        case .image: "photo"
+        case .files: "doc"
+        }
+    }
+
+    var label: String {
+        switch content.kind {
+        case .text: L("一段文字", "Text")
+        case .image: L("一张图片", "Image")
+        case .files: SyncClipSummary.label(names: content.files.map(\.lastPathComponent), count: content.files.count)
+        }
     }
 }
 

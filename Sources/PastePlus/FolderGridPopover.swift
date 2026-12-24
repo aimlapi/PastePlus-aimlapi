@@ -2,13 +2,6 @@ import AppKit
 import PastePlusCore
 import SwiftUI
 
-/// 网格里拖出记录时交给面板处理的回调。晾衣架支持拖出，标准卡片栏不传。
-struct FolderTileDragHandlers {
-    var began: (HistoryPanelItem, UUID) -> Void
-    var ended: (HistoryPanelItem, UUID, NSPoint, NSDragOperation, ClotheslineDropPolicy.EndReason) -> Void
-    var failed: () -> Void
-}
-
 /// 收藏夹的网格气泡：单击收藏夹卡片后，从卡片上方（面板贴在顶部时是下方）弹出，
 /// 一格一格列出里面的记录，像 Dock 里文件夹的网格叠放。
 ///
@@ -18,7 +11,7 @@ struct FolderGridPopover: View {
     @ObservedObject var grid: FolderGridState
     @ObservedObject var appState: AppState
     var summary: ClipboardGroupSummary
-    var drag: FolderTileDragHandlers?
+    var drag: RecordDragHandlers
 
     /// 气泡打开期间切换主题也要立刻重绘。
     @ObservedObject private var theme = PanelThemeController.shared
@@ -181,23 +174,25 @@ struct FolderGridPopover: View {
         let item = HistoryPanelItem.member(groupID: group.id, record: record)
         return FolderTile(record: record, isSelected: grid.selectedRecordID == record.id)
             .frame(width: Self.tileWidth, height: Self.tileHeight)
+            .overlay(alignment: .bottomTrailing) { OutgoingBadge(recordID: record.id, isCompact: true).padding(5) }
             .overlay {
                 ClotheslineDragSourceView(
-                    record: drag == nil ? nil : record,
+                    records: { [record] },
                     clickID: record.id,
+                    corner: PanelTheme.current.recipe.metrics.cardCorner,
                     onSelect: { _ in grid.selectedRecordID = record.id },
                     onDoubleTap: { modifiers in
                         grid.paste(record, stripFormatting: modifiers.contains(.shift))
                     },
-                    onDragBegan: { sessionID in drag?.began(item, sessionID) },
+                    onDragBegan: { lift in drag.began(item, lift) },
                     onDragEnded: { sessionID, point, operation, reason in
-                        drag?.ended(item, sessionID, point, operation, reason)
+                        drag.ended(item, sessionID, point, operation, reason)
                     },
                     contextMenuItems: {
                         HistoryMenuActionTarget().menuItems(grid.menuEntries(group.id, record))
                     },
                     onHoverChange: { _ in },
-                    onDragFailed: { drag?.failed() }
+                    onDragFailed: { drag.failed() }
                 )
             }
             .accessibilityElement(children: .combine)

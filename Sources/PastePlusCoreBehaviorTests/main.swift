@@ -140,6 +140,8 @@ struct PastePlusCoreBehaviorTests {
         panelPresentationFramesFollowConfiguredEdge()
         historyFilterMapsToQueryRules()
         clotheslineDropPolicyDecidesOutcome()
+        deviceBarFitsItsPanel()
+        deviceBarFindsTheDeviceUnderThePointer()
         clotheslineDragSessionTrackerValidatesActiveSession()
         clotheslineDoubleClickIgnoresMissingClickCount()
         clotheslineRodAnchorsAlignWithCells()
@@ -1752,7 +1754,8 @@ struct PastePlusCoreBehaviorTests {
         let unbound = QuickActionBinding(source: .favorites, position: 3)
         let active = QuickActionBinding(source: .favorites, position: 3, hotKey: key)
         let download = QuickActionBinding(action: .download, source: .text, position: 5)
-        let custom = AppSettings(quickActions: [unbound, active, download])
+        let send = QuickActionBinding(action: .sendToDevice, source: .image, position: 2, deviceID: "0123456789abcdef")
+        let custom = AppSettings(quickActions: [unbound, active, download, send])
         let encoded = try JSONEncoder().encode(PersistentSettings(settings: custom))
         let restored = try JSONDecoder().decode(PersistentSettings.self, from: encoded)
         expectEqual(restored.domainSettings.quickActions, custom.quickActions)
@@ -3593,6 +3596,54 @@ struct PastePlusCoreBehaviorTests {
             ),
             .cancelled
         )
+
+        // 标准面板不透明：在面板里松手是放弃，不能粘贴到被它盖住的应用里。
+        expectEqual(
+            ClotheslineDropPolicy.outcome(operationAccepted: false, dropDistance: 500, isInsidePanel: true),
+            .cancelled,
+            "在面板里松手不应粘贴到下面的应用"
+        )
+        expectEqual(
+            ClotheslineDropPolicy.outcome(operationAccepted: true, dropDistance: 500, isInsidePanel: true),
+            .acceptedNatively
+        )
+    }
+
+    private static func deviceBarFitsItsPanel() {
+        let two = DeviceBarLayout.strip(ideals: [90, 160], available: 1200, chipHeight: 36)
+        expectEqual(two.chips.map(\.width), [DeviceBarLayout.minimumChipWidth, 160], "名字短的不小于最小宽度")
+        expectEqual(two.chips[1].x, two.chips[0].maxX + DeviceBarLayout.spacing)
+        expectEqual(two.width, two.chips[1].maxX + DeviceBarLayout.bleed)
+        expectEqual(two.height, 36 + 2 * DeviceBarLayout.bleed)
+
+        // 放不下时先收窄长名字，再省去排在后面的设备，不会伸到面板外面。
+        let narrow = DeviceBarLayout.strip(ideals: [120, 210, 210], available: 460, chipHeight: 36)
+        expectEqual(narrow.chips.count, 3)
+        expectEqual(narrow.chips[0].width, 120, "短名字不受影响")
+        expectTrue(narrow.width - 2 * DeviceBarLayout.bleed <= 460)
+        let crowded = DeviceBarLayout.strip(ideals: Array(repeating: 200, count: 12), available: 700, chipHeight: 36)
+        expectEqual(crowded.chips.count, 5)
+        expectTrue(crowded.width - 2 * DeviceBarLayout.bleed <= 700)
+
+        for count in 1...6 {
+            let small = DeviceBarLayout.shared(count: count, width: 320, height: 74)
+            expectEqual(small.chips.count, min(count, DeviceBarLayout.maximumSharedChips))
+            expectEqual(small.style, count > 2 ? .tiles : .shared)
+            expectTrue(abs((small.chips.last?.maxX ?? 0) - (DeviceBarLayout.bleed + 320 - DeviceBarLayout.spacing)) < 0.01, "平分整个宽度")
+            expectTrue(small.chips.allSatisfy { $0.y >= DeviceBarLayout.bleed && $0.maxY <= DeviceBarLayout.bleed + 74 })
+        }
+    }
+
+    private static func deviceBarFindsTheDeviceUnderThePointer() {
+        let layout = DeviceBarLayout.strip(ideals: [120, 120], available: 1200, chipHeight: 36)
+        let (first, second) = (layout.chips[0], layout.chips[1])
+        let middle = first.y + first.height / 2
+        expectEqual(layout.chip(at: PanelPoint(x: first.x + 4, y: middle)), 0)
+        expectEqual(layout.chip(at: PanelPoint(x: first.maxX + 1, y: middle)), 0, "两台设备之间归更近的一台")
+        expectEqual(layout.chip(at: PanelPoint(x: second.x - 1, y: middle)), 1)
+        expectEqual(layout.chip(at: PanelPoint(x: first.x + 4, y: first.maxY + DeviceBarLayout.reach - 1)), 0, "稍微偏出一点也算")
+        expectEqual(layout.chip(at: PanelPoint(x: first.x + 4, y: first.maxY + DeviceBarLayout.reach + 1)), nil)
+        expectEqual(DeviceBarLayout.shared(count: 0, width: 320, height: 74).chip(at: PanelPoint(x: 0, y: 0)), nil)
     }
 
     private static func clotheslineDragSessionTrackerValidatesActiveSession() {

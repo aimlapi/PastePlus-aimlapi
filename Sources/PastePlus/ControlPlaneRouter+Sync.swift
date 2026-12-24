@@ -4,6 +4,9 @@ import CryptoKit
 import PastePlusCore
 import PastePlusSync
 
+/// 由调试命令拎起来的卡片。
+@MainActor private var debugLift: (DeviceBar.Host, RecordLift)?
+
 /// 同步相关的调试命令：几个调试实例各用一块独立剪贴板，在一台电脑上互相同步。
 extension ControlPlaneRouter {
     func handleSync(_ request: ControlRPCRequest) -> ControlRPCResponse {
@@ -68,6 +71,9 @@ extension ControlPlaneRouter {
         case "sync.offer":
             guard let offer = sync.hud.offers.first else { return missing("offer") }
             params["accept"]?.boolValue == false ? sync.hud.dismiss(offer) : sync.hud.accept(offer)
+        case "sync.lift", "sync.hover", "sync.release", "sync.send", "sync.cancelSend", "sync.cardImage":
+            guard let result = handleDeviceBar(request.method, params) else { return missing("panel/records/index") }
+            return .success(id: request.id, result: result)
         case "sync.cancelTransfer":
             guard let transfer = sync.hud.transfers.first else { return missing("transfer") }
             sync.hud.onCancel(transfer.id)
@@ -126,6 +132,52 @@ extension ControlPlaneRouter {
         ]))
     }
 
+    /// 代替鼠标，把设备栏摆成拖拽中的某一步，用来截图和检查顺序。
+    private func handleDeviceBar(_ method: String, _ params: [String: ControlJSONValue]) -> ControlJSONValue? {
+        let bar = DeviceBar.shared
+        let hosts: [String: DeviceBar.Host] = ["cards": .cards, "clothesline": .clothesline, "dropdown": .dropdown]
+        let host = params["panel"]?.stringValue.flatMap { hosts[$0] } ?? .cards
+        let count = params["count"]?.intValue ?? 1
+        let records = Array(appState.records.dropFirst(params["skip"]?.intValue ?? 0).prefix(count))
+        switch method {
+        case "sync.lift":
+            guard let state = RecordDragState.debugStates[host], let first = records.first, let window = bar.debugWindow(host) else { return nil }
+            let card = DragSourceNSView.card(first.id, in: window)
+            let picture = card?.view.snapshot()?.image ?? ClotheslineDragPayload.dragImage(for: first)
+            let lift = RecordLift(records: records, image: RecordDragImage.lifted(picture, corner: card?.view.corner ?? 8, count: count))
+            debugLift = (host, lift)
+            state.begin(.record(first), lift)
+        case "sync.hover":
+            bar.debugHover(params["index"]?.intValue)
+        case "sync.release":
+            guard let (host, lift) = debugLift, let state = RecordDragState.debugStates[host] else { return nil }
+            debugLift = nil
+            let index = params["index"]?.intValue
+            let isSent = index.map(bar.debugRelease) ?? false
+            let point = index.flatMap(bar.debugPoint) ?? NSEvent.mouseLocation
+            let landing = state.end(lift.id, at: point, operation: isSent ? .copy : [], reason: index == nil ? .cancelledByUser : .rejectedByTarget)
+            return .object(["ok": .bool(true), "landing": .string("\(landing.map { "\($0)" } ?? "stale")".prefix(12).description)])
+        case "sync.send":
+            guard let device = params["device"]?.stringValue, !records.isEmpty else { return nil }
+            bar.send(records, to: device, from: params["panel"] == nil ? nil : host)
+        case "sync.cancelSend":
+            Set(OutgoingDeliveries.shared.byRecord.values.map(\.id)).forEach { id in
+                OutgoingDeliveries.shared.byRecord.values.first { $0.id == id }.map(SyncController.shared.cancel)
+            }
+        case "sync.cardImage":
+            // 拎起来的样子。
+            guard let first = records.first, let window = bar.debugWindow(host), let card = DragSourceNSView.card(first.id, in: window),
+                  let picture = card.view.snapshot(), let path = params["out"]?.stringValue else { return nil }
+            let image = RecordDragImage.lifted(picture.image, corner: card.view.corner, count: count)
+            guard let data = image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))?.representation(using: .png, properties: [:]) else { return nil }
+            let file = AppPaths.supportDirectory.appendingPathComponent((path as NSString).lastPathComponent)
+            try? data.write(to: file)
+            return .object(["ok": .bool(true), "file": .string(file.path)])
+        default: return nil
+        }
+        return .object(["ok": .bool(true), "bar": .string(bar.debugState), "window": .int(Int64(bar.debugPanel?.windowNumber ?? 0))])
+    }
+
     private func syncStatus() -> ControlJSONValue {
         let sync = SyncController.shared
         let status = sync.status
@@ -142,7 +194,8 @@ extension ControlPlaneRouter {
             "devices": .array(status.devices.map { device in
                 .object([
                     "id": .string(device.id), "name": .string(device.name), "platform": .string(device.platform.rawValue),
-                    "connection": .string("\(device.connection)"), "color": .int(Int64(device.color))
+                    "connection": .string("\(device.connection)"), "color": .int(Int64(device.color)),
+                    "direct": .string("\(device.direct)"), "takesDeliveries": .bool(device.takesDeliveries)
                 ])
             }),
             "pairing": .string("\(sync.pairing)"),
@@ -151,6 +204,10 @@ extension ControlPlaneRouter {
             "offers": .array(sync.hud.offers.map { .string("\($0.origin.source.label): \($0.summary.line)") }),
             "transfers": .array(sync.hud.transfers.map { .string("\($0.origin.source.label): \($0.summary.line) \($0.completed) \($0.phase)") }),
             "messages": .array(sync.hud.messages.map { .string([$0.title, $0.detail].compactMap(\.self).joined(separator: " | ")) }),
+            "deviceBar": .string(DeviceBar.shared.debugState),
+            "deviceBarWindow": .int(Int64(DeviceBar.shared.debugPanel?.isVisible == true ? DeviceBar.shared.debugPanel?.windowNumber ?? 0 : 0)),
+            "deviceBarFrame": .string(DeviceBar.shared.debugPanel.map { NSStringFromRect($0.frame) } ?? ""),
+            "outgoing": .array(OutgoingDeliveries.shared.byRecord.map { .string("\($0.value.label) \($0.value.phase) \($0.value.fraction) cards=\($0.value.showsOnCards) hud=\($0.value.isInHUD)") }),
             "received": sync.receivedDirectory.map { .string($0.path) } ?? .null,
             "changedAt": .double(ClipboardCoordinator.shared.debugLastRemoteWrite?.timeIntervalSince1970 ?? 0)
         ])

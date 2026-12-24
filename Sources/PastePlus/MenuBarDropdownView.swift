@@ -30,6 +30,7 @@ struct MenuBarDropdownView: View {
     /// 右上角删除按钮的二次确认；打开期间按键交给确认框。
     @State private var deleteConfirmation: HistoryDeleteConfirmation?
     /// 收藏夹网格：和另外两种形态同一个气泡，从面板右侧弹出。
+    @StateObject private var dragState = RecordDragState(host: .dropdown)
     @StateObject private var folderGrid: FolderGridState
     /// 新建 / 编辑收藏夹的表单，打开期间按键交给表单。
     @State private var folderEditor: FolderEditorDraft?
@@ -126,8 +127,11 @@ struct MenuBarDropdownView: View {
     var body: some View {
         let _ = theme.revision
         VStack(spacing: 0) {
-            header
-            searchRow
+            VStack(spacing: 0) {
+                header
+                searchRow
+            }
+            .deviceBarAnchor(.dropdown)
             if let collecting = appState.collectingGroupID.flatMap(appState.group(id:)) {
                 GroupCollectingChip(group: collecting) { appState.stopCollecting() }
                     .padding(.horizontal, 8)
@@ -232,6 +236,8 @@ struct MenuBarDropdownView: View {
                 idleReclaimTask?.cancel()
                 idleReclaimTask = nil
             } else {
+                session.isDragging = false
+                dragState.reset()
                 folderGrid.close()
                 idleReclaimTask?.cancel()
                 idleReclaimTask = Task { @MainActor in
@@ -409,7 +415,8 @@ struct MenuBarDropdownView: View {
             }
             return true
         case 53:
-            guard modifiers.isEmpty else { return false }
+            // 拖拽途中的 Esc 是放弃这次拖拽，不是收起面板。
+            guard modifiers.isEmpty, !dragState.isDragging else { return false }
             if folderGrid.openFolderID != nil {
                 folderGrid.close()
             } else if !searchText.isEmpty {
@@ -712,8 +719,9 @@ struct MenuBarDropdownView: View {
                                     allRow(record, isSelected: selected == record.id)
                                 }
                                 .buttonStyle(.plain)
+                                .modifier(dragSource(record))
                                 .id(record.id)
-                                .folderFlyout(grid: folderGrid, appState: appState, anchor: record.id)
+                                .folderFlyout(grid: folderGrid, appState: appState, anchor: record.id, drag: dragHandlers(closesFolder: true))
                                 .contextMenu { recordMenu(record) }
                             }
                         }
@@ -836,7 +844,7 @@ struct MenuBarDropdownView: View {
                                     }
                                     .buttonStyle(.plain)
                                     .id(folder.id)
-                                    .folderFlyout(grid: folderGrid, appState: appState, anchor: folder.id)
+                                    .folderFlyout(grid: folderGrid, appState: appState, anchor: folder.id, drag: dragHandlers(closesFolder: true))
                                     .contextMenu { HistoryMenuContent(entries: folderMenuEntries(folder.group)) }
                                 }
                             }
@@ -881,8 +889,9 @@ struct MenuBarDropdownView: View {
             )
         }
         .buttonStyle(.plain)
+        .modifier(dragSource(record))
         .id(record.id)
-        .folderFlyout(grid: folderGrid, appState: appState, anchor: record.id)
+        .folderFlyout(grid: folderGrid, appState: appState, anchor: record.id, drag: dragHandlers(closesFolder: true))
         .contextMenu { recordMenu(record) }
     } }
 
@@ -929,6 +938,53 @@ struct MenuBarDropdownView: View {
         .accessibilityLabel(L("收藏夹，\(folder.group.name)，\(folder.memberCount) 条", "Collection, \(folder.group.name), \(folder.memberCount) items"))
         .accessibilityHint(L("点击或回车打开", "Click or press Return to open"))
     } }
+
+    // MARK: - 拖拽
+
+    /// 一行或一格：按下移开是拖走，原地松开就粘贴。
+    private func dragSource(_ record: ClipboardRecord, stripsWithShift: Bool = true) -> RecordDragSourceModifier {
+        let item = HistoryPanelItem.record(record)
+        return RecordDragSourceModifier(
+            item: item, corner: 8, isLifted: dragState.lifted?.contains(item) == true, selectsOnRelease: true,
+            isCompact: true, records: { [record] }, handlers: dragHandlers(closesFolder: false),
+            onClick: { modifiers in pasteRecord(record, stripFormatting: stripsWithShift && modifiers.contains(.shift)) }
+        )
+    }
+
+    /// - Parameter closesFolder: 从收藏夹的网格气泡里拖出来的，松手后气泡一起收起。
+    private func dragHandlers(closesFolder: Bool) -> RecordDragHandlers {
+        RecordDragHandlers(
+            began: { item, lift in
+                // 拖到别的应用上时面板会失去焦点，这时不能收起。
+                session.isDragging = true
+                dragState.begin(item, lift, isFromPopover: closesFolder)
+            },
+            ended: { _, sessionID, point, operation, reason in
+                session.isDragging = false
+                guard let landing = dragState.end(sessionID, at: point, operation: operation, reason: reason) else { return }
+                if closesFolder { folderGrid.close() }
+                finishDrag(landing, at: point)
+            },
+            failed: {
+                SyncController.shared.hud.show(
+                    L("拖不起来", "Can't drag this"), detail: L("原来的文件已经不在了", "The original file is gone"), symbol: "exclamationmark.triangle"
+                )
+            }
+        )
+    }
+
+    private func finishDrag(_ landing: RecordDragState.Landing, at point: NSPoint) {
+        switch landing {
+        case .sent, .refused, .cancelled: break
+        // 内容已经放到别的应用里，列表的任务完成了。
+        case .accepted: onClose()
+        case let .paste(records):
+            RecordDrop.paste(records, at: point, source: "menu-drop") { feedback, isPasted in
+                if isPasted { return onClose() }
+                SyncController.shared.hud.show(feedback.message, symbol: feedback.systemImage)
+            }
+        }
+    }
 
     // MARK: - 收藏夹
 
@@ -999,6 +1055,7 @@ struct MenuBarDropdownView: View {
                 if HistoryPinSupport.pin(record) { onClose() }
             }
         ])
+        entries += DeviceMenu.entries(for: [record], from: .dropdown) { folderGrid.close() }
         entries.append(.separator)
         entries.append(.action(L("删除", "Delete"), symbol: "trash", isDestructive: true) {
             appState.deleteRecord(record)
@@ -1209,8 +1266,9 @@ struct MenuBarDropdownView: View {
                                     textRow(record, isSelected: selected == record.id)
                                 }
                                 .buttonStyle(.plain)
+                                .modifier(dragSource(record))
                                 .id(record.id)
-                                .folderFlyout(grid: folderGrid, appState: appState, anchor: record.id)
+                                .folderFlyout(grid: folderGrid, appState: appState, anchor: record.id, drag: dragHandlers(closesFolder: true))
                                 .contextMenu { recordMenu(record) }
                             }
                         }
@@ -1297,8 +1355,9 @@ struct MenuBarDropdownView: View {
                                     textRow(record, isSelected: selected == record.id)
                                 }
                                 .buttonStyle(.plain)
+                                .modifier(dragSource(record))
                                 .id(record.id)
-                                .folderFlyout(grid: folderGrid, appState: appState, anchor: record.id)
+                                .folderFlyout(grid: folderGrid, appState: appState, anchor: record.id, drag: dragHandlers(closesFolder: true))
                                 .contextMenu { recordMenu(record) }
                             }
                         }
@@ -1343,8 +1402,9 @@ struct MenuBarDropdownView: View {
                                         }
                                     }
                                     .buttonStyle(.plain)
+                                    .modifier(dragSource(record, stripsWithShift: false))
                                     .id(record.id)
-                                    .folderFlyout(grid: folderGrid, appState: appState, anchor: record.id)
+                                    .folderFlyout(grid: folderGrid, appState: appState, anchor: record.id, drag: dragHandlers(closesFolder: true))
                                     .contextMenu { recordMenu(record) }
                                     .accessibilityLabel(L("粘贴图片", "Paste image"))
                                 }
@@ -1697,6 +1757,7 @@ struct MenuBarDropdownView: View {
                 Label(L("文本处理", "Text Actions"), appSymbol: "wand.and.stars")
             }
         }
+        HistoryMenu { DeviceMenu.entries(for: [record], from: .dropdown) }
         Divider()
         Button(role: .destructive) {
             appState.deleteRecord(record)
@@ -2092,7 +2153,7 @@ private extension View {
     }
 
     /// 收藏夹网格气泡从这一项的右侧弹出（屏幕右边放不下时系统会换到左侧）。
-    func folderFlyout(grid: FolderGridState, appState: AppState, anchor id: UUID) -> some View {
+    func folderFlyout(grid: FolderGridState, appState: AppState, anchor id: UUID, drag: RecordDragHandlers) -> some View {
         background {
             if grid.isAnchor(AnyHashable(id)), let summary = grid.summary {
                 Color.clear.popover(
@@ -2102,7 +2163,7 @@ private extension View {
                     ),
                     arrowEdge: .trailing
                 ) {
-                    FolderGridPopover(grid: grid, appState: appState, summary: summary)
+                    FolderGridPopover(grid: grid, appState: appState, summary: summary, drag: drag)
                 }
             }
         }

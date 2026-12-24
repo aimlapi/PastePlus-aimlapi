@@ -19,6 +19,8 @@ final class MenuBarDropdownSession: ObservableObject {
 
     @Published private(set) var openRequest: OpenRequest?
     @Published private(set) var tabSwitchRequest: TabSwitchRequest?
+    /// 正拎着一条内容往外拖。
+    var isDragging = false
 
     func requestOpen(viaKeyboard: Bool, targetTab: HistoryFilter? = nil) {
         openRequest = OpenRequest(viaKeyboard: viaKeyboard, targetTab: targetTab)
@@ -327,7 +329,7 @@ final class MenuBarDropdownController: NSObject {
     }
 
     private func hideIfClickIsOutside(at clickPoint: NSPoint) {
-        guard isVisible, !isMenuTracking, !isAutoHideSuspended else {
+        guard isVisible, !isMenuTracking, !isAutoHideSuspended, !session.isDragging else {
             return
         }
         if let ignoredOutsideClickUntil, Date() < ignoredOutsideClickUntil {
@@ -381,7 +383,8 @@ extension MenuBarDropdownController: NSWindowDelegate {
             // 应用激活过程中焦点会在本应用窗口间来回切换（录屏控制条、面板自身），
             // 等切换稳定后再判断；面板已经重新拿到焦点就什么都不做。
             try? await Task.sleep(nanoseconds: Self.resignKeySettleNanoseconds)
-            guard let self, self.isVisible, !self.isMenuTracking, !self.isAutoHideSuspended, !self.panel.isKeyWindow else {
+            guard let self, self.isVisible, !self.isMenuTracking, !self.isAutoHideSuspended, !self.session.isDragging,
+                  !self.panel.isKeyWindow else {
                 return
             }
             // Keep open when a child sheet/popover/settings takes key.

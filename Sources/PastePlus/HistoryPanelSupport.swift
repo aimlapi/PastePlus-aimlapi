@@ -108,6 +108,8 @@ enum HistoryFeedback: Equatable {
     case dragCancelled
     /// 降级粘贴需要辅助功能权限。
     case dragNeedsPermission
+    /// 几条一起拖给了不接收拖放的应用。
+    case dragSeveralNotAccepted
     case copiedImageOCRText
     case textTransformed(String)
     case pasteQueueStarted(count: Int, order: PasteQueueOrder)
@@ -149,6 +151,7 @@ enum HistoryFeedback: Equatable {
         case .dragCopiedToClipboardOnly: L("已复制到剪贴板", "Copied to clipboard")
         case .dragCancelled: L("已取消拖放", "Drag cancelled")
         case .dragNeedsPermission: L("需要辅助功能权限才能粘贴到其他应用", "Accessibility permission is required to paste into other apps")
+        case .dragSeveralNotAccepted: L("这个应用不能一次接收几条内容，请逐条拖过去", "This app can't take several items at once. Drag them one by one.")
         case .copiedImageOCRText: L("已复制图中文字", "Copied text from image")
         case .textTransformed(let summary): summary
         case .pasteQueueStarted(let count, let order):
@@ -174,6 +177,7 @@ enum HistoryFeedback: Equatable {
         case .dragCopiedToClipboardOnly: "doc.on.clipboard"
         case .dragCancelled: "xmark.circle"
         case .dragNeedsPermission: "lock.shield"
+        case .dragSeveralNotAccepted: "square.stack"
         case .copiedImageOCRText: "text.viewfinder"
         case .textTransformed: "wand.and.stars"
         case .pasteQueueStarted: "list.number"
@@ -191,7 +195,7 @@ enum HistoryFeedback: Equatable {
         case .favoritedRecords, .unfavoritedRecords: PanelDesign.warning
         case .dragAcceptedNatively, .dragPastedToTarget: PanelDesign.accent
         case .dragCopiedToClipboardOnly, .dragCancelled, .stillReceiving: PanelDesign.textMuted
-        case .dragNeedsPermission: PanelDesign.warning
+        case .dragNeedsPermission, .dragSeveralNotAccepted: PanelDesign.warning
         case .copiedImageOCRText, .textTransformed: PanelDesign.success
         case .pasteQueueStarted, .agentDeliveryMessage: PanelDesign.accent
         }

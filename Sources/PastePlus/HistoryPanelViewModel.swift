@@ -59,6 +59,9 @@ final class HistoryPanelViewModel: ObservableObject {
     @Published var groupDraftCollects = false
     var groupDraftRecordIDs: [UUID] = []
 
+    /// 设备栏出现在哪个面板上。
+    let deviceBarHost: DeviceBar.Host
+
     // MARK: Multi-selection state
 
     /// 是否处于多选模式。
@@ -99,9 +102,11 @@ final class HistoryPanelViewModel: ObservableObject {
         onPasteDerived: ((ClipboardRecord) -> Void)? = nil,
         onViewTodos: @escaping () -> Void = {},
         onClose: @escaping () -> Void = {},
-        onAutoHideSuspensionChange: @escaping (Bool) -> Void = { _ in }
+        onAutoHideSuspensionChange: @escaping (Bool) -> Void = { _ in },
+        deviceBarHost: DeviceBar.Host = .cards
     ) {
         self.appState = appState
+        self.deviceBarHost = deviceBarHost
         let initialTab = appState.consumePendingHistoryTab() ?? appState.lastHistoryTab
         let initialFilter = appState.settings.historyTabs.resolvedTab(for: initialTab)
         self.selectedFilter = initialFilter

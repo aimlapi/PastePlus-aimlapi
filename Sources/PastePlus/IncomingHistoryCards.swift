@@ -156,6 +156,8 @@ private struct IncomingProgressRing: View {
 /// 细细的一条进度。
 struct SyncProgressBarStyle: ProgressViewStyle {
     var height: CGFloat = 4
+    /// 不给时用主题色。
+    var tint: Color?
 
     func makeBody(configuration: Configuration) -> some View {
         Capsule()
@@ -164,7 +166,7 @@ struct SyncProgressBarStyle: ProgressViewStyle {
             .overlay {
                 GeometryReader { proxy in
                     Capsule()
-                        .fill(PanelDesign.accent)
+                        .fill(tint ?? PanelDesign.accent)
                         .frame(width: max(height, proxy.size.width * (configuration.fractionCompleted ?? 0)))
                 }
             }

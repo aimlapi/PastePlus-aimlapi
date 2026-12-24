@@ -1,4 +1,5 @@
 import PastePlusCore
+import PastePlusSync
 import SwiftUI
 
 extension SettingsPanelView {
@@ -471,8 +472,10 @@ extension SettingsPanelView {
         HStack(spacing: 8) {
             SettingsMenuChip(segments: [
                 quickActionSegment(
+                    // 没有加入同步时不列「发送到设备」，除非已经选了它。
                     binding, label: L("动作", "Action"), keyPath: \.action,
-                    values: QuickAction.allCases, title: \.title
+                    values: QuickAction.allCases.filter { $0 != .sendToDevice || !quickActionDevices.isEmpty || binding.action == $0 },
+                    title: \.title
                 ),
                 quickActionSegment(
                     binding, label: L("来源", "Source"), keyPath: \.source,
@@ -482,7 +485,7 @@ extension SettingsPanelView {
                     binding, label: L("序号", "Position"), keyPath: \.position,
                     values: Array(1...5), title: { L("第 \($0) 项", "#\($0)") }
                 )
-            ])
+            ] + (binding.action == .sendToDevice ? [quickActionDeviceSegment(binding)] : []))
             .frame(maxWidth: .infinity)
 
             ShortcutRecorderView(hotKey: assignmentBinding(for: .quickAction(binding.id)))
@@ -501,6 +504,25 @@ extension SettingsPanelView {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 7)
+    }
+
+    private var quickActionDevices: [SyncDeviceStatus] { SyncController.shared.status.devices }
+
+    private func quickActionDeviceSegment(_ binding: QuickActionBinding) -> SettingsMenuChip.Segment {
+        let selection = quickActionBinding(for: binding.id, keyPath: \.deviceID, fallback: binding.deviceID)
+        let devices = quickActionDevices
+        let current = selection.wrappedValue ?? devices.first?.id
+        return SettingsMenuChip.Segment(
+            id: "device",
+            label: L("设备", "Device"),
+            title: devices.contains { $0.id == current } ? SyncDeviceDirectory.shared.name(ofDevice: current ?? "") : L("请选择设备", "Choose a device"),
+            options: devices.map { device in
+                SettingsMenuChip.Option(
+                    id: device.id, title: SyncDeviceDirectory.shared.name(ofDevice: device.id), isSelected: device.id == current,
+                    select: { selection.wrappedValue = device.id }
+                )
+            }
+        )
     }
 
     private func quickActionSegment<Value: Hashable>(

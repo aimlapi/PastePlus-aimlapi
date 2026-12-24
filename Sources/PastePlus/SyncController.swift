@@ -48,6 +48,8 @@ final class SyncController: ObservableObject {
         hud.onAccept = { [weak self] in self?.engine?.acceptOffer($0) }
         hud.onDismiss = { [weak self] in self?.engine?.dismissOffer($0) }
         hud.onCancel = { [weak self] in self?.engine?.cancelTransfer($0) }
+        hud.onCancelDelivery = { [weak self] in self?.cancel($0) }
+        OutgoingDeliveries.shared.onFinish = { DeviceBar.shared.didFinish($0) }
     }
 
     private static var directory: URL { AppPaths.supportDirectory.appendingPathComponent("Sync", isDirectory: true) }
@@ -169,7 +171,7 @@ final class SyncController: ObservableObject {
             hud.update(status)
             follow(status)
         case let .notice(notice): show(notice)
-        case .delivery: break
+        case let .delivery(status): OutgoingDeliveries.shared.handle(status)
         }
     }
 
@@ -320,6 +322,54 @@ final class SyncController: ObservableObject {
         }
     }
 
+    // MARK: - 发给指定的设备
+
+    /// 可以指定发送的设备，能收到的排在前面。没有加入同步，或者关掉了同步时是空的，界面上也就没有任何入口。
+    var deliveryTargets: [SyncDeviceStatus] {
+        guard status.isRunning else { return [] }
+        return status.devices.filter(\.takesDeliveries) + status.devices.filter { !$0.takesDeliveries }
+    }
+
+    /// 把历史里的内容发给一台设备。先发旧的，最后到的、能直接粘贴的就是最新的一条。
+    @discardableResult
+    func send(_ records: [ClipboardRecord], to device: String) -> OutgoingDelivery {
+        let records = records.stableSorted { $0.createdAt < $1.createdAt }
+        let delivery = OutgoingDelivery(records, to: device)
+        OutgoingDeliveries.shared.add(delivery)
+        Task {
+            for record in records {
+                // 图片要先读进内存，一次只准备几份。
+                while delivery.isBusy { try? await Task.sleep(for: .milliseconds(60)) }
+                guard let token = delivery.token(for: record.id), delivery.unfinishedTokens.contains(token) else { continue }
+                do {
+                    guard let engine else { throw SyncError.closed }
+                    let clip = try await Task.detached(priority: .userInitiated) {
+                        try SyncLocalClip.prepare(
+                            ClipboardSyncContent.prepared(ClipboardSyncContent.outgoing(record)), presence: .acting, capturedAt: SyncClock.now,
+                            application: record.sourceApplicationName, applicationID: record.sourceApplicationBundleIdentifier
+                        )
+                    }.value
+                    guard delivery.unfinishedTokens.contains(token) else { continue }
+                    guard let clip else { throw SyncError.sourceUnavailable }
+                    delivery.markStarted(token)
+                    engine.deliver(clip, to: device, as: token)
+                    pulses.send(SyncPulse(deviceID: device, isOutgoing: true))
+                } catch {
+                    OutgoingDeliveries.shared.fail(token, error)
+                }
+            }
+        }
+        return delivery
+    }
+
+    func cancel(_ delivery: OutgoingDelivery) {
+        for token in delivery.unfinishedTokens {
+            engine?.cancelDelivery(token)
+            // 还没交给引擎的，由这里收尾。
+            OutgoingDeliveries.shared.cancel(token)
+        }
+    }
+
     // MARK: - 收到其他设备的复制
 
     private func receive(_ clip: SyncIncomingClip) async {
@@ -327,6 +377,7 @@ final class SyncController: ObservableObject {
         pulse(from: clip.origin.deviceID)
         let isReady = await write(clip, from: engine)
         hud.didReceive(clip, isOnClipboard: isReady)
+        if clip.isDirect { hud.announce(clip, isOnClipboard: isReady) }
         record(clip)
     }
 
@@ -367,7 +418,9 @@ final class SyncController: ObservableObject {
 
     /// 记进本机历史，来源是那台设备和当时在用的应用。一条一条来，不和本机的复制抢位置。
     private func record(_ clip: SyncIncomingClip) {
-        guard let appState, !appState.settings.isMonitoringPaused, let payload = ClipboardSyncContent.payload(for: clip.content) else {
+        // 有人指定发到这里来的，暂停记录时也要记下，不然找不到。
+        guard let appState, clip.isDirect || !appState.settings.isMonitoringPaused,
+              let payload = ClipboardSyncContent.payload(for: clip.content) else {
             return forget(clip.id)
         }
         let transfer = incoming[clip.id]
@@ -396,7 +449,7 @@ final class SyncController: ObservableObject {
                 transfer.status = status
                 return
             }
-            guard let appState, !appState.settings.isMonitoringPaused else { return }
+            guard let appState, status.isDirect || !appState.settings.isMonitoringPaused else { return }
             let transfer = IncomingTransfer(status)
             incoming[status.id] = transfer
             Task {

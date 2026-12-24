@@ -6,6 +6,8 @@ public enum QuickAction: String, Codable, CaseIterable, Sendable {
     case pin
     case download
     case sendToPreferredAgent
+    /// 发到一台同步的设备。
+    case sendToDevice
 
     public var title: String {
         switch self {
@@ -13,6 +15,7 @@ public enum QuickAction: String, Codable, CaseIterable, Sendable {
         case .pin: L("钉图", "Pin")
         case .download: L("下载", "Save")
         case .sendToPreferredAgent: L("发送到 AI", "Send to AI")
+        case .sendToDevice: L("发送到设备", "Send to Device")
         }
     }
 }
@@ -49,23 +52,27 @@ public struct QuickActionBinding: Codable, Equatable, Identifiable, Sendable {
     public var source: QuickActionSource
     public var position: Int
     public var hotKey: HotKey
+    /// 「发送到设备」发给哪一台。
+    public var deviceID: String?
 
     public init(
         id: UUID = UUID(),
         action: QuickAction = .paste,
         source: QuickActionSource = .all,
         position: Int = 1,
-        hotKey: HotKey = .unset
+        hotKey: HotKey = .unset,
+        deviceID: String? = nil
     ) {
         self.id = id
         self.action = action
         self.source = source
         self.position = position
         self.hotKey = hotKey
+        self.deviceID = deviceID
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, action, source, position, hotKey
+        case id, action, source, position, hotKey, deviceID
     }
 
     public init(from decoder: Decoder) throws {
@@ -75,6 +82,7 @@ public struct QuickActionBinding: Codable, Equatable, Identifiable, Sendable {
         source = try container.decode(QuickActionSource.self, forKey: .source)
         position = try container.decode(Int.self, forKey: .position)
         hotKey = try container.decode(HotKey.self, forKey: .hotKey)
+        deviceID = try container.decodeIfPresent(String.self, forKey: .deviceID)
         guard (1...5).contains(position) else {
             throw DecodingError.dataCorruptedError(
                 forKey: .position, in: container, debugDescription: L("快速操作序号必须在 1–5 之间", "Quick action position must be between 1 and 5")

@@ -25,6 +25,7 @@ struct HistoryPanelView: View {
     }
 
     @StateObject private var model: HistoryPanelViewModel
+    @StateObject private var dragState = RecordDragState(host: .cards)
     @State private var isRailSuspended = false
     @State private var idleReclaimTask: Task<Void, Never>?
 
@@ -98,6 +99,7 @@ struct HistoryPanelView: View {
                 }
             }
             .onChange(of: model.openFolderID) { updateAutoHideSuspension() }
+            .onChange(of: dragState.isDragging) { updateAutoHideSuspension() }
             .onChange(of: isPanelVisible) {
                 // 面板收起时网格气泡跟着关掉，不留在屏幕上；打开时立即同步延迟的更新。
                 if isPanelVisible {
@@ -106,6 +108,7 @@ struct HistoryPanelView: View {
                     isRailSuspended = false
                     model.flushDeferredUpdatesIfNeeded()
                 } else {
+                    dragState.reset()
                     model.closeFolder()
                     scheduleIdleMemoryReclaim()
                 }
@@ -329,6 +332,7 @@ struct HistoryPanelView: View {
         .padding(.horizontal, PanelUI.headerHorizontalPadding)
         // 顶栏高度由外层固定，背景要铺满整条，否则上下会露出面板底色。
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .deviceBarAnchor(.cards)
         .environment(\.panelCompactToolbar, true)
         .background {
             if usesCustomBackdrop {
@@ -391,6 +395,8 @@ struct HistoryPanelView: View {
             }
             .buttonStyle(CapsuleActionButtonStyle())
             .disabled(model.multiSelection.isEmpty)
+
+            MultiSelectDeviceButton(model: model)
 
             Button {
                 model.favoriteMultiSelection()
@@ -558,6 +564,7 @@ struct HistoryPanelView: View {
             multiSelectedRecordIDs: model.isMultiSelecting ? Set(model.multiSelection) : [],
             openFolderID: model.openFolderID,
             folderAnchorID: model.folderAnchorID,
+            lifted: dragState.lifted,
             resultsRevision: model.resultsRevision,
             themeRevision: theme.revision,
             backdrop: backdropDisplay.snapshot,
@@ -577,25 +584,46 @@ struct HistoryPanelView: View {
             onClick: { item, modifiers in
                 model.handleClick(item, modifiers: modifiers)
             },
-            menuEntries: { item in model.menuEntries(for: item) },
+            // 多选模式下右键只有「发送到设备」，免得和批量操作混在一起。
+            menuEntries: { item in
+                guard model.isMultiSelecting else { return model.menuEntries(for: item) }
+                return model.isChecked(item) ? model.deviceMenuEntriesFromMultiSelection() : []
+            },
             folderPopover: {
                 if let summary = model.openFolderSummary {
-                    AnyView(FolderGridPopover(grid: model.folderGrid, appState: appState, summary: summary))
+                    AnyView(FolderGridPopover(
+                        grid: model.folderGrid, appState: appState, summary: summary, drag: dragHandlers(closesFolder: true)
+                    ))
                 } else {
                     AnyView(EmptyView())
                 }
             },
             onCloseFolder: { model.closeFolder() },
-            onLoadMore: { Task { await appState.loadMoreHistoryPage() } }
+            onLoadMore: { Task { await appState.loadMoreHistoryPage() } },
+            dragRecords: { model.dragRecords(for: $0) },
+            drag: dragHandlers(closesFolder: false)
         )
         .equatable()
     }
 
-    /// 转换浮层、删除确认、收藏夹网格打开期间不自动收起面板：
+    /// - Parameter closesFolder: 从收藏夹的网格气泡里拖出来的，松手后气泡一起收起。
+    private func dragHandlers(closesFolder: Bool) -> RecordDragHandlers {
+        RecordDragHandlers(
+            began: { item, lift in dragState.begin(item, lift, isFromPopover: closesFolder) },
+            ended: { _, sessionID, point, operation, reason in
+                guard let landing = dragState.end(sessionID, at: point, operation: operation, reason: reason) else { return }
+                if closesFolder { model.closeFolder() }
+                model.finishDrag(landing, at: point, source: "cards-drop")
+            },
+            failed: { model.dragFailed() }
+        )
+    }
+
+    /// 转换浮层、删除确认、收藏夹网格打开，或者正在拖卡片时不自动收起面板：
     /// 网格气泡是单独的窗口，它拿到焦点时面板会失去焦点。
     private func updateAutoHideSuspension() {
         onAutoHideSuspensionChange(
-            model.inspectorMode != nil || model.deleteConfirmation != nil || model.openFolderID != nil
+            model.inspectorMode != nil || model.deleteConfirmation != nil || model.openFolderID != nil || dragState.isDragging
         )
     }
 
@@ -642,7 +670,7 @@ struct HistoryPanelView: View {
     }
 
     private func handleKey(_ event: NSEvent) -> Bool {
-        model.handlePanelKey(event)
+        model.handlePanelKey(event, isEscapeBlocked: dragState.isDragging)
     }
 
     private var folderArrowEdge: Edge {
@@ -658,6 +686,7 @@ private struct HistoryRailView: View, Equatable {
     let multiSelectedRecordIDs: Set<UUID>
     let openFolderID: UUID?
     let folderAnchorID: HistoryPanelItemID?
+    let lifted: RecordDragState.Lifted?
     let resultsRevision: Int
     let themeRevision: UInt
     let backdrop: PanelBackdropSnapshot
@@ -674,8 +703,12 @@ private struct HistoryRailView: View, Equatable {
     let folderPopover: () -> AnyView
     let onCloseFolder: () -> Void
     let onLoadMore: () -> Void
+    let dragRecords: (HistoryPanelItem) -> [ClipboardRecord]
+    let drag: RecordDragHandlers
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 鼠标点中的卡片。用引用盒子而不是普通状态，记录它不会触发重绘。
+    @State private var pointerSelection = ClotheslinePointerSelection()
 
     nonisolated static func == (lhs: HistoryRailView, rhs: HistoryRailView) -> Bool {
         lhs.selectedItemID == rhs.selectedItemID
@@ -684,6 +717,7 @@ private struct HistoryRailView: View, Equatable {
             && lhs.multiSelectedRecordIDs == rhs.multiSelectedRecordIDs
             && lhs.openFolderID == rhs.openFolderID
             && lhs.folderAnchorID == rhs.folderAnchorID
+            && lhs.lifted == rhs.lifted
             && lhs.resultsRevision == rhs.resultsRevision
             && lhs.themeRevision == rhs.themeRevision
             && lhs.backdrop == rhs.backdrop
@@ -747,19 +781,21 @@ private struct HistoryRailView: View, Equatable {
                                         }
                                 }
                             }
-                            .id(item.id)
                             .contentShape(Rectangle())
-                            .onTapGesture(count: 2) {
-                                onActivate(item)
-                            }
-                            .onTapGesture {
-                                // ⌘ / ⇧ 点击进入多选，读取点击这一刻的修饰键。
-                                onClick(item, NSEvent.modifierFlags.intersection(.deviceIndependentFlagsMask))
-                            }
+                            .recordDragSource(
+                                item, corner: PanelTheme.current.recipe.metrics.cardCorner, isLifted: lifted?.contains(item) == true,
+                                selectsOnRelease: checkState != nil, records: { dragRecords(item) }, handlers: drag,
+                                // ⌘ / ⇧ 点击进入多选。
+                                onClick: { modifiers in
+                                    pointerSelection.itemID = item.id
+                                    onClick(item, modifiers)
+                                },
+                                onDoubleClick: { _ in onActivate(item) }
+                            )
+                            .accessibilityAction { onActivate(item) }
+                            .id(item.id)
                             .contextMenu {
-                                if !isMultiSelecting {
-                                    HistoryMenuContent(entries: menuEntries(item))
-                                }
+                                HistoryMenu { menuEntries(item) }
                             }
                             .onAppear {
                                 if item.id == lastID {
@@ -781,7 +817,20 @@ private struct HistoryRailView: View, Equatable {
                 }
             }
             .onChange(of: selectedItemID) {
+                let isPointer = pointerSelection.itemID == selectedItemID
+                pointerSelection.itemID = nil
+                pointerSelection.reveal?.cancel()
                 guard let selectedItemID else { return }
+                // 鼠标点中的卡片本来就在眼前，滚走了就没法接着拖，双击的第二下也会落空。
+                // 只有露出一半的，等点完了再挪进来。
+                guard !isPointer else {
+                    pointerSelection.reveal = Task {
+                        try? await Task.sleep(for: .seconds(NSEvent.doubleClickInterval))
+                        guard !Task.isCancelled, NSEvent.pressedMouseButtons == 0 else { return }
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { proxy.scrollTo(selectedItemID) }
+                    }
+                    return
+                }
                 // Keyboard nav fires this often — keep scroll cheap (no spring animation).
                 if reduceMotion {
                     proxy.scrollTo(selectedItemID, anchor: .center)
