@@ -24,6 +24,17 @@ public static class SyncInput {
     [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr window, IntPtr dc);
     [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr target, int x, int y, int width, int height, IntPtr source, int sx, int sy, uint op);
     [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern IntPtr GetOpenClipboardWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, System.Text.StringBuilder text, int size);
+    public static string Foreground { get { return Describe(GetForegroundWindow()); } }
+    public static string ClipboardUser { get { return Describe(GetOpenClipboardWindow()); } }
+    static string Describe(IntPtr window) {
+        var title = new System.Text.StringBuilder(200); uint process;
+        GetWindowText(window, title, 200); GetWindowThreadProcessId(window, out process);
+        return window == IntPtr.Zero ? "没有" : title + " #" + process;
+    }
     public static void Chord(params byte[] keys) {
         foreach (var key in keys) keybd_event(key, 0, 0, UIntPtr.Zero);
         Array.Reverse(keys);
@@ -275,8 +286,13 @@ function Copy-Text([string] $value) {
     $box.Text = $value; $box.SelectAll()
     Wait-Briefly 50
     $sequence = [SyncInput]::GetClipboardSequenceNumber()
+    $before = [SyncInput]::Foreground
     [SyncInput]::Chord($ctrl, $keyC)
-    [void](Wait-Until '复制成功' { [SyncInput]::GetClipboardSequenceNumber() -ne $sequence } 3000)
+    try { [void](Wait-Until '复制成功' { [SyncInput]::GetClipboardSequenceNumber() -ne $sequence } 3000) }
+    catch {
+        Write-Host "    按键前的前台窗口：$before；现在：$([SyncInput]::Foreground)；输入框有焦点：$($box.Focused)；正在用剪贴板的：$([SyncInput]::ClipboardUser)"
+        throw
+    }
     $script:copiedAt = [Diagnostics.Stopwatch]::GetTimestamp()
     $script:copies++
 }
