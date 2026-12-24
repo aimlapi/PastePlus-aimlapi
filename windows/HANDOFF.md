@@ -23,6 +23,7 @@
   - 设置页里复制版本号、邮箱、Agent 配置用的是系统剪贴板接口，会和普通复制一样入库并发送；mac 不发送。
   - 系统只通知局域网里新出现的名字，不通知谁离开了，所以每次停留在寻找界面都会重新核对。
   - 手动输入地址单独成一张卡片（mac 在设备列表里），设备上下线时不会打断输入。角落卡片没有阴影。
+  - 没传完的内容在托盘列表里是两行字（名称、来源），mac 只有一行名称，来源在提示文字里；和两边各自的普通条目一致。
 
 
 ## 2. 后续计划
@@ -227,8 +228,12 @@
     - **收到的文件**：放在数据文件夹的 `Sync/Received`，7 天或 2 GB 后清理，收藏了的保留。更改数据位置后由 `HistoryStore.RelocateFiles` 改写历史里的路径。
     - **防火墙**：首次监听端口时 Windows 会询问；没有允许时这台只能主动连别人，两台都没有允许就连不上。设置页和「添加设备」旁边有说明。
     - **不打断粘贴**：正从历史粘贴时收到别处的内容，等 1 秒再写进剪贴板（`WindowsClipboard.IsAboutToPaste`）。立刻写的话，粘贴出去的会变成收到的那份。mac 同样处理。
+    - **第一个 Beta 之后的改动**（起因是用户在两台 Mac 上试用，两端一起改）：
+      - 又复制了新内容时，没传完的大内容不再自动取消，后复制的先传；进度按字节更新，带速度和剩余时间；右上角的卡片可以收起。
+      - 没传完的内容先在历史里占着位置（`IncomingTransfer` → `HistoryTimeline` → `IncomingCard` / `IncomingTrayItem`）。面板记下的版本号因此有两个：历史的和正在接收的，任何一个变了都要重排；进度变化只刷新卡片上的数字，不重排。
+      - 别的工具也在搬运剪贴板时，来源仍写最初复制的设备，也不会把内容当成新复制发回去。`HistoryService.Copied` 的 `LocalCopy.Origin` 由 `SyncController` 填写，入库前最多等 1 秒；`WindowsClipboard.Written` 让同步知道从历史粘贴的内容也已经在剪贴板上。UU 远程的进程加进了 `ClipboardActivity` 的名单。
     - **检查方法**：`Scripts/test-sync-interop.sh` 让两端的核心在 Mac 上真实对连；`PastePlus.Tests` 里 `Sync*` 开头的是单元测试。打包工作流里另有两项在真实 Windows 上跑：`tools/PastePlus.MediaChecks/SyncChecks.cs` 查密钥文件、图片指纹和局域网发现，`scripts/ci/sync-regression.ps1` 操作安装好的应用，和一台模拟的电脑（`tools/PastePlus.SyncPeer`）配对、互传并截图。只改了后者的脚本时，用 `windows-ui-snapshots.yml` 加 `sync_only=true` 和已有的打包编号，约 2 分钟就能重跑。
-    - **验证状态**：两端核心对连（配对、互传、断线续传、换钥匙、大文件）与单元测试通过。CI（Windows Server 2025）上安装好的应用跑通了 `sync-regression.ps1` 全部 11 步，设置页和角落卡片看过截图；两台真实 Mac 走 Tailscale 互传也通过。未验证：用户自己的 Windows 电脑上的防火墙询问、Windows 10、高缩放与深色外观、和 Mac 在同一个 Wi-Fi 里互相找到。
+    - **验证状态**：两端核心对连（配对、互传、断线续传、换钥匙、大文件）与单元测试通过。第一个 Beta 在 CI（Windows Server 2025）上跑通了 `sync-regression.ps1` 当时的全部 11 步，设置页和角落卡片看过截图；两台真实 Mac 走 Tailscale 互传也通过。未验证：第一个 Beta 之后的改动还没有在 Windows 上跑过，包括新加的第 10 步（线路很慢时，三种历史面板里锁着的卡片和「取消接收」），第一次跑完要看截图 `33` 到 `36`；用户自己的 Windows 电脑上的防火墙询问、Windows 10、高缩放与深色外观、和 Mac 在同一个 Wi-Fi 里互相找到。
 
 界面规格（字号、间距、圆角、配色、动效、交互、文案和取舍原则）整理在 [DESIGN.md](DESIGN.md)，数值来自 mac Swift 源码；
 两者不一致时以 mac 源码为准并修正 DESIGN.md。文末有 Swift ↔ C# 文件对照。

@@ -241,7 +241,7 @@ mac 源码改了而这里没跟上时，以 mac 源码为准，并顺手把本�
 
 都在 `src/PastePlus.App/Views/PanelControls.cs`（设置窗口专用的在 `SettingsWindow.cs` 末尾）。业务视图里不散写样式，需要的样式先加成组件。
 
-托盘紧凑窗口宽 360、高 440（也是「跟随光标」形态的面板）：顶行紧凑筛选胶囊（无圆点、左右 8）+ 删除 / 完整历史 / 设置三个图标按钮，下一行 32 高搜索胶囊，再下面是记录列表；图片两列、每格 164；比 mac 的 320×440 略宽，为 Windows 字体和三个工具按钮留位。键盘选中项用 `Accent` 1.5 描边。
+托盘紧凑窗口宽 360、高 440（也是「跟随光标」形态的面板）：顶行紧凑筛选胶囊（无圆点、左右 8）+ 删除 / 完整历史 / 设置三个图标按钮，下一行 32 高搜索胶囊，再下面是记录列表；图片两列、每格 164；比 mac 的 320×440 略宽，为 Windows 字体和三个工具按钮留位。键盘选中项用 `Accent` 1.5 描边。正从其他设备接收的内容也列在里面，不能选中，键盘移动时跳过。
 
 截图工具条沿用主题浮层，内边距 8、圆角 12、按钮 30×30，使用支持键盘焦点的 `PanelControls.ToolButton`；选区外的工具条贴边后可横向滚动。标注用 mac 的固定八色（定义在 `Palette.AnnotationColors`），第一阶段使用细 / 中 / 粗三档；与 mac 的连续调节不同，后续再补连续调节。文字 14 / 18 / 26 epx，线宽 2 / 3 / 5 epx。历史文本钉图卡片内容宽 340、内边距 18×14、字号 14，最长显示高度 2000；图片与截图钉图按 100% 原始像素显示，截图钉图仅保留圆角、不保留外边距与截图阴影，改用纯 Core 8 切片预乘 BGRA8 主题色高斯阴影（`ShadowPad = 12` epx，常态 `radius 5 / opacity 0.40 / offsetY 1`，悬停/拖动抬升 `radius 7 / opacity 0.55 / offsetY 1.5`，内部像素严格 `A = 0`），悬停显示 2px `Accent` 描边与右上角 20×20 圆形关闭按钮（拖动时隐藏）。
 
@@ -273,6 +273,10 @@ mac 源码改了而这里没跟上时，以 mac 源码为准，并顺手把本�
 | 收藏夹浮层 `GroupEditorView` | 宽 312–380，圆角 `CardCorner`，`BgElevated` + `Border`；顶部文件夹图标 + 标题 + 主操作按钮 + 关闭；名称输入框、8 色 18×18 圆形色板、收集开关；卡片栏 / 托盘带遮罩，晾衣架悬浮顶部 | `GroupEditorPanel` / `GroupEditorForm` |
 | 收藏夹卡片 `GroupCard` | 176×176（与记录卡片同尺寸）；头部 9×9 颜色点 + 12 SemiBold 名称 + 文件夹图标；中间 2×2 最多 4 个成员缩略拼贴；底部条数 + 更新时间 + 「点击查看 / 已打开」；晾衣架背面错开两张无阴影纸片 | `GroupCardContent` |
 | 收集提示胶囊 `GroupCollectingChip` | 高 26，圆角 13，色点 8×8 + 11 SemiBold 「正在收集：名称」+ 停止按钮；底色为分组色 `@0.16`，描边 `@0.45` | `GroupCollectingChip` |
+| 没传完的卡片 `IncomingCard` | 176×176，底色和描边同未选中的记录卡片；头部 12 SemiBold `TextMuted`「正在接收 / 等待继续」+ 时间 + 10 号锁；中间 40 圆环，下面 11 号名称、10 号已传的量和剩余时间；底部电脑图标 + 来源；左侧竖条 `TextDim`。不能选中、粘贴、拖走，点一下出提示条，右键只有「取消接收」 | `IncomingCardContent` |
+| 没传完的托盘条目 `IncomingTrayItem` | 列表里一行：类型图标、13 号名称 + 10 号来源（都用 `TextMuted`）、右侧 10 号「正在接收 42%」+ 锁，底边 2 像素进度；图片分类里一格：中间 44 圆环，右上角锁。完整信息在提示文字里 | `IncomingHistoryRow` / `IncomingHistoryTile` |
+| 进度圆环 `TransferRing` | 线粗 3，底圈 `TextMuted@0.2`，已传部分 `Accent`、圆头，等待对方上线时降到 0.4 不透明度；中间是百分比，字号为边长的 0.26 | `IncomingProgressRing` |
+| 角落卡片 `SyncHudWindow` | 宽 348，屏幕右上角，不抢焦点；进度卡片的标题是「正在接收 · 设备名」，对方不在线时换成谁不在线，右侧「取消」按钮 + 收起 ×，底部 4 高进度条；最多同时三张，再多写成一行「另外还有 N 份在接收」 | `SyncHUDController` |
 | 系统控件配色 `ApplySystemControlTheme` | 每个窗口根元素调用一次：勾选框、开关（ON 滑块用 `AccentForeground`）、滑块（`SliderThumbBackground` / `SliderTrackValueFill` 用 `Accent`，`SliderTrackFill` 用 `Border`）、切换按钮、强调按钮用 `Accent`，普通按钮同图标按钮配方，输入框聚焦描边 `Accent@0.60` | — |
 
 ---
@@ -405,5 +409,8 @@ mac 已有的文案（`Sources/PastePlus` 里的中文字符串）能复用就�
 | `HistoryCardContent.swift` / `HistoryItemCardContent.swift` | `Views/HistoryCard.cs`、`Views/GroupCard.cs` |
 | `FolderGridPopover.swift` / `GroupEditorPanel.swift` | `Views/FolderGridWindow.cs`、`Views/GroupEditorView.cs` |
 | `ClotheslineHistoryPanelView.swift` / `ClotheslineCardView.swift` | `Views/HistoryWindow.Clothesline.cs` / `Views/ClotheslineSlot.cs` |
+| `IncomingHistoryCards.swift` | `Views/IncomingCard.cs` |
+| `SyncHUDController.swift` | `PastePlus.Core/Services/SyncHud.cs`（显示什么）、`Views/SyncHudWindow.cs`（样子） |
+| `SettingsPanelView+Sync.swift` | `Views/SettingsWindow.Sync.cs` |
 | `SettingsPanelView.swift` | `Views/SettingsWindow.cs` |
 | `PastePlusCore/DomainModels.swift`（布局常量、默认值、`ThemeSurfaceOpacity` / `ThemeSurfaceSolidityMap`） | `PastePlus.Core/Presentation/*`、`PastePlus.Core/Settings/*`（含 `ThemeSurfaceOpacity.cs` 与 `AppSettings.ThemeSurfaceSolidity`） |
