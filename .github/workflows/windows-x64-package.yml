@@ -79,6 +79,31 @@ jobs:
           Copy-Item installer/PastePlus-Setup.exe "$outDir/PastePlus-$channel-Installer.exe"
           Get-ChildItem $outDir -File | ForEach-Object { "$( (Get-FileHash $_.FullName -Algorithm SHA256).Hash )  $($_.Name)" } | Set-Content "$outDir/SHA256.txt"
           "Version: $version`nCommit: $env:GITHUB_SHA`nArchitecture: win-x64`nChannel: $channel" | Set-Content "$outDir/BUILD.txt"
+      # 平时的构建把安装包和界面截图作为产物上传，方便下载测试。Actions 产物空间有限（2026-11-20 曾因配额用满上传失败）：
+      # 每类只留最近 3 份（旧的留 2 份，加上这次），更早的直接删掉；清理或上传失败都不算构建失败，发版不依赖产物。
+      # 安装包赶在界面检查之前上传：检查没通过也能下载，还能用 windows-ui-snapshots.yml 只重跑检查，不用重新编译。
+      - name: Prune older artifacts
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $items = gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired | not) | [.id, .name, .created_at] | @tsv' |
+            ForEach-Object { $id, $name, $created = $_ -split "`t"; [pscustomobject]@{ Id = $id; Name = $name; Created = $created } }
+          foreach ($prefix in 'PastePlus-windows-x64-', 'ui-snapshots-') {
+            $items | Where-Object { $_.Name.StartsWith($prefix) } | Sort-Object Created -Descending | Select-Object -Skip 2 | ForEach-Object {
+              gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$($_.Id)" | Out-Null
+              Write-Host "删除旧产物 $($_.Name)（$($_.Created)）"
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        continue-on-error: true
+        with:
+          name: PastePlus-windows-x64-${{ github.sha }}
+          path: windows/releases/${{ env.WIN_CHANNEL }}/
+          if-no-files-found: error
+          retention-days: 14
       - name: Smoke test install location and first launch
         run: |
           # 静默安装到指定的程序 / 数据位置，再确认 PastePlus 能正常启动（0.9.2 发布后才发现启动即崩溃）。
@@ -216,22 +241,6 @@ jobs:
           if ($isBeta) { $releaseArgs += '--prerelease' }
           gh @releaseArgs
           if ($LASTEXITCODE -ne 0) { throw '创建 GitHub Release 失败' }
-      # 平时的构建把安装包和界面截图作为产物上传，方便下载测试。Actions 产物空间有限（2026-11-20 曾因配额用满上传失败）：
-      # 每类只留最近 3 份（旧的留 2 份，加上这次），更早的直接删掉；清理或上传失败都不算构建失败，发版不依赖产物。
-      - name: Prune older artifacts
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $items = gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired | not) | [.id, .name, .created_at] | @tsv' |
-            ForEach-Object { $id, $name, $created = $_ -split "`t"; [pscustomobject]@{ Id = $id; Name = $name; Created = $created } }
-          foreach ($prefix in 'PastePlus-windows-x64-', 'ui-snapshots-') {
-            $items | Where-Object { $_.Name.StartsWith($prefix) } | Sort-Object Created -Descending | Select-Object -Skip 2 | ForEach-Object {
-              gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$($_.Id)" | Out-Null
-              Write-Host "删除旧产物 $($_.Name)（$($_.Created)）"
-            }
-          }
       - uses: actions/upload-artifact@v4
         if: ${{ always() && !startsWith(github.ref, 'refs/tags/') }}
         continue-on-error: true
@@ -240,11 +249,3 @@ jobs:
           path: ${{ runner.temp }}/ui-snapshots/
           if-no-files-found: warn
           retention-days: 7
-      - uses: actions/upload-artifact@v4
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-        continue-on-error: true
-        with:
-          name: PastePlus-windows-x64-${{ github.sha }}
-          path: windows/releases/${{ env.WIN_CHANNEL }}/
-          if-no-files-found: error
-          retention-days: 14

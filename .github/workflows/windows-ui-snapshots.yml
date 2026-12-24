@@ -45,22 +45,26 @@ jobs:
           Write-Host "使用打包 run $id"
           $sha = gh run view $id --repo $env:GITHUB_REPOSITORY --json headSha -q .headSha
           gh run download $id --repo $env:GITHUB_REPOSITORY -n "PastePlus-windows-x64-$sha" -D package
-          if ($LASTEXITCODE -ne 0 -or -not (Test-Path package/PastePlus-win-Installer.exe)) {
+          $global:LASTEXITCODE = 0
+          # 测试版的文件名是 PastePlus-win-beta-Installer.exe。
+          $installer = Get-ChildItem package -Filter 'PastePlus-win*-Installer.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($null -eq $installer) {
+            if ('${{ inputs.run_id }}') { throw "打包 run $id 没有留下安装程序" }
             # 产物上传常被存储配额拦住：改用最新 Windows 正式版 Release 里的安装程序。
-            $global:LASTEXITCODE = 0
             $tag = gh release list --repo $env:GITHUB_REPOSITORY --limit 30 --json tagName -q '[.[] | select(.tagName | startswith("windows-v"))][0].tagName'
             Write-Host "打包产物不可用，改用 Release $tag"
             "RUN_ID=$tag" >> $env:GITHUB_ENV
             New-Item -ItemType Directory -Force package | Out-Null
             gh release download $tag --repo $env:GITHUB_REPOSITORY --pattern '*-x64-Setup.exe' -D package
             if ($LASTEXITCODE -ne 0) { throw "无法下载 $tag 的安装程序" }
-            Move-Item (Get-ChildItem package -Filter '*-x64-Setup.exe')[0].FullName package/PastePlus-win-Installer.exe
+            $installer = (Get-ChildItem package -Filter '*-x64-Setup.exe')[0]
           }
+          Rename-Item $installer.FullName Installer.exe
           Get-ChildItem package
       - name: Install
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'pp-ui'
-          $installer = Start-Process package/PastePlus-win-Installer.exe -ArgumentList '--silent', '--installto', (Join-Path $root 'App'), '--datadir', (Join-Path $root 'Data') -PassThru
+          $installer = Start-Process package/Installer.exe -ArgumentList '--silent', '--installto', (Join-Path $root 'App'), '--datadir', (Join-Path $root 'Data') -PassThru
           if (-not $installer.WaitForExit(300000)) { throw '安装程序超时' }
           if ($installer.ExitCode -ne 0) { throw "安装程序退出代码 $($installer.ExitCode)" }
           Start-Sleep -Seconds 5

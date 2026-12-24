@@ -518,12 +518,10 @@ try {
         [void](Wait-Until '另一台发现断开' { -not (Test-Connected) })
         Start-App
         [void](Wait-Until '重启后连上' { Test-Connected } 30000)
-        # 另一台也知道这台的真实地址，重启时哪条路先通不一定。这台开着时重拨，先通的总是中间那条线路。
-        Send-Peer @{ do = 'stop' }
-        [void](Wait-Until '另一台断开' { -not (Test-Connected) })
-        Send-Peer @{ do = 'start' }
-        [void](Wait-Until '重新连上' { Test-Connected })
-        Assert ($script:peerRoute -eq 'Loopback') "走的是能变慢的线路（$($script:peerRoute)）"
+        # 另一台自己重连时拨的是这台的真实地址。再拨一次中间那条线路，新拨通的会换掉旧的，之后就能变慢了。
+        $script:peerRoute = $null
+        Send-Peer @{ do = 'connect'; port = $script:peerLine }
+        [void](Wait-Until '换到能变慢的线路' { $script:peerRoute -eq 'Loopback' })
         Send-Peer @{ do = 'speed'; rate = 150KB }
 
         [IO.File]::WriteAllBytes($video, [Security.Cryptography.RandomNumberGenerator]::GetBytes(3MB))
