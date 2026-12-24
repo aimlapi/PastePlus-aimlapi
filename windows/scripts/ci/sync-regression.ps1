@@ -282,6 +282,15 @@ function Copy-OnPeer([hashtable] $content) {
     Wait-Briefly 60
 }
 
+# 别的程序正好也在读时，会暂时读不到。普通应用都会再试几次，这里也一样。
+function Read-Clipboard([scriptblock] $read) {
+    for ($try = 0; $try -lt 10; $try++) {
+        $value = & $read
+        if ($value) { if ($try -gt 0) { Write-Host "    第 $($try + 1) 次才读到剪贴板" }; return $value }
+        Wait-Briefly 50
+    }
+}
+
 function Assert-SameText([string] $actual, [string] $expected, [string] $message) {
     if ($actual -cne $expected) { Write-Host "    应为：$expected"; Write-Host "    实际：$actual" }
     Assert ($actual -ceq $expected) $message
@@ -377,7 +386,7 @@ try {
     foreach ($index in 1..5) {
         Copy-OnPeer @{ kind = 'text'; text = "另一台复制的 $index 😀`n第二行" }
         $times += $script:latency
-        Assert-SameText ($Clipboard::GetText()) "另一台复制的 $index 😀`r`n第二行" "文字 $index 可以粘贴"
+        Assert-SameText (Read-Clipboard { $Clipboard::GetText() }) "另一台复制的 $index 😀`r`n第二行" "文字 $index 可以粘贴"
     }
     Write-Host "ok  另一台复制，这台能粘贴：$(($times | ForEach-Object { '{0:N0}' -f $_ }) -join ' / ') 毫秒"
 
@@ -388,9 +397,9 @@ try {
         html = [Convert]::ToBase64String($utf8.GetBytes('<b>粗体</b> <a href="https://example.com">链接</a>'))
         rtf = [Convert]::ToBase64String($utf8.GetBytes('{\rtf1\ansi {\b bold} link}'))
     }
-    Assert-SameText ($Clipboard::GetText()) '粗体 链接' '富文本带有普通文字'
-    Assert ($Clipboard::GetText([System.Windows.Forms.TextDataFormat]::Html) -match '<b>粗体</b>') '富文本带有 HTML，中文正常'
-    Assert ($Clipboard::GetText([System.Windows.Forms.TextDataFormat]::Rtf) -match '\\b bold') '富文本带有 RTF'
+    Assert-SameText (Read-Clipboard { $Clipboard::GetText() }) '粗体 链接' '富文本带有普通文字'
+    Assert ((Read-Clipboard { $Clipboard::GetText([System.Windows.Forms.TextDataFormat]::Html) }) -match '<b>粗体</b>') '富文本带有 HTML，中文正常'
+    Assert ((Read-Clipboard { $Clipboard::GetText([System.Windows.Forms.TextDataFormat]::Rtf) }) -match '\\b bold') '富文本带有 RTF'
     $rich = New-Object System.Windows.Forms.DataObject
     $rich.SetText('bold 粗体'); $rich.SetText('{\rtf1\ansi {\b bold}}', [System.Windows.Forms.TextDataFormat]::Rtf)
     Copy-Object $rich
@@ -400,7 +409,7 @@ try {
     # 5. 图片
     $green = [System.Drawing.Color]::FromArgb(255, 40, 160, 90)
     Copy-OnPeer @{ kind = 'image'; image = [Convert]::ToBase64String((New-TestPng $green)); imageType = 'image/png'; fingerprint = 'i220x140.0000' }
-    Assert-TestImage ($Clipboard::GetImage()) $green '收到的图片可以粘贴'
+    Assert-TestImage (Read-Clipboard { $Clipboard::GetImage() }) $green '收到的图片可以粘贴'
     $blue = [System.Drawing.Color]::FromArgb(255, 30, 90, 200)
     $picture = New-Object System.Windows.Forms.DataObject
     $picture.SetImage((Read-Image (New-TestPng $blue)))
@@ -420,7 +429,7 @@ try {
     $download = Join-Path $work '另一台 的报告.txt'
     Set-Content -LiteralPath $download -Stream 'Zone.Identifier' -Value "[ZoneTransfer]`r`nZoneId=3"
     Copy-OnPeer @{ kind = 'files'; files = @($download, (Join-Path $work '另一台 的资料')) }
-    $files = @($Clipboard::GetFileDropList())
+    $files = @(Read-Clipboard { $Clipboard::GetFileDropList() })
     Assert ($files.Count -eq 2 -and $files[0] -like "$received\*") "收到 2 项文件：$($files -join '，')"
     Assert-SameText ([IO.File]::ReadAllText($files[0])) '另一台 的报告' '收到的文件内容一致'
     Assert ((Get-Hashes $files[1]) -ceq (Get-Hashes (Join-Path $work '另一台 的资料'))) '收到的文件夹内容一致，包括空文件夹'
@@ -451,7 +460,7 @@ try {
     [void](Wait-Until '大文件写进剪贴板' { [SyncInput]::GetClipboardSequenceNumber() -ne $sequence } 60000)
     [void](Require-Element $cards '已收到，可以粘贴了|Ready to paste' '大文件收完')
     Snap '28-sync-done'
-    $files = @($Clipboard::GetFileDropList())
+    $files = @(Read-Clipboard { $Clipboard::GetFileDropList() })
     Assert ((Get-FileHash -LiteralPath $files[0]).Hash -eq (Get-FileHash -LiteralPath $big).Hash) '大文件内容一致'
 
     # 8. 停手以后，两边都不再有动静
@@ -476,7 +485,7 @@ try {
     [void](Wait-Until '重启后连上' { Test-Connected } 30000)
     Write-Host "ok  重启后 $('{0:N1}' -f $clock.Elapsed.TotalSeconds) 秒连上（包括启动）"
     Copy-OnPeer @{ kind = 'text'; text = '重启后另一台复制的' }
-    Assert-SameText ($Clipboard::GetText()) '重启后另一台复制的' '重启后能收到'
+    Assert-SameText (Read-Clipboard { $Clipboard::GetText() }) '重启后另一台复制的' '重启后能收到'
     Copy-Text '重启后这台复制的'
     Assert-SameText (Receive-Clip '重启后另一台收到').text '重启后这台复制的' '重启后能发出'
     Show-SyncPage
