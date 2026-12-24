@@ -233,7 +233,7 @@
       - 没传完的内容先在历史里占着位置（`IncomingTransfer` → `HistoryTimeline` → `IncomingCard` / `IncomingTrayItem`）。面板记下的版本号因此有两个：历史的和正在接收的，任何一个变了都要重排；进度变化只刷新卡片上的数字，不重排。
       - 别的工具也在搬运剪贴板时，来源仍写最初复制的设备，也不会把内容当成新复制发回去。`HistoryService.Copied` 的 `LocalCopy.Origin` 由 `SyncController` 填写，入库前最多等 1 秒；`WindowsClipboard.Written` 让同步知道从历史粘贴的内容也已经在剪贴板上。UU 远程的进程加进了 `ClipboardActivity` 的名单。
     - **第三个 Beta 的改动**（两端一起改）：
-      - 卡片写明在哪个应用里复制的：这台电脑装了同一个应用就用它的图标，没装只写名称，前面有来源设备颜色的圆点。
+      - 卡片写明在哪个应用里复制的，前面有来源设备颜色的圆点。Mac 上装了同一个应用时还显示它的图标，Windows 的卡片只写名称。
       - 设备可以改名、换颜色，同组的设备都会更新；颜色没选过时按设备自动分配，互不相同。
       - 设置页的「我的设备」由 `SyncDeviceMap` 画出连线、状态和连上时的动画；页面底部写明支持的连接方式和安全说明。渐变用绝对坐标，起点是线自己的左上角，不是画布。
     - **检查方法**：`Scripts/test-sync-interop.sh` 让两端的核心在 Mac 上真实对连；`PastePlus.Tests` 里 `Sync*` 开头的是单元测试。打包工作流里另有两项在真实 Windows 上跑：`tools/PastePlus.MediaChecks/SyncChecks.cs` 查密钥文件、图片指纹和局域网发现，`scripts/ci/sync-regression.ps1` 操作安装好的应用，和一台模拟的电脑（`tools/PastePlus.SyncPeer`）配对、互传并截图。只改了后者的脚本时，用 `windows-ui-snapshots.yml` 加 `sync_only=true` 和已有的打包编号，约 2 分钟就能重跑。脚本里的测试窗口要在用鼠标点 PastePlus 之前先显示一次，否则系统不让它置顶，会被设置窗口压住。
