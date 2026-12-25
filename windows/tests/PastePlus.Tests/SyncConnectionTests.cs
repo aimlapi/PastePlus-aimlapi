@@ -216,6 +216,8 @@ public class SyncConnectionTests
         for (var round = 1; round <= 3; round++)
         {
             b.Engine.Stop();
+            // 状态晚一步才读到，不等的话下面看到的可能还是关掉之前的端口。
+            await b.Until("停止监听", now => now.Status.Port is null);
             b.Engine.Start();
             await b.Until("重新监听", now => now.Status.Port is not null);
             Assert.Equal(b.Configuration.Port, b.Status.Port);

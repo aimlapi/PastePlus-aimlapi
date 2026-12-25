@@ -1538,6 +1538,8 @@ enum SyncEngineTests {
         await expectConnected([a, b])
         for _ in 1...3 {
             b.engine.stop()
+            // 状态晚一步才读到，不等的话下面看到的可能还是关掉之前的端口。
+            await b.expect("停止监听") { $0.status.port == nil }
             b.engine.start()
             await b.expect("重新监听") { $0.status.port != nil }
             expectEqual(b.status.port, b.configuration.port)
