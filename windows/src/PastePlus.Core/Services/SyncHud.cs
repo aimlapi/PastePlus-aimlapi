@@ -301,7 +301,7 @@ public sealed class SyncHud(Func<double> secondsSinceInput, Action<TimeSpan, Act
     private void Refresh() => Changed?.Invoke(this, EventArgs.Empty);
 
     /// <summary>在界面线程上调用，等待之后也回到界面线程。</summary>
-    internal static async void RunLater(TimeSpan delay, Action action)
+    public static async void RunLater(TimeSpan delay, Action action)
     {
         try
         {

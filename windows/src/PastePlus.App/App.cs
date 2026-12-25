@@ -107,6 +107,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
     private AgentInboundHost _agentHost = null!;
     private SyncController _sync = null!;
     private SyncHudWindow? _syncHud;
+    private DeviceBar _deviceBar = null!;
     private readonly PasteQueueState _pasteQueue = new();
     private int _activeRecordingCount;
     private MultiMonitorCaptureSession? _captureSession;
@@ -261,7 +262,8 @@ public sealed partial class App : Application, IXamlMetadataProvider
             ReopenClosedPinAsync,
             _collectionExport,
             _clipboard,
-            _sync);
+            _sync,
+            _deviceBar);
         _pinBoard.StateChanged += (_, _) => _trayWindow.RefreshPinControls();
         _trayWindow.TabChanged += (_, tab) => OnHistoryTabChanged(tab);
         _trayWindow.SettingsRequested += (_, _) => OpenSettings();
@@ -312,7 +314,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
         _sync.Hud.Changed += (_, _) =>
         {
             if (_syncHud is null && _sync.Hud.IsEmpty) return;
-            _syncHud ??= new SyncHudWindow(_sync.Hud, Palette.For(_settings.Current));
+            _syncHud ??= new SyncHudWindow(_sync.Hud, Palette.For(_settings.Current), device => Palette.GroupColor(_sync.Devices.ColorOf(device)));
             _syncHud.Refresh();
         };
         _sync.Hud.ActionRequested += action =>
@@ -320,8 +322,12 @@ public sealed partial class App : Application, IXamlMetadataProvider
             if (action is SyncHudAction.Reveal { Path: var path }) FileExplorer.Reveal(path);
             else RunCommand("settings:sync");
         };
+        _deviceBar = new DeviceBar(_sync) { IsAnyPanelShown = () => VisiblePanel is not null };
         Track(new SessionResumeMonitor(_messageWindow)).Resumed += (_, _) => _sync.RefreshConnections();
     }
+
+    /// <summary>正开着的历史面板。</summary>
+    private IDeviceBarHost? VisiblePanel => _trayWindow?.IsPanelVisible == true ? _trayWindow : _historyWindow?.IsPanelVisible == true ? _historyWindow : null;
 
     /// <summary>历史面板的窗口配置（边框、透明背景）随形态不同，切换形态时重新创建窗口。</summary>
     private void CreateHistoryWindow()
@@ -341,7 +347,8 @@ public sealed partial class App : Application, IXamlMetadataProvider
             EnqueuePasteQueue,
             PasteNextFromQueueAsync,
             () => _pasteQueue.IsActive,
-            _sync);
+            _sync,
+            _deviceBar);
         _historyWindow.TabChanged += (_, tab) => OnHistoryTabChanged(tab);
         _historyWindow.UtilitiesRequested += (_, qr) => OpenUtilities(qr);
         _historyWindow.Notice += (_, message) => _notifier.Show("PastePlus", message);
@@ -741,6 +748,8 @@ public sealed partial class App : Application, IXamlMetadataProvider
                 _notifier.Show("PastePlus", ExportPaths.SavedNotice(directory) + L("。", "."));
             }
             else if (binding.Action == QuickAction.Pin) await PinRecordAsync(record);
+            // 面板开着就让卡片自己飞进设备，不收起面板。
+            else if (binding.Action == QuickAction.SendToDevice) _deviceBar.SendFromShortcut(record, binding.DeviceId, VisiblePanel);
             else if (binding.Action == QuickAction.SendToPreferredAgent)
             {
                 _historyWindow.HideForQuickAction();
@@ -1590,6 +1599,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
         _collageWindow?.Close();
         _historyWindow.Destroy();
         _trayWindow.Destroy();
+        _deviceBar.Dispose();
         _syncHud?.Close();
         _installTimer?.Stop();
         _installTimer = null;

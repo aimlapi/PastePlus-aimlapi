@@ -76,6 +76,7 @@ internal static class PanelControls
         public const string Document = "\uE8A5";    // mac doc（收到的文件）
         public const string Completed = "\uE930";   // mac checkmark.circle
         public const string Pause = "\uE769";       // mac pause.circle
+        public const string Send = "\uE724";        // mac paperplane.fill（发送到设备）
         public const string Lock = "\uE72E";        // mac lock.fill（还没传完的内容）
         public const string Wifi = "\uE701";        // mac wifi（局域网）
         public const string Network = "\uE968";     // mac point.3.connected.trianglepath.dotted（组网工具）

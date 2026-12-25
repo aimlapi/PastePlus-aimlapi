@@ -73,13 +73,11 @@ public sealed partial class HistoryWindow
                 if (_settings.Current.AutoHidePanels) Hide();
             },
         };
-        if (_clothesline)
-        {
-            _folderGrid.DragPreparing = (sessionId, record, data) => PrepareDragAsync(sessionId, record, data);
-            _folderGrid.DragActivated = sessionId => ActivateDragSession(sessionId);
-            _folderGrid.DragCancelled = CancelDragSession;
-            _folderGrid.DragEnded = (sessionId, record, result) => EndDragAsync(sessionId, record, result, slot: null, closesFolder: true);
-        }
+        _folderGrid.DragPreparing = (session, record, tile, args) => PrepareDragAsync(session, [record], tile, args);
+        _folderGrid.DragActivated = session => ActivateDragSession(session, isFromPopup: true);
+        _folderGrid.DragCancelled = CancelDragSession;
+        _folderGrid.DragEnded = (session, result) => EndDragAsync(session, result, closesFolder: true);
+        _folderGrid.DeviceEntries = record => DeviceMenu.Entries(_deviceBar, [record], this, () => _folderGrid?.ClosePopup(refocusParent: false));
         return _folderGrid;
     }
 
@@ -723,6 +721,7 @@ public sealed partial class HistoryWindow
                 queueBtn = ActionPillButton(_palette, L("顺序粘贴", "Paste Queue"), Icons.Paste, () => ShowPasteQueueFlyout(queueBtn), enabled: count >= 2);
                 _multiActionsHost.Children.Add(queueBtn);
             }
+            if (DeviceMenu.Button(_deviceBar, _palette, MultiSelectedInOrder, this, () => ExitMultiSelect()) is { } sendButton) _multiActionsHost.Children.Add(sendButton);
             _multiActionsHost.Children.Add(ActionPillButton(_palette, MultiSelectionFavoritesAll ? L("收藏", "Star") : L("取消收藏", "Unstar"), Icons.Favorite, () => _ = FavoriteMultiSelectionAsync(), enabled: count > 0));
             _multiActionsHost.Children.Add(ActionPillButton(_palette, _confirmingMultiDelete ? L($"确认删除 {count} 条", $"Delete {count}") : L("删除", "Delete"), Icons.Delete, () => _ = DeleteMultiSelectionAsync(), danger: true, enabled: count > 0));
             var done = ActionPillButton(_palette, L("完成", "Done"), null, () => ExitMultiSelect(), prominent: true);

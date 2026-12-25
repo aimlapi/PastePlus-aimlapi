@@ -28,6 +28,8 @@
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
     <!-- Native AOT 是目标，第一次在 Windows 上验证不通过时，把它改成 false，并打开下面的 ReadyToRun。 -->
     <PublishAot>true</PublishAot>
+    <!-- 文件列表这类集合要交给系统（把文件拖进别的应用），CsWinRT 靠它在编译时生成封送代码，否则 AOT 下抛 “Failed to create a CCW”。自己的代码不用 unsafe。 -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- 调试符号留在 bin 里供本地排查，不进发布目录和安装包。 -->
     <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
     <!-- <PublishReadyToRun>true</PublishReadyToRun> -->

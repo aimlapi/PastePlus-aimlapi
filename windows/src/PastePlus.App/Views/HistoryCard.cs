@@ -49,6 +49,9 @@ internal sealed class HistoryCard : IPanelCard
     private TextBlock _age = null!;
     private TextBlock _title = null!;
     private readonly SourceBadge _source;
+    private readonly SyncController? _sync;
+    private readonly Grid _surface;
+    private OutgoingBadge? _outgoing;
     private TextBlock? _fileSize;
     private Image? _fileImage;
     private FileRecordSummary? _fileSummary;
@@ -64,6 +67,7 @@ internal sealed class HistoryCard : IPanelCard
     {
         Record = record;
         _palette = palette;
+        _sync = sync;
         _hanging = hanging;
         _scale = Math.Max(1, scale);
         _color = RecordLabels.ColorOf(record);
@@ -113,7 +117,7 @@ internal sealed class HistoryCard : IPanelCard
             IsHitTestVisible = false,
             Visibility = Visibility.Collapsed,
         };
-        var surface = new Grid();
+        var surface = _surface = new Grid();
         surface.Children.Add(layout);
         surface.Children.Add(_stripeHost);
         surface.Children.Add(_checkHost);
@@ -128,6 +132,7 @@ internal sealed class HistoryCard : IPanelCard
             Element.PointerExited += (_, _) => { _hover = false; Paint(); };
         }
         Paint();
+        RefreshOutgoing();
     }
 
     public Guid Id => Record.Id;
@@ -145,6 +150,20 @@ internal sealed class HistoryCard : IPanelCard
         var text = TimeLabel.Format(Record.CreatedAt, now);
         if (_age.Text != text) _age.Text = text;
         _source.Refresh();
+        RefreshOutgoing();
+    }
+
+    /// <summary>这条内容还在发往别的设备时，右下角显示进度。</summary>
+    public void RefreshOutgoing()
+    {
+        if (_outgoing is null)
+        {
+            if (!OutgoingBadge.IsNeeded(_sync, Id)) return;
+            _outgoing = new OutgoingBadge(_palette, _sync!, Id, isCompact: false);
+            _outgoing.Element.Margin = new Thickness(6);
+            _surface.Children.Add(_outgoing.Element);
+        }
+        _outgoing.Refresh();
     }
 
     /// <summary>更新卡片顶部的收藏夹色带（缓存复用时直接刷新，不必重建卡片）。</summary>

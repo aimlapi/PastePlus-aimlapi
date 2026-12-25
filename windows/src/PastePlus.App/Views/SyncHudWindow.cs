@@ -26,9 +26,10 @@ internal sealed class SyncHudWindow : Window
     /// <summary>最多同时显示几份正在传的内容，再多只写个数。</summary>
     private const int MaximumTransfers = 3;
 
-    private sealed record Card(string Key, Border Element, Action<SyncTransferStatus>? Update = null);
+    private sealed record Card(string Key, Border Element, Action<SyncTransferStatus>? Update = null, Action? Refresh = null);
 
     private readonly SyncHud _hud;
+    private readonly Func<string, Color> _colorOf;
     private readonly StackPanel _cards = new()
     {
         Width = CardWidth, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
@@ -37,9 +38,11 @@ internal sealed class SyncHudWindow : Window
     private Palette _palette;
     private RectInt32 _frame;
 
-    public SyncHudWindow(SyncHud hud, Palette palette)
+    /// <param name="colorOf">设备的颜色。</param>
+    public SyncHudWindow(SyncHud hud, Palette palette, Func<string, Color> colorOf)
     {
         _hud = hud;
+        _colorOf = colorOf;
         _palette = palette;
         Title = L("PastePlus 同步", "PastePlus Sync");
         _cards.RequestedTheme = palette.ElementTheme;
@@ -82,6 +85,7 @@ internal sealed class SyncHudWindow : Window
         foreach (var offer in _hud.Offers) Place(count++, $"offer {offer.Id}", key => OfferCard(key, offer));
         foreach (var transfer in _hud.Transfers.TakeLast(MaximumTransfers)) Place(count++, $"transfer {transfer.Id}", key => TransferCard(key, transfer)).Update?.Invoke(transfer);
         if (_hud.Transfers.Count - MaximumTransfers is > 0 and var more) Place(count++, $"more {more}", key => MoreCard(key, more));
+        foreach (var delivery in _hud.Outgoing) Place(count++, $"outgoing {delivery.Id}", key => OutgoingCard(key, delivery)).Refresh?.Invoke();
         foreach (var message in _hud.Messages) Place(count++, $"message {message.Id}", key => MessageCard(key, message));
         while (_shown.Count > count) RemoveAt(count);
         if (count == 0) AppWindow.Hide(); else Fit();
@@ -151,12 +155,7 @@ internal sealed class SyncHudWindow : Window
         var id = first.Id;
         var title = TitleText("");
         var detail = DetailText("");
-        var corner = new CornerRadius(Math.Min(2, _palette.ControlCorner));
-        var fill = new Border { Height = 4, CornerRadius = corner, HorizontalAlignment = HorizontalAlignment.Left, Background = Palette.Brush(_palette.Accent) };
-        var track = new Border
-        {
-            Width = ProgressWidth, Height = 4, CornerRadius = corner, Margin = new Thickness(0, 0, 0, 12), Background = Palette.Brush(_palette.TextMuted, 0.2), Child = fill,
-        };
+        var (track, fill) = ProgressBar(_palette.Accent);
         var row = Row(
             SyncHud.Icon(first.Summary), title, detail,
             ActionPillButton(_palette, L("取消", "Cancel"), null, () => _hud.Cancel(id)),
@@ -170,6 +169,41 @@ internal sealed class SyncHudWindow : Window
             detail.Text = SyncHud.Progress(transfer);
             fill.Width = Math.Max(4, ProgressWidth * SyncHud.Fraction(transfer));
         });
+    }
+
+    /// <summary>用快捷键发出去的内容，从开始到有结果都是同一张卡片。</summary>
+    private Card OutgoingCard(string key, OutgoingDelivery delivery)
+    {
+        var (title, detail, color) = (TitleText(""), DetailText(""), _colorOf(delivery.DeviceId));
+        var (track, fill) = ProgressBar(color);
+        var icon = Mark(SyncHud.Icon(delivery));
+        var cancel = ActionPillButton(_palette, L("取消", "Cancel"), null, () => _hud.CancelDelivery(delivery));
+        var content = new StackPanel { Children = { Row(icon, title, detail, cancel), track } };
+        return new Card(key, Surface(content), Refresh: () =>
+        {
+            var isMoving = !delivery.Phase.IsFinished();
+            (title.Text, detail.Text) = (SyncHud.Title(delivery), SyncHud.Detail(delivery));
+            icon.Glyph = GlyphOf(SyncHud.Icon(delivery));
+            icon.Foreground = Palette.Brush(delivery.Phase switch
+            {
+                OutgoingPhase.Delivered => _palette.Success,
+                OutgoingPhase.Failed => _palette.Warning,
+                OutgoingPhase.Cancelled => _palette.TextMuted,
+                _ => color,
+            });
+            cancel.Visibility = track.Visibility = isMoving ? Visibility.Visible : Visibility.Collapsed;
+            fill.Width = Math.Max(4, ProgressWidth * delivery.Fraction);
+        });
+    }
+
+    private (Border Track, Border Fill) ProgressBar(Color color)
+    {
+        var corner = new CornerRadius(Math.Min(2, _palette.ControlCorner));
+        var fill = new Border { Height = 4, CornerRadius = corner, HorizontalAlignment = HorizontalAlignment.Left, Background = Palette.Brush(color) };
+        return (new Border
+        {
+            Width = ProgressWidth, Height = 4, CornerRadius = corner, Margin = new Thickness(0, 0, 0, 12), Background = Palette.Brush(_palette.TextMuted, 0.2), Child = fill,
+        }, fill);
     }
 
     private Card MoreCard(string key, int count)
@@ -210,10 +244,17 @@ internal sealed class SyncHudWindow : Window
         return button;
     }
 
-    private Grid Row(SyncHudIcon icon, TextBlock title, TextBlock? detail, params FrameworkElement[] actions)
+    private FontIcon Mark(SyncHudIcon icon)
     {
         var glyph = Glyph(GlyphOf(icon), 14, icon == SyncHudIcon.Warning ? _palette.Warning : _palette.Accent);
         glyph.VerticalAlignment = VerticalAlignment.Center;
+        return glyph;
+    }
+
+    private Grid Row(SyncHudIcon icon, TextBlock title, TextBlock? detail, params FrameworkElement[] actions) => Row(Mark(icon), title, detail, actions);
+
+    private static Grid Row(FontIcon glyph, TextBlock title, TextBlock? detail, params FrameworkElement[] actions)
+    {
         var texts = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { title } };
         if (detail is not null) texts.Children.Add(detail);
         var row = new Grid { ColumnSpacing = 10, Padding = new Thickness(12, 10, 8, 10) };
@@ -251,6 +292,8 @@ internal sealed class SyncHudWindow : Window
         SyncHudIcon.Done => Icons.Completed,
         SyncHudIcon.Update => Icons.Download,
         SyncHudIcon.Paused => Icons.Pause,
+        SyncHudIcon.Send => Icons.Send,
+        SyncHudIcon.Cancelled => Icons.Close,
         _ => Icons.Warning,
     };
 }

@@ -64,6 +64,16 @@ public sealed record DeviceBarLayout(DeviceBarStyle Style, double Width, double 
             new DeviceChipFrame(Bleed + Spacing + index * (chipWidth + gap), Bleed + (height - chipHeight) / 2, chipWidth, chipHeight))]);
     }
 
+    public double IconSize => Style == DeviceBarStyle.Shared ? 28 : 26;
+
+    /// <summary>设备图标的位置，卡片飞到这里。</summary>
+    public DeviceChipFrame Icon(DeviceChipFrame chip) => Style switch
+    {
+        DeviceBarStyle.Strip => new(chip.X + 7, chip.Y + (chip.Height - IconSize) / 2, IconSize, IconSize),
+        DeviceBarStyle.Shared => new(chip.X + 9, chip.Y + (chip.Height - IconSize) / 2, IconSize, IconSize),
+        _ => new(chip.X + (chip.Width - IconSize) / 2, chip.Y + 6, IconSize, IconSize),
+    };
+
     /// <summary>光标停在第几台设备上，不在任何一台上时返回 -1。</summary>
     public int ChipAt(double x, double y)
     {
@@ -77,6 +87,36 @@ public sealed record DeviceBarLayout(DeviceBarStyle Style, double Width, double 
             if (distance < best || (nearest < 0 && distance <= best)) (nearest, best) = (index, distance);
         }
         return nearest;
+    }
+}
+
+/// <summary>图标外面的一圈进度：从正上方开始，顺时针走一圈的圆角方框。</summary>
+public static class DeviceBarRing
+{
+    private const double Step = 1.5;
+
+    /// <param name="side">方框的边长。</param>
+    /// <param name="fraction">走了几分之几，0 到 1。</param>
+    public static IReadOnlyList<(double X, double Y)> Points(double side, double corner, double fraction)
+    {
+        corner = Math.Clamp(corner, 0, side / 2);
+        var straight = side - 2 * corner;
+        var quarter = straight + corner * Math.PI / 2;
+        var length = quarter * 4 * Math.Clamp(fraction, 0, 1);
+        var count = Math.Max(1, (int)Math.Ceiling(length / Step));
+        return [.. Enumerable.Range(0, count + 1).Select(index => At(length * index / count))];
+
+        (double X, double Y) At(double distance)
+        {
+            // 每条边连同它后面的圆角算一段，四段只差转 90 度。
+            var position = distance + straight / 2;
+            var turns = (int)(position / quarter);
+            var rest = position - turns * quarter;
+            var angle = corner > 0 ? Math.Max(0, rest - straight) / corner : 0;
+            var (x, y) = (corner + Math.Min(rest, straight) + corner * Math.Sin(angle), corner - corner * Math.Cos(angle));
+            for (; turns > 0; turns--) (x, y) = (side - y, x);
+            return (x, y);
+        }
     }
 }
 

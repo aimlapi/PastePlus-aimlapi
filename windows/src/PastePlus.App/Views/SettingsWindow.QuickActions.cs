@@ -1,5 +1,7 @@
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using PastePlus.Core.Settings;
+using PastePlus.Sync;
 
 namespace PastePlus.App.Views;
 
@@ -52,15 +54,30 @@ public sealed partial class SettingsWindow
                 _settings.Update(settings => settings with { QuickActions = settings.QuickActions.Where(item => item.Id != binding.Id).ToArray() });
                 ShowSection(_section, focusAdvanced: true);
             });
-            var group = Group(binding.Title, null,
-                Row(L("动作", "Action"), null, Segmented([L("粘贴", "Paste"), L("下载", "Download"), L("钉图", "Pin"), L("发送到 AI", "Send to AI")], (int)binding.Action,
-                    index => Change(item => item with { Action = (QuickAction)index }))),
+            // 没有加入同步时不列「发送到设备」，除非已经选了它。
+            var devices = _sync.Status.Devices;
+            string[] actions = [L("粘贴", "Paste"), L("下载", "Download"), L("钉图", "Pin"), L("发送到 AI", "Send to AI")];
+            if (devices.Count > 0 || binding.Action == QuickAction.SendToDevice) actions = [.. actions, L("发送到设备", "Send to Device")];
+            FrameworkElement[] deviceRow = binding.Action == QuickAction.SendToDevice
+                ? [Row(L("设备", "Device"), devices.Count == 0 ? L("请先在「同步」里加入一台设备", "Add a device in Sync first") : null, DeviceChoice(devices, binding.DeviceId, id => Change(item => item with { DeviceId = id })))]
+                : [];
+            var group = Group(binding.Title, null, [
+                Row(L("动作", "Action"), null, Segmented(actions, (int)binding.Action, index =>
+                {
+                    var hadDevice = _settings.Current.QuickActions.FirstOrDefault(item => item.Id == binding.Id)?.Action == QuickAction.SendToDevice;
+                    Change(item => item with { Action = (QuickAction)index });
+                    if (hadDevice == ((QuickAction)index == QuickAction.SendToDevice)) return;
+                    // 「设备」那一行跟着出现或消失。
+                    _expandedAdvancedSections.Add("hotkeys");
+                    ShowSection(_section);
+                })),
+                .. deviceRow,
                 Row(L("来源", "Source"), null, Segmented([L("全部", "All"), L("文本", "Text"), L("图片", "Images"), L("收藏", "Starred")], (int)binding.Source,
                     index => Change(item => item with { Source = (QuickActionSource)index }))),
                 Row(L("序号", "Position"), null, Choice([L("第 1 项", "#1"), L("第 2 项", "#2"), L("第 3 项", "#3"), L("第 4 项", "#4"), L("第 5 项", "#5")], binding.Position - 1,
                     index => Change(item => item with { Position = index + 1 }))),
                 Row(L("快捷键", "Shortcut"), null, hotKey.Element),
-                Row(L("移除此规则", "Remove Rule"), null, remove));
+                Row(L("移除此规则", "Remove Rule"), null, remove)]);
             group.Children[0] = title;
             if (firstQuickGroup)
             {
@@ -76,6 +93,19 @@ public sealed partial class SettingsWindow
             ShowSection(_section, focusAdvanced: true);
         }));
         page.Children.Add(Footnote(footnote));
+    }
+
+    /// <summary>发给哪一台设备。没有选过时就是排在最前面的那台。</summary>
+    private Button DeviceChoice(IReadOnlyList<SyncDeviceStatus> devices, string? chosen, Action<string> changed)
+    {
+        var current = chosen is null ? 0 : devices.ToList().FindIndex(device => device.Id == chosen);
+        string[] names = [.. devices.Select(device => device.Name)];
+        var button = names.Length > 0 ? Choice(names, Math.Max(0, current), index => changed(devices[index].Id)) : ActionButton("", false, () => { });
+        // 选过的那台已经不在同步里了。
+        if (current < 0 || names.Length == 0) PanelControls.SetButtonText(button, L("请选择设备", "Choose a device"));
+        button.IsEnabled = names.Length > 0;
+        button.MaxWidth = 260;
+        return button;
     }
 
     /// <summary>复用操作按钮和系统菜单选择较多的互斥选项。</summary>

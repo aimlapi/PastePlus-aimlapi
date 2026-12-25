@@ -119,6 +119,11 @@ public static unsafe partial class WindowHelper
         PInvoke.SetWindowLongPtr(hwnd, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE, (nint)(uint)(style | WINDOW_EX_STYLE.WS_EX_NOACTIVATE));
     }
 
+    /// <summary>移到所有置顶窗口的最上面，不激活它。</summary>
+    public static void RaiseTopmost(nint window) => PInvoke.SetWindowPos(
+        (HWND)(void*)window, (HWND)(void*)(nint)(-1), 0, 0, 0, 0,
+        SET_WINDOW_POS_FLAGS.SWP_NOMOVE | SET_WINDOW_POS_FLAGS.SWP_NOSIZE | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
+
     /// <summary>
     /// 让窗口的客户区正好盖住 target（屏幕物理像素）：WinUI 去掉边框和标题栏后仍保留一圈细框（WS_DLGFRAME），
     /// 改样式会被它改回来，所以把窗口外扩这一圈，让细框落在 target 外面。返回应传给 AppWindow.MoveAndResize 的矩形。

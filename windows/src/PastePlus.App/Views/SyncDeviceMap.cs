@@ -267,7 +267,8 @@ internal sealed class SyncDeviceTile
     private readonly ScaleTransform _scale = new();
     private SyncDeviceLight? _light;
 
-    public SyncDeviceTile(Palette palette, SyncPlatform platform, double side, bool animates)
+    /// <param name="lamp">右下角的灯有多大。</param>
+    public SyncDeviceTile(Palette palette, SyncPlatform platform, double side, bool animates, double lamp = 11)
     {
         _palette = palette;
         _animates = animates;
@@ -282,7 +283,7 @@ internal sealed class SyncDeviceTile
         };
         _lamp = new Ellipse
         {
-            Width = 11, Height = 11, Margin = new Thickness(0, 0, -3, -3), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
+            Width = lamp, Height = lamp, Margin = new Thickness(0, 0, -lamp * 0.27, -lamp * 0.27), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
             Stroke = Palette.Brush(palette.BgElevated), StrokeThickness = 1.5,
         };
         if (animates) _surface.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromSeconds(0.25) };
@@ -296,6 +297,8 @@ internal sealed class SyncDeviceTile
     }
 
     public Grid Element { get; }
+
+    public bool ShowsLamp { set => _lamp.Visibility = value ? Visibility.Visible : Visibility.Collapsed; }
 
     public static double Corner(Palette palette, double side) => Math.Min(side * 0.29, palette.ControlCorner);
 

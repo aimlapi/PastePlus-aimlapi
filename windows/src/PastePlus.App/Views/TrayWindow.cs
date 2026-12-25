@@ -35,7 +35,7 @@ namespace PastePlus.App.Views;
 /// 收藏、文本列表与图片网格，复用历史的查询和粘贴服务；支持搜索、Tab 切换分类、方向键选择、
 /// 回车粘贴，滚到底部自动加载下一页，右键菜单与右上角按分类删除。
 /// </summary>
-internal sealed class TrayWindow : Window
+internal sealed partial class TrayWindow : Window, IDeviceBarHost
 {
     /// <summary>托盘紧凑列表的内存窗口上限（收紧至 240 条，仍支持多页向下滚动加载）。</summary>
     private const int MaxLoadedRecords = 240;
@@ -121,7 +121,7 @@ internal sealed class TrayWindow : Window
     private readonly EventHandler _incomingProgressed;
     private readonly EventHandler _devicesChanged;
 
-    public TrayWindow(HistoryService history, SettingsService settings, IPasteTarget pasteTarget, HistoryStore store, Func<byte[], Task> copyImage, Func<HistoryTab?>? lastHistoryTab = null, Func<bool>? hasClickThroughPins = null, Action? disableAllClickThrough = null, Func<bool>? hasRecentlyClosedPin = null, Func<Task>? reopenClosedPin = null, CollectionExportService? collectionExport = null, WindowsClipboard? clipboard = null, SyncController? sync = null)
+    public TrayWindow(HistoryService history, SettingsService settings, IPasteTarget pasteTarget, HistoryStore store, Func<byte[], Task> copyImage, Func<HistoryTab?>? lastHistoryTab = null, Func<bool>? hasClickThroughPins = null, Action? disableAllClickThrough = null, Func<bool>? hasRecentlyClosedPin = null, Func<Task>? reopenClosedPin = null, CollectionExportService? collectionExport = null, WindowsClipboard? clipboard = null, SyncController? sync = null, DeviceBar? deviceBar = null)
     {
         _history = history;
         _settings = settings;
@@ -135,6 +135,8 @@ internal sealed class TrayWindow : Window
         _collectionExport = collectionExport;
         _clipboard = clipboard;
         _sync = sync;
+        _deviceBar = deviceBar;
+        _drag = new RecordDrag(history, deviceBar, this);
         _tab = _settings.Current.HistoryTabs.ResolveTab(_lastHistoryTab?.Invoke());
         Content = _root;
         Title = L("PastePlus 托盘", "PastePlus Tray");
@@ -148,7 +150,7 @@ internal sealed class TrayWindow : Window
         _activated = (_, args) =>
         {
             if (args.WindowActivationState == WindowActivationState.Deactivated
-                && !_destroying && !_acting && !_menuOpen
+                && !_destroying && !_acting && !_menuOpen && !_drag.IsActive
                 && _folderGrid?.IsOpen != true && _groupEditor is null && _deleteDialog is null
                 && DateTimeOffset.UtcNow - _openedAt > TimeSpan.FromMilliseconds(250)) Hide();
         };
@@ -184,6 +186,7 @@ internal sealed class TrayWindow : Window
             _sync.IncomingChanged += _changed;
             _sync.IncomingProgressed += _incomingProgressed;
             _sync.DevicesChanged += _devicesChanged;
+            _sync.Outgoing.Changed += OnDeliveryChanged;
         }
     }
 
@@ -196,9 +199,12 @@ internal sealed class TrayWindow : Window
             _sync.IncomingChanged -= _changed;
             _sync.IncomingProgressed -= _incomingProgressed;
             _sync.DevicesChanged -= _devicesChanged;
+            _sync.Outgoing.Changed -= OnDeliveryChanged;
         }
         AppWindow.Closing -= _closing;
         Activated -= _activated;
+        _deviceBar?.HostDidHide(this);
+        _drag.Reset();
         CloseActiveMenu();
         _pendingReload = false;
         _pendingKeepSelection = false;
@@ -352,12 +358,15 @@ internal sealed class TrayWindow : Window
         // 内容没变时标签栏不会重建，这里保证当前标签露出来，不沿用上次的滚动位置。
         _selectedTabPill?.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
         _search.Focus(FocusState.Programmatic);
+        if (_deviceBar is not null) DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, _deviceBar.Prepare);
     }
 
     public void Hide()
     {
         _revision++;
         _searchDelay.Stop();
+        _deviceBar?.HostDidHide(this);
+        ResetDragState();
         CloseActiveMenu();
         _pendingReload = false;
         _pendingKeepSelection = false;
@@ -406,6 +415,8 @@ internal sealed class TrayWindow : Window
     private void BuildChrome()
     {
         var text = _root.Children.Count > 0 ? _search.Text : ""; // 第一次构建时还没有搜索框
+        _deviceBar?.HostDidHide(this);
+        ResetDragState();
         CloseActiveMenu();
         _deleteDialog = null;
         _groupEditor = null;
@@ -417,12 +428,13 @@ internal sealed class TrayWindow : Window
         ApplySystemControlTheme(_root, _palette);
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
         _tabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
         var tabsScroller = new ScrollViewer { Content = _tabs, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollMode = ScrollMode.Enabled, VerticalScrollMode = ScrollMode.Disabled, Padding = new Thickness(8) };
-        _root.Children.Add(tabsScroller);
+        var toolbar = new StackPanel { Children = { tabsScroller } };
+        _toolbarContent = toolbar;
+        _root.Children.Add(toolbar);
 
         // 搜索框与按钮同一行，标签栏独占整行。待办和二维码不提供批量删除，此时搜索框占用删除按钮的位置。
         _deleteButton = IconButton(_palette, Icons.Delete, L("删除当前分类的记录", "Delete Items in Current Tab"), ShowDeleteConfirmation);
@@ -436,11 +448,10 @@ internal sealed class TrayWindow : Window
         Grid.SetColumn(buttons, 1);
         searchRow.Children.Add(BuildSearch());
         searchRow.Children.Add(buttons);
-        Grid.SetRow(searchRow, 1);
-        _root.Children.Add(searchRow);
+        toolbar.Children.Add(searchRow);
 
         _collectingHost = new StackPanel { Spacing = 6, Margin = new Thickness(8, 0, 8, 8), Visibility = Visibility.Collapsed };
-        Grid.SetRow(_collectingHost, 2);
+        Grid.SetRow(_collectingHost, 1);
         _root.Children.Add(_collectingHost);
 
         _list = new StackPanel { Spacing = 8 };
@@ -449,7 +460,7 @@ internal sealed class TrayWindow : Window
         _listHost = new Grid();
         _listHost.Children.Add(_scroller);
         _banner = null;
-        Grid.SetRow(_listHost, 3);
+        Grid.SetRow(_listHost, 2);
         _root.Children.Add(_listHost);
         SetSearchTextSilently(text);
     }
@@ -535,6 +546,7 @@ internal sealed class TrayWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center,
             SelectionHighlightColor = Palette.Brush(_palette.Accent),
+            AllowDrop = false, // 拖着自己的记录经过时不要当成输入
         };
         foreach (var state in new[] { "", "PointerOver", "Focused", "Disabled" })
         {
@@ -633,7 +645,7 @@ internal sealed class TrayWindow : Window
     private async void Reload(bool keepSelection = false)
     {
         if (_destroying) return;
-        if (_menuOpen)
+        if (_menuOpen || _drag.IsActive)
         {
             _pendingReload = true;
             _pendingKeepSelection |= keepSelection;
@@ -663,7 +675,7 @@ internal sealed class TrayWindow : Window
                 Membership: _history.GroupMembershipIndex(),
                 Page: query is null ? null : _history.Query(query)));
             if (_destroying || _idleReclaimed || revision != _revision) return;
-            if (_menuOpen)
+            if (_menuOpen || _drag.IsActive)
             {
                 _pendingReload = true;
                 _pendingKeepSelection |= keepSelection;
@@ -732,6 +744,7 @@ internal sealed class TrayWindow : Window
         _loadedIds.Clear();
         _timeLabels.Clear();
         _imageCards.Clear();
+        _outgoing.Clear();
         _incoming.Clear();
         _imageRow = null;
         _loadedCount = 0;
@@ -756,6 +769,7 @@ internal sealed class TrayWindow : Window
         var now = DateTimeOffset.Now;
         foreach (var (label, record) in _timeLabels) label.Refresh(TimeLabel.Format(record.CreatedAt, now));
         foreach (var card in _imageCards) card.RefreshTime(now);
+        foreach (var badge in _outgoing.Values) badge.Refresh();
         RefreshIncoming();
     }
 
@@ -1032,10 +1046,13 @@ internal sealed class TrayWindow : Window
 
     private Button RecordButton(ClipboardRecord record, UIElement content)
     {
-        var button = ItemButton(content, padding: _tab == HistoryTab.Image ? 0 : 10, cornerRadius: _tab == HistoryTab.Image ? _palette.CardCorner : _palette.ControlCorner);
+        var isTile = _tab == HistoryTab.Image;
+        if (!isTile && _sync is not null) content = WithOutgoingBadge(record.Id, content);
+        var button = ItemButton(content, padding: isTile ? 0 : 10, cornerRadius: isTile ? _palette.CardCorner : _palette.ControlCorner);
         AutomationProperties.SetName(button, record.Preview.Length > 120 ? record.Preview[..120] : record.Preview);
         button.Click += async (_, _) => await PasteAsync(record, stripFormatting: IsDown(VirtualKey.Shift));
         button.ContextRequested += (_, args) => ShowContextMenu(button, args, items => PopulateRecordMenuItems(items, record, button));
+        AttachDrag(button, record);
         Register(button, () => PasteAsync(record, stripFormatting: IsDown(VirtualKey.Shift)), record);
         return button;
     }
@@ -1067,13 +1084,7 @@ internal sealed class TrayWindow : Window
                 _menuOpen = false;
                 _activeMenu = null;
             }
-            if (_pendingReload && !_menuOpen && !_destroying)
-            {
-                var keep = _pendingKeepSelection;
-                _pendingReload = false;
-                _pendingKeepSelection = false;
-                DispatcherQueue.TryEnqueue(() => Reload(keep));
-            }
+            DrainPendingReload();
             DispatcherQueue.TryEnqueue(() =>
             {
                 if (!_destroying && AppWindow.IsVisible && !_menuOpen
@@ -1184,6 +1195,7 @@ internal sealed class TrayWindow : Window
                 items.Add(sendAiSub);
             }
         }
+        foreach (var item in DeviceMenu.Entries(_deviceBar, [record], this)) items.Add(item);
         if (record.Kind == ClipboardKind.Link && Uri.TryCreate(record.UrlString, UriKind.Absolute, out var link) && link.Scheme is "http" or "https")
             items.Add(MenuItem(L("打开链接", "Open Link"), Icons.Globe, async () => { Hide(); await Launcher.LaunchUriAsync(link); }));
         items.Add(new MenuFlyoutSeparator());
@@ -1762,8 +1774,16 @@ internal sealed class TrayWindow : Window
                 else Notice?.Invoke(this, msg);
             },
             NoticeRequested = msg => Notice?.Invoke(this, msg),
-            OutsideDeactivated = () => Hide(),
+            OutsideDeactivated = () =>
+            {
+                if (!_drag.IsActive) Hide();
+            },
         };
+        _folderGrid.DragPreparing = (session, record, tile, args) => PrepareDragAsync(session, record, tile, args);
+        _folderGrid.DragActivated = session => ActivateDrag(session, isFromPopup: true);
+        _folderGrid.DragCancelled = CancelDrag;
+        _folderGrid.DragEnded = (session, result) => EndDragAsync(session, result, closesFolder: true);
+        _folderGrid.DeviceEntries = record => DeviceMenu.Entries(_deviceBar, [record], this, () => _folderGrid?.ClosePopup(refocusParent: false));
         return _folderGrid;
     }
 
