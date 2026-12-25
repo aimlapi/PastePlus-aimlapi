@@ -23,6 +23,9 @@ public static class SyncInput {
     [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
     [DllImport("user32.dll")] static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    // GitHub 的 Windows 默认关着系统动画，不打开的话，倾斜、飞入这些都不会跑到。应用启动时读一次。
+    [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint action, uint value, IntPtr data, uint flags);
+    public static void Animate(bool isOn) { SystemParametersInfo(0x1043, 0, (IntPtr)(isOn ? 1 : 0), 3); }
     [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr window);
     [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr window, IntPtr dc);
     [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr target, int x, int y, int width, int height, IntPtr source, int sx, int sy, uint op);
@@ -157,8 +160,8 @@ function Test-Connected { @($script:peerStatus.devices | Where-Object { $_.isCon
 
 # ───────────── 界面 ─────────────
 
-function Snap([string] $name) {
-    Wait-Briefly 500
+function Snap([string] $name, [int] $settle = 500) {
+    Wait-Briefly $settle
     $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
     $bitmap = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
     $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
@@ -288,6 +291,7 @@ function Test-Drag([string] $style, [string] $panel, [string] $name, [string] $f
     Move-Onto (Lift-Card $panel $name "${style}：再拖一次")
     [void](Require-Element $bar '^松手发送$' "${style}：又停在设备上")
     [SyncInput]::Up()
+    Snap "43-send-flight-$style" 130
     [void](Require-Element $bar '^正在发送' "${style}：松手后设备上写着正在发送" 2000)
     Snap "43-send-progress-$style"
     Wait-BarGone "${style}：大文件"
@@ -474,6 +478,7 @@ try {
     $received = Join-Path $Data 'Sync'
 
     # 1. 从这台电脑开始
+    [SyncInput]::Animate($true)
     Stop-App
     $script:oldLogLength = (Read-AppLog).Length
     Remove-Item $received -Recurse -Force -ErrorAction SilentlyContinue
@@ -656,6 +661,8 @@ try {
         $video = Join-Path $work "$name.mp4"
         Stop-App
         Set-Setting 'historyPanelStyle' $style
+        # 托盘列表这一遍看「减弱动态效果」的样子
+        [SyncInput]::Animate($style -ne 'cursor')
         [void](Wait-Until '另一台发现断开' { -not (Test-Connected) })
         Start-App
         [void](Wait-Until '重启后连上' { Test-Connected } 30000)
@@ -789,8 +796,10 @@ try {
     [void](Require-Element $cards '^已送到「办公室的电脑」$' '快捷键：角落里写着已送到' 3000)
     Snap '54-send-shortcut'
     Start-Process $Exe -ArgumentList '--settings', 'hotkeys'
-    $advanced = Find-Element $settings '^高级' 5000
-    if ($null -ne $advanced) { Click-Element $advanced; Wait-Briefly 500; Scroll-Page -120 }
+    # 自定义的快捷操作在最下面的「高级设置」里
+    if ($null -eq (Find-Element $settings '^发送到设备$' 1500)) { Press '^高级设置$'; Wait-Briefly 500 }
+    Scroll-Page -120
+    [void](Require-Element $settings '^发送到设备$' '设置里能看到绑定的「发送到设备」')
     Snap '55-send-shortcut-settings'
 
     # 12. 历史和日志
@@ -839,6 +848,7 @@ catch {
 }
 finally {
     $editor.Close()
+    [SyncInput]::Animate($false)
     $shell.UndoMinimizeALL()
     if ($null -ne $script:peerProcess -and -not $script:peerProcess.HasExited) { $script:peerProcess.Kill() }
     Stop-App
