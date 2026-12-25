@@ -244,7 +244,7 @@
     - **没有加入同步的用户**：不建设备栏的窗口，右键和多选里没有入口。卡片栏和托盘列表仍然多了一项能力：可以直接拖到别的应用里。
     - **设备栏自己接收拖放**：它是单独的窗口，`DragOver` 决定哪台亮起，只有能收的设备才返回「可以放」。拖动时只有设备这一块接收鼠标，旁边留给下面的面板和应用；松手后整个窗口让鼠标穿过去。
     - **与 mac 的差异**：① 拎起来的图由系统拖放显示，停到设备上时换成一张小图（`DragUIOverride`），没有缩小的过渡动画；松手后由设备栏画着它飞进图标；② `OutgoingBadge` 没有阴影，用描边和底色区分；③ 鼠标和笔的拖动由 `DragStarter` 自己发起，不用系统的 `CanDrag`，按 Esc 才能马上取消；手指仍走系统的长按拖拽，托盘列表里手指只用来滚动。
-    - **验证状态**：@@STATUS@@
+    - **验证状态**：CI 的 Windows Server 2025 上，`sync-regression.ps1` 按住鼠标在三种面板里逐步走过：拎起、靠近、移开、按 Esc 取消、再拖一次松手、进度转到原卡片、送到，另一台收到的内容逐字节一致。单条文字、右键、两条一起拖、对方关了接收、对方离线、拖进别的应用和快捷键也各走一次。卡片栏和晾衣架开着系统动画，托盘列表关着（「减弱动态效果」的样子）。还没有验证：手指拖动、Windows 10、高缩放、深色和其他主题、用户自己的电脑。
 
 界面规格（字号、间距、圆角、配色、动效、交互、文案和取舍原则）整理在 [DESIGN.md](DESIGN.md)，数值来自 mac Swift 源码；
 两者不一致时以 mac 源码为准并修正 DESIGN.md。文末有 Swift ↔ C# 文件对照。
@@ -275,6 +275,8 @@
 | 透明背景画成黑色、创建系统 Compositor 失败 | WinUI 的队列是 `Microsoft.UI.Dispatching`，还需创建并保留 `Windows.System.DispatcherQueue`；透明画刷配合屏幕外空区域的 DWM blur-behind 才能逐像素合成 |
 | 图片拖放在 `SetStorageItems` 抛 `Failed to create a CCW` | 应用工程要打开 `AllowUnsafeBlocks`，生成器才会为 `List<IStorageItem>` 写出封送代码。打开后文件和多张图片都用 `SetStorageItems` 带走；单张图片仍用 `SetBitmap` |
 | 拎起卡片时应用直接退出，`0xC000027B`（`-1073741189`），日志里没有任何错误 | 两件事叠在一起。① 有 `RenderTransform` 的元素不能再设 `OpacityTransition`，会抛 `UnauthorizedAccessException`；变淡改用 `Motion.To(元素, "Opacity", …)`。② 异常发生在 `async` 事件处理的 `await` 之后，已经不归界面框架管，会让进程直接退出。这类位置要自己 `try/catch` 并写日志 |
+| 显示图片时应用偶尔直接退出，`0xC000027B`，堆栈里有 `AsyncCopyToSurfaceTask::CopyOperation` | `SoftwareBitmapSource.SetBitmapAsync` 返回时像素还没有上传，界面第一次显示它时才在后台读。`SoftwareBitmap` 交出去以后不能 `Dispose`，留给回收（`ImageRendering.FromPixelsAsync`） |
+| CI 的截图里没有任何动画 | GitHub 的 Windows 默认关着系统动画，`Motion.IsEnabled` 为假，动画那部分代码一行都没有跑。脚本启动应用前用 `SPI_SETCLIENTAREAANIMATION` 打开 |
 | CI 里应用崩溃，只有退出码，看不出在哪 | `scripts/ci/crash-dumps.ps1`：`Enable-CrashDumps` 打开系统的本地转储，失败时 `Show-CrashDumps` 用调试器打印堆栈，没有调试器就把转储放进截图产物里 |
 | `DisplayArea.FindAll().Select(...)` 枚举抛 `InvalidCastException` | 当前 WinRT 集合枚举投影不可用，用 `Count` 和索引读取显示器，不经 LINQ 枚举原生集合 |
 | `FileSavePicker.FileTypeChoices.Add` 在 AOT 下无法为 `List<string>` 创建 CCW | 截图第一阶段直接写系统下载目录，文件名包含时间和 UUID，并用 `CreateNew` 防止覆盖 |
