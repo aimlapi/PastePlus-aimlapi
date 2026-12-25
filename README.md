@@ -25,6 +25,11 @@
 
 > **Interactive Preview:** Try the UI directly in your browser at **[pasteplus.akang.store/en](https://pasteplus.akang.store/en)**.
 
+<p align="center">
+  <img src="docs/assets/preview-sync.png" alt="Sending a file from a Mac to a Windows PC" width="100%" /><br />
+  <sub><strong>Sync Across Devices (Beta)</strong> · Copy here, paste there, or drag a card onto a device</sub>
+</p>
+
 <table>
   <tr>
     <td align="center" width="50%">

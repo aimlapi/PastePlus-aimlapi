@@ -25,6 +25,11 @@
 
 > **在线交互预览**：无需安装，直接在浏览器体验界面与交互 **[pasteplus.akang.store](https://pasteplus.akang.store)**。中文使用文档见 [`docs/user-guide/`](docs/user-guide/)。
 
+<p align="center">
+  <img src="docs/assets/preview-sync-zh.png" alt="从 Mac 发送文件到 Windows 电脑" width="100%" /><br />
+  <sub><strong>跨设备同步（Beta）</strong> · 这台复制，那台粘贴；也可以把卡片拖到设备上发过去</sub>
+</p>
+
 <table>
   <tr>
     <td align="center" width="50%">
