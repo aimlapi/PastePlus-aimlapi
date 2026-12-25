@@ -798,8 +798,14 @@ try {
     Start-Process $Exe -ArgumentList '--settings', 'hotkeys'
     # 自定义的快捷操作在最下面的「高级设置」里
     if ($null -eq (Find-Element $settings '^发送到设备$' 1500)) { Press '^高级设置$'; Wait-Briefly 500 }
-    Scroll-Page -120
-    [void](Require-Element $settings '^发送到设备$' '设置里能看到绑定的「发送到设备」')
+    $choice = Require-Element $settings '^发送到设备$' '设置里能看到绑定的「发送到设备」'
+    $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    for ($step = 0; $step -lt 60; $step++) {
+        $area = $choice.Current.BoundingRectangle
+        if (-not $area.IsEmpty -and $area.Bottom -lt $bounds.Height * 0.5) { break }
+        [SyncInput]::Wheel([int]($bounds.Width * 0.6), [int]($bounds.Height / 2), -120)
+        Wait-Briefly 60
+    }
     Snap '55-send-shortcut-settings'
 
     # 12. 历史和日志
