@@ -92,6 +92,7 @@ $script:clips = New-Object System.Collections.Generic.List[object]
 $script:copies = 0
 $script:peerCopies = 0
 $script:oldLogLength = 0
+$script:logBeforeStart = 0
 
 function Fail([string] $message) { throw "同步回归失败：$message" }
 function Assert([bool] $condition, [string] $message) { if (-not $condition) { Fail $message }; Write-Host "ok  $message" }
@@ -312,10 +313,13 @@ function Stop-App {
 }
 
 function Start-App {
+    $script:logBeforeStart = (Read-AppLog).Length
     $script:app = Start-Process $Exe -ArgumentList '--autostart' -PassThru
 }
 
 function Show-SyncPage {
+    # 等它先启动好：两个进程同时起来时，先抢到的留下，我们盯着的那个可能会自己退出。
+    [void](Wait-Until 'PastePlus 启动' { $log = Read-AppLog; $log.Length -gt $script:logBeforeStart -and $log.Substring($script:logBeforeStart).Contains('启动，数据位置') } 30000)
     # 刚启动的 PastePlus 可能还没准备好接收命令，没打开就再说一次。
     for ($try = 1; $try -le 5; $try++) {
         Start-Process $Exe -ArgumentList '--settings', 'sync'

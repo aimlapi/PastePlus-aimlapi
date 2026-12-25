@@ -279,6 +279,16 @@ function Test-MultiSelectAddToFolder([string] $style) {
     }
     Start-Sleep -Milliseconds 400
     Assert-Alive
+    # 还在多选时右键卡片不会弹出收藏菜单，先确认真的退出了。
+    $doneBtn = Find-Element '^完成$|^Done$' -TimeoutMs 300 -MinWidth 30 -Quiet
+    if ($null -ne $doneBtn) {
+        Write-Host '::warning::点了「完成」还在多选里，再点一次'
+        if ($Out) { Show-Screen }
+        $dx, $dy = Center $doneBtn
+        [FavInput]::Click($dx, $dy, $false)
+        Start-Sleep -Milliseconds 400
+        if ($null -ne (Find-Element '^完成$|^Done$' -TimeoutMs 300 -MinWidth 30 -Quiet)) { throw '点「完成」没有退出多选' }
+    }
     Assert-NoGroupEditor "$style 多选收藏到"
 }
 
