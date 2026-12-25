@@ -276,6 +276,8 @@ mac 源码改了而这里没跟上时，以 mac 源码为准，并顺手把本�
 | 没传完的卡片 `IncomingCard` | 176×176，底色和描边同未选中的记录卡片；头部 12 SemiBold `TextMuted`「正在接收 / 等待继续」+ 时间 + 10 号锁；中间 40 圆环，下面 11 号名称、10 号已传的量和剩余时间；底部电脑图标 + 来源；左侧竖条 `TextDim`。不能选中、粘贴、拖走，点一下出提示条，右键只有「取消接收」 | `IncomingCardContent` |
 | 没传完的托盘条目 `IncomingTrayItem` | 列表里一行：类型图标、13 号名称 + 10 号来源（都用 `TextMuted`）、右侧 10 号「正在接收 42%」+ 锁，底边 2 像素进度；图片分类里一格：中间 44 圆环，右上角锁。完整信息在提示文字里 | `IncomingHistoryRow` / `IncomingHistoryTile` |
 | 进度圆环 `TransferRing` | 线粗 3，底圈 `TextMuted@0.2`，已传部分 `Accent`、圆头，等待对方上线时降到 0.4 不透明度；中间是百分比，字号为边长的 0.26 | `IncomingProgressRing` |
+| 设备栏 `DeviceBarWindow` | 拎起卡片时盖住工具栏的透明小窗，四周留 14 给放大和发光。宽面板一行，每台宽 112–216、间距 8，图标在左；托盘面板平分宽度，三台以上图标在上、文字在下。名称 12 SemiBold（三台以上 11），说明 10 号；停在上面时描边 1.5、底色和文字换成设备颜色并放大；不能发送的用 `BgHover@0.6` 底、`TextMuted` 字。依次出现，每台晚 0.05 秒 | `DeviceBarView` |
+| 发送进度 `OutgoingBadge` | 高 22 的胶囊，圆环 11 + 「正在发送 42%」；送到换成 ✓，没送到换成 ⚠。卡片上压在右下角，托盘的行里只写百分比。没有阴影 | `OutgoingBadge` |
 | 角落卡片 `SyncHudWindow` | 宽 348，屏幕右上角，不抢焦点；进度卡片的标题是「正在接收 · 设备名」，对方不在线时换成谁不在线，右侧「取消」按钮 + 收起 ×，底部 4 高进度条；最多同时三张，再多写成一行「另外还有 N 份在接收」 | `SyncHUDController` |
 | 系统控件配色 `ApplySystemControlTheme` | 每个窗口根元素调用一次：勾选框、开关（ON 滑块用 `AccentForeground`）、滑块（`SliderThumbBackground` / `SliderTrackValueFill` 用 `Accent`，`SliderTrackFill` 用 `Border`）、切换按钮、强调按钮用 `Accent`，普通按钮同图标按钮配方，输入框聚焦描边 `Accent@0.60` | — |
 
@@ -410,6 +412,10 @@ mac 已有的文案（`Sources/PastePlus` 里的中文字符串）能复用就�
 | `FolderGridPopover.swift` / `GroupEditorPanel.swift` | `Views/FolderGridWindow.cs`、`Views/GroupEditorView.cs` |
 | `ClotheslineHistoryPanelView.swift` / `ClotheslineCardView.swift` | `Views/HistoryWindow.Clothesline.cs` / `Views/ClotheslineSlot.cs` |
 | `IncomingHistoryCards.swift` | `Views/IncomingCard.cs` |
+| `DeviceBar.swift` / `DeviceBarView.swift` | `Views/DeviceBar.cs`、`Views/DeviceBarWindow.cs`、`Views/DeviceChip.cs` |
+| `RecordDrag.swift` / `RecordDragImage.swift` / `ClotheslineDragSourceView.swift` | `Views/RecordDrag.cs`、`Views/HistoryWindow.Drag.cs`、`Views/TrayWindow.Drag.cs`、`PastePlus.Core/Presentation/CardPicture.cs` |
+| `DeviceMenu.swift` | `Views/DeviceMenu.cs` |
+| `OutgoingDeliveries.swift` | `PastePlus.Core/Services/OutgoingDeliveries.cs`、`Views/OutgoingBadge.cs` |
 | `SyncHUDController.swift` | `PastePlus.Core/Services/SyncHud.cs`（显示什么）、`Views/SyncHudWindow.cs`（样子） |
 | `SettingsPanelView+Sync.swift` | `Views/SettingsWindow.Sync.cs` |
 | `SettingsPanelView.swift` | `Views/SettingsWindow.cs` |
