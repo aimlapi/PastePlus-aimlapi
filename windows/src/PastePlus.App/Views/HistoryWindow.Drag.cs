@@ -73,7 +73,6 @@ public sealed partial class HistoryWindow : IDeviceBarHost
     private void AttachDrag(HistoryCard card)
     {
         var element = card.Element;
-        element.CanDrag = true;
         if (!_clothesline) element.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromSeconds(0.18) };
         RecordDragSource.Attach(
             element,
@@ -103,7 +102,7 @@ public sealed partial class HistoryWindow : IDeviceBarHost
             if (!_destroying) ShowDragFailedBanner();
             return false;
         }
-        if (_destroying || !_drag.Matches(session) || !IsPanelVisible)
+        if (_destroying || !_drag.Matches(session) || _drag.IsCancelled || !IsPanelVisible)
         {
             CancelDragSession(session);
             return false;

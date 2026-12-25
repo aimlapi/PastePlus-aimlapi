@@ -1432,7 +1432,7 @@ internal sealed partial class TrayWindow : Window, IDeviceBarHost
         {
             case VirtualKey.Escape:
                 // 拖动中的 Esc 只取消拖动。面板先关掉的话，拖动还在继续，松手会落到下面的应用里。
-                if (_drag.IsActive) break;
+                if (_drag.IsActive || DragStarter.TakesEscape) break;
                 if (_folderGrid?.IsOpen == true) _folderGrid.ClosePopup();
                 else if (_search.Text.Length > 0) _search.Text = "";
                 else Hide();

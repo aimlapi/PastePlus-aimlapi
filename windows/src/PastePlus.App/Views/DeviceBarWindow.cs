@@ -34,6 +34,7 @@ internal sealed class DeviceBarWindow : Window
     private DeviceBarLayout _layout = DeviceBarLayout.Strip([], 0, 0);
     private RectInt32 _screen;
     private double _scale = 1;
+    private bool _isHeld;
 
     public DeviceBarWindow()
     {
@@ -71,7 +72,7 @@ internal sealed class DeviceBarWindow : Window
     /// <summary>在第几台设备上松了手。返回收不收。</summary>
     public Func<int, bool>? Drop { get; set; }
 
-    /// <summary>靠近设备时卡片换成的小图，不挡住设备的名字。</summary>
+    /// <summary>停到设备上时卡片换成的小图，不挡住设备的名字。</summary>
     public SoftwareBitmap? HeldPicture { get; set; }
 
     public IReadOnlyList<DeviceChip> Chips => _chips;
@@ -195,13 +196,18 @@ internal sealed class DeviceBarWindow : Window
 
     private void Track(DragEventArgs args, bool isEntering)
     {
-        var canDrop = Hover?.Invoke(ChipAt(args)) == true;
+        var chip = ChipAt(args);
+        var canDrop = Hover?.Invoke(chip) == true;
         args.AcceptedOperation = canDrop ? DataPackageOperation.Copy : DataPackageOperation.None;
         args.Handled = true;
         if (args.DragUIOverride is not { } ui) return;
         // 设备上已经写着「松手发送」，不用系统再说一遍。
         (ui.IsCaptionVisible, ui.IsGlyphVisible) = (false, false);
-        if (isEntering && HeldPicture is { } picture) ui.SetContentFromSoftwareBitmap(picture, new Point(0, 0));
+        // 托盘列表的第一行离设备很近，一拎起来就在这个窗口里，所以要真的停到设备上才变小。离开窗口后系统会换回原来的样子。
+        if (isEntering) _isHeld = false;
+        if (_isHeld || chip < 0 || HeldPicture is not { } picture) return;
+        _isHeld = true;
+        ui.SetContentFromSoftwareBitmap(picture, new Point(0, 0));
     }
 
     // ───────────── 飞行和进度 ─────────────

@@ -42,10 +42,14 @@ internal sealed class RecordDrag(HistoryService history, DeviceBar? bar, IDevice
     private (int X, int Y) _origin;
     private DragCancellationMonitor? _cancellation;
     private RecordLift? _lift;
+    private bool _isLifted;
 
     public bool IsActive => _session.IsActive;
 
     public bool Matches(Guid session) => _session.Matches(session);
+
+    /// <summary>已经按过 Esc。</summary>
+    public bool IsCancelled => _cancellation?.Cancelled == true;
 
     public IReadOnlyList<ClipboardRecord> Records => _lift?.Records ?? [];
 
@@ -56,7 +60,11 @@ internal sealed class RecordDrag(HistoryService history, DeviceBar? bar, IDevice
         _origin = WindowHelper.CursorPosition();
         _cancellation?.Dispose();
         _cancellation = null;
-        _cancellation = new DragCancellationMonitor();
+        var ui = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+        _cancellation = new DragCancellationMonitor(() => ui.TryEnqueue(() =>
+        {
+            if (_isLifted && Matches(session)) DragStarter.Cancel();
+        }));
         _lift = new RecordLift(records);
         args.AllowedOperations = DataPackageOperation.Copy;
         var position = args.GetPosition(card);
@@ -80,6 +88,7 @@ internal sealed class RecordDrag(HistoryService history, DeviceBar? bar, IDevice
     /// <summary>真的拎起来了，设备出现。</summary>
     public void Activate(bool isFromPopup)
     {
+        _isLifted = true;
         if (_lift is { } lift) bar?.BeginDrag(lift, host, isFromPopup);
     }
 
@@ -88,14 +97,14 @@ internal sealed class RecordDrag(HistoryService history, DeviceBar? bar, IDevice
     {
         _session.Reset();
         _cancellation?.Dispose();
-        (_cancellation, _lift) = (null, null);
+        (_cancellation, _lift, _isLifted) = (null, null, false);
     }
 
     /// <summary>松手了，复原全部状态。</summary>
     public (RecordLanding Landing, IReadOnlyList<ClipboardRecord> Records) End(DataPackageOperation result, double scale)
     {
         var (x, y) = WindowHelper.CursorPosition();
-        var (records, isCancelled) = (Records, _cancellation?.Cancelled == true);
+        var (records, isCancelled) = (Records, IsCancelled);
         // 落在面板自己身上等于放弃。晾衣架是透明的，松在它上面等于松在下面的应用上。
         var isTakenBack = bar?.Contains(x, y) == true || (!host.IsTransparent && Contains(host.PanelFrame, x, y));
         var drop = bar?.EndDrag(x, y, isCancelled) ?? DeviceBarDrop.Elsewhere;
@@ -216,9 +225,10 @@ internal sealed class RecordDrag(HistoryService history, DeviceBar? bar, IDevice
 /// <summary>把一张卡片或一行接成可以拖出去的样子。内容要异步准备，迟到的回调靠会话编号识别。</summary>
 internal static class RecordDragSource
 {
+    /// <param name="allowsTouch">手指长按后也能拖。</param>
     /// <param name="prepare">备好内容，不能拖时返回 false。</param>
     /// <param name="activate">已经拎起来了，面板已经不在时返回 false。</param>
-    public static void Attach(FrameworkElement element, Func<Guid, DragStartingEventArgs, Task<bool>> prepare, Func<Guid, bool> activate, Func<Guid, DataPackageOperation, Task> end)
+    public static void Attach(FrameworkElement element, Func<Guid, DragStartingEventArgs, Task<bool>> prepare, Func<Guid, bool> activate, Func<Guid, DataPackageOperation, Task> end, bool allowsTouch = true)
     {
         Guid? session = null;
         element.DragStarting += async (_, args) =>
@@ -251,43 +261,78 @@ internal static class RecordDragSource
                 Log.Error("拎起卡片后没能显示设备", error);
             }
         };
-        element.DropCompleted += async (_, args) =>
+        element.DropCompleted += (_, args) => Finish(args.DropResult);
+        DragStarter.Attach(element, allowsTouch, cancelled: () => Finish(DataPackageOperation.None));
+
+        async void Finish(DataPackageOperation result)
         {
             var id = session;
             session = null;
             try
             {
-                if (id is { } ended) await end(ended, args.DropResult);
+                if (id is { } ended) await end(ended, result);
             }
             catch (Exception error)
             {
                 Log.Error("结束拖动失败", error);
             }
-        };
+        }
     }
 }
 
 /// <summary>
-/// 托盘列表里的一行是按钮，按下就被它收走，系统的 CanDrag 不起作用，所以自己判断：按住鼠标移开一小段就开始拖。
-/// 触摸时用来滚动，发送走长按菜单。
+/// 按住鼠标或笔移开一小段就开始拖。不用系统的 CanDrag，有两个原因：
+/// 系统开始的拖动没有办法取消，按 Esc 时如果鼠标没动，拖动还在继续，松手照样会放下去；
+/// 托盘列表里的一行是按钮，按下就被它收走，CanDrag 不起作用。
+/// 手指仍然交给系统，长按后才拖，不影响滚动。
 /// </summary>
-internal static class ButtonDrag
+internal static class DragStarter
 {
     private const double Threshold = 5;
+    /// <summary>按 Esc 取消后的这段时间里，同一次按键才送到面板，不能再当成关闭。</summary>
+    private const long EscapeGrace = 600;
 
-    public static void Attach(Button button)
+    private static IAsyncOperation<DataPackageOperation>? _running;
+    private static long _cancelledAt = -EscapeGrace;
+
+    /// <summary>这一下 Esc 刚刚取消了拖动，面板和弹窗不要理会。</summary>
+    public static bool TakesEscape => Environment.TickCount64 - _cancelledAt < EscapeGrace;
+
+    public static void Cancel()
     {
-        Point? pressed = null;
-        button.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, args) =>
+        if (_running is not { } running) return;
+        _cancelledAt = Environment.TickCount64;
+        try
         {
-            var point = args.GetCurrentPoint(button);
+            running.Cancel();
+        }
+        catch (Exception error)
+        {
+            Log.Error("没能取消拖动", error);
+        }
+    }
+
+    /// <param name="cancelled">被 <see cref="Cancel"/> 取消，或者没有拖起来。这时不会有 DropCompleted。</param>
+    public static void Attach(FrameworkElement element, bool allowsTouch, Action cancelled)
+    {
+        // 按钮会把按下和移动标成已处理。卡片里的小按钮处理过的，就不该再当成拖卡片。
+        var includesHandled = element is Button;
+        Point? pressed = null;
+        if (allowsTouch)
+        {
+            // 手指碰到时先收到 PointerEntered，再按下，来得及打开。
+            element.PointerEntered += (_, args) => element.CanDrag = args.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Touch;
+        }
+        element.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, args) =>
+        {
+            var point = args.GetCurrentPoint(element);
             pressed = args.Pointer.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Touch && point.Properties.IsLeftButtonPressed ? point.Position : null;
-        }), handledEventsToo: true);
-        button.AddHandler(UIElement.PointerReleasedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => pressed = null), handledEventsToo: true);
-        button.AddHandler(UIElement.PointerMovedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(async (_, args) =>
+        }), includesHandled);
+        element.AddHandler(UIElement.PointerReleasedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => pressed = null), handledEventsToo: true);
+        element.AddHandler(UIElement.PointerMovedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(async (_, args) =>
         {
             if (pressed is not { } start) return;
-            var point = args.GetCurrentPoint(button);
+            var point = args.GetCurrentPoint(element);
             if (!point.Properties.IsLeftButtonPressed)
             {
                 pressed = null;
@@ -295,16 +340,28 @@ internal static class ButtonDrag
             }
             if (Math.Abs(point.Position.X - start.X) < Threshold && Math.Abs(point.Position.Y - start.Y) < Threshold) return;
             pressed = null;
+            IAsyncOperation<DataPackageOperation>? operation = null;
             try
             {
                 // 按钮不再等着松开，这次就不会又当成点击。
-                button.ReleasePointerCaptures();
-                await button.StartDragAsync(point);
+                element.ReleasePointerCaptures();
+                operation = element.StartDragAsync(point);
+                _running = operation;
+                await operation;
+            }
+            catch (OperationCanceledException)
+            {
+                cancelled();
             }
             catch (Exception error)
             {
                 Log.Error("没能开始拖动", error);
+                cancelled();
             }
-        }), handledEventsToo: true);
+            finally
+            {
+                if (ReferenceEquals(_running, operation)) _running = null;
+            }
+        }), includesHandled);
     }
 }

@@ -65,12 +65,12 @@ internal sealed partial class TrayWindow
     private void AttachDrag(Button button, ClipboardRecord record)
     {
         button.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromSeconds(0.18) };
-        ButtonDrag.Attach(button);
         RecordDragSource.Attach(
             button,
             (session, args) => PrepareDragAsync(session, record, button, args),
             session => ActivateDrag(session, isFromPopup: false, button),
-            (session, result) => EndDragAsync(session, result, closesFolder: false));
+            (session, result) => EndDragAsync(session, result, closesFolder: false),
+            allowsTouch: false); // 手指在列表上是滚动，发送走长按菜单
     }
 
     private async Task<bool> PrepareDragAsync(Guid session, ClipboardRecord record, FrameworkElement element, DragStartingEventArgs args)

@@ -238,6 +238,13 @@
       - 设置页的「我的设备」由 `SyncDeviceMap` 画出连线、状态和连上时的动画；页面底部写明支持的连接方式和安全说明。渐变用绝对坐标，起点是线自己的左上角，不是画布。
     - **检查方法**：`Scripts/test-sync-interop.sh` 让两端的核心在 Mac 上真实对连；`PastePlus.Tests` 里 `Sync*` 开头的是单元测试。打包工作流里另有两项在真实 Windows 上跑：`tools/PastePlus.MediaChecks/SyncChecks.cs` 查密钥文件、图片指纹和局域网发现，`scripts/ci/sync-regression.ps1` 操作安装好的应用，和一台模拟的电脑（`tools/PastePlus.SyncPeer`）配对、互传并截图。只改了后者的脚本时，用 `windows-ui-snapshots.yml` 加 `sync_only=true` 和已有的打包编号，约 2 分钟就能重跑。脚本里的测试窗口要在用鼠标点 PastePlus 之前先显示一次，否则系统不让它置顶，会被设置窗口压住。
     - **验证状态**：两端核心对连（配对、互传、断线续传、换钥匙、大文件）与单元测试通过。第二个 Beta 在 CI（Windows Server 2025）上跑通了 `sync-regression.ps1` 的全部步骤，包括第 10 步（线路很慢时，三种历史面板里锁着的卡片和「取消接收」），设置页、角落卡片和截图 `33` 到 `36` 都看过；第三个 Beta 的改名、换颜色、连线状态和卡片来源也在同一套脚本里跑通并看过截图，连上时的动画只在 Mac 上看过。第一个 Beta 在两台真实 Mac 上走 Tailscale 互传通过。未验证：第三个 Beta 在两台真实 Mac 上的复测；用户自己的 Windows 电脑上的防火墙询问、Windows 10、高缩放与深色外观、和 Mac 在同一个 Wi-Fi 里互相找到。
+40. **指定发给一台设备（同一分支，第三个 Beta 之后，还没有随版本发布）**：在历史里拎起卡片，工具栏变成一排设备，松手就发；也可以右键「发送到设备」、多选后一起发，或在「快捷键 › 快捷操作」里给常用的设备绑一个。规则和协议见设计文档「指定发给一台设备」。
+    - **分层**：`OutgoingDeliveries`（一次发送从开始到送达的状态）→ `SyncController.Send` → `DeviceBar`（三种面板共用的流程，只在界面线程用）→ `DeviceBarWindow` 与 `DeviceChip`（盖在工具栏上的透明小窗和里面的设备）。`DeviceMenu` 是右键和多选入口，`OutgoingBadge` 是原卡片上的进度，`SyncHud` 负责快捷键发送和收到时的角落提示。位置计算在 `DeviceBarLayout`，拎起来的图在 `CardPicture.cs` 里合成，都有单元测试。
+    - **拖拽合成一份**：`RecordDrag` 管从拎起到落地，晾衣架原来那套也换成了它；面板只需实现 `IDeviceBarHost`。结束回调不一定送达，所以每次拖拽有会话编号，面板隐藏、换形态时直接复位。
+    - **没有加入同步的用户**：不建设备栏的窗口，右键和多选里没有入口。卡片栏和托盘列表仍然多了一项能力：可以直接拖到别的应用里。
+    - **设备栏自己接收拖放**：它是单独的窗口，`DragOver` 决定哪台亮起，只有能收的设备才返回「可以放」。拖动时只有设备这一块接收鼠标，旁边留给下面的面板和应用；松手后整个窗口让鼠标穿过去。
+    - **与 mac 的差异**：① 拎起来的图由系统拖放显示，停到设备上时换成一张小图（`DragUIOverride`），没有缩小的过渡动画；松手后由设备栏画着它飞进图标；② `OutgoingBadge` 没有阴影，用描边和底色区分；③ 鼠标和笔的拖动由 `DragStarter` 自己发起，不用系统的 `CanDrag`，按 Esc 才能马上取消；手指仍走系统的长按拖拽，托盘列表里手指只用来滚动。
+    - **验证状态**：@@STATUS@@
 
 界面规格（字号、间距、圆角、配色、动效、交互、文案和取舍原则）整理在 [DESIGN.md](DESIGN.md)，数值来自 mac Swift 源码；
 两者不一致时以 mac 源码为准并修正 DESIGN.md。文末有 Swift ↔ C# 文件对照。
@@ -266,10 +273,13 @@
 | 发布目录 195 MB | 元包 `Microsoft.WindowsAppSDK` 会带进 AI / ML / Search / Widgets。只引用 `Microsoft.WindowsAppSDK.WinUI`；`CopyOutputSymbolsToPublishDirectory=false` 去掉 PDB |
 | macOS 上编译检查报“需要引用 Microsoft.WindowsAppSDK.Runtime” | 非 Windows 上 `WindowsAppSDKSelfContained=false`，csproj 里只在非 Windows 条件下引用 Runtime 包，不影响 Windows 发布 |
 | 透明背景画成黑色、创建系统 Compositor 失败 | WinUI 的队列是 `Microsoft.UI.Dispatching`，还需创建并保留 `Windows.System.DispatcherQueue`；透明画刷配合屏幕外空区域的 DWM blur-behind 才能逐像素合成 |
-| 图片拖放在 `SetStorageItems` 抛 `Failed to create a CCW` | 集合表达式、显式数组和 `List<IStorageItem>` 在当前配置下都无法封送；本阶段直接用 `SetBitmap(RandomAccessStreamReference.CreateFromFile(file))` 提供位图，不附带文件列表 |
+| 图片拖放在 `SetStorageItems` 抛 `Failed to create a CCW` | 应用工程要打开 `AllowUnsafeBlocks`，生成器才会为 `List<IStorageItem>` 写出封送代码。打开后文件和多张图片都用 `SetStorageItems` 带走；单张图片仍用 `SetBitmap` |
+| 拎起卡片时应用直接退出，`0xC000027B`（`-1073741189`），日志里没有任何错误 | 两件事叠在一起。① 有 `RenderTransform` 的元素不能再设 `OpacityTransition`，会抛 `UnauthorizedAccessException`；变淡改用 `Motion.To(元素, "Opacity", …)`。② 异常发生在 `async` 事件处理的 `await` 之后，已经不归界面框架管，会让进程直接退出。这类位置要自己 `try/catch` 并写日志 |
+| CI 里应用崩溃，只有退出码，看不出在哪 | `scripts/ci/crash-dumps.ps1`：`Enable-CrashDumps` 打开系统的本地转储，失败时 `Show-CrashDumps` 用调试器打印堆栈，没有调试器就把转储放进截图产物里 |
 | `DisplayArea.FindAll().Select(...)` 枚举抛 `InvalidCastException` | 当前 WinRT 集合枚举投影不可用，用 `Count` 和索引读取显示器，不经 LINQ 枚举原生集合 |
 | `FileSavePicker.FileTypeChoices.Add` 在 AOT 下无法为 `List<string>` 创建 CCW | 截图第一阶段直接写系统下载目录，文件名包含时间和 UUID，并用 `CreateNew` 防止覆盖 |
 | 从隐藏托盘打开后粘贴目标变成系统托盘 | Windows 11 隐藏图标窗口类名为 `TopLevelWindowForOverflowXamlIsland`，与旧 `NotifyIconOverflowWindow` 一起排除，沿用之前激活的外部应用 |
+| 拖动时按 Esc，面板关了或者没有任何反应，松手后文件落到了下面的桌面上 | 鼠标不动时系统的拖动不会因为 Esc 结束，`CanDrag` 开始的拖动又没有办法取消。改由 `DragStarter` 调用 `StartDragAsync`，钩子看到 Esc 就取消这次操作；被取消时没有 `DropCompleted`，要自己收尾。同一次按键随后还会送到面板，`TakesEscape` 让面板不要跟着关掉 |
 | 按 Esc 取消拖放后反而模拟粘贴 | 系统拖放循环会消费 `GetAsyncKeyState` 的低位；只在拖拽期间装低级键盘钩子记录 Esc，结束即卸载；面板的 Esc 快捷键在拖拽期间也不执行关闭 |
 | 0.9.2 双击即弹「启动失败：Index was outside the bounds of the array」 | 筛选列表加了一项，平行的颜色数组没跟着加（`HistoryWindow.BuildFilters`）。这类只在界面创建时才会触发的错误，macOS 上编译和单元测试都发现不了；x64 workflow 的冒烟测试会安装并启动一次，看 20 秒后进程是否还在、日志有无 `[ERROR]` |
 | Velopack `Setup.exe --installto` 指向非空目录时，把整个目录改名后替换 | 安装程序只交出空目录、不存在的目录或已有的 PastePlus 安装目录；选中整个盘或有其他文件的文件夹时在里面建 `PastePlus` 子文件夹（`FolderLocations.Resolve`） |

@@ -585,7 +585,6 @@ internal sealed class FolderGridWindow : Window
         tile.ContextRequested += (_, args) => ShowTileContextMenu(tile, record, index, args);
         if (DragPreparing is { } dragPreparing && DragActivated is { } dragActivated && DragEnded is { } dragEnded)
         {
-            tile.CanDrag = true;
             Guid? tileDragSessionId = null;
             tile.DragStarting += async (_, args) =>
             {
@@ -646,7 +645,10 @@ internal sealed class FolderGridWindow : Window
                 tile.Opacity = 0.35;
                 TransparentWindow.SetMouseTransparent(Hwnd, true, alpha: 64);
             };
-            tile.DropCompleted += async (_, args) =>
+            tile.DropCompleted += (_, args) => FinishDrag(args.DropResult);
+            DragStarter.Attach(tile, allowsTouch: true, cancelled: () => FinishDrag(DataPackageOperation.None));
+
+            async void FinishDrag(DataPackageOperation result)
             {
                 tile.Opacity = 1;
                 if (ReferenceEquals(_liftedTile, tile)) _liftedTile = null;
@@ -659,7 +661,7 @@ internal sealed class FolderGridWindow : Window
                 {
                     if (!_destroying)
                     {
-                        await dragEnded(id, args.DropResult);
+                        await dragEnded(id, result);
                     }
                 }
                 catch (Exception error)
@@ -677,7 +679,7 @@ internal sealed class FolderGridWindow : Window
                         DrainPendingUpdates();
                     }
                 }
-            };
+            }
         }
         return tile;
     }
@@ -1040,7 +1042,7 @@ internal sealed class FolderGridWindow : Window
             }
             return;
         }
-        if (_activeDragSessionId.HasValue && e.Key == VirtualKey.Escape)
+        if ((_activeDragSessionId.HasValue || DragStarter.TakesEscape) && e.Key == VirtualKey.Escape)
         {
             e.Handled = true;
             return;

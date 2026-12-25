@@ -1950,7 +1950,7 @@ public sealed partial class HistoryWindow : Window
                 }
                 return;
             case VirtualKey.Escape:
-                if (IsDragging) break;
+                if (IsDragging || DragStarter.TakesEscape) break;
                 if (_folderGrid?.IsOpen == true) _folderGrid.ClosePopup();
                 else if (_isMultiSelecting) ExitMultiSelect();
                 else if (_search.Text.Length > 0)
