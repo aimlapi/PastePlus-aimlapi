@@ -333,7 +333,7 @@ public sealed partial class HistoryWindow : Window
             // 点在面板范围内（透明区域点穿）不收起，与 mac 版一致。
             if (CursorInsideFrame()) return;
         }
-        if (IsDragging) return;
+        if (IsDragging || Environment.TickCount64 < _holdOpenUntil) return;
         if (_settings.Current.AutoHidePanels) Hide();
     }
 

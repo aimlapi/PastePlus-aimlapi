@@ -47,7 +47,7 @@ final class DeviceBar {
 
     fileprivate func register(_ view: NSView, as host: Host) { anchors[host] = Weak(value: view) }
 
-    private func window(of host: Host) -> NSWindow? {
+    func window(of host: Host) -> NSWindow? {
         guard let window = anchors[host]?.value?.window, window.isVisible else { return nil }
         return window
     }
@@ -60,10 +60,10 @@ final class DeviceBar {
     /// 正从哪个面板往外拖。
     var panelFrame: NSRect? { lift == nil ? nil : host.flatMap(window(of:))?.frame }
 
-    /// 在这里松手是不是等于放弃，拎起来的卡片要滑回原位。晾衣架是透明的，松在它上面等于松在下面的应用上。
+    /// 在这里松手是不是等于放弃，拎起来的卡片要滑回原位。晾衣架是透明的，下面的应用愿意接收时仍然归它。
     func takesBack(at point: NSPoint) -> Bool {
         if let panel, panel.isVisible, panel.frame.contains(point) { return true }
-        return host != .clothesline && panelFrame?.contains(point) == true
+        return panelFrame?.contains(point) == true
     }
 
     /// 卡片刚被拎起来：工具栏让开，设备一个接一个出现。
@@ -459,27 +459,10 @@ enum CardFlight {
     static func fly(_ image: NSImage, from start: NSRect, to end: NSRect, above window: NSWindow) {
         let begin = NSRect(x: start.midX - image.size.width / 2, y: start.midY - image.size.height / 2, width: image.size.width, height: image.size.height)
         let area = begin.union(end).insetBy(dx: -40, dy: -40)
-        let panel = NSPanel(contentRect: area, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.ignoresMouseEvents = true
-        panel.isReleasedWhenClosed = false
-        panel.animationBehavior = .none
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
-        panel.level = NSWindow.Level(window.level.rawValue + 1)
-        let view = NSView(frame: NSRect(origin: .zero, size: area.size))
-        view.wantsLayer = true
-        panel.contentView = view
-
-        let card = CALayer()
-        card.contents = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
-        card.bounds = NSRect(origin: .zero, size: begin.size)
+        let (panel, card) = stage(image, in: area, above: window)
         let from = CGPoint(x: begin.midX - area.minX, y: begin.midY - area.minY)
         let to = CGPoint(x: end.midX - area.minX, y: end.midY - area.minY)
         card.position = to
-        card.opacity = 0
-        view.layer?.addSublayer(card)
 
         // 先稳稳提起来，再加速冲进去。
         let path = CGMutablePath()
@@ -503,5 +486,63 @@ enum CardFlight {
             try? await Task.sleep(for: .seconds(duration + 0.05))
             panel.close()
         }
+    }
+
+    /// 没有放到哪里，卡片飞回原来的位置。
+    /// - Parameters:
+    ///   - end: 原来那张卡片的位置。已经看不见时没有，就地缩小消失。
+    ///   - landed: 到了，原处的卡片可以复原了。
+    static func back(_ image: NSImage, from start: NSRect, to end: NSRect?, above window: NSWindow?, landed: @escaping () -> Void) {
+        let (scale, duration) = (start.width / max(image.size.width, 1), end == nil ? 0.18 : 0.3)
+        let goal = end ?? start
+        let full = NSRect(x: goal.midX - image.size.width / 2, y: goal.midY - image.size.height / 2, width: image.size.width, height: image.size.height)
+        let area = start.union(full).insetBy(dx: -40, dy: -40)
+        let (panel, card) = stage(image, in: area, above: window)
+        card.position = CGPoint(x: goal.midX - area.minX, y: goal.midY - area.minY)
+        let move = CABasicAnimation(keyPath: "position")
+        move.fromValue = CGPoint(x: start.midX - area.minX, y: start.midY - area.minY)
+        let grow = CABasicAnimation(keyPath: "transform.scale")
+        (grow.fromValue, grow.toValue) = (scale, end == nil ? scale * 0.7 : 1)
+        for animation in [move, grow] {
+            animation.duration = duration
+            // 一松手就动，快到时慢下来。
+            animation.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.7, 0.25, 1)
+            card.add(animation, forKey: animation.keyPath)
+        }
+        // 到了以后多留一会儿，等原处的卡片显出来再淡掉，中间才不会暗一下。
+        let stay = end == nil ? 0 : 0.22
+        let fade = CAKeyframeAnimation(keyPath: "opacity")
+        (fade.values, fade.keyTimes) = end == nil ? ([1, 0], [0, 1]) : ([1, 1, 0], [0, 0.78, 1])
+        fade.duration = duration + stay
+        card.add(fade, forKey: "opacity")
+        panel.orderFrontRegardless()
+        Task {
+            try? await Task.sleep(for: .seconds(duration * 0.75))
+            landed()
+            try? await Task.sleep(for: .seconds(duration * 0.25 + stay + 0.05))
+            panel.close()
+        }
+    }
+
+    /// 盖在所有面板上面、不挡鼠标的一块透明区域，上面只有这张卡片。动画之外卡片是看不见的。
+    private static func stage(_ image: NSImage, in area: NSRect, above window: NSWindow?) -> (panel: NSPanel, card: CALayer) {
+        let panel = NSPanel(contentRect: area, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.isReleasedWhenClosed = false
+        panel.animationBehavior = .none
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        panel.level = NSWindow.Level((window?.level ?? .floating).rawValue + 1)
+        let view = NSView(frame: NSRect(origin: .zero, size: area.size))
+        view.wantsLayer = true
+        panel.contentView = view
+        let card = CALayer()
+        card.contents = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        card.bounds = NSRect(origin: .zero, size: image.size)
+        card.opacity = 0
+        view.layer?.addSublayer(card)
+        return (panel, card)
     }
 }

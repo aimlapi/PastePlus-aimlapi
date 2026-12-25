@@ -1918,6 +1918,21 @@ public enum ClotheslineDropPolicy {
         case rejectedByTarget
     }
 
+    /// 拖放期间按键由系统接管，应用多半收不到那一下 Esc。
+    /// 松手才会结束的拖放，结束时鼠标键却还按着，只能是被 Esc 取消的。
+    public static func endReason(sawEscape: Bool, isButtonDown: Bool) -> EndReason {
+        sawEscape || isButtonDown ? .cancelledByUser : .rejectedByTarget
+    }
+
+    /// 落点下面的应用能不能粘贴。桌面、程序坞这些地方粘贴不了内容，松在上面等于放弃。
+    public static func takesPaste(bundleIdentifier: String?) -> Bool {
+        guard let bundleIdentifier else { return true }
+        return ![
+            "com.apple.finder", "com.apple.dock", "com.apple.WindowManager", "com.apple.controlcenter",
+            "com.apple.notificationcenterui", "com.apple.systemuiserver", "com.apple.wallpaper.agent"
+        ].contains(bundleIdentifier)
+    }
+
     /// 跟踪当前有效拖放会话的标识。
     ///
     /// 源视图可能因收藏夹气泡关闭或列表回收而提前离开窗口，但只要面板本身未隐藏、
@@ -1952,7 +1967,7 @@ public enum ClotheslineDropPolicy {
     ///   - dropDistance: 落点与拖拽起点的距离。
     ///   - reason: 拖放结束的原因。系统取消与目标拒收必须区分：
     ///     用户按 Esc 明确表示放弃，此时不应该把内容塞进别的应用。
-    ///   - isInsidePanel: 在不透明的历史面板里松手。它盖住了下面的应用，用户没有把内容拖给谁。
+    ///   - isInsidePanel: 在历史面板里松手，下面的应用也没有接收：是放回去，用户没有把内容拖给谁。
     public static func outcome(
         operationAccepted: Bool,
         dropDistance: Double,

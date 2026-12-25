@@ -416,7 +416,7 @@ struct MenuBarDropdownView: View {
             return true
         case 53:
             // 拖拽途中的 Esc 是放弃这次拖拽，不是收起面板。
-            guard modifiers.isEmpty, !dragState.isDragging else { return false }
+            guard modifiers.isEmpty, !dragState.takesEscape else { return false }
             if folderGrid.openFolderID != nil {
                 folderGrid.close()
             } else if !searchText.isEmpty {
@@ -959,11 +959,11 @@ struct MenuBarDropdownView: View {
                 session.isDragging = true
                 dragState.begin(item, lift, isFromPopover: closesFolder)
             },
-            ended: { _, sessionID, point, operation, reason in
+            ended: { _, end in
                 session.isDragging = false
-                guard let landing = dragState.end(sessionID, at: point, operation: operation, reason: reason) else { return }
-                if closesFolder { folderGrid.close() }
-                finishDrag(landing, at: point)
+                guard let landing = dragState.end(end) else { return }
+                if closesFolder, !landing.isReturned { folderGrid.close() }
+                finishDrag(landing)
             },
             failed: {
                 SyncController.shared.hud.show(
@@ -973,13 +973,14 @@ struct MenuBarDropdownView: View {
         )
     }
 
-    private func finishDrag(_ landing: RecordDragState.Landing, at point: NSPoint) {
+    private func finishDrag(_ landing: RecordDragState.Landing) {
         switch landing {
         case .sent, .refused, .cancelled: break
         // 内容已经放到别的应用里，列表的任务完成了。
         case .accepted: onClose()
-        case let .paste(records):
-            RecordDrop.paste(records, at: point, source: "menu-drop") { feedback, isPasted in
+        case .severalNotAccepted: break // 小面板一次只能拖一条。
+        case let .paste(record, target):
+            RecordDrop.paste(record, into: target, source: "menu-drop") { feedback, isPasted in
                 if isPasted { return onClose() }
                 SyncController.shared.hud.show(feedback.message, symbol: feedback.systemImage)
             }

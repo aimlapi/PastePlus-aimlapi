@@ -195,7 +195,7 @@ struct ClotheslineHistoryPanelView: View {
                 }
             }
             .onChange(of: model.openFolderID) { updateAutoHideSuspension() }
-            .onChange(of: dragState.isDragging) { updateAutoHideSuspension() }
+            .onChange(of: dragState.isDragging || dragState.isPasting) { updateAutoHideSuspension() }
             .onChange(of: isPanelVisible) {
                 if isPanelVisible {
                     idleReclaimTask?.cancel()
@@ -276,6 +276,7 @@ struct ClotheslineHistoryPanelView: View {
                 || model.deleteConfirmation != nil
                 || model.openFolderID != nil
                 || dragState.isDragging
+                || dragState.isPasting
         )
     }
 
@@ -843,12 +844,13 @@ struct ClotheslineHistoryPanelView: View {
                 // 结束回调不一定送达，面板隐藏时由外部强制复原。
                 onRegisterDragRecovery? { [dragState] in dragState.reset() }
             },
-            ended: { _, sessionID, point, operation, reason in
-                guard let landing = dragState.end(sessionID, at: point, operation: operation, reason: reason) else { return }
-                if closesFolder { model.closeFolder() }
+            ended: { _, end in
+                guard let landing = dragState.end(end) else { return }
+                if closesFolder, !landing.isReturned { model.closeFolder() }
                 onDragWindowStateChange?(false)
+                if case .paste = landing { dragState.holdOpenWhilePasting() }
                 updateAutoHideSuspension()
-                model.finishDrag(landing, at: point, source: "clothesline-drop")
+                model.finishDrag(landing, source: "clothesline-drop", staysOpen: true)
             },
             failed: { model.dragFailed() }
         )
@@ -857,6 +859,6 @@ struct ClotheslineHistoryPanelView: View {
     // MARK: - Actions
 
     private func handleKey(_ event: NSEvent) -> Bool {
-        model.handlePanelKey(event, isEscapeBlocked: dragState.isDragging)
+        model.handlePanelKey(event, isEscapeBlocked: dragState.takesEscape)
     }
 }

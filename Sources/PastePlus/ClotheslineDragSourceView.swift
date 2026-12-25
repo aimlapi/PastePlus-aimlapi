@@ -10,6 +10,17 @@ struct RecordLift {
     let image: NSImage
 }
 
+/// 一次拖拽结束时的情况。
+struct RecordDragEnd {
+    let liftID: UUID
+    /// 松手的位置（屏幕坐标）。
+    let point: NSPoint
+    let operation: NSDragOperation
+    let reason: ClotheslineDropPolicy.EndReason
+    /// 那一刻卡片在屏幕上的位置，没有发出去时从这里飞回去。系统自己让它滑回去时没有。
+    var imageFrame: NSRect?
+}
+
 /// 卡片和列表行的拖拽源。
 ///
 /// SwiftUI 的 `.onDrag` 在 macOS 上生成的是 `NSItemProvider` 载荷，
@@ -36,7 +47,7 @@ struct ClotheslineDragSourceView: NSViewRepresentable {
     /// 拖拽结束回调：会话标识、落点、系统给出的操作结果与结束原因。
     /// 结束原因与落点打包一起回调：用户按 Esc 明确放弃时不应该把内容塞进别的应用，
     /// 也避免旧会话覆盖新会话的原因状态。
-    var onDragEnded: (UUID, NSPoint, NSDragOperation, ClotheslineDropPolicy.EndReason) -> Void
+    var onDragEnded: (RecordDragEnd) -> Void
     /// 右键菜单项，由 SwiftUI 侧构造。
     var contextMenuItems: () -> [NSMenuItem] = { [] }
     /// 鼠标悬停状态变化。拖拽源铺在卡片上会截获 hover，
@@ -104,7 +115,7 @@ final class DragSourceNSView: NSView {
     var onDoubleTap: (NSEvent.ModifierFlags) -> Void = { _ in }
     var onDragBegan: (RecordLift) -> Void = { _ in }
     var onDragFailed: () -> Void = {}
-    var onDragEnded: (UUID, NSPoint, NSDragOperation, ClotheslineDropPolicy.EndReason) -> Void = { _, _, _, _ in }
+    var onDragEnded: (RecordDragEnd) -> Void = { _ in }
     /// 右键菜单项，由 SwiftUI 侧构造。
     var contextMenuItems: () -> [NSMenuItem] = { [] }
     /// 鼠标悬停状态变化。拖拽源铺在卡片上会截获 hover，
@@ -128,6 +139,8 @@ final class DragSourceNSView: NSView {
     private var activeLift: RecordLift?
     /// 拎起来的图现在是不是缩小了。
     private var isImageSmall = false
+    /// 拎起来的图相对光标的位置和大小。
+    private var imageOffset = NSRect.zero
     /// 这一次按下要等松开才算点击，和按下时的修饰键。
     /// 按下时就定下来：⇧ 点击会当场进入多选，松开时不能再算一次。
     private var pendingClick: NSEvent.ModifierFlags?
@@ -411,8 +424,12 @@ final class DragSourceNSView: NSView {
         onDragBegan(lift)
         guard window != nil else {
             activeLift = nil
-            onDragEnded(lift.id, NSEvent.mouseLocation, [], .cancelledByUser)
+            onDragEnded(RecordDragEnd(liftID: lift.id, point: NSEvent.mouseLocation, operation: [], reason: .cancelledByUser))
             return
+        }
+        if let window {
+            let start = window.convertPoint(toScreen: event.locationInWindow)
+            imageOffset = window.convertToScreen(convert(frame, to: nil)).offsetBy(dx: -start.x, dy: -start.y)
         }
         installKeyMonitor()
         let session = beginDraggingSession(
@@ -467,11 +484,13 @@ final class DragSourceNSView: NSView {
     }
 
     /// 某条记录的卡片在一个窗口里的位置（屏幕坐标）和样子。滚到看不见的地方时没有。
-    static func card(_ id: UUID, in window: NSWindow) -> (frame: NSRect, view: DragSourceNSView)? {
-        for view in mounted.allObjects where view.clickID == id && view.window === window && !view.isHiddenOrHasHiddenAncestor {
+    /// - Parameter window: 不写时在所有打开的面板和气泡里找。
+    static func card(_ id: UUID, in window: NSWindow? = nil) -> (frame: NSRect, view: DragSourceNSView)? {
+        for view in mounted.allObjects where view.clickID == id && !view.isHiddenOrHasHiddenAncestor {
+            guard let owner = view.window, window.map({ $0 === owner }) ?? owner.isVisible else { continue }
             let visible = view.currentVisualCardRect().intersection(view.visibleRect)
             guard visible.width > 12, visible.height > 8 else { continue }
-            return (window.convertToScreen(view.convert(view.currentVisualCardRect(), to: nil)), view)
+            return (owner.convertToScreen(view.convert(view.currentVisualCardRect(), to: nil)), view)
         }
         return nil
     }
@@ -486,6 +505,7 @@ final class DragSourceNSView: NSView {
         let frame = isSmall
             ? NSRect(x: point.x + 10, y: point.y - 12 - size.height, width: size.width, height: size.height)
             : NSRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height)
+        imageOffset = frame.offsetBy(dx: -point.x, dy: -point.y)
         session.enumerateDraggingItems(options: [], for: nil, classes: [NSPasteboardItem.self], searchOptions: [:]) { item, index, _ in
             item.setDraggingFrame(frame, contents: index == 0 ? lift.image : nil)
         }
@@ -528,7 +548,7 @@ extension DragSourceNSView: NSDraggingSource {
 
     func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {
         dropPoint = screenPoint
-        // 在面板里放弃时滑回原位；放到别的应用上由那边接着处理，不再滑回来。
+        // 在面板里放弃时由系统滑回原位；放到别的应用上时，要等松手才知道是不是放弃，见 RecordDragState。
         session.animatesToStartingPositionsOnCancelOrFail =
             isCancelledByUser || DeviceBar.shared.takesBack(at: screenPoint)
         resizeImage(of: session, at: screenPoint)
@@ -542,7 +562,10 @@ extension DragSourceNSView: NSDraggingSource {
         draggingSession = nil
         hasExceededThreshold = false
         removeKeyMonitor()
-        let reason: ClotheslineDropPolicy.EndReason = isCancelledByUser ? .cancelledByUser : .rejectedByTarget
+        let reason = ClotheslineDropPolicy.endReason(
+            sawEscape: isCancelledByUser || CGEventSource.keyState(.combinedSessionState, key: 53),
+            isButtonDown: NSEvent.pressedMouseButtons & 1 != 0
+        )
         isCancelledByUser = false
         // 拖放期间收不到鼠标进出事件，结束时光标多半已不在这张卡片上，
         // 不复位的话卡片会一直保持悬停外观；源视图已离窗时不再回写旧格子的 SwiftUI 状态。
@@ -556,7 +579,10 @@ extension DragSourceNSView: NSDraggingSource {
         activeLift = nil
         // 即使源视图已离开窗口（例如收藏夹气泡自动关闭），仍必须把结束回调交给上层；
         // 面板隐藏或形态切换引起的过期会话由上层按会话标识忽略。
-        onDragEnded(lift.id, screenPoint, operation, reason)
+        onDragEnded(RecordDragEnd(
+            liftID: lift.id, point: screenPoint, operation: operation, reason: reason,
+            imageFrame: session.animatesToStartingPositionsOnCancelOrFail ? nil : imageOffset.offsetBy(dx: screenPoint.x, dy: screenPoint.y)
+        ))
     }
 
     func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {}

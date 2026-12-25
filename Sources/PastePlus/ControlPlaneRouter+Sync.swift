@@ -155,7 +155,12 @@ extension ControlPlaneRouter {
             let index = params["index"]?.intValue
             let isSent = index.map(bar.debugRelease) ?? false
             let point = index.flatMap(bar.debugPoint) ?? NSEvent.mouseLocation
-            let landing = state.end(lift.id, at: point, operation: isSent ? .copy : [], reason: index == nil ? .cancelledByUser : .rejectedByTarget)
+            let landing = state.end(RecordDragEnd(
+                liftID: lift.id, point: point, operation: isSent ? .copy : [], reason: index == nil ? .cancelledByUser : .rejectedByTarget,
+                imageFrame: params["x"]?.doubleValue.flatMap { x in
+                    params["y"]?.doubleValue.map { NSRect(x: x, y: $0, width: lift.image.size.width / 2, height: lift.image.size.height / 2) }
+                }
+            ))
             return .object(["ok": .bool(true), "landing": .string("\(landing.map { "\($0)" } ?? "stale")".prefix(12).description)])
         case "sync.send":
             guard let device = params["device"]?.stringValue, !records.isEmpty else { return nil }

@@ -1270,9 +1270,7 @@ struct ClotheslineSlotView: View, Equatable {
                 onSelect: { modifiers in actions.select(item, modifiers) },
                 onDoubleTap: { modifiers in actions.activate(item, modifiers) },
                 onDragBegan: { lift in actions.drag.began(item, lift) },
-                onDragEnded: { sessionID, point, operation, reason in
-                    actions.drag.ended(item, sessionID, point, operation, reason)
-                },
+                onDragEnded: { end in actions.drag.ended(item, end) },
                 contextMenuItems: { actions.contextMenuItems(item) },
                 onHoverChange: { hovering in setHovering(hovering) },
                 onPressChange: { pressed in setPressed(pressed) },

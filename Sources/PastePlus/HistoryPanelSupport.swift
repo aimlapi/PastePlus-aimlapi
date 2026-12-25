@@ -104,8 +104,6 @@ enum HistoryFeedback: Equatable {
     case dragPastedToTarget
     /// 找不到可用目标，内容只留在了剪贴板里。
     case dragCopiedToClipboardOnly
-    /// 拖拽被取消，没有写入剪贴板也没有粘贴。
-    case dragCancelled
     /// 降级粘贴需要辅助功能权限。
     case dragNeedsPermission
     /// 几条一起拖给了不接收拖放的应用。
@@ -149,7 +147,6 @@ enum HistoryFeedback: Equatable {
         case .dragAcceptedNatively: L("已拖放到目标应用", "Dropped into target app")
         case .dragPastedToTarget: L("已粘贴到目标应用", "Pasted into target app")
         case .dragCopiedToClipboardOnly: L("已复制到剪贴板", "Copied to clipboard")
-        case .dragCancelled: L("已取消拖放", "Drag cancelled")
         case .dragNeedsPermission: L("需要辅助功能权限才能粘贴到其他应用", "Accessibility permission is required to paste into other apps")
         case .dragSeveralNotAccepted: L("这个应用不能一次接收几条内容，请逐条拖过去", "This app can't take several items at once. Drag them one by one.")
         case .copiedImageOCRText: L("已复制图中文字", "Copied text from image")
@@ -175,7 +172,6 @@ enum HistoryFeedback: Equatable {
         case .pinFailed, .recordDownloadFailed, .persistenceFailed, .groupExportFailed: "exclamationmark.triangle.fill"
         case .dragAcceptedNatively, .dragPastedToTarget: "arrow.down.doc.fill"
         case .dragCopiedToClipboardOnly: "doc.on.clipboard"
-        case .dragCancelled: "xmark.circle"
         case .dragNeedsPermission: "lock.shield"
         case .dragSeveralNotAccepted: "square.stack"
         case .copiedImageOCRText: "text.viewfinder"
@@ -194,7 +190,7 @@ enum HistoryFeedback: Equatable {
         case .removedFromGroup, .groupCollectingStopped, .groupDeleted, .groupExportEmpty: PanelDesign.textMuted
         case .favoritedRecords, .unfavoritedRecords: PanelDesign.warning
         case .dragAcceptedNatively, .dragPastedToTarget: PanelDesign.accent
-        case .dragCopiedToClipboardOnly, .dragCancelled, .stillReceiving: PanelDesign.textMuted
+        case .dragCopiedToClipboardOnly, .stillReceiving: PanelDesign.textMuted
         case .dragNeedsPermission, .dragSeveralNotAccepted: PanelDesign.warning
         case .copiedImageOCRText, .textTransformed: PanelDesign.success
         case .pasteQueueStarted, .agentDeliveryMessage: PanelDesign.accent

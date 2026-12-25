@@ -3603,6 +3603,17 @@ struct PastePlusCoreBehaviorTests {
             .cancelled,
             "在面板里松手不应粘贴到下面的应用"
         )
+
+        // 拖放期间收不到 Esc，靠鼠标键还按着认出来。
+        expectEqual(ClotheslineDropPolicy.endReason(sawEscape: false, isButtonDown: true), .cancelledByUser, "没松手就结束了，只能是按了 Esc")
+        expectEqual(ClotheslineDropPolicy.endReason(sawEscape: true, isButtonDown: false), .cancelledByUser)
+        expectEqual(ClotheslineDropPolicy.endReason(sawEscape: false, isButtonDown: false), .rejectedByTarget)
+
+        // 桌面和程序坞粘贴不了内容。
+        expectFalse(ClotheslineDropPolicy.takesPaste(bundleIdentifier: "com.apple.finder"), "松在桌面上等于放弃")
+        expectFalse(ClotheslineDropPolicy.takesPaste(bundleIdentifier: "com.apple.dock"))
+        expectTrue(ClotheslineDropPolicy.takesPaste(bundleIdentifier: "com.apple.TextEdit"))
+        expectTrue(ClotheslineDropPolicy.takesPaste(bundleIdentifier: nil))
         expectEqual(
             ClotheslineDropPolicy.outcome(operationAccepted: true, dropDistance: 500, isInsidePanel: true),
             .acceptedNatively

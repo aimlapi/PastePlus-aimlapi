@@ -306,6 +306,37 @@ function Test-Drag([string] $style, [string] $panel, [string] $name, [string] $f
     Assert ((Get-FileHash -LiteralPath $script:clips[$before].files[0]).Hash -eq (Get-FileHash -LiteralPath $file).Hash) "${style}：发过去的内容一致"
 }
 
+# 晾衣架松在别处：任务栏上等于放回去；不接收拖放的应用照样粘贴进去。两种都不收起晾衣架。
+function Test-DropElsewhere([string] $panel, [string] $named) {
+    Move-Mouse ($editor.Left + 180) ($editor.Top + 90)
+    $box.Clear()
+    $editor.Show()
+    Wait-Briefly 600
+    Start-Process $Exe
+    Wait-Briefly 1200
+
+    $sequence = [SyncInput]::GetClipboardSequenceNumber()
+    [void](Lift-Card $panel $named '松在任务栏上')
+    $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    Move-Mouse ([int]($bounds.Width * 0.6)) ($bounds.Bottom - 12)
+    [SyncInput]::Up()
+    [void](Require-Element $panel '^已取消拖放$' '松在任务栏上：写着已取消' 2000)
+    Snap '45-drop-taskbar'
+    Wait-BarGone '松在任务栏上'
+    Wait-Briefly 1500
+    [void](Require-Element $panel $named '松在任务栏上：晾衣架没有收起')
+    Assert ([SyncInput]::GetClipboardSequenceNumber() -eq $sequence) '松在任务栏上：没有动剪贴板'
+
+    [void](Lift-Card $panel $named '松在不接收拖放的应用上')
+    Move-Mouse ($editor.Left + 180) ($editor.Top + 90)
+    [SyncInput]::Up()
+    [void](Wait-Until '不接收拖放的应用：内容粘贴进去了' { $box.Text -eq $named } 5000)
+    Wait-Briefly 1500
+    Snap '45-drop-paste'
+    [void](Require-Element $panel $named '不接收拖放的应用：晾衣架没有收起')
+    $editor.Hide()
+}
+
 function Scroll-Page([int] $delta) {
     $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
     for ($step = 0; $step -lt 15; $step++) { [SyncInput]::Wheel([int]($bounds.Width * 0.6), [int]($bounds.Height / 2), $delta); Wait-Briefly 40 }
@@ -694,6 +725,7 @@ try {
         $files = @(Read-Clipboard { $Clipboard::GetFileDropList() })
         Assert ((Get-FileHash -LiteralPath $files[0]).Hash -eq (Get-FileHash -LiteralPath $video).Hash) "${style}：内容一致"
         Test-Drag $style $panel $name $video
+        if ($style -eq 'clothesline') { Test-DropElsewhere $panel '重启后这台复制的' }
     }
     # 右键可以取消，取消后什么也不留下
     Send-Peer @{ do = 'speed'; rate = 150KB }

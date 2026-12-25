@@ -145,10 +145,7 @@ internal sealed partial class TrayWindow
     private async Task EndDragAsync(Guid session, DataPackageOperation result, bool closesFolder)
     {
         if (_destroying || !_drag.Matches(session)) return;
-        var (x, y) = WindowHelper.CursorPosition();
-        var folderHwnd = _folderGrid?.Hwnd ?? 0;
-        var dropWindow = TransparentWindow.TopLevelWindowAt(x, y);
-        var (landing, records) = _drag.End(result, _root.XamlRoot?.RasterizationScale ?? 1);
+        var (landing, records, target) = _drag.End(result, _root.XamlRoot?.RasterizationScale ?? 1);
         PutDown();
         // 取消了就当什么都没发生，收藏夹留着。
         if (closesFolder && landing is not (RecordLanding.Cancelled or RecordLanding.Refused)) _folderGrid?.ClosePopup(refocusParent: false);
@@ -160,7 +157,7 @@ internal sealed partial class TrayWindow
                 break;
             case RecordLanding.Paste:
                 // 目标不接收拖放：切到落点所在的窗口模拟粘贴。
-                if (dropWindow != 0 && dropWindow != Hwnd && dropWindow != folderHwnd) _target = new WindowHandle(dropWindow);
+                _target = target;
                 await PasteAsync(records[0]);
                 return;
         }

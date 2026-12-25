@@ -69,6 +69,19 @@ public class ClotheslineTests
         Assert.Equal(ClotheslineDropOutcome.Cancelled, ClotheslineDropPolicy.Outcome(false, 500, cancelledByUser: true));
     }
 
+    [Theory]
+    [InlineData("Progman", false)]
+    [InlineData("WorkerW", false)]
+    [InlineData("Shell_TrayWnd", false)]
+    [InlineData("CabinetWClass", false)]
+    [InlineData("Notepad", true)]
+    [InlineData("Chrome_WidgetWin_1", true)]
+    public void DroppingOnTheDesktopOrTaskbarIsNotAPaste(string windowClass, bool takesPaste) =>
+        Assert.Equal(takesPaste, ClotheslineDropPolicy.TakesPaste(windowClass));
+
+    [Fact]
+    public void ExplorerWindowsAreStillPasteTargetsForDoubleClick() => Assert.False(ClotheslineDropPolicy.IsShell("CabinetWClass"));
+
     [Fact]
     public void DragSessionTrackerValidatesActiveSession()
     {

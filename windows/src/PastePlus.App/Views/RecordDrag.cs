@@ -4,8 +4,10 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
 using PastePlus.Core.Diagnostics;
 using PastePlus.Core.Models;
+using PastePlus.Core.Platform;
 using PastePlus.Core.Presentation;
 using PastePlus.Core.Services;
+using PastePlus.Native.Input;
 using PastePlus.Native.Windowing;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
@@ -100,13 +102,15 @@ internal sealed class RecordDrag(HistoryService history, DeviceBar? bar, IDevice
         (_cancellation, _lift, _isLifted) = (null, null, false);
     }
 
-    /// <summary>松手了，复原全部状态。</summary>
-    public (RecordLanding Landing, IReadOnlyList<ClipboardRecord> Records) End(DataPackageOperation result, double scale)
+    /// <summary>松手了，复原全部状态。Target 是落点所在的应用窗口。</summary>
+    public (RecordLanding Landing, IReadOnlyList<ClipboardRecord> Records, WindowHandle Target) End(DataPackageOperation result, double scale)
     {
         var (x, y) = WindowHelper.CursorPosition();
         var (records, isCancelled) = (Records, IsCancelled);
-        // 落在面板自己身上等于放弃。晾衣架是透明的，松在它上面等于松在下面的应用上。
-        var isTakenBack = bar?.Contains(x, y) == true || (!host.IsTransparent && Contains(host.PanelFrame, x, y));
+        // 要在面板恢复接收鼠标之前取，否则拿到的会是面板自己。
+        var target = PasteTarget.DropTargetAt(x, y);
+        // 下面的应用没收下，又落在面板范围内、桌面或任务栏上，等于放回去。
+        var isTakenBack = bar?.Contains(x, y) == true || target.IsEmpty || Contains(host.PanelFrame, x, y);
         var drop = bar?.EndDrag(x, y, isCancelled) ?? DeviceBarDrop.Elsewhere;
         var distance = Math.Sqrt(Math.Pow(x - _origin.X, 2) + Math.Pow(y - _origin.Y, 2)) / Math.Max(0.5, scale);
         Reset();
@@ -120,7 +124,7 @@ internal sealed class RecordDrag(HistoryService history, DeviceBar? bar, IDevice
                 ClotheslineDropOutcome.Cancelled => RecordLanding.Cancelled,
                 _ => RecordLanding.Paste,
             },
-        }, records);
+        }, records, target);
     }
 
     private static bool Contains(Windows.Graphics.RectInt32 frame, int x, int y) => x >= frame.X && x < frame.X + frame.Width && y >= frame.Y && y < frame.Y + frame.Height;

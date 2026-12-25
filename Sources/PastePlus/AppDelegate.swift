@@ -229,7 +229,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBarDropdown = MenuBarDropdownController()
         applyAutoHideSetting()
 
-        RecordDrop.fallbackTarget = { [weak self] in self?.resolvedPasteTarget }
         configureHistoryPanelContent()
         scheduleHistoryPanelPrewarm()
         menuBarDropdown?.setContent(

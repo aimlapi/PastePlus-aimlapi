@@ -610,10 +610,10 @@ struct HistoryPanelView: View {
     private func dragHandlers(closesFolder: Bool) -> RecordDragHandlers {
         RecordDragHandlers(
             began: { item, lift in dragState.begin(item, lift, isFromPopover: closesFolder) },
-            ended: { _, sessionID, point, operation, reason in
-                guard let landing = dragState.end(sessionID, at: point, operation: operation, reason: reason) else { return }
-                if closesFolder { model.closeFolder() }
-                model.finishDrag(landing, at: point, source: "cards-drop")
+            ended: { _, end in
+                guard let landing = dragState.end(end) else { return }
+                if closesFolder, !landing.isReturned { model.closeFolder() }
+                model.finishDrag(landing, source: "cards-drop")
             },
             failed: { model.dragFailed() }
         )
@@ -670,7 +670,7 @@ struct HistoryPanelView: View {
     }
 
     private func handleKey(_ event: NSEvent) -> Bool {
-        model.handlePanelKey(event, isEscapeBlocked: dragState.isDragging)
+        model.handlePanelKey(event, isEscapeBlocked: dragState.takesEscape)
     }
 
     private var folderArrowEdge: Edge {

@@ -202,11 +202,7 @@ public sealed partial class HistoryWindow : IDeviceBarHost
     private async Task EndDragAsync(Guid session, DataPackageOperation result, bool closesFolder)
     {
         if (_destroying || !_drag.Matches(session)) return;
-        var (x, y) = WindowHelper.CursorPosition();
-        var folderHwnd = _folderGrid?.Hwnd ?? 0;
-        // 晾衣架还不接收鼠标时取落点窗口，否则拿到的会是面板自己或收藏夹弹窗。
-        var dropWindow = TransparentWindow.TopLevelWindowAt(x, y);
-        var (landing, records) = _drag.End(result, _root.XamlRoot?.RasterizationScale ?? 1);
+        var (landing, records, target) = _drag.End(result, _root.XamlRoot?.RasterizationScale ?? 1);
         RestoreLifted(animate: _animations && AppWindow.IsVisible);
         _folderGrid?.ResetDragVisuals();
         // 取消了就当什么都没发生，收藏夹留着。
@@ -225,15 +221,15 @@ public sealed partial class HistoryWindow : IDeviceBarHost
                 HideIfLeftBehind();
                 break;
             case RecordLanding.Cancelled:
-                // 卡片回到原位、工具栏回来，已经看得出是取消了。晾衣架透明，卡片松在下面的应用上，要说一声。
+                // 卡片回到原位、工具栏回来，已经看得出是取消了。晾衣架透明，看着像松在了下面的应用上，要说一声。
                 if (_clothesline) ShowBanner(L("已取消拖放", "Drag canceled"), Icons.Close, _palette.TextMuted);
                 break;
             case RecordLanding.Paste when records is not [_]:
                 ShowBanner(L("这个应用不能一次接收几条内容，请逐条拖过去", "This app can't take several items at once. Drag them one by one."), Icons.Info, _palette.TextMuted);
                 break;
             default:
-                // 目标不接收拖放：切到落点所在的窗口模拟粘贴；落点找不到窗口时用当前的粘贴目标兜底。
-                await PasteDroppedAsync(records[0], dropWindow != 0 && dropWindow != Hwnd && dropWindow != folderHwnd ? new WindowHandle(dropWindow) : PasteTargetWindow);
+                // 目标不接收拖放：切到落点所在的窗口模拟粘贴。
+                await PasteDroppedAsync(records[0], target);
                 return;
         }
         DrainPendingReload();
@@ -245,23 +241,24 @@ public sealed partial class HistoryWindow : IDeviceBarHost
         if (!_clothesline && !_destroying && IsPanelVisible && !IsDragging && _settings.Current.AutoHidePanels && !_pasteTarget.CaptureForeground().IsEmpty) Hide();
     });
 
+    /// <summary>在这个时刻之前失去焦点不收起（<see cref="Environment.TickCount64"/>）。</summary>
+    private long _holdOpenUntil;
+
     private async Task PasteDroppedAsync(ClipboardRecord record, WindowHandle target)
     {
         try
         {
-            if (target.IsEmpty)
-            {
-                await _history.CopyAsync(record);
-                ShowBanner(L("已复制到剪贴板", "Copied to clipboard"), Icons.Copy, _palette.TextMuted);
-                DrainPendingReload();
-                return;
-            }
-            HideNow();
+            // 晾衣架和目标自己收下时一样留着，可以接着拖下一张；切到目标应用会失去焦点，这会儿不收起。
+            if (_clothesline) _holdOpenUntil = Environment.TickCount64 + 1200;
+            else HideNow();
             if (await _history.PasteAsync(record, target) == PasteOutcome.CopiedOnly)
             {
                 Notice?.Invoke(this, L("已复制到剪贴板，请在目标窗口手动粘贴。", "Copied to clipboard. Paste manually in the target window."));
             }
-            if (_clothesline) RefreshClotheslineAfterDismiss();
+            if (!_clothesline || _destroying) return;
+            // 中途被收起了就按收起后的方式刷新。
+            if (AppWindow.IsVisible) DrainPendingReload();
+            else RefreshClotheslineAfterDismiss();
         }
         catch (Exception error)
         {

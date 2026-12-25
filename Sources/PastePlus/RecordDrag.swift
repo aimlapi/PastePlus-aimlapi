@@ -6,7 +6,7 @@ import SwiftUI
 /// 卡片和格子的拖拽，交给所在的面板处理。
 struct RecordDragHandlers {
     var began: (HistoryPanelItem, RecordLift) -> Void
-    var ended: (HistoryPanelItem, UUID, NSPoint, NSDragOperation, ClotheslineDropPolicy.EndReason) -> Void
+    var ended: (HistoryPanelItem, RecordDragEnd) -> Void
     /// 原始数据已经不在了，拖不起来。
     var failed: () -> Void
 }
@@ -36,14 +36,32 @@ final class RecordDragState: ObservableObject {
         case refused
         /// 目标应用自己收下了。
         case accepted
+        /// 放弃了，卡片回到原位。
         case cancelled
+        /// 目标应用不接收拖放，一次又只能粘贴一条，卡片回到原位。
+        case severalNotAccepted
         /// 目标应用不接收拖放，改成粘贴过去。
-        case paste([ClipboardRecord])
+        case paste(ClipboardRecord, NSRunningApplication)
+
+        var isReturned: Bool {
+            switch self {
+            case .cancelled, .severalNotAccepted: true
+            default: false
+            }
+        }
     }
 
-    /// 正在被拎起的卡片。
+    /// 被拎起的卡片，原处留一个淡影。放弃以后要等卡片飞回来才复原。
     @Published private(set) var lifted: Lifted?
+    /// 已经松手，卡片正在飞回来。
+    @Published private(set) var isReturning = false
+    /// 正在往别的应用里粘贴。面板会失去焦点，但不能因此收起来。
+    @Published private(set) var isPasting = false
     private var lift: RecordLift?
+    /// 在哪张卡片上拎起来的，要飞回那里。
+    private var cardID: UUID?
+    private var endedAt: TimeInterval = 0
+    private var pasting: Task<Void, Never>?
     private let host: DeviceBar.Host
     /// 拖拽起点（屏幕坐标），用于识别「原地松手」这种取消操作。
     private var origin = NSPoint.zero
@@ -62,64 +80,98 @@ final class RecordDragState: ObservableObject {
     static var debugStates: [DeviceBar.Host: RecordDragState] = [:]
     #endif
 
-    var isDragging: Bool { lifted != nil }
+    var isDragging: Bool { lifted != nil && !isReturning }
+
+    /// 取消拖拽的那一下 Esc 按得久了会送到面板，不能再当成关闭面板。
+    var takesEscape: Bool { isDragging || ProcessInfo.processInfo.systemUptime - endedAt < 0.6 }
 
     /// - Parameter isFromPopover: 从收藏夹的网格气泡里拎起来的。
     func begin(_ item: HistoryPanelItem, _ lift: RecordLift, isFromPopover: Bool = false) {
         sessionTracker.begin(lift.id)
-        (self.lift, origin) = (lift, NSEvent.mouseLocation)
+        (self.lift, origin, cardID, isReturning) = (lift, NSEvent.mouseLocation, item.stableUUID, false)
         lifted = Lifted(itemID: item.id, recordIDs: Set(lift.records.map(\.id)))
         DeviceBar.shared.beginDrag(lift, from: host, isFromPopover: isFromPopover)
     }
 
     /// 拖拽结束，复原全部状态。
     /// - Returns: 面板隐藏、形态切换或新拖拽已经提前复位时是空的，旧会话迟到的回调要忽略。
-    func end(_ sessionID: UUID, at point: NSPoint, operation: NSDragOperation, reason: ClotheslineDropPolicy.EndReason) -> Landing? {
-        guard sessionTracker.matches(sessionID), let lift else { return nil }
-        defer { reset() }
-        let isInsidePanel = DeviceBar.shared.takesBack(at: point)
-        switch DeviceBar.shared.endDrag(at: point, isCancelled: reason == .cancelledByUser) {
+    func end(_ end: RecordDragEnd) -> Landing? {
+        guard sessionTracker.matches(end.liftID), let lift else { return nil }
+        endedAt = ProcessInfo.processInfo.systemUptime
+        let landing = landing(of: end, lift: lift)
+        if landing.isReturned, let start = end.imageFrame, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            flyBack(lift, from: start)
+        } else {
+            reset()
+        }
+        return landing
+    }
+
+    private func landing(of end: RecordDragEnd, lift: RecordLift) -> Landing {
+        let (point, isInsidePanel) = (end.point, DeviceBar.shared.takesBack(at: end.point))
+        switch DeviceBar.shared.endDrag(at: point, isCancelled: end.reason == .cancelledByUser) {
         case .sent: return .sent
         case .refused: return .refused
         case .elsewhere: break
         }
         // 目标已原生接收载荷，不需要再粘贴；否则按结束原因与位移决定后续。
         let outcome = ClotheslineDropPolicy.outcome(
-            operationAccepted: !operation.isEmpty, dropDistance: hypot(point.x - origin.x, point.y - origin.y),
-            reason: reason, isInsidePanel: isInsidePanel
+            operationAccepted: !end.operation.isEmpty, dropDistance: hypot(point.x - origin.x, point.y - origin.y),
+            reason: end.reason, isInsidePanel: isInsidePanel
         )
-        return switch outcome {
-        case .acceptedNatively: .accepted
-        case .cancelled: .cancelled
-        case .needsSynthesizedPaste: .paste(lift.records)
+        switch outcome {
+        case .acceptedNatively: return .accepted
+        case .cancelled: return .cancelled
+        case .needsSynthesizedPaste:
+            guard let target = RecordDrop.target(at: point) else { return .cancelled }
+            guard lift.records.count == 1 else { return .severalNotAccepted }
+            return .paste(lift.records[0], target)
+        }
+    }
+
+    /// 面板马上恢复，卡片从松手的地方飞回去，到了以后淡影才变回卡片。
+    private func flyBack(_ lift: RecordLift, from start: NSRect) {
+        sessionTracker.reset()
+        self.lift = nil
+        isReturning = true
+        let card = cardID.flatMap { DragSourceNSView.card($0) }
+        CardFlight.back(lift.image, from: start, to: card?.frame, above: card?.view.window ?? DeviceBar.shared.window(of: host)) { [weak self] in
+            // 飞到一半又拎起了别的卡片。
+            guard let self, isReturning else { return }
+            (lifted, isReturning) = (nil, false)
+        }
+    }
+
+    /// 粘贴时目标应用要到前台来，等它稳定了再恢复自动收起。
+    func holdOpenWhilePasting() {
+        pasting?.cancel()
+        isPasting = true
+        pasting = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.2))
+            guard !Task.isCancelled else { return }
+            self?.isPasting = false
         }
     }
 
     func reset() {
         guard lifted != nil || sessionTracker.isActive else { return }
         sessionTracker.reset()
-        lift = nil
-        lifted = nil
+        (lift, lifted, isReturning) = (nil, nil, false)
     }
 }
 
 /// 目标应用不接收拖放时的降级粘贴。
 @MainActor
 enum RecordDrop {
-    /// 落点下面认不出应用时的兜底：面板打开前的前台应用。
-    static var fallbackTarget: () -> NSRunningApplication? = { nil }
+    /// 松手的地方能粘贴的应用。松在桌面或者空白处时没有。
+    static func target(at point: NSPoint) -> NSRunningApplication? {
+        guard let application = ClotheslineDropResolver.application(atScreenPoint: point),
+              ClotheslineDropPolicy.takesPaste(bundleIdentifier: application.bundleIdentifier) else { return nil }
+        return application
+    }
 
     /// - Parameter finish: 要给用户看的结果，以及有没有粘贴过去。
-    static func paste(
-        _ records: [ClipboardRecord], at point: NSPoint, source: String, finish: @escaping (HistoryFeedback, Bool) -> Void
-    ) {
-        guard records.count == 1, let record = records.first else { return finish(.dragSeveralNotAccepted, false) }
-        // 用落点做 AX 命中测试找到目标 App，复用既有的粘贴管线。
-        guard let target = ClotheslineDropResolver.application(atScreenPoint: point) ?? fallbackTarget() else {
-            // 连兜底目标都没有，只把内容留在剪贴板里。
-            let isCopied = ClipboardCoordinator.shared.writeRecord(record, policy: .share)
-            return finish(isCopied ? .dragCopiedToClipboardOnly : .persistenceFailed, false)
-        }
+    static func paste(_ record: ClipboardRecord, into target: NSRunningApplication, source: String, finish: @escaping (HistoryFeedback, Bool) -> Void) {
         PasteController.paste(record: record, targetApplication: target, source: source) { result in
             switch result {
             case .pasted:
@@ -142,22 +194,23 @@ extension HistoryPanelViewModel {
     }
 
     /// 松手以后的收尾。
-    func finishDrag(_ landing: RecordDragState.Landing, at point: NSPoint, source: String) {
+    /// - Parameter staysOpen: 粘贴过去以后面板不收起，和目标应用自己收下时一样。
+    func finishDrag(_ landing: RecordDragState.Landing, source: String, staysOpen: Bool = false) {
         switch landing {
         case .sent:
             exitMultiSelect()
-        case .refused:
+        case .refused, .cancelled:
+            // 卡片回到原位、工具栏回来，已经看得出是取消了。
             break
         case .accepted:
             exitMultiSelect()
             showFeedback(.dragAcceptedNatively)
-        case .cancelled:
-            // 卡片滑回原位、工具栏回来，已经看得出是取消了。晾衣架透明，卡片松在下面的应用上，要说一声。
-            if source == "clothesline-drop" { showFeedback(.dragCancelled) }
-        case let .paste(records):
-            RecordDrop.paste(records, at: point, source: source) { [weak self] feedback, isPasted in
+        case .severalNotAccepted:
+            showFeedback(.dragSeveralNotAccepted)
+        case let .paste(record, target):
+            RecordDrop.paste(record, into: target, source: source) { [weak self] feedback, isPasted in
                 self?.showFeedback(feedback)
-                if isPasted { self?.onClose() }
+                if isPasted, !staysOpen { self?.onClose() }
             }
         }
     }
@@ -213,7 +266,7 @@ struct RecordDragSourceModifier: ViewModifier {
                     selectsOnRelease: selectsOnRelease, corner: corner,
                     onSelect: onClick, onDoubleTap: onDoubleClick,
                     onDragBegan: { handlers.began(item, $0) },
-                    onDragEnded: { handlers.ended(item, $0, $1, $2, $3) },
+                    onDragEnded: { handlers.ended(item, $0) },
                     onPressChange: { isPressed = $0 },
                     onDragFailed: handlers.failed
                 )

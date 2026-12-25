@@ -185,9 +185,7 @@ struct FolderGridPopover: View {
                         grid.paste(record, stripFormatting: modifiers.contains(.shift))
                     },
                     onDragBegan: { lift in drag.began(item, lift) },
-                    onDragEnded: { sessionID, point, operation, reason in
-                        drag.ended(item, sessionID, point, operation, reason)
-                    },
+                    onDragEnded: { end in drag.ended(item, end) },
                     contextMenuItems: {
                         HistoryMenuActionTarget().menuItems(grid.menuEntries(group.id, record))
                     },

@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using PastePlus.Core.Diagnostics;
 using PastePlus.Core.Platform;
+using PastePlus.Core.Presentation;
 using PastePlus.Native.Processes;
+using PastePlus.Native.Windowing;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.UI.Input.KeyboardAndMouse;
@@ -24,10 +26,21 @@ public sealed class PasteTarget : IPasteTarget
     {
         var window = PInvoke.GetForegroundWindow();
         if (window.IsNull || ProcessInfo.IsOwnWindow(window)) return default;
-        Span<char> className = stackalloc char[256];
-        var length = PInvoke.GetClassName(window, className);
-        if (new string(className[..length]) is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "NotifyIconOverflowWindow" or "TopLevelWindowForOverflowXamlIsland" or "Progman" or "WorkerW") return default;
-        return new WindowHandle(ToNint(window));
+        return ClotheslineDropPolicy.IsShell(ClassName(window)) ? default : new WindowHandle(ToNint(window));
+    }
+
+    /// <summary>屏幕上这个位置的应用窗口，用来接住拖过去的内容。桌面、任务栏、本应用自己的窗口都不算。</summary>
+    public static WindowHandle DropTargetAt(int x, int y)
+    {
+        var window = TransparentWindow.TopLevelWindowAt(x, y);
+        if (window == 0 || ProcessInfo.IsOwnWindow(ToHwnd(window)) || !ClotheslineDropPolicy.TakesPaste(ClassName(ToHwnd(window)))) return default;
+        return new WindowHandle(window);
+    }
+
+    private static string ClassName(HWND window)
+    {
+        Span<char> name = stackalloc char[256];
+        return new string(name[..PInvoke.GetClassName(window, name)]);
     }
 
     public async Task<PasteOutcome> PasteIntoAsync(WindowHandle target)
