@@ -13,6 +13,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $Out | Out-Null
+. "$PSScriptRoot/crash-dumps.ps1"
+Enable-CrashDumps
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
 Add-Type @'
 using System;
@@ -822,6 +824,7 @@ catch {
     Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $started } -ErrorAction SilentlyContinue |
         Where-Object { $_.ProviderName -in 'Application Error', 'Application Hang', 'Windows Error Reporting', '.NET Runtime' } |
         ForEach-Object { "---- $($_.ProviderName) #$($_.Id) $($_.TimeCreated)"; $_.Message } | Out-Host
+    Show-CrashDumps $Out | Out-Host
     Write-Host '==== 应用日志 ===='
     Read-AppLog | Out-Host
     throw

@@ -99,7 +99,14 @@ internal sealed class DeviceBar : IDisposable
     /// <summary>面板打开后先把窗口准备好，拎起第一张卡片时设备就能马上出现。</summary>
     public void Prepare()
     {
-        if (IsAvailable && !_isDisposed) EnsureWindow();
+        try
+        {
+            if (IsAvailable && !_isDisposed) EnsureWindow();
+        }
+        catch (Exception error)
+        {
+            Log.Error("没能备好设备栏", error);
+        }
     }
 
     private DeviceBarWindow EnsureWindow() => _window ??= new DeviceBarWindow { Hover = Hover, Drop = Release };

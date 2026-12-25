@@ -142,7 +142,7 @@ jobs:
       - name: Regression test favorites in all history panels
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'pp-smoke'
-          pwsh -NoProfile -STA -File scripts/ci/history-favorite-regression.ps1 -Exe (Join-Path $root 'App/current/PastePlus.exe') -Data (Join-Path $root 'Data')
+          pwsh -NoProfile -STA -File scripts/ci/history-favorite-regression.ps1 -Exe (Join-Path $root 'App/current/PastePlus.exe') -Data (Join-Path $root 'Data') -Out (Join-Path $env:RUNNER_TEMP 'ui-snapshots')
           if ($LASTEXITCODE -ne 0) { throw '收藏回归失败' }
       - name: Regression test theme switching
         run: |

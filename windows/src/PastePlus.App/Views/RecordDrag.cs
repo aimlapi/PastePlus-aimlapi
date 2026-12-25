@@ -240,7 +240,16 @@ internal static class RecordDragSource
             {
                 deferral.Complete();
             }
-            if (isPrepared && !activate(id) && session == id) session = null;
+            if (!isPrepared) return;
+            try
+            {
+                if (!activate(id) && session == id) session = null;
+            }
+            catch (Exception error)
+            {
+                // 这里已经不在界面框架的事件里，漏出去的异常会让整个应用退出。设备栏出不来时，仍然可以拖到别的应用里。
+                Log.Error("拎起卡片后没能显示设备", error);
+            }
         };
         element.DropCompleted += async (_, args) =>
         {
