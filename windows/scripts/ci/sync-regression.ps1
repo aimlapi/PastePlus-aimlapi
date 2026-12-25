@@ -723,11 +723,13 @@ try {
     Snap '48-send-menu-sent'
     Wait-BarGone '右键'
 
-    foreach ($named in $short, '会议录像-cursor') {
+    # 刚才右键的那张还选着，进入多选时会自动勾上，再点一张就是两条
+    foreach ($named in @('会议录像-cursor')) {
         $area = (Require-Element $panel $named "勾选 $named").Current.BoundingRectangle
         [SyncInput]::CtrlClick([int]($area.X + $area.Width / 2), [int]($area.Y + $area.Height / 2))
         Wait-Briefly 300
     }
+    [void](Require-Element $panel '^已选 2 条$' '两条都勾上了')
     [void](Require-Element $panel '^发送到「办公室的电脑」$' '多选条上有发送到设备')
     Snap '49-send-multi'
     Move-Onto (Lift-Card $panel $short '两条一起拖')
