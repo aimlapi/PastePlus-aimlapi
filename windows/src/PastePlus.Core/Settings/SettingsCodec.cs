@@ -292,20 +292,28 @@ public static class SettingsCodec
         root["hasAcceptedRemoteAgentPrivacyNotice"] = settings.HasAcceptedRemoteAgentPrivacyNotice;
         root["todoPanelPlacement"] = settings.TodoPanelOnLeft ? "left" : "right";
         root.Remove("showHistoryInspector");
-        root["quickActions"] = new JsonArray(settings.QuickActions.Select(binding => (JsonNode)new JsonObject
+        root["quickActions"] = new JsonArray(settings.QuickActions.Select(binding => (JsonNode)EncodeQuickAction(binding)).ToArray());
+        EncodeGuidance(root, settings.Guidance);
+        return JsonSerializer.SerializeToUtf8Bytes(root, SettingsJsonContext.Default.JsonObject);
+    }
+
+    private static JsonObject EncodeQuickAction(QuickActionBinding binding)
+    {
+        var node = new JsonObject
         {
             ["id"] = binding.Id.ToString("D").ToUpperInvariant(),
             ["action"] = binding.Action switch
             {
                 QuickAction.SendToPreferredAgent => "sendToPreferredAgent",
+                QuickAction.SendToDevice => "sendToDevice",
                 _ => binding.Action.ToString().ToLowerInvariant(),
             },
             ["source"] = binding.Source.ToString().ToLowerInvariant(),
             ["position"] = Math.Clamp(binding.Position, 1, 5),
             ["hotKey"] = EncodeHotKey(binding.HotKey),
-        }).ToArray());
-        EncodeGuidance(root, settings.Guidance);
-        return JsonSerializer.SerializeToUtf8Bytes(root, SettingsJsonContext.Default.JsonObject);
+        };
+        if (binding.DeviceId is { } device) node["deviceID"] = device;
+        return node;
     }
 
     private static SettingsGuidance DecodeGuidance(JsonObject? node)
@@ -351,7 +359,7 @@ public static class SettingsCodec
             var position = ReadInt(node, "position");
             var action = ReadString(node, "action");
             var source = ReadString(node, "source");
-            if (position is not (>= 1 and <= 5) || action is not ("paste" or "download" or "pin" or "sendToPreferredAgent" or "sendtopreferredagent") ||
+            if (position is not (>= 1 and <= 5) || action is not ("paste" or "download" or "pin" or "sendToPreferredAgent" or "sendtopreferredagent" or "sendToDevice") ||
                 source is not ("all" or "text" or "image" or "favorites")) continue;
             bindings.Add(new QuickActionBinding
             {
@@ -362,6 +370,7 @@ public static class SettingsCodec
                     "download" => QuickAction.Download,
                     "pin" => QuickAction.Pin,
                     "sendToPreferredAgent" or "sendtopreferredagent" => QuickAction.SendToPreferredAgent,
+                    "sendToDevice" => QuickAction.SendToDevice,
                     _ => QuickAction.Paste,
                 },
                 Source = source switch
@@ -372,6 +381,7 @@ public static class SettingsCodec
                     _ => QuickActionSource.All,
                 },
                 HotKey = DecodeHotKey(node["hotKey"] as JsonObject) ?? HotKey.Unset,
+                DeviceId = ReadString(node, "deviceID"),
             });
         }
         return bindings.Count == 0 ? Array.Empty<QuickActionBinding>() : bindings;

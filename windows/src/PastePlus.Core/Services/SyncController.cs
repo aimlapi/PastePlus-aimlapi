@@ -1,4 +1,5 @@
 using PastePlus.Core.Diagnostics;
+using PastePlus.Core.Models;
 using PastePlus.Core.Platform;
 using PastePlus.Core.Records;
 using PastePlus.Core.Settings;
@@ -67,9 +68,15 @@ public sealed class SyncController
         Hud.Accepted += id => _engine?.AcceptOffer(id);
         Hud.Dismissed += id => _engine?.DismissOffer(id);
         Hud.Cancelled += id => _engine?.CancelTransfer(id);
+        Hud.DeliveryCancelled += Cancel;
+        Outgoing.Changed += Hud.Update;
     }
 
     public SyncHud Hud { get; }
+
+    /// <summary>指定发给某台设备的内容。</summary>
+    public OutgoingDeliveries Outgoing { get; } = new();
+
     public SyncStatus Status { get; private set; } = SyncStatus.Empty;
     public SyncPairingState Pairing { get; private set; } = new SyncPairingState.Idle();
     public IReadOnlyList<SyncNearbyDevice> Nearby { get; private set; } = [];
@@ -236,6 +243,7 @@ public sealed class SyncController
                 Hud.Update(changed.Transfer);
                 Follow(changed.Transfer);
                 break;
+            case SyncEvent.DeliveryChanged changed: Outgoing.Handle(changed.Delivery); break;
             case SyncEvent.Notice notice: Show(notice); break;
         }
     }
@@ -393,6 +401,60 @@ public sealed class SyncController
     /// <summary>等前面的处理完，但最多等一秒：文件在网络盘上时可能很久没有回应，不能让后面的一直卡着。</summary>
     private static Task SettleAsync(Task task) => task.IsCompleted ? Task.CompletedTask : Task.WhenAny(task, Task.Delay(1000));
 
+    // ───────────── 发给指定的设备 ─────────────
+
+    /// <summary>可以指定发送的设备，能收到的排在前面。没有加入同步，或者关掉了同步时是空的，界面上也就没有任何入口。</summary>
+    public IReadOnlyList<SyncDeviceStatus> DeliveryTargets =>
+        Status.IsRunning ? [.. Status.Devices.OrderBy(device => device.TakesDeliveries ? 0 : 1)] : [];
+
+    /// <summary>把历史里的内容发给一台设备。先发旧的，最后到的、能直接粘贴的就是最新的一条。</summary>
+    public OutgoingDelivery Send(IReadOnlyList<ClipboardRecord> records, string device)
+    {
+        ClipboardRecord[] ordered = [.. records.OrderBy(record => record.CreatedAt)];
+        var delivery = new OutgoingDelivery(ordered, device, Devices.NameOf(device) ?? "");
+        Outgoing.Add(delivery);
+        SendAsync(delivery, ordered);
+        return delivery;
+    }
+
+    private async void SendAsync(OutgoingDelivery delivery, ClipboardRecord[] records)
+    {
+        foreach (var record in records)
+        {
+            var token = delivery.TokenOf(record.Id);
+            try
+            {
+                // 图片要先读进内存，一次只准备几份。
+                while (delivery.IsBusy) await Task.Delay(60);
+                if (!delivery.IsUnfinished(token)) continue;
+                if (_engine is not { } engine) throw new SyncException(SyncError.Closed);
+                var clip = await Task.Run(() => SyncLocalClip.Prepare(
+                    ClipboardSyncContent.Outgoing(_history.Read(record)), SyncPresence.Acting, SyncClock.Now, record.SourceName, _platform.Fingerprint));
+                // 准备的这会儿用户已经取消了。
+                if (!delivery.IsUnfinished(token)) continue;
+                if (clip is null) throw new SyncException(SyncError.SourceUnavailable);
+                delivery.MarkStarted(token);
+                engine.Deliver(clip, delivery.DeviceId, token);
+                Carried?.Invoke(this, new SyncPulse(delivery.DeviceId, IsOutgoing: true));
+            }
+            catch (Exception error)
+            {
+                Log.Warn($"同步：准备指定发送的内容失败：{error.GetType().Name}");
+                Outgoing.Fail(token, error is FileNotFoundException or DirectoryNotFoundException ? new SyncException(SyncError.SourceUnavailable) : error);
+            }
+        }
+    }
+
+    public void Cancel(OutgoingDelivery delivery)
+    {
+        foreach (var token in delivery.UnfinishedTokens)
+        {
+            _engine?.CancelDelivery(token);
+            // 还没交给引擎的，由这里收尾。
+            Outgoing.Cancel(token);
+        }
+    }
+
     // ───────────── 收到其他设备的复制 ─────────────
 
     private async Task ReceiveAsync(SyncEngine engine, SyncIncomingClip clip)
@@ -401,6 +463,7 @@ public sealed class SyncController
         var payload = await ClipboardSyncContent.IncomingAsync(clip.Content, _platform.ToPngAsync);
         var isReady = payload is not null && await WriteAsync(engine, clip, payload);
         Hud.DidReceive(clip, isReady);
+        if (clip.IsDirect && payload is not null) Hud.Announce(clip, Devices.NameOf(clip.Origin.DeviceId) ?? clip.Origin.DeviceName, isReady);
         _recording = RecordAsync(_recording, clip, payload);
     }
 
@@ -443,7 +506,7 @@ public sealed class SyncController
         var transfer = _receiving.GetValueOrDefault(clip.Id);
         if (transfer is not null) transfer.HasArrived = true;
         await previous;
-        if (payload is not null) await _history.RecordReceivedAsync(payload, Source(clip.Origin), transfer?.Item);
+        if (payload is not null) await _history.RecordReceivedAsync(payload, Source(clip.Origin), transfer?.Item, clip.IsDirect);
         Forget(clip.Id);
     }
 
@@ -461,7 +524,7 @@ public sealed class SyncController
                     transfer.Status = status;
                     IncomingProgressed?.Invoke(this, EventArgs.Empty);
                 }
-                else if (!_settings.Current.IsMonitoringPaused)
+                else if (status.IsDirect || !_settings.Current.IsMonitoringPaused)
                 {
                     _receiving[status.Id] = transfer = new IncomingTransfer(status);
                     ListLater(transfer);

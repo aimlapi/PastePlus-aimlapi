@@ -160,6 +160,25 @@ public sealed class HistoryService : IAsyncDisposable
         }
     }
 
+    /// <summary>一条记录的内容，指定发给其他设备时用，不碰剪贴板。要读文件，在后台调用。</summary>
+    /// <exception cref="FileNotFoundException">原来的文件都不在了。</exception>
+    public ClipboardPayload Read(ClipboardRecord record)
+    {
+        switch (record.Kind)
+        {
+            case ClipboardKind.File:
+                string[] files = [.. record.FilePaths.Where(path => File.Exists(path) || Directory.Exists(path))];
+                return files.Length > 0 ? new ClipboardPayload.Files(files) : throw new FileNotFoundException();
+            case ClipboardKind.Image:
+                var path = ImageFilePath(record);
+                if (path is null || !File.Exists(path)) throw new FileNotFoundException();
+                return new ClipboardPayload.Image(
+                    File.ReadAllBytes(path), ImageFileStore.IsSourceImage(record.ImagePath) ? _images.ReadSnapshot(record.ImagePath!) : null);
+            default:
+                return new ClipboardPayload.Text(record.Text ?? record.UrlString ?? record.Preview);
+        }
+    }
+
     /// <summary>截图、识字、从历史复制等都由用户发起，算作一次复制。</summary>
     private void ReportOwnCopy(ClipboardPayload payload) => Copied?.Invoke(this, new LocalCopy(payload, PastePlusSource, IsOwn: true));
 
@@ -432,10 +451,10 @@ public sealed class HistoryService : IAsyncDisposable
         }
     }
 
-    /// <summary>把其他设备发来的内容记进历史。暂停监听时不记录。</summary>
+    /// <summary>把其他设备发来的内容记进历史。暂停监听时不记录，除非是有人指定发到这里来的：不记下就找不到了。</summary>
     /// <param name="replacing">这条记录在历史里占着位置的卡片。</param>
-    public Task<ClipboardRecord?> RecordReceivedAsync(ClipboardPayload payload, SourceApp source, IncomingHistoryItem? replacing = null) =>
-        _settings.Current.IsMonitoringPaused
+    public Task<ClipboardRecord?> RecordReceivedAsync(ClipboardPayload payload, SourceApp source, IncomingHistoryItem? replacing = null, bool isDirect = false) =>
+        _settings.Current.IsMonitoringPaused && !isDirect
             ? Task.FromResult<ClipboardRecord?>(null)
             : Task.Run(() => IngestAsync(payload, source, replacing: replacing));
 

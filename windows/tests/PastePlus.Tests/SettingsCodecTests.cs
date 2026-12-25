@@ -117,6 +117,20 @@ public class SettingsCodecTests
         Assert.Empty(SettingsCodec.Decode(SettingsCodec.Parse("""{"quickActions": []}"""u8.ToArray())).QuickActions);
     }
 
+    /// <summary>动作的写法和 mac 相同，两边的设置可以互相读。</summary>
+    [Fact]
+    public void SendToDeviceRuleRemembersItsDevice()
+    {
+        var binding = new QuickActionBinding { Action = QuickAction.SendToDevice, DeviceId = "a1b2c3d4e5f60718" };
+        var node = SettingsCodec.Parse(SettingsCodec.Encode(new AppSettings { QuickActions = [binding] }));
+        Assert.Equal(binding, Assert.Single(SettingsCodec.Decode(node).QuickActions));
+        var rule = node["quickActions"]!.AsArray()[0]!.AsObject();
+        Assert.Equal(("sendToDevice", "a1b2c3d4e5f60718"), ((string)rule["action"]!, (string)rule["deviceID"]!));
+        // 其他动作不留多余的字段。
+        var plain = SettingsCodec.Parse(SettingsCodec.Encode(new AppSettings { QuickActions = [new QuickActionBinding()] }));
+        Assert.False(plain["quickActions"]!.AsArray()[0]!.AsObject().ContainsKey("deviceID"));
+    }
+
     [Fact]
     public void InvalidRulesAreSkippedWithoutLosingValidRules()
     {

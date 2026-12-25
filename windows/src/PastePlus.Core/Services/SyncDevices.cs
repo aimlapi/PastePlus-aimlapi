@@ -27,6 +27,10 @@ public sealed class SyncDevices : IEquatable<SyncDevices>
 
     public string NameOf(SourceDevice device) => _entries.TryGetValue(device.Id, out var entry) ? entry.Name : device.Name;
 
+    public string? NameOf(string device) => _entries.TryGetValue(device, out var entry) ? entry.Name : null;
+
+    public int ColorOf(string device) => _entries.TryGetValue(device, out var entry) ? entry.Color : Gray;
+
     /// <summary>颜色的编号。</summary>
     public int ColorOf(SourceDevice device) => _entries.TryGetValue(device.Id, out var entry) ? entry.Color : Gray;
 
