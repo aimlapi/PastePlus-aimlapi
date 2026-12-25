@@ -11,9 +11,6 @@ using PastePlus.Core.Platform;
 using PastePlus.Core.Presentation;
 using PastePlus.Core.Settings;
 using PastePlus.Native.Windowing;
-using Windows.ApplicationModel.DataTransfer;
-using Windows.Storage;
-using Windows.Storage.Streams;
 using Windows.UI;
 using static PastePlus.App.Views.PanelControls;
 using L = PastePlus.Core.Presentation.ClotheslineLayout;
@@ -56,13 +53,6 @@ public sealed partial class HistoryWindow
     private DateTimeOffset _introUntil;
     /// <summary>面板呼出后用户最后点进的外部窗口；为空时用呼出前的前台窗口。</summary>
     private WindowHandle _recentTarget;
-    private ClotheslineDropPolicy.SessionTracker _dragSession;
-    private bool IsDragging => _dragSession.IsActive;
-    private ClotheslineSlot? _liftedSlot;
-    private bool _isAnyCardLifted;
-    /// <summary>拖拽结束后立即卸载的 Esc 监听，不拦截用户按键。</summary>
-    private DragCancellationMonitor? _dragCancellation;
-    private (int X, int Y) _dragOrigin;
 
     // 悬链下垂与卸力回弹状态
     private double _currentRailSag;
@@ -523,6 +513,7 @@ public sealed partial class HistoryWindow
             ScheduleToolbarCollapse();
         };
         _toolbarHost.SizeChanged += (_, _) => UpdateHitRegion();
+        _toolbarContent = _toolbarHost;
         return _toolbarHost;
     }
 
@@ -643,7 +634,6 @@ public sealed partial class HistoryWindow
         else
         {
             slot = new ClotheslineSlot(card, _palette, playIntro: intro, _animations, stackTint, softness, _scale);
-            if (card is HistoryCard) AttachDrag(slot);
             _slotCache[card.Id] = slot;
         }
         var index = _slots.Count;
@@ -701,237 +691,5 @@ public sealed partial class HistoryWindow
     {
         var (x, y) = WindowHelper.CursorPosition();
         return x >= _frame.X && x < _frame.X + _frame.Width && y >= _frame.Y && y < _frame.Y + _frame.Height;
-    }
-
-    // ───────────── 拖拽到其他应用 ─────────────
-
-    private async Task<bool> PrepareDragAsync(Guid sessionId, ClipboardRecord record, DataPackage data, ClotheslineSlot? slot = null)
-    {
-        if (_destroying || _isMultiSelecting || IsDragging || !AppWindow.IsVisible || _hiding) return false;
-        EndIntro();
-        if (slot is not null)
-        {
-            var idx = _slots.IndexOf(slot);
-            if (idx >= 0) Select(idx);
-        }
-        _dragSession.Begin(sessionId);
-        _liftedSlot = slot;
-        _dragOrigin = WindowHelper.CursorPosition();
-        _dragCancellation?.Dispose();
-        _dragCancellation = null;
-        try
-        {
-            _dragCancellation = new DragCancellationMonitor();
-            await FillDragDataAsync(data, record);
-        }
-        catch (Exception error)
-        {
-            Log.Error("准备拖拽内容失败", error);
-            CancelDragSession(sessionId);
-            if (!_destroying) ShowDragFailedBanner();
-            return false;
-        }
-        if (_destroying || !_dragSession.Matches(sessionId) || !AppWindow.IsVisible || _hiding)
-        {
-            CancelDragSession(sessionId);
-            return false;
-        }
-        return true;
-    }
-
-    private bool ActivateDragSession(Guid sessionId, ClotheslineSlot? slot = null)
-    {
-        if (_destroying || !_dragSession.Matches(sessionId) || !AppWindow.IsVisible || _hiding)
-        {
-            CancelDragSession(sessionId);
-            return false;
-        }
-        slot?.SetLifted(true);
-        _isAnyCardLifted = true;
-        UpdateRailSagTarget(animate: _animations);
-        _root.Opacity = 0.25;
-        TransparentWindow.SetMouseTransparent(Hwnd, true);
-        return true;
-    }
-
-    private void CancelDragSession(Guid sessionId)
-    {
-        if (_dragSession.Matches(sessionId)) ResetDragState();
-    }
-
-    private void ResetDragState()
-    {
-        var hadState = _dragSession.IsActive || _dragCancellation is not null || _liftedSlot is not null || _isAnyCardLifted || (_clothesline && _root.Opacity < 1);
-        _dragSession.Reset();
-        _dragCancellation?.Dispose();
-        _dragCancellation = null;
-        if (_liftedSlot is { } lifted)
-        {
-            lifted.SetLifted(false);
-            lifted.ClearPointerState();
-            _liftedSlot = null;
-        }
-        _isAnyCardLifted = false;
-        _folderGrid?.ResetDragVisuals();
-        ResetScrollInertiaTracking();
-        if (_destroying)
-        {
-            _railSagTimer?.Dispose();
-            _railSagTimer = null;
-            _scrollStopTimer?.Dispose();
-            _scrollStopTimer = null;
-            _viewportRail = null;
-        }
-        if (_clothesline)
-        {
-            _root.Opacity = 1;
-            TransparentWindow.SetMouseTransparent(Hwnd, false);
-            if (!_destroying)
-            {
-                UpdateRailSagTarget(animate: _animations && AppWindow.IsVisible && !_hiding);
-                UpdateHitRegion();
-            }
-        }
-        if (hadState && !_destroying) DrainPendingReload();
-    }
-
-    private void ShowDragFailedBanner() => ShowBanner(
-        L("无法拖放：原始数据不可用，或文件已被移动或删除。请重新复制后再试。", "Cannot drag: original data is unavailable, or the file was moved or deleted. Copy again and retry."),
-        Icons.Warning,
-        _palette.Danger);
-
-    /// <summary>
-    /// 卡片可以拖到其他应用里：对方接收拖放就直接放进去；不接收时切到落点所在的窗口模拟 Ctrl+V。
-    /// 拖拽期间面板变淡，并且整个窗口暂时不接收鼠标，否则落点在面板范围内时下层应用收不到 drop。
-    /// </summary>
-    private void AttachDrag(ClotheslineSlot slot)
-    {
-        if (slot.Card is not HistoryCard recordCard) return;
-        var element = recordCard.Element;
-        element.CanDrag = true;
-        Guid? slotDragSessionId = null;
-        element.DragStarting += async (_, args) =>
-        {
-            var sessionId = Guid.NewGuid();
-            var prepared = false;
-            var deferral = args.GetDeferral();
-            try
-            {
-                args.AllowedOperations = DataPackageOperation.Copy;
-                prepared = await PrepareDragAsync(sessionId, recordCard.Record, args.Data, slot);
-                if (prepared)
-                {
-                    slotDragSessionId = sessionId;
-                }
-                else
-                {
-                    args.Cancel = true;
-                }
-            }
-            finally
-            {
-                deferral.Complete();
-            }
-            if (prepared && !ActivateDragSession(sessionId, slot))
-            {
-                if (slotDragSessionId == sessionId) slotDragSessionId = null;
-            }
-        };
-        element.DropCompleted += async (_, args) =>
-        {
-            var sessionId = slotDragSessionId;
-            slotDragSessionId = null;
-            if (sessionId is { } id)
-            {
-                await EndDragAsync(id, recordCard.Record, args.DropResult, slot, closesFolder: false);
-            }
-        };
-    }
-
-    private async Task FillDragDataAsync(DataPackage data, ClipboardRecord record)
-    {
-        data.RequestedOperation = DataPackageOperation.Copy;
-        if (record.Kind == ClipboardKind.Image)
-        {
-            var path = _history.ImageFilePath(record);
-            if (path is null || !File.Exists(path)) throw new FileNotFoundException(L("图片文件已不存在", "Image file no longer exists"), record.ImagePath);
-            var file = await StorageFile.GetFileFromPathAsync(path);
-            data.SetBitmap(RandomAccessStreamReference.CreateFromFile(file));
-            return;
-        }
-        var text = record.Text ?? record.UrlString ?? record.Preview;
-        data.SetText(text);
-        if (record.Kind == ClipboardKind.Link && Uri.TryCreate(text, UriKind.Absolute, out var uri)) data.SetWebLink(uri);
-    }
-
-    private async Task EndDragAsync(Guid sessionId, ClipboardRecord record, DataPackageOperation result, ClotheslineSlot? slot, bool closesFolder)
-    {
-        if (_destroying || !_dragSession.Matches(sessionId)) return;
-        var (x, y) = WindowHelper.CursorPosition();
-        var cancelledByUser = _dragCancellation?.Cancelled == true;
-        var origin = _dragOrigin;
-        var folderHwnd = _folderGrid?.Hwnd ?? 0;
-        // 窗口还不接收鼠标时取落点窗口，否则拿到的会是面板自己或收藏夹弹窗。
-        var dropWindow = TransparentWindow.TopLevelWindowAt(x, y);
-
-        _dragSession.Reset();
-        _dragCancellation?.Dispose();
-        _dragCancellation = null;
-        if (_liftedSlot is { } lifted)
-        {
-            lifted.SetLifted(false);
-            lifted.ClearPointerState();
-        }
-        if (slot is not null && !ReferenceEquals(slot, _liftedSlot))
-        {
-            slot.SetLifted(false);
-            slot.ClearPointerState();
-        }
-        _liftedSlot = null;
-        _isAnyCardLifted = false;
-        _folderGrid?.ResetDragVisuals();
-        if (closesFolder) _folderGrid?.ClosePopup(refocusParent: false);
-        TransparentWindow.SetMouseTransparent(Hwnd, false);
-        UpdateRailSagTarget(animate: _animations && AppWindow.IsVisible);
-        UpdateHitRegion();
-        _root.Opacity = 1;
-
-        var scale = Math.Max(0.5, _root.XamlRoot?.RasterizationScale ?? 1);
-        var distance = Math.Sqrt(Math.Pow(x - origin.X, 2) + Math.Pow(y - origin.Y, 2)) / scale;
-        switch (ClotheslineDropPolicy.Outcome(result != DataPackageOperation.None, distance, cancelledByUser))
-        {
-            case ClotheslineDropOutcome.AcceptedNatively:
-                ShowBanner(L("已拖放到目标应用", "Dropped into target app"), Icons.Paste, _palette.Accent);
-                DrainPendingReload();
-                return;
-            case ClotheslineDropOutcome.Cancelled:
-                ShowBanner(L("已取消拖放", "Drag canceled"), Icons.Close, _palette.TextMuted);
-                DrainPendingReload();
-                return;
-        }
-
-        // 目标不接收拖放：切到落点所在的窗口模拟粘贴；落点找不到窗口时用当前的粘贴目标兜底。
-        var target = dropWindow != 0 && dropWindow != Hwnd && dropWindow != folderHwnd ? new WindowHandle(dropWindow) : PasteTargetWindow;
-        try
-        {
-            if (target.IsEmpty)
-            {
-                await _history.CopyAsync(record);
-                ShowBanner(L("已复制到剪贴板", "Copied to clipboard"), Icons.Copy, _palette.TextMuted);
-                DrainPendingReload();
-                return;
-            }
-            HideNow();
-            if (await _history.PasteAsync(record, target) == PasteOutcome.CopiedOnly)
-            {
-                Notice?.Invoke(this, L("已复制到剪贴板，请在目标窗口手动粘贴。", "Copied to clipboard. Paste manually in the target window."));
-            }
-            RefreshClotheslineAfterDismiss();
-        }
-        catch (Exception error)
-        {
-            Log.Error("拖放粘贴失败", error);
-            Notice?.Invoke(this, L($"粘贴失败：{error.Message}", $"Paste failed: {error.Message}"));
-        }
     }
 }

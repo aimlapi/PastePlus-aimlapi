@@ -1,11 +1,15 @@
 import AppKit
 import ImageIO
 import PastePlusCore
+import PastePlusSync
 import Foundation
 import UniformTypeIdentifiers
 
 enum ClipboardWritePolicy: Sendable {
+    /// 只在本机使用，例如从历史粘贴。
     case ignore
+    /// 把已有的内容再复制一次：不重复记进历史，但要让其他设备也能粘贴。
+    case share
     case ingestOnce(ClipboardPayload)
     case observeNormally
 }
@@ -24,15 +28,29 @@ final class ClipboardCoordinator {
     /// Tasks retaining image Data.
     private struct PendingIngestion: Sendable {
         let payload: ClipboardPayload
-        let sourceApplicationName: String?
-        let sourceApplicationBundleIdentifier: String?
+        let source: ClipboardSource
         let playsSound: Bool
+        /// 内容其实来自哪台设备，见 `SyncController.share`。
+        var origin: Task<ClipboardSource?, Never>?
     }
     private var pendingIngestion: PendingIngestion?
-    private var lastChangeCount = NSPasteboard.general.changeCount
+    /// 系统剪贴板。调试实例可以换成自己的独立剪贴板。
+    let pasteboard: NSPasteboard
+    #if PASTEPLUS_DEBUG_TOOLS
+    /// 独立剪贴板上的复制不经过真实的应用，来源由调试命令指定。
+    static var debugSource: (name: String?, bundleIdentifier: String?)?
+    #endif
+    private var lastChangeCount: Int
+    private var lastOwnWrite = -Double.infinity
+    /// 最近一次从历史粘贴等只在本机使用的写入。
+    private var localWrite: (payload: ClipboardPayload, changeCount: Int)?
     private var nextMaintenanceAt = Date().addingTimeInterval(24 * 60 * 60)
 
     private static let pollInterval: TimeInterval = 0.3
+    /// 有其他设备连着、又有人在操作这台电脑时看得更勤，让另一台更快能粘贴。
+    private static let livePollInterval: TimeInterval = 0.1
+    /// 通用剪贴板带来的内容会有这个标记。
+    private static let remoteClipboardType = NSPasteboard.PasteboardType("com.apple.is-remote-clipboard")
     private static let sensitiveTypes = [
         NSPasteboard.PasteboardType("org.nspasteboard.TransientType"),
         NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"),
@@ -71,7 +89,14 @@ final class ClipboardCoordinator {
         pasteboard.availableType(from: richTextTypes) != nil
     }
 
-    private init() {}
+    private init() {
+        #if PASTEPLUS_DEBUG_TOOLS
+        pasteboard = DebugToolsSession.pasteboardName.map { NSPasteboard(name: .init($0)) } ?? .general
+        #else
+        pasteboard = .general
+        #endif
+        lastChangeCount = pasteboard.changeCount
+    }
 
     func configure(appState: AppState) {
         ingestionTask?.cancel()
@@ -79,21 +104,33 @@ final class ClipboardCoordinator {
         ingestionID = UUID()
         pendingIngestion = nil
         self.appState = appState
-        lastChangeCount = NSPasteboard.general.changeCount
+        lastChangeCount = pasteboard.changeCount
     }
 
     func start() {
         stop()
-        let timer = Timer(timeInterval: Self.pollInterval, repeats: true) { [weak self] _ in
+        schedulePolling(every: Self.pollInterval)
+    }
+
+    private func schedulePolling(every interval: TimeInterval) {
+        timer?.invalidate()
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             if Thread.isMainThread {
-                MainActor.assumeIsolated { self?.poll() }
+                MainActor.assumeIsolated { self?.tick() }
             } else {
-                Task { @MainActor in self?.poll() }
+                Task { @MainActor in self?.tick() }
             }
         }
-        timer.tolerance = 0.05
+        timer.tolerance = interval / 6
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+    }
+
+    private func tick() {
+        poll()
+        let isLive = SyncController.shared.isLive && Self.secondsSinceInput() < 30
+        let interval = isLive ? Self.livePollInterval : Self.pollInterval
+        if let timer, timer.timeInterval != interval { schedulePolling(every: interval) }
     }
 
     func stop() {
@@ -109,11 +146,10 @@ final class ClipboardCoordinator {
     func writeString(_ string: String, policy: ClipboardWritePolicy = .ignore) -> Bool {
         let item = NSPasteboardItem()
         guard item.setString(string, forType: .string) else { return false }
-        return writeItems([item], policy: policy)
+        return writeItems([item], as: .text(string), policy: policy)
     }
 
     func readCurrentPlainTextForPlainPaste() -> CurrentPlainTextReadResult {
-        let pasteboard = NSPasteboard.general
         if pasteboard.availableType(from: Self.sensitiveTypes) != nil {
             return .sensitive
         }
@@ -145,15 +181,14 @@ final class ClipboardCoordinator {
         hadRichText: Bool,
         sourceApplication: NSRunningApplication?
     ) -> Bool {
-        let pasteboard = NSPasteboard.general
-        let hadUnobservedCopy = (pasteboard.changeCount != lastChangeCount)
+        let hadUnobservedCopy = hasUnseenChange
         guard writeString(string, policy: .ignore) else { return false }
         if hadUnobservedCopy,
            let appState,
            !appState.settings.isMonitoringPaused,
            string.utf8.count <= appState.settings.historyLimits.maximumTextItemBytes {
             let sourceIsPastePlus = sourceApplication?.bundleIdentifier == Bundle.main.bundleIdentifier
-            enqueueClipboardPayload(
+            capture(
                 .text(string, hasRichText: hadRichText),
                 sourceApplicationName: sourceIsPastePlus ? nil : sourceApplication?.localizedName,
                 sourceApplicationBundleIdentifier: sourceIsPastePlus ? nil : sourceApplication?.bundleIdentifier,
@@ -170,14 +205,14 @@ final class ClipboardCoordinator {
            let pngData = rep.representation(using: .png, properties: [:]) {
             return writePNG(pngData, policy: policy)
         }
-        return writeItems([image], policy: policy)
+        return writeItems([image], as: nil, policy: policy)
     }
 
     @discardableResult
     func writePNG(_ data: Data, policy: ClipboardWritePolicy = .ignore) -> Bool {
         let item = NSPasteboardItem()
         guard item.setData(data, forType: .png) else { return false }
-        return writeItems([item], policy: policy)
+        return writeItems([item], as: .image(data: data, fileExtension: "png"), policy: policy)
     }
 
     @discardableResult
@@ -191,14 +226,13 @@ final class ClipboardCoordinator {
                 return false
             }
             let ext = URL(fileURLWithPath: imagePath).pathExtension.lowercased()
-            let pasteboard = NSPasteboard.general
             let snapshotURL = ClipboardImageStorage.pasteboardURL(for: URL(fileURLWithPath: imagePath))
             if URL(fileURLWithPath: imagePath).deletingPathExtension().pathExtension == "source" {
                 guard let snapshot = try? Data(contentsOf: snapshotURL),
                       (try? ClipboardPasteboardSnapshot.restore(snapshot, preview: data, to: pasteboard)) == true else {
                     return false
                 }
-                didWrite(to: pasteboard, policy: policy)
+                didWrite(.image(data: data, fileExtension: ext, pasteboardData: snapshot), policy: policy)
                 return true
             }
             let type: NSPasteboard.PasteboardType = switch ext {
@@ -208,40 +242,143 @@ final class ClipboardCoordinator {
             }
             let item = NSPasteboardItem()
             guard item.setData(data, forType: type) else { return false }
-            return writeItems([item], policy: policy)
+            return writeItems([item], as: .image(data: data, fileExtension: ext), policy: policy)
         case .file:
             // Hand back real file URLs; entries that no longer exist are skipped.
             let urls = FileRecordSupport.existingURLs(for: record)
             guard !urls.isEmpty else { return false }
-            return writeItems(urls as [NSURL], policy: policy)
+            return writeItems(urls as [NSURL], as: .files(urls.map(\.path)), policy: policy)
         }
     }
 
-    private func writeItems(_ items: [NSPasteboardWriting], policy: ClipboardWritePolicy) -> Bool {
+    /// - Parameter payload: 写入的内容，发给其他设备时使用。
+    private func writeItems(_ items: [NSPasteboardWriting], as payload: ClipboardPayload?, policy: ClipboardWritePolicy) -> Bool {
         guard !items.isEmpty else { return false }
-        let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         guard pasteboard.writeObjects(items) else { return false }
-        didWrite(to: pasteboard, policy: policy)
+        didWrite(payload, policy: policy)
         return true
     }
 
-    private func didWrite(to pasteboard: NSPasteboard, policy: ClipboardWritePolicy) {
+    private func didWrite(_ written: ClipboardPayload?, policy: ClipboardWritePolicy) {
+        lastOwnWrite = SyncClock.now
+        localWrite = nil
         switch policy {
         case .ignore:
             lastChangeCount = pasteboard.changeCount
+            if let written, SyncController.shared.tracksClipboard { localWrite = (written, lastChangeCount) }
+        case .share:
+            lastChangeCount = pasteboard.changeCount
+            if let written { share(written, source: .pastePlus, presence: .acting) }
         case let .ingestOnce(payload):
             lastChangeCount = pasteboard.changeCount
+            // 截图、识字、翻译都由用户发起，但出结果可能已经是几秒之后。
+            share(payload, source: .pastePlus, presence: .acting)
             enqueueClipboardPayload(
                 payload,
-                sourceApplicationName: "PastePlus",
-                sourceApplicationBundleIdentifier: Bundle.main.bundleIdentifier,
+                source: .pastePlus,
                 playsSound: false
             )
         case .observeNormally:
             break
         }
     }
+
+    // MARK: - 跨设备同步
+
+    /// 剪贴板变了，但还没有处理。
+    var hasUnseenChange: Bool { pasteboard.changeCount != lastChangeCount }
+
+    /// PastePlus 刚写过剪贴板，多半正要粘贴出去。从写入到目标应用读走，通常几十到几百毫秒。
+    var isAboutToPaste: Bool { SyncClock.now - lastOwnWrite < 1 }
+
+    /// 马上处理还没看到的变化，不等下一次轮询。
+    func checkNow() { poll() }
+
+    /// 剪贴板上现在是从历史粘贴等写进去的内容时，返回它。这些不会发给其他设备，但别的工具照样会搬过去。
+    var unsharedContent: SyncClipContent? {
+        guard let localWrite, localWrite.changeCount == pasteboard.changeCount else { return nil }
+        return ClipboardSyncContent.outgoing(localWrite.payload, from: pasteboard)
+    }
+
+    /// 这台电脑上的人刚才在做什么。只看系统记录的输入时刻，不需要任何权限，也不知道按了哪个键。
+    private static func presence() -> SyncPresence {
+        #if PASTEPLUS_DEBUG_TOOLS
+        if let presence = SyncController.shared.debugPresence { return presence }
+        #endif
+        // 复制总要按快捷键或点鼠标；打字、移动鼠标和滚动不算。
+        let actions: [CGEventType] = [.flagsChanged, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp]
+        if actions.contains(where: { secondsSince($0) <= 2 }) { return .acting }
+        return secondsSinceInput() <= 2 ? .present : .away
+    }
+
+    /// 多久没有人动过这台电脑。
+    static func secondsSinceInput() -> TimeInterval { CGEventType(rawValue: ~0).map(secondsSince) ?? 0 }
+
+    private static func secondsSince(_ event: CGEventType) -> TimeInterval {
+        #if PASTEPLUS_DEBUG_TOOLS
+        if let presence = SyncController.shared.debugPresence { return presence == .away ? 3600 : 0 }
+        #endif
+        return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: event)
+    }
+
+    /// 把其他设备的内容写进剪贴板。不会被当成本机的新复制，也不让系统的通用剪贴板再搬到别处。
+    /// - Returns: 写入后的变更计数；写不进去时为 nil。
+    func writeFromOtherDevice(_ items: [NSPasteboardWriting]) -> Int? {
+        guard !items.isEmpty else { return nil }
+        let changeCount = pasteboard.prepareForNewContents(with: .currentHostOnly)
+        // 用准备时得到的计数，而不是写完再读：这中间用户可能又复制了别的。
+        lastChangeCount = changeCount
+        #if PASTEPLUS_DEBUG_TOOLS
+        defer { debugLastRemoteWrite = Date() }
+        #endif
+        return pasteboard.writeObjects(items) ? changeCount : nil
+    }
+
+    #if PASTEPLUS_DEBUG_TOOLS
+    /// 最近一次写完其他设备内容的时刻，用来量从复制到能粘贴要多久。
+    private(set) var debugLastRemoteWrite: Date?
+    #endif
+
+    /// 复制恢复码之类的机密：不进历史，不发给其他设备，也提示别的剪贴板工具不要记录。
+    @discardableResult
+    func writeSecret(_ string: String) -> Bool {
+        let item = NSPasteboardItem()
+        item.setString(string, forType: .string)
+        item.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+        return writeFromOtherDevice([item]) != nil
+    }
+
+    /// 把本机的复制交给其他设备。`payload` 必须就是剪贴板上现在的内容。
+    /// - Returns: 内容其实来自哪台设备，见 `SyncController.share`。
+    @discardableResult
+    private func share(_ payload: ClipboardPayload, source: ClipboardSource, presence: SyncPresence? = nil) -> Task<ClipboardSource?, Never>? {
+        guard SyncController.shared.tracksClipboard else { return nil }
+        let isFromElsewhere = pasteboard.availableType(from: [Self.remoteClipboardType]) != nil
+        return SyncController.shared.share(
+            ClipboardSyncContent.outgoing(payload, from: pasteboard),
+            changeCount: lastChangeCount,
+            presence: presence ?? (isFromElsewhere ? .away : Self.presence()),
+            source: source
+        )
+    }
+
+    /// 用户刚复制的内容：交给其他设备，并记进历史。
+    /// - Parameter shared: 发给其他设备的内容和记进历史的不同时才传。
+    private func capture(
+        _ payload: ClipboardPayload,
+        sharing shared: ClipboardPayload? = nil,
+        sourceApplicationName: String?,
+        sourceApplicationBundleIdentifier: String?,
+        playsSound: Bool
+    ) {
+        let source = ClipboardSource(
+            applicationName: sourceApplicationName, applicationBundleIdentifier: sourceApplicationBundleIdentifier
+        )
+        enqueueClipboardPayload(payload, source: source, playsSound: playsSound, origin: share(shared ?? payload, source: source))
+    }
+
+    // MARK: - 轮询
 
     private func poll() {
         guard let appState else { return }
@@ -251,18 +388,21 @@ final class ClipboardCoordinator {
             nextMaintenanceAt = Date().addingTimeInterval(24 * 60 * 60)
         }
 
-        let pasteboard = NSPasteboard.general
         let changeCount = pasteboard.changeCount
         guard changeCount != lastChangeCount else { return }
         // Always advance while paused so resume never ingests the last paused copy.
         lastChangeCount = changeCount
+        localWrite = nil
         guard !appState.settings.isMonitoringPaused else { return }
         guard pasteboard.availableType(from: Self.sensitiveTypes) == nil else { return }
 
         let sourceApplication = NSWorkspace.shared.frontmostApplication
         let sourceIsPastePlus = sourceApplication?.bundleIdentifier == Bundle.main.bundleIdentifier
-        let sourceName = sourceIsPastePlus ? nil : sourceApplication?.localizedName
-        let sourceBundleIdentifier = sourceIsPastePlus ? nil : sourceApplication?.bundleIdentifier
+        var sourceName = sourceIsPastePlus ? nil : sourceApplication?.localizedName
+        var sourceBundleIdentifier = sourceIsPastePlus ? nil : sourceApplication?.bundleIdentifier
+        #if PASTEPLUS_DEBUG_TOOLS
+        if let source = Self.debugSource { (sourceName, sourceBundleIdentifier) = source }
+        #endif
 
         let imageLimit = appState.settings.historyLimits.maximumImageBytes
         let pasteboardItems = pasteboard.pasteboardItems ?? []
@@ -283,7 +423,7 @@ final class ClipboardCoordinator {
             )
             switch decision {
             case .files:
-                enqueueClipboardPayload(
+                capture(
                     .files(paths),
                     sourceApplicationName: sourceName,
                     sourceApplicationBundleIdentifier: sourceBundleIdentifier,
@@ -294,8 +434,10 @@ final class ClipboardCoordinator {
             case let .imageFile(path, fallbackToPasteboardBitmap):
                 if let loaded = Self.loadImagePayloadFromFile(at: path, maximumBytes: imageLimit) {
                     guard pasteboard.changeCount == changeCount else { return }
-                    enqueueClipboardPayload(
+                    capture(
                         .image(data: loaded.data, fileExtension: loaded.fileExtension, pasteboardData: nil),
+                        // 剪贴板上只有文件，没有图像：在另一台上也应该能粘贴出文件。
+                        sharing: fallbackToPasteboardBitmap ? nil : .files(paths),
                         sourceApplicationName: sourceName,
                         sourceApplicationBundleIdentifier: sourceBundleIdentifier,
                         playsSound: true
@@ -309,7 +451,7 @@ final class ClipboardCoordinator {
                        maximumBytes: imageLimit
                    ) {
                     guard pasteboard.changeCount == changeCount else { return }
-                    enqueueClipboardPayload(
+                    capture(
                         .image(data: bitmap.data, fileExtension: bitmap.fileExtension, pasteboardData: nil),
                         sourceApplicationName: sourceName,
                         sourceApplicationBundleIdentifier: sourceBundleIdentifier,
@@ -319,7 +461,7 @@ final class ClipboardCoordinator {
                 }
                 // 文件不可读或超过单图预算时降级回 `.files`，绝不丢弃用户这次复制。
                 guard pasteboard.changeCount == changeCount else { return }
-                enqueueClipboardPayload(
+                capture(
                     .files(paths),
                     sourceApplicationName: sourceName,
                     sourceApplicationBundleIdentifier: sourceBundleIdentifier,
@@ -373,7 +515,7 @@ final class ClipboardCoordinator {
                 }
             }
             guard pasteboard.changeCount == changeCount else { return }
-            enqueueClipboardPayload(
+            capture(
                 .image(data: data, fileExtension: fileExtension, pasteboardData: pasteboardData),
                 sourceApplicationName: sourceName,
                 sourceApplicationBundleIdentifier: sourceBundleIdentifier,
@@ -426,7 +568,7 @@ final class ClipboardCoordinator {
                 return
             }
             guard pasteboard.changeCount == changeCount else { return }
-            enqueueClipboardPayload(
+            capture(
                 .image(data: preview, fileExtension: "png", pasteboardData: pasteboardData),
                 sourceApplicationName: sourceName,
                 sourceApplicationBundleIdentifier: sourceBundleIdentifier,
@@ -449,7 +591,7 @@ final class ClipboardCoordinator {
             return
         }
         let hasRichText = Self.hasRichTextTypes(on: pasteboard)
-        enqueueClipboardPayload(
+        capture(
             .text(string, hasRichText: hasRichText),
             sourceApplicationName: sourceName,
             sourceApplicationBundleIdentifier: sourceBundleIdentifier,
@@ -532,15 +674,15 @@ final class ClipboardCoordinator {
 
     private func enqueueClipboardPayload(
         _ payload: ClipboardPayload,
-        sourceApplicationName: String?,
-        sourceApplicationBundleIdentifier: String?,
-        playsSound: Bool
+        source: ClipboardSource,
+        playsSound: Bool,
+        origin: Task<ClipboardSource?, Never>? = nil
     ) {
         let pending = PendingIngestion(
             payload: payload,
-            sourceApplicationName: sourceApplicationName,
-            sourceApplicationBundleIdentifier: sourceApplicationBundleIdentifier,
-            playsSound: playsSound
+            source: source,
+            playsSound: playsSound,
+            origin: origin
         )
         if ingestionTask != nil {
             // Coalesce to the newest clipboard value.  This bounds retained payload data to
@@ -563,10 +705,11 @@ final class ClipboardCoordinator {
             var next: PendingIngestion? = first
             while let item = next, !Task.isCancelled {
                 guard let self, let appState = self.appState else { return }
+                // 远程桌面之类的工具把别的电脑上复制的内容搬到这里时，正在用的应用并不是来源。
+                let origin = await SyncController.settle(item.origin)
                 let inserted = await appState.insertClipboardPayload(
                     item.payload,
-                    sourceApplicationName: item.sourceApplicationName,
-                    sourceApplicationBundleIdentifier: item.sourceApplicationBundleIdentifier
+                    source: origin ?? item.source
                 )
                 if item.playsSound, inserted != nil {
                     SoundFeedbackManager.shared.play(.clipboardCopy)

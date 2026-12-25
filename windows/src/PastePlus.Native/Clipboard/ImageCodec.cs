@@ -131,6 +131,25 @@ public static class ImageCodec
         }
     }
 
+    /// <summary>解码成 RGBA8：颜色已经乘过透明度，统一到 sRGB，不理会拍摄方向。解不开时返回 null。</summary>
+    internal static async Task<(int Width, int Height, byte[] Pixels)?> ToPixelsAsync(byte[] image)
+    {
+        try
+        {
+            using var input = await ToStreamAsync(image).ConfigureAwait(false);
+            var decoder = await BitmapDecoder.CreateAsync(input);
+            if (decoder.PixelWidth > 32768 || decoder.PixelHeight > 32768) return null;
+            var data = await decoder.GetPixelDataAsync(
+                BitmapPixelFormat.Rgba8, BitmapAlphaMode.Premultiplied, new BitmapTransform(),
+                ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.ColorManageToSRgb);
+            return ((int)decoder.PixelWidth, (int)decoder.PixelHeight, data.DetachPixelData());
+        }
+        catch (Exception) // 系统解码器对无法识别的文件抛出普通 Exception
+        {
+            return null;
+        }
+    }
+
     /// <summary>PNG 转成不带 14 字节文件头的 DIB，写给只认 CF_DIB 的老程序。</summary>
     internal static async Task<byte[]> PngToDibAsync(byte[] png)
     {

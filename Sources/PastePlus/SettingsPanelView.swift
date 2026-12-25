@@ -40,6 +40,7 @@ struct SettingsPanelView: View {
     @State var pinClickThroughToggleHotKey: HotKey = .pinClickThroughToggleDefault
     @State var pasteQueueNextHotKey: HotKey = .unset
     @State var pastePlainTextHotKey: HotKey = .unset
+    @State var openSettingsHotKey: HotKey = .unset
 
     @State var selectedSection: SettingsSection = .general
     @State var accessibilityGranted = AXIsProcessTrusted()
@@ -144,6 +145,9 @@ struct SettingsPanelView: View {
             searchQuery = ""
             selectedSection = .agents
         }
+        .onReceive(NotificationCenter.default.publisher(for: SettingsPanelNavigation.sectionRequested)) { _ in
+            showPendingSection()
+        }
         .onChange(of: selectedSection) { oldSection, newSection in
             if oldSection != newSection {
                 markBadgesSeen(
@@ -198,11 +202,14 @@ struct SettingsPanelView: View {
             guard let command else { return }
             appState.debugUIControl.consumeSettingsSection(command)
             searchQuery = ""
-            switch command.key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            // 「shortcuts:quick_actions」同时展开那一页的高级设置，并滚到这一项
+            let key = command.key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().split(separator: ":")
+            switch key.first {
             case "general", "通用": selectedSection = .general
             case "appearance", "theme", "外观", "主题", "外觀", "主題": selectedSection = .appearance
             case "screenshot", "截图", "截圖": selectedSection = .screenshot
             case "history", "storage", "历史", "历史与存储", "歷史", "歷史與儲存": selectedSection = .history
+            case "sync", "同步": selectedSection = .sync
             case "recording", "录屏", "錄屏", "錄影": selectedSection = .recording
             case "agents", "agent", "ai", "ai 与 agent", "ai & agents": selectedSection = .agents
             case "shortcuts", "hotkeys", "快捷键", "快速鍵": selectedSection = .shortcuts
@@ -211,6 +218,7 @@ struct SettingsPanelView: View {
             case "support", "about", "updates", "diagnostics", "关于与支持", "關於與支援", "诊断", "診斷": selectedSection = .support
             default: break
             }
+            if key.count > 1 { navigateTo(section: selectedSection, expandAdvanced: true, highlightID: String(key[1])) }
         }
         .debugAutomationIdentifier(AccessibilityIdentifiers.settingsPanel)
         #endif
@@ -218,7 +226,7 @@ struct SettingsPanelView: View {
 
     // MARK: - Sidebar
 
-    private var sidebar: some View {
+    private dynamic var sidebar: ViewPart<some View> { ViewPart {
         VStack(alignment: .leading, spacing: 12) {
             sidebarSearchField
                 .padding(.horizontal, 12)
@@ -263,9 +271,9 @@ struct SettingsPanelView: View {
             }
             .ignoresSafeArea(.container, edges: .top)
         )
-    }
+    } }
 
-    private var sidebarSearchField: some View {
+    private dynamic var sidebarSearchField: ViewPart<some View> { ViewPart {
         HStack(spacing: 6) {
             Image(appSymbol: "magnifyingglass", pointSize: 11.5)
                 .foregroundStyle(isSearchFocused ? PanelDesign.accent : PanelDesign.textMuted)
@@ -328,9 +336,9 @@ struct SettingsPanelView: View {
                 corner: 7
             )
         )
-    }
+    } }
 
-    private func sidebarRow(_ section: SettingsSection) -> some View {
+    private dynamic func sidebarRow(_ section: SettingsSection) -> ViewPart<some View> { ViewPart {
         let isSelected = !isSearching && selectedSection == section
         return Button {
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.11)) {
@@ -384,7 +392,7 @@ struct SettingsPanelView: View {
         }
         .buttonStyle(.plain)
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
+    } }
 
     @ViewBuilder
     private func sidebarIndicatorDot(for section: SettingsSection) -> some View {
@@ -440,7 +448,7 @@ struct SettingsPanelView: View {
 
     // MARK: - Detail
 
-    private var detail: some View {
+    private dynamic var detail: ViewPart<some View> { ViewPart {
         let matches = isSearching ? searchMatches : []
         return ScrollViewReader { scrollProxy in
             ScrollView {
@@ -499,6 +507,8 @@ struct SettingsPanelView: View {
                                 panelsSettings
                             case .history:
                                 historyStorageSettings
+                            case .sync:
+                                SyncSettingsView(appState: appState, highlightedTargetID: highlightedTargetID)
                             case .recording:
                                 recordingSettings
                             case .agents:
@@ -540,7 +550,7 @@ struct SettingsPanelView: View {
                 }
             }
         }
-    }
+    } }
 
     // MARK: - Lifecycle & Guidance Helpers
 
@@ -561,12 +571,15 @@ struct SettingsPanelView: View {
         )
     }
 
+    private func showPendingSection() {
+        guard let pending = SettingsPanelNavigation.pendingSection else { return }
+        SettingsPanelNavigation.pendingSection = nil
+        searchQuery = ""
+        selectedSection = pending
+    }
+
     private func syncWindowOpenState() {
-        if let pending = SettingsPanelNavigation.pendingSection {
-            SettingsPanelNavigation.pendingSection = nil
-            searchQuery = ""
-            selectedSection = pending
-        }
+        showPendingSection()
         syncShortcutDraftsFromSettings()
         historyDraft = appState.settings.historyLimits
         loadHistoryDraftFields()
@@ -701,7 +714,7 @@ enum SettingsSidebarGroup: CaseIterable, Identifiable {
     var sections: [SettingsSection] {
         switch self {
         case .preferences: [.general, .appearance, .shortcuts]
-        case .features: [.panels, .history, .screenshot, .recording, .agents]
+        case .features: [.panels, .history, .sync, .screenshot, .recording, .agents]
         case .system: [.permissions, .support]
         }
     }
@@ -710,6 +723,8 @@ enum SettingsSidebarGroup: CaseIterable, Identifiable {
 @MainActor
 enum SettingsPanelNavigation {
     static var pendingSection: SettingsSection?
+    /// 设置窗口已经打开时，用它通知窗口切到 `pendingSection`。
+    static let sectionRequested = Notification.Name("pasteplus.settingsSectionRequested")
 }
 
 enum SettingsSection: CaseIterable, Identifiable {
@@ -718,6 +733,7 @@ enum SettingsSection: CaseIterable, Identifiable {
     case shortcuts
     case panels
     case history
+    case sync
     case screenshot
     case recording
     case agents
@@ -733,6 +749,7 @@ enum SettingsSection: CaseIterable, Identifiable {
         case .shortcuts: .shortcuts
         case .panels: .panels
         case .history: .history
+        case .sync: .sync
         case .screenshot: .screenshot
         case .recording: .recording
         case .agents: .agents
@@ -748,6 +765,7 @@ enum SettingsSection: CaseIterable, Identifiable {
         case .shortcuts: L("快捷键", "Shortcuts")
         case .panels: L("面板", "Panels")
         case .history: L("历史与存储", "History & Storage")
+        case .sync: L("同步", "Sync")
         case .screenshot: L("截图", "Screenshot")
         case .recording: L("录屏", "Recording")
         case .agents: L("AI 与 Agent", "AI & Agents")
@@ -757,7 +775,7 @@ enum SettingsSection: CaseIterable, Identifiable {
     }
 
     var isBeta: Bool {
-        self == .agents
+        self == .agents || self == .sync
     }
 
     var systemImage: String {
@@ -767,6 +785,7 @@ enum SettingsSection: CaseIterable, Identifiable {
         case .shortcuts: "keyboard"
         case .panels: "rectangle.grid.2x2"
         case .history: "externaldrive"
+        case .sync: "arrow.triangle.2.circlepath"
         case .screenshot: "camera.viewfinder"
         case .recording: "record.circle"
         case .agents: "sparkles"

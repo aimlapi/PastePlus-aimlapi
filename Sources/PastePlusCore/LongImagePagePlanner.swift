@@ -70,6 +70,8 @@ public struct LongImagePageSlice: Equatable, Sendable, Identifiable {
 public enum LongImagePagePlanner {
     /// 计算每行像素能量（0...1），兼容 RGBA8 与 BGRA8 像素布局。
     /// 高对比文字行与水平边框具有更高能量，纯色/平滑留白行接近 0。
+    /// 逐像素热点：安装包按体积优化，这里单独保持速度优先。
+    @_optimize(speed)
     public static func computeRowEnergyProfile(
         pixels: UnsafeBufferPointer<UInt8>,
         width: Int,

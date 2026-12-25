@@ -17,8 +17,6 @@ struct ClotheslineHistoryPanelView: View {
     var onOpenSettings: () -> Void
     var onClose: () -> Void
     var onAutoHideSuspensionChange: (Bool) -> Void
-    /// 降级粘贴找不到落点目标时的兜底目标（面板打开前的前台应用）。
-    var onResolveFallbackPasteTarget: (() -> NSRunningApplication?)?
     /// 拖拽期间调整窗口行为：面板需要让出鼠标命中，否则会抢走下层 App 的 drop 目标。
     var onDragWindowStateChange: ((Bool) -> Void)?
     /// 注册拖拽复原逻辑，供面板隐藏或形态切换时强制结束拖拽。
@@ -35,7 +33,7 @@ struct ClotheslineHistoryPanelView: View {
     /// 工具条自动收起的延时任务。鼠标离开后稍等片刻再收起，避免手抖就闪烁。
     @State private var collapseTask: Task<Void, Never>?
     /// 拖拽状态。提到可观察对象，面板隐藏时才能被外部强制复位。
-    @StateObject private var dragState = ClotheslineDragState()
+    @StateObject private var dragState = RecordDragState(host: .clothesline)
     /// 是否正在请求下一页，避免卡片反复出现时重复请求。
     @State private var isLoadingMore = false
     /// 面板隐藏超过宽限期后卸载横向列表子树，彻底回收 macOS `LazyHStack` 保留的图层与 AppKit 视图。
@@ -53,7 +51,6 @@ struct ClotheslineHistoryPanelView: View {
         onOpenSettings: @escaping () -> Void = {},
         onClose: @escaping () -> Void,
         onAutoHideSuspensionChange: @escaping (Bool) -> Void,
-        onResolveFallbackPasteTarget: (() -> NSRunningApplication?)? = nil,
         onDragWindowStateChange: ((Bool) -> Void)? = nil,
         onRegisterDragRecovery: ((@escaping () -> Void) -> Void)? = nil,
         hitRegionStore: ClotheslineHitRegionStore = ClotheslineHitRegionStore()
@@ -66,7 +63,6 @@ struct ClotheslineHistoryPanelView: View {
         self.onOpenSettings = onOpenSettings
         self.onClose = onClose
         self.onAutoHideSuspensionChange = onAutoHideSuspensionChange
-        self.onResolveFallbackPasteTarget = onResolveFallbackPasteTarget
         self.onDragWindowStateChange = onDragWindowStateChange
         self.onRegisterDragRecovery = onRegisterDragRecovery
         self.hitRegionStore = hitRegionStore
@@ -76,7 +72,8 @@ struct ClotheslineHistoryPanelView: View {
             onPasteDerived: onPasteDerived,
             onViewTodos: onViewTodos,
             onClose: onClose,
-            onAutoHideSuspensionChange: onAutoHideSuspensionChange
+            onAutoHideSuspensionChange: onAutoHideSuspensionChange,
+            deviceBarHost: .clothesline
         ))
     }
 
@@ -93,7 +90,7 @@ struct ClotheslineHistoryPanelView: View {
     // 修饰符的应用顺序与拆分前逐条一致，渲染结果不变。
 
     /// 视觉修饰：拖拽淡出、配色、背景与动画。
-    private var panelVisual: some View {
+    private dynamic var panelVisual: ViewPart<some View> { ViewPart {
         panelLayout
             // 拖拽期间面板淡出，让用户看清并命中下层应用。
             .opacity(dragState.isDragging ? 0.25 : 1)
@@ -107,7 +104,7 @@ struct ClotheslineHistoryPanelView: View {
             .animation(reduceMotion ? nil : PanelDesign.quickAnimation, value: model.deleteConfirmation != nil)
             .animation(reduceMotion ? nil : PanelDesign.panelAnimation, value: model.feedback)
             .animation(reduceMotion ? nil : PanelDesign.panelAnimation, value: appState.clipboardFeedback)
-    }
+    } }
 
     /// 首屏装载与展示换代。
     private var panelLifecycle: some View {
@@ -186,12 +183,8 @@ struct ClotheslineHistoryPanelView: View {
     /// 数据源变化触发的重建与自动收起判定。
     private var panelDataChanges: some View {
         panelSelectionChanges
-            .onChange(of: appState.records) {
-                model.rebuildDisplayedRecords(isPanelVisible: isPanelVisible)
-                if isPanelVisible {
-                    model.ensureValidSelection()
-                }
-            }
+            .onChange(of: appState.records) { model.historyDataChanged(isPanelVisible: isPanelVisible) }
+            .onChange(of: appState.incomingItems) { model.historyDataChanged(isPanelVisible: isPanelVisible) }
             .onChange(of: appState.todos) { model.sourceDataChanged(isPanelVisible: isPanelVisible) }
             .onChange(of: appState.qrCodes) { model.sourceDataChanged(isPanelVisible: isPanelVisible) }
             .onChange(of: appState.historyRevision) {
@@ -202,7 +195,7 @@ struct ClotheslineHistoryPanelView: View {
                 }
             }
             .onChange(of: model.openFolderID) { updateAutoHideSuspension() }
-            .onChange(of: dragState.isDragging) { updateAutoHideSuspension() }
+            .onChange(of: dragState.isDragging || dragState.isPasting) { updateAutoHideSuspension() }
             .onChange(of: isPanelVisible) {
                 if isPanelVisible {
                     idleReclaimTask?.cancel()
@@ -216,12 +209,7 @@ struct ClotheslineHistoryPanelView: View {
                     scheduleIdleMemoryReclaim()
                 }
             }
-            .onChange(of: appState.groups) {
-                model.rebuildDisplayedRecords(isPanelVisible: isPanelVisible)
-                if isPanelVisible {
-                    model.ensureValidSelection()
-                }
-            }
+            .onChange(of: appState.groups) { model.historyDataChanged(isPanelVisible: isPanelVisible) }
             .onDisappear {
                 model.cancelPendingSearch()
                 collapseTask?.cancel()
@@ -236,7 +224,7 @@ struct ClotheslineHistoryPanelView: View {
     }
 
     /// 几何布局与背景铺底。
-    private var panelLayout: some View {
+    private dynamic var panelLayout: ViewPart<some View> { ViewPart {
         GeometryReader { geometry in
             panelSurfaces
                 .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
@@ -259,7 +247,7 @@ struct ClotheslineHistoryPanelView: View {
                     hitRegionStore.update(regions)
                 }
         }
-    }
+    } }
 
     /// 面板图层：晾衣架、工具控件、检查器与删除确认浮层。
     private var panelSurfaces: some View {
@@ -288,13 +276,14 @@ struct ClotheslineHistoryPanelView: View {
                 || model.deleteConfirmation != nil
                 || model.openFolderID != nil
                 || dragState.isDragging
+                || dragState.isPasting
         )
     }
 
     /// 终止进行中的拖放，把界面恢复到未拖拽状态。
     private func cancelActiveLift() {
         guard dragState.isDragging else { return }
-        dragState.end()
+        dragState.reset()
         onDragWindowStateChange?(false)
         updateAutoHideSuspension()
     }
@@ -333,8 +322,7 @@ struct ClotheslineHistoryPanelView: View {
                 checkedRecordIDs: model.isMultiSelecting ? Set(model.multiSelection) : nil,
                 openFolderID: model.openFolderID,
                 folderAnchorID: model.folderAnchorID,
-                liftedItemID: dragState.liftedItemID,
-                liftedRotation: dragState.liftedRotation,
+                lifted: dragState.lifted,
                 resultsRevision: model.resultsRevision,
                 emptySymbol: empty.symbol,
                 emptyTitle: empty.title,
@@ -370,35 +358,13 @@ struct ClotheslineHistoryPanelView: View {
                     grid: model.folderGrid,
                     appState: appState,
                     summary: summary,
-                    drag: FolderTileDragHandlers(
-                        began: { item, sessionID in beginLift(item, sessionID: sessionID) },
-                        ended: { item, sessionID, point, operation, reason in
-                            endLift(
-                                item,
-                                sessionID: sessionID,
-                                at: point,
-                                operation: operation,
-                                reason: reason,
-                                closesFolder: true
-                            )
-                        },
-                        failed: {
-                            appState.showClipboardFeedback(L("无法拖放：原始数据不可用，或文件已被移动或删除。请重新复制后再试。", "Cannot drag: original data is unavailable, or the file was moved or deleted. Copy again and retry."))
-                        }
-                    )
+                    drag: dragHandlers(closesFolder: true)
                 ))
             },
             closeFolder: { model.closeFolder() },
             folderArrowEdge: appState.settings.historyPanelPlacement.edge == .top ? .bottom : .top,
-            dragBegan: { item, sessionID in
-                beginLift(item, sessionID: sessionID)
-            },
-            dragEnded: { item, sessionID, point, operation, reason in
-                endLift(item, sessionID: sessionID, at: point, operation: operation, reason: reason)
-            },
-            dragFailed: {
-                appState.showClipboardFeedback(L("无法拖放：原始数据不可用，或文件已被移动或删除。请重新复制后再试。", "Cannot drag: original data is unavailable, or the file was moved or deleted. Copy again and retry."))
-            },
+            dragRecords: { model.dragRecords(for: $0) },
+            drag: dragHandlers(closesFolder: false),
             contextMenuItems: { item in
                 contextMenuItems(for: item)
             },
@@ -426,6 +392,7 @@ struct ClotheslineHistoryPanelView: View {
     private var toolbar: some View {
         toolbarCapsule
             .frame(maxWidth: .infinity)
+            .deviceBarAnchor(.clothesline)
             .padding(.top, 6)
             .animation(reduceMotion ? nil : PanelDesign.quickAnimation, value: isToolbarExpanded)
             .animation(reduceMotion ? nil : PanelDesign.quickAnimation, value: model.isMultiSelecting)
@@ -449,7 +416,7 @@ struct ClotheslineHistoryPanelView: View {
     }
 
     /// 多选模式的操作条。
-    private var multiSelectBar: some View {
+    private dynamic var multiSelectBar: ViewPart<some View> { ViewPart {
         HStack(spacing: 10) {
             Label(L("已选 \(model.multiSelection.count) 条", "\(model.multiSelection.count) selected"), appSymbol: "checkmark.circle.fill")
                 .font(.system(size: 12, weight: .semibold))
@@ -481,6 +448,8 @@ struct ClotheslineHistoryPanelView: View {
             .buttonStyle(CapsuleActionButtonStyle())
             .disabled(model.multiSelection.isEmpty)
 
+            MultiSelectDeviceButton(model: model)
+
             Button {
                 model.favoriteMultiSelection()
             } label: {
@@ -506,10 +475,10 @@ struct ClotheslineHistoryPanelView: View {
             .buttonStyle(CapsuleActionButtonStyle(isProminent: true))
             .help(L("退出多选（Esc）", "Exit multi-select (Esc)"))
         }
-    }
+    } }
 
     @ViewBuilder
-    private var standardToolbarContent: some View {
+    private dynamic var standardToolbarContent: ViewPart<some View> { ViewPart {
         if isToolbarExpanded {
             PanelToolbarIconButton(systemName: "arrow.clockwise", helpText: L("回到最新记录", "Back to Latest")) {
                 model.returnToLatest()
@@ -553,7 +522,7 @@ struct ClotheslineHistoryPanelView: View {
             }
             .transition(.opacity)
         }
-    }
+    } }
 
     /// 工具条收起时，若当前停留在非「全部」分类，显示轻量标签提醒正在复用上次筛选。
     private func activeFilterChip(_ filter: HistoryFilter) -> some View {
@@ -851,8 +820,10 @@ struct ClotheslineHistoryPanelView: View {
     /// 拖拽源视图铺在卡片上会盖住 SwiftUI 的 `.contextMenu`，
     /// 因此菜单在这里用 AppKit 构造，两处共用同一份定义。
     private func contextMenuItems(for item: HistoryPanelItem) -> [NSMenuItem] {
-        // 多选模式下右键不弹菜单，免得和批量操作混在一起。
-        guard !model.isMultiSelecting else { return [] }
+        // 多选模式下右键只有「发送到设备」，免得和批量操作混在一起。
+        guard !model.isMultiSelecting else {
+            return model.isChecked(item) ? HistoryMenuActionTarget().menuItems(model.deviceMenuEntriesFromMultiSelection()) : []
+        }
         // 每次弹出菜单都新建一个目标并绑定这张卡片的动作，
         // 避免多张卡片的菜单共用一个单例导致动作串味。
         let target = HistoryMenuActionTarget()
@@ -861,99 +832,33 @@ struct ClotheslineHistoryPanelView: View {
 
     // MARK: - Drag & drop
 
-    /// 拖拽开始：挂起面板自动隐藏，面板淡出并让出鼠标命中，被拎起的卡片轻微旋转。
-    private func beginLift(_ item: HistoryPanelItem, sessionID: UUID) {
-        dragState.begin(sessionID: sessionID, itemID: item.id, origin: NSEvent.mouseLocation)
-        // 拖拽期间不能因为失焦或外部点击而自动隐藏。
-        updateAutoHideSuspension()
-        // 面板浮在目标 App 之上会让出鼠标命中，否则下层 App 收不到 drop。
-        onDragWindowStateChange?(true)
-        // 结束回调不一定送达，面板隐藏时由外部强制复原。
-        onRegisterDragRecovery? { [dragState] in
-            dragState.end()
-        }
-    }
-
-    /// 拖拽结束：按系统给出的结果决定是原生插入、合成 ⌘V 降级，还是取消。
-    private func endLift(
-        _ item: HistoryPanelItem,
-        sessionID: UUID,
-        at point: NSPoint,
-        operation: NSDragOperation,
-        reason: ClotheslineDropPolicy.EndReason,
-        closesFolder: Bool = false
-    ) {
-        // 面板隐藏、形态切换或新拖拽已提前复位状态时，忽略旧会话迟到的结束回调。
-        guard dragState.isActive(sessionID: sessionID) else { return }
-        let origin = dragState.dragOrigin
-        defer {
-            dragState.end()
-            if closesFolder {
-                model.closeFolder()
-            }
-            onDragWindowStateChange?(false)
-            updateAutoHideSuspension()
-        }
-        guard let record = item.pasteRecord else {
-            return
-        }
-
-        // 目标已原生接收载荷，不需要再粘贴；否则按结束原因与位移决定后续。
-        let distance = hypot(point.x - origin.x, point.y - origin.y)
-        let outcome = ClotheslineDropPolicy.outcome(
-            operationAccepted: !operation.isEmpty,
-            dropDistance: distance,
-            reason: reason
+    /// - Parameter closesFolder: 从收藏夹的网格气泡里拖出来的，松手后气泡一起收起。
+    private func dragHandlers(closesFolder: Bool) -> RecordDragHandlers {
+        RecordDragHandlers(
+            began: { item, lift in
+                dragState.begin(item, lift, isFromPopover: closesFolder)
+                // 拖拽期间不能因为失焦或外部点击而自动隐藏。
+                updateAutoHideSuspension()
+                // 面板浮在目标 App 之上会让出鼠标命中，否则下层 App 收不到 drop。
+                onDragWindowStateChange?(true)
+                // 结束回调不一定送达，面板隐藏时由外部强制复原。
+                onRegisterDragRecovery? { [dragState] in dragState.reset() }
+            },
+            ended: { _, end in
+                guard let landing = dragState.end(end) else { return }
+                if closesFolder, !landing.isReturned { model.closeFolder() }
+                onDragWindowStateChange?(false)
+                if case .paste = landing { dragState.holdOpenWhilePasting() }
+                updateAutoHideSuspension()
+                model.finishDrag(landing, source: "clothesline-drop", staysOpen: true)
+            },
+            failed: { model.dragFailed() }
         )
-        switch outcome {
-        case .acceptedNatively:
-            model.showFeedback(.dragAcceptedNatively)
-            return
-        case .cancelled:
-            model.showFeedback(.dragCancelled)
-            return
-        case .needsSynthesizedPaste:
-            break
-        }
-
-        // 目标不接收 drop，用落点做 AX 命中测试找到目标 App，
-        // 复用既有的粘贴管线完成降级粘贴。
-        let target = ClotheslineDropResolver.application(atScreenPoint: point)
-            ?? fallbackPasteTarget
-        guard let target else {
-            // 连兜底目标都没有，只把内容留在剪贴板里。
-            if ClipboardCoordinator.shared.writeRecord(record, policy: .ignore) {
-                model.showFeedback(.dragCopiedToClipboardOnly)
-            } else {
-                model.showFeedback(.persistenceFailed)
-            }
-            return
-        }
-
-        PasteController.paste(record: record, targetApplication: target, source: "clothesline-drop") { result in
-            switch result {
-            case .pasted:
-                SoundFeedbackManager.shared.play(.clipboardPaste)
-                model.showFeedback(.dragPastedToTarget)
-                onClose()
-            case .copiedNoTarget, .activationFailed:
-                model.showFeedback(.dragCopiedToClipboardOnly)
-            case .writeFailed:
-                model.showFeedback(.persistenceFailed)
-            case .copiedNeedsPermission:
-                model.showFeedback(.dragNeedsPermission)
-            }
-        }
-    }
-
-    /// 降级粘贴的兜底目标：面板打开前的前台应用。
-    private var fallbackPasteTarget: NSRunningApplication? {
-        onResolveFallbackPasteTarget?()
     }
 
     // MARK: - Actions
 
     private func handleKey(_ event: NSEvent) -> Bool {
-        model.handlePanelKey(event, isEscapeBlocked: dragState.isDragging)
+        model.handlePanelKey(event, isEscapeBlocked: dragState.takesEscape)
     }
 }

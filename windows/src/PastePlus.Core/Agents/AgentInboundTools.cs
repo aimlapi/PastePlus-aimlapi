@@ -156,6 +156,7 @@ public static class AgentInboundTools
             ["createdAt"] = record.CreatedAt.ToUnixTimeMilliseconds() / 1000.0,
         };
         if (record.SourceName is { } source) result["sourceApp"] = source;
+        if (record.SourceDevice is { } device) result["sourceDevice"] = device.Name;
         return result;
     }
 

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    跨设备同步：配对、直连、实时剪贴板。与 macOS 版的 Sources/PastePlusSync 一一对应，两边用同一份对照数据测试。
+    只用 .NET 自带的网络和加密接口，与平台无关，可以在 macOS 上编译和测试；
+    局域网发现和密钥保存这两件要靠 Windows 做的事，由 PastePlus.Native 实现。
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="BouncyCastle.Cryptography" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="PastePlus.Tests" />
+    <InternalsVisibleTo Include="PastePlus.SyncPeer" />
+  </ItemGroup>
+</Project>

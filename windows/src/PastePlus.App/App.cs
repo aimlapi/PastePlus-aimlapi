@@ -19,6 +19,7 @@ using PastePlus.Native.Input;
 using PastePlus.Native.Lifecycle;
 using PastePlus.Native.Processes;
 using PastePlus.Native.Shell;
+using PastePlus.Native.Sync;
 using PastePlus.Native.Windowing;
 using PastePlus.Updates;
 using Velopack;
@@ -104,6 +105,9 @@ public sealed partial class App : Application, IXamlMetadataProvider
     private SoundFeedbackService _soundFeedback = null!;
     private BackgroundImageOcrIndexer _ocrIndexer = null!;
     private AgentInboundHost _agentHost = null!;
+    private SyncController _sync = null!;
+    private SyncHudWindow? _syncHud;
+    private DeviceBar _deviceBar = null!;
     private readonly PasteQueueState _pasteQueue = new();
     private int _activeRecordingCount;
     private MultiMonitorCaptureSession? _captureSession;
@@ -147,7 +151,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
 
     private void Start()
     {
-        var (paths, dataNotice, moveError) = AppPaths.Load();
+        var (paths, dataNotice, moveError, movedFrom) = AppPaths.Load();
         Log.Initialize(paths.Logs);
         Log.Info($"PastePlus {AppInfo.VersionLabel} 启动，数据位置 {paths.Root}");
         if (moveError is not null) Log.Error("移动数据位置失败", moveError);
@@ -155,6 +159,8 @@ public sealed partial class App : Application, IXamlMetadataProvider
 
         var images = new ImageFileStore(paths.Images);
         _store = HistoryStore.Open(paths.Database, images);
+        try { if (movedFrom is not null) _store.RelocateFiles(movedFrom, paths.Root); }
+        catch (Exception error) { Log.Error("更新收到的文件的位置失败", error); }
         _settings = new SettingsService(_store);
         _settings.ReconcileGuidanceOnLaunch(AppInfo.Version);
         _backdropStore = Track(new PanelBackdropImageStore(paths));
@@ -208,6 +214,8 @@ public sealed partial class App : Application, IXamlMetadataProvider
             _foregroundPoll.Start();
         }
 
+        CreateSync(paths);
+
         _tray = Track(new TrayIcon(messageWindow, AppInfo.IconPath, "PastePlus"));
         _notifier = Track(new Notifier(_tray.ShowNotification, ExternalLinks.Open, path => FileExplorer.Reveal(path)));
         _collectionExport = new CollectionExportService(_history, _settings, _notifier, _dispatcher);
@@ -246,14 +254,16 @@ public sealed partial class App : Application, IXamlMetadataProvider
             _settings,
             _pasteTarget,
             _store,
-            _clipboard.WriteImageAsync,
+            _history.CopyUnrecordedImageAsync,
             () => _lastHistoryTab,
             () => _pinBoard.HasAnyClickThrough,
             () => _pinBoard.DisableAllClickThrough(),
             () => _pinBoard.HasRecentlyClosedPin,
             ReopenClosedPinAsync,
             _collectionExport,
-            _clipboard);
+            _clipboard,
+            _sync,
+            _deviceBar);
         _pinBoard.StateChanged += (_, _) => _trayWindow.RefreshPinControls();
         _trayWindow.TabChanged += (_, tab) => OnHistoryTabChanged(tab);
         _trayWindow.SettingsRequested += (_, _) => OpenSettings();
@@ -283,6 +293,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
         });
         if (Environment.GetEnvironmentVariable("PASTEPLUS_WATCHDOG") == "1") _watchdog = new UiWatchdog(_dispatcher);
         ApplySettings(_settings.Current);
+        _sync.Start();
 
         if (dataNotice is not null) _notifier.Show("PastePlus", dataNotice);
         AnnounceUpdateIfNeeded();
@@ -296,6 +307,28 @@ public sealed partial class App : Application, IXamlMetadataProvider
         _ = _pinBoard.RestoreOnLaunchAsync(_settings.Current.RestorePinsOnLaunch, CreateRestoredPinAsync);
     }
 
+    /// <summary>跨设备同步。没有加入过同步的用户只多一个空的控制器，不读密钥，也不联网。</summary>
+    private void CreateSync(AppPaths paths)
+    {
+        _sync = new SyncController(_settings, _history, _clipboard, new WindowsSyncPlatform(_foreground), paths.Sync, WindowsSyncPlatform.Configure);
+        _sync.Hud.Changed += (_, _) =>
+        {
+            if (_syncHud is null && _sync.Hud.IsEmpty) return;
+            _syncHud ??= new SyncHudWindow(_sync.Hud, Palette.For(_settings.Current), device => Palette.GroupColor(_sync.Devices.ColorOf(device)));
+            _syncHud.Refresh();
+        };
+        _sync.Hud.ActionRequested += action =>
+        {
+            if (action is SyncHudAction.Reveal { Path: var path }) FileExplorer.Reveal(path);
+            else RunCommand("settings:sync");
+        };
+        _deviceBar = new DeviceBar(_sync) { IsAnyPanelShown = () => VisiblePanel is not null };
+        Track(new SessionResumeMonitor(_messageWindow)).Resumed += (_, _) => _sync.RefreshConnections();
+    }
+
+    /// <summary>正开着的历史面板。</summary>
+    private IDeviceBarHost? VisiblePanel => _trayWindow?.IsPanelVisible == true ? _trayWindow : _historyWindow?.IsPanelVisible == true ? _historyWindow : null;
+
     /// <summary>历史面板的窗口配置（边框、透明背景）随形态不同，切换形态时重新创建窗口。</summary>
     private void CreateHistoryWindow()
     {
@@ -305,7 +338,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
             _pasteTarget,
             _foreground,
             _store,
-            _clipboard.WriteImageAsync,
+            _history.CopyUnrecordedImageAsync,
             text => { _clipboard.WriteText(text); return Task.CompletedTask; },
             _settings.Current.HistoryPanelStyle,
             () => _lastHistoryTab,
@@ -313,7 +346,9 @@ public sealed partial class App : Application, IXamlMetadataProvider
             _clipboard,
             EnqueuePasteQueue,
             PasteNextFromQueueAsync,
-            () => _pasteQueue.IsActive);
+            () => _pasteQueue.IsActive,
+            _sync,
+            _deviceBar);
         _historyWindow.TabChanged += (_, tab) => OnHistoryTabChanged(tab);
         _historyWindow.UtilitiesRequested += (_, qr) => OpenUtilities(qr);
         _historyWindow.Notice += (_, message) => _notifier.Show("PastePlus", message);
@@ -503,6 +538,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
         if (_shuttingDown) return;
         var previous = _appliedSettings;
         _agentHost.Apply(settings.EnableAgentCli);
+        if (settings.Sync != previous?.Sync) _sync.SettingsDidChange();
         // 换了引擎或档位就丢掉已建的离线识别引擎；只改空闲时间则刷新计时器。
         if (previous is null || settings.OcrEnginePreference != previous.OcrEnginePreference || settings.OcrModelVariant != previous.OcrModelVariant)
         {
@@ -712,6 +748,8 @@ public sealed partial class App : Application, IXamlMetadataProvider
                 _notifier.Show("PastePlus", ExportPaths.SavedNotice(directory) + L("。", "."));
             }
             else if (binding.Action == QuickAction.Pin) await PinRecordAsync(record);
+            // 面板开着就让卡片自己飞进设备，不收起面板。
+            else if (binding.Action == QuickAction.SendToDevice) _deviceBar.SendFromShortcut(record, binding.DeviceId, VisiblePanel);
             else if (binding.Action == QuickAction.SendToPreferredAgent)
             {
                 _historyWindow.HideForQuickAction();
@@ -743,6 +781,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
         _historyWindow.ApplyClotheslineRailSoftness(settings.ClotheslineRailSoftness);
         _settingsWindow?.ApplyTheme(settings);
         _trayWindow.ApplyTheme(palette);
+        _syncHud?.ApplyTheme(palette);
         _collageWindow?.ApplyTheme(palette);
         _pinBoard.ApplyTheme(palette);
         foreach (var window in _utilities) window.ApplyTheme(palette);
@@ -753,6 +792,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
         _historyWindow.ApplyLanguage();
         _settingsWindow?.ApplyLanguage();
         _trayWindow.ApplyLanguage();
+        _syncHud?.ApplyLanguage();
         foreach (var window in _utilities) window.ApplyLanguage();
     }
 
@@ -1150,7 +1190,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
     }
 
     private PinWindowServices CreatePinServices() =>
-        new(_history, _settings, _clipboard.WriteImageAsync, AddPngToCollageAsync, message => _notifier.Show("PastePlus", message),
+        new(_history, _settings, _history.CopyUnrecordedImageAsync, AddPngToCollageAsync, message => _notifier.Show("PastePlus", message),
             EditPinAnnotationsAsync, () => _pinBoard.HasRecentlyClosedPin, ReopenClosedPinAsync, _clipboard, _pasteTarget);
 
     private void EnqueuePasteQueue(IReadOnlyList<ClipboardRecord> records, PasteQueueOrder order)
@@ -1434,7 +1474,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
     {
         if (_settingsWindow is null)
         {
-            _settingsWindow = new SettingsWindow(_settings, _history, _updates, AppPaths.Default, RestartForUpdate, RestartToMoveData);
+            _settingsWindow = new SettingsWindow(_settings, _history, _updates, _sync, AppPaths.Default, RestartForUpdate, RestartToMoveData);
             _settingsWindow.SetPanelBackdropStore(_backdropStore);
             _settingsWindow.SetSoundFeedbackService(_soundFeedback);
             _settingsWindow.WhenClosed(() => _settingsWindow = null);
@@ -1461,7 +1501,7 @@ public sealed partial class App : Application, IXamlMetadataProvider
     {
         _trayWindow.Hide();
         var started = System.Diagnostics.Stopwatch.StartNew();
-        var window = new UtilitiesWindow(_store, _settings, Palette.For(_settings.Current), _clipboard.WriteImageAsync, qr, _settings.Current.TodoPanelOnLeft);
+        var window = new UtilitiesWindow(_store, _settings, Palette.For(_settings.Current), _history.CopyUnrecordedImageAsync, qr, _settings.Current.TodoPanelOnLeft);
         if (started.ElapsedMilliseconds > 150) Log.Info($"待办窗口创建耗时 {started.ElapsedMilliseconds} ms");
         _utilities.Add(window); window.WhenClosed(() => { _utilities.Remove(window); MemoryTrim.Schedule(); }); window.Activate();
         return window;
@@ -1559,6 +1599,8 @@ public sealed partial class App : Application, IXamlMetadataProvider
         _collageWindow?.Close();
         _historyWindow.Destroy();
         _trayWindow.Destroy();
+        _deviceBar.Dispose();
+        _syncHud?.Close();
         _installTimer?.Stop();
         _installTimer = null;
         _maintenanceTimer?.Stop();
@@ -1571,6 +1613,8 @@ public sealed partial class App : Application, IXamlMetadataProvider
         catch (Exception error) { Log.Error("停止后台图片 OCR 索引失败", error); }
         try { OcrService.Shutdown(); }
         catch (Exception error) { Log.Error("关闭离线识别服务失败", error); }
+        try { _sync.ShutDown(); }
+        catch (Exception error) { Log.Error("停止同步失败", error); }
         try { _history.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(2)); }
         catch (Exception error) { Log.Error("关闭历史服务失败", error); }
         foreach (var disposable in Enumerable.Reverse(_disposables))

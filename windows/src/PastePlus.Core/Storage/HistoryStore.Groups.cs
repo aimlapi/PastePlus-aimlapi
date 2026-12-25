@@ -7,7 +7,8 @@ public sealed partial class HistoryStore
 {
     private const string RecordColumnsQualified =
         "r.id, r.kind, r.preview, r.text, r.url_string, r.image_path, r.source_name, r.source_bundle, " +
-        "r.content_hash, r.created_at, r.last_used_at, r.favorited_at, r.ocr_text, r.ocr_indexed_at, r.has_rich_text";
+        "r.content_hash, r.created_at, r.last_used_at, r.favorited_at, r.ocr_text, r.ocr_indexed_at, r.has_rich_text, " +
+        "r.source_device_id, r.source_device_name";
 
     /// <summary>全部收藏夹的摘要，按最近更新倒序。</summary>
     public IReadOnlyList<ClipboardGroupSummary> FetchGroups()

@@ -61,33 +61,6 @@ public enum ScrollingCaptureStitchError: Error, Equatable, Sendable {
 // MARK: - Diff helpers
 
 public enum ScrollingCaptureDiff {
-    public static func meanAbsDiff(
-        _ a: ScrollingCapturePixelBuffer,
-        _ b: ScrollingCapturePixelBuffer,
-        sampleStride: Int = 4
-    ) -> Double {
-        guard a.width == b.width, a.height == b.height, a.width > 0, a.height > 0 else {
-            return 255
-        }
-        let stride = max(1, sampleStride)
-        var sum = 0.0
-        var count = 0.0
-        var y = 0
-        while y < a.height {
-            var x = 0
-            while x < a.width {
-                let i = (y * a.width + x) * 4
-                sum += abs(Double(a.rgba[i]) - Double(b.rgba[i]))
-                sum += abs(Double(a.rgba[i + 1]) - Double(b.rgba[i + 1]))
-                sum += abs(Double(a.rgba[i + 2]) - Double(b.rgba[i + 2]))
-                count += 3
-                x += stride
-            }
-            y += stride
-        }
-        return count > 0 ? sum / count : 255
-    }
-
     public static func areNearlyIdentical(
         _ a: ScrollingCapturePixelBuffer,
         _ b: ScrollingCapturePixelBuffer,

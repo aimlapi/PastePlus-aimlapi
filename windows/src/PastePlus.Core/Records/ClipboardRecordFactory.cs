@@ -26,7 +26,7 @@ public static class ClipboardRecordFactory
             ClipboardPayload.Files files => FromFiles(files.Paths, now),
             _ => throw new ArgumentOutOfRangeException(nameof(payload)),
         };
-        return record with { SourceName = source?.Name, SourceBundle = source?.Identifier };
+        return source is null ? record : record with { Source = source };
     }
 
     private static ClipboardRecord FromFiles(string[] incoming, DateTimeOffset now)

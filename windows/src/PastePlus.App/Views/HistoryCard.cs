@@ -48,6 +48,10 @@ internal sealed class HistoryCard : IPanelCard
     private readonly double _scale;
     private TextBlock _age = null!;
     private TextBlock _title = null!;
+    private readonly SourceBadge _source;
+    private readonly SyncController? _sync;
+    private readonly Grid _surface;
+    private OutgoingBadge? _outgoing;
     private TextBlock? _fileSize;
     private Image? _fileImage;
     private FileRecordSummary? _fileSummary;
@@ -59,10 +63,11 @@ internal sealed class HistoryCard : IPanelCard
     private bool _hover;
 
     /// <param name="scale">面板所在屏幕的缩放比例，图片按卡片实际像素解码。</param>
-    public HistoryCard(ClipboardRecord record, string? imagePath, DateTimeOffset now, Palette palette, bool hanging = false, double scale = 1)
+    public HistoryCard(ClipboardRecord record, string? imagePath, DateTimeOffset now, Palette palette, SyncController? sync, bool hanging = false, double scale = 1)
     {
         Record = record;
         _palette = palette;
+        _sync = sync;
         _hanging = hanging;
         _scale = Math.Max(1, scale);
         _color = RecordLabels.ColorOf(record);
@@ -79,6 +84,7 @@ internal sealed class HistoryCard : IPanelCard
         var header = Header(record, now, tint, muted);
         var preview = Preview(record, imagePath);
         preview.Margin = new Thickness(0, 6, 0, 8);
+        _source = new SourceBadge(record.Source, sync, muted, FontWeights.Medium);
         var footer = Footer(record, muted);
         Grid.SetRow(preview, 1);
         Grid.SetRow(footer, 2);
@@ -111,7 +117,7 @@ internal sealed class HistoryCard : IPanelCard
             IsHitTestVisible = false,
             Visibility = Visibility.Collapsed,
         };
-        var surface = new Grid();
+        var surface = _surface = new Grid();
         surface.Children.Add(layout);
         surface.Children.Add(_stripeHost);
         surface.Children.Add(_checkHost);
@@ -126,6 +132,7 @@ internal sealed class HistoryCard : IPanelCard
             Element.PointerExited += (_, _) => { _hover = false; Paint(); };
         }
         Paint();
+        RefreshOutgoing();
     }
 
     public Guid Id => Record.Id;
@@ -137,11 +144,26 @@ internal sealed class HistoryCard : IPanelCard
     /// <summary>面板复用卡片时的最近使用序号，超出缓存上限时先丢最久没用的。</summary>
     public long LastUsed { get; set; }
 
-    /// <summary>卡片被复用时刷新“3 分钟前”这类相对时间，不必重建整张卡片。</summary>
+    /// <summary>卡片被复用时刷新“3 分钟前”这类相对时间，以及来源设备的名字和颜色，不必重建整张卡片。</summary>
     public void RefreshTime(DateTimeOffset now)
     {
         var text = TimeLabel.Format(Record.CreatedAt, now);
         if (_age.Text != text) _age.Text = text;
+        _source.Refresh();
+        RefreshOutgoing();
+    }
+
+    /// <summary>这条内容还在发往别的设备时，右下角显示进度。</summary>
+    public void RefreshOutgoing()
+    {
+        if (_outgoing is null)
+        {
+            if (!OutgoingBadge.IsNeeded(_sync, Id)) return;
+            _outgoing = new OutgoingBadge(_palette, _sync!, Id, isCompact: false);
+            _outgoing.Element.Margin = new Thickness(6);
+            _surface.Children.Add(_outgoing.Element);
+        }
+        _outgoing.Refresh();
     }
 
     /// <summary>更新卡片顶部的收藏夹色带（缓存复用时直接刷新，不必重建卡片）。</summary>
@@ -397,15 +419,14 @@ internal sealed class HistoryCard : IPanelCard
         MaxLines = maxLines,
     };
 
-    private static Grid Footer(ClipboardRecord record, Color muted)
+    private Grid Footer(ClipboardRecord record, Color muted)
     {
         var footer = new Grid { ColumnSpacing = 6 };
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var source = Label(RecordLabels.Source(record), 10, muted, FontWeights.Medium);
         var size = Label(RecordLabels.Size(record), 10, muted, FontWeights.Medium);
         Grid.SetColumn(size, 1);
-        footer.Children.Add(source);
+        footer.Children.Add(_source.Element);
         footer.Children.Add(size);
         return footer;
     }

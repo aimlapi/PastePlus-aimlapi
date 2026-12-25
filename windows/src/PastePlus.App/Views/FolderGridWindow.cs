@@ -120,10 +120,12 @@ internal sealed class FolderGridWindow : Window
 
     public Func<ClipboardRecord, bool, Task>? PasteRequested;
     public Func<ClipboardRecord, Task>? CopyRequested;
-    public Func<Guid, ClipboardRecord, DataPackage, Task<bool>>? DragPreparing;
+    public Func<Guid, ClipboardRecord, FrameworkElement, DragStartingEventArgs, Task<bool>>? DragPreparing;
     public Func<Guid, bool>? DragActivated;
     public Action<Guid>? DragCancelled;
-    public Func<Guid, ClipboardRecord, DataPackageOperation, Task>? DragEnded;
+    public Func<Guid, DataPackageOperation, Task>? DragEnded;
+    /// <summary>右键菜单里的「发送到设备」。</summary>
+    public Func<ClipboardRecord, IReadOnlyList<MenuFlyoutItemBase>>? DeviceEntries;
     public Action<ClipboardRecord>? PinRequested;
     public Action<ClipboardRecord>? TodoRequested;
     public Action<ClipboardRecord>? QrRequested;
@@ -583,7 +585,6 @@ internal sealed class FolderGridWindow : Window
         tile.ContextRequested += (_, args) => ShowTileContextMenu(tile, record, index, args);
         if (DragPreparing is { } dragPreparing && DragActivated is { } dragActivated && DragEnded is { } dragEnded)
         {
-            tile.CanDrag = true;
             Guid? tileDragSessionId = null;
             tile.DragStarting += async (_, args) =>
             {
@@ -601,8 +602,7 @@ internal sealed class FolderGridWindow : Window
                 var prepared = false;
                 try
                 {
-                    args.AllowedOperations = DataPackageOperation.Copy;
-                    prepared = await dragPreparing(sessionId, record, args.Data);
+                    prepared = await dragPreparing(sessionId, record, tile, args);
                     if (!prepared || _destroying || _activeDragSessionId != sessionId || !IsOpen)
                     {
                         args.Cancel = true;
@@ -645,7 +645,10 @@ internal sealed class FolderGridWindow : Window
                 tile.Opacity = 0.35;
                 TransparentWindow.SetMouseTransparent(Hwnd, true, alpha: 64);
             };
-            tile.DropCompleted += async (_, args) =>
+            tile.DropCompleted += (_, args) => FinishDrag(args.DropResult);
+            DragStarter.Attach(tile, allowsTouch: true, cancelled: () => FinishDrag(DataPackageOperation.None));
+
+            async void FinishDrag(DataPackageOperation result)
             {
                 tile.Opacity = 1;
                 if (ReferenceEquals(_liftedTile, tile)) _liftedTile = null;
@@ -658,7 +661,7 @@ internal sealed class FolderGridWindow : Window
                 {
                     if (!_destroying)
                     {
-                        await dragEnded(id, record, args.DropResult);
+                        await dragEnded(id, result);
                     }
                 }
                 catch (Exception error)
@@ -676,7 +679,7 @@ internal sealed class FolderGridWindow : Window
                         DrainPendingUpdates();
                     }
                 }
-            };
+            }
         }
         return tile;
     }
@@ -825,6 +828,7 @@ internal sealed class FolderGridWindow : Window
                 ClosePopup(refocusParent: false);
                 NewFolderRequested?.Invoke([record.Id]);
             }));
+        foreach (var item in DeviceEntries?.Invoke(record) ?? []) menu.Items.Add(item);
         menu.Items.Add(TileMenuItem(L("下载", "Download"), Icons.Download, () => DownloadRecordAsync(record)));
         menu.Items.Add(TileMenuItem(L("另存为…", "Save As…"), Icons.Save, () => SaveRecordAsAsync(record)));
         menu.Items.Add(TileMenuItem(L("钉到屏幕", "Pin to Screen"), Icons.Pin, () =>
@@ -1038,7 +1042,7 @@ internal sealed class FolderGridWindow : Window
             }
             return;
         }
-        if (_activeDragSessionId.HasValue && e.Key == VirtualKey.Escape)
+        if ((_activeDragSessionId.HasValue || DragStarter.TakesEscape) && e.Key == VirtualKey.Escape)
         {
             e.Handled = true;
             return;

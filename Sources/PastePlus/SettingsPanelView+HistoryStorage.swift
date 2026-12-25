@@ -21,7 +21,7 @@ extension SettingsPanelView {
         }
     }
 
-    var historyStorageSettings: some View {
+    dynamic var historyStorageSettings: ViewPart<some View> { ViewPart {
         let hasNonDefaultBudgets = appState.settings.historyLimits != .default
 
         return VStack(alignment: .leading, spacing: 18) {
@@ -38,6 +38,17 @@ extension SettingsPanelView {
                     SettingsToggle(isOn: pausedBinding)
                 }
                 .id("pause_monitoring")
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title: L("粘贴后保持原位", "Keep Position After Paste"),
+                    detail: L("粘贴历史记录后不再把它移到首位，保持当前列表顺序", "Pasted history items stay in place instead of moving to the top"),
+                    isHighlighted: highlightedTargetID == "history_keep_order_on_paste"
+                ) {
+                    SettingsToggle(isOn: keepOrderAfterPasteBinding)
+                }
+                .id("history_keep_order_on_paste")
 
                 SettingsDivider()
 
@@ -200,7 +211,7 @@ extension SettingsPanelView {
         .onAppear {
             loadHistoryDraftFields()
         }
-    }
+    } }
 
     private var pausedBinding: Binding<Bool> {
         Binding {
@@ -215,6 +226,14 @@ extension SettingsPanelView {
             appState.settings.indexClipboardImagesWithOCR
         } set: { value in
             appState.updateSettings { $0.indexClipboardImagesWithOCR = value }
+        }
+    }
+
+    private var keepOrderAfterPasteBinding: Binding<Bool> {
+        Binding {
+            appState.settings.keepHistoryOrderAfterPaste
+        } set: { value in
+            appState.updateSettings { $0.keepHistoryOrderAfterPaste = value }
         }
     }
 
@@ -281,7 +300,7 @@ extension SettingsPanelView {
         )
     }
 
-    private var historyUsageSummaryCard: some View {
+    private dynamic var historyUsageSummaryCard: ViewPart<some View> { ViewPart {
         let usage = appState.historyUsage
         let limits = appState.settings.historyLimits
         let totalBytes = usage.textBytes + usage.imageBytes
@@ -454,14 +473,14 @@ extension SettingsPanelView {
                 calibrationColor: PanelDesign.accent
             )
         )
-    }
+    } }
 
-    private func storageMetricColumn(
+    private dynamic func storageMetricColumn(
         dotColor: Color,
         label: String,
         value: String,
         budget: String
-    ) -> some View {
+    ) -> ViewPart<some View> { ViewPart {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 5) {
                 Circle()
@@ -484,7 +503,7 @@ extension SettingsPanelView {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
+    } }
 
     private var retentionPresetBinding: Binding<RetentionPreset> {
         Binding(

@@ -76,6 +76,10 @@ extension HistoryPanelViewModel {
             ]
         case .group(let summary):
             return groupMenuEntries(summary)
+        case .incoming(let item):
+            return [
+                .action(L("取消接收", "Stop Receiving"), symbol: "xmark.circle") { SyncController.shared.cancelTransfer(of: item) }
+            ]
         }
     }
 
@@ -166,6 +170,7 @@ extension HistoryPanelViewModel {
             entries.append(.submenu(L("文本处理", "Text Actions"), symbol: "wand.and.stars", transformEntries))
         }
         entries.append(agentSubmenu(for: record))
+        entries += DeviceMenu.entries(for: [record], from: deviceBarHost)
         entries.append(.separator)
         if let groupID, let group = appState.group(id: groupID) {
             entries.append(.action(L("移出「\(group.name)」", "Remove from \"\(group.name)\""), symbol: "minus.square") { [weak self] in
@@ -254,7 +259,7 @@ enum FavoriteFolderMenu {
         }
         let recent = appState.recentGroups()
         var entries = recent.map(entry(for:))
-        let others = appState.groups.dropFirst(recent.count).map(\.group).sorted {
+        let others = appState.groups.dropFirst(recent.count).map(\.group).stableSorted {
             $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }
         if !others.isEmpty {
@@ -307,6 +312,13 @@ extension HistoryMenuActionTarget {
             }
         }
     }
+}
+
+/// 打开菜单时才生成内容，设备在不在线这类状态总是新的。
+struct HistoryMenu: View {
+    let entries: () -> [HistoryMenuEntry]
+
+    var body: some View { HistoryMenuContent(entries: entries()) }
 }
 
 /// 把共用的菜单定义转成 SwiftUI 菜单内容。

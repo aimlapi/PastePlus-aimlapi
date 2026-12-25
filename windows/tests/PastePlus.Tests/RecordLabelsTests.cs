@@ -1,5 +1,8 @@
 using PastePlus.Core.Models;
 using PastePlus.Core.Presentation;
+using PastePlus.Core.Records;
+using PastePlus.Core.Services;
+using PastePlus.Sync;
 
 namespace PastePlus.Tests;
 
@@ -59,9 +62,26 @@ public class RecordLabelsTests
     public void ShowsSourceNameWithoutExeSuffix()
     {
         using var _ = WithResolvedLanguage(PastePlus.Core.Localization.ResolvedAppLanguage.ZhHans);
-        Assert.Equal("Notepad", RecordLabels.Source(Record(ClipboardKind.Text, "a") with { SourceName = "Notepad.exe" }));
-        Assert.Equal("Microsoft Edge", RecordLabels.Source(Record(ClipboardKind.Text, "a") with { SourceName = "Microsoft Edge" }));
-        Assert.Equal("未知来源", RecordLabels.Source(Record(ClipboardKind.Text, "a") with { SourceName = " " }));
+        Assert.Equal(("Notepad", "Notepad"), Describe(new SourceApp("Notepad.exe", null)));
+        Assert.Equal(("Microsoft Edge", "Microsoft Edge"), Describe(new SourceApp("Microsoft Edge", null)));
+        Assert.Equal(("未知来源", ""), Describe(new SourceApp(" ", null)));
+
+        static (string, string) Describe(SourceApp source) => (SyncDevices.None.Title(source), SyncDevices.None.Label(source));
+    }
+
+    /// <summary>设备改了名字、换了颜色，以前收到的内容也跟着变；已经移除的设备还写着当时的名字，颜色是灰的。</summary>
+    [Fact]
+    public void SourceFollowsTheDeviceItCameFrom()
+    {
+        var devices = new SyncDevices(SyncStatus.Empty with
+        {
+            DeviceId = "pc", DeviceName = "书房 PC",
+            Devices = [new SyncDeviceStatus("mac", "新名字", 4, SyncPlatform.Mac, SyncConnection.Lan, null)],
+        });
+        var (known, removed) = (new SourceDevice("mac", "旧名字"), new SourceDevice("gone", "旧电脑"));
+        Assert.Equal(("Notepad", "新名字 · Notepad"), (devices.Title(new("Notepad.exe", null, known)), devices.Label(new("Notepad.exe", null, known))));
+        Assert.Equal(("旧电脑", "旧电脑"), (devices.Title(new(null, null, removed)), devices.Label(new(null, null, removed))));
+        Assert.Equal((4, 7), (devices.ColorOf(known), devices.ColorOf(removed)));
     }
 
     private static ClipboardRecord Record(ClipboardKind kind, string preview, string? text = null, string? url = null) => new()

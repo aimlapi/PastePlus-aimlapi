@@ -27,6 +27,8 @@ private struct PreparedClipboardIngestion: Sendable {
 @MainActor
 final class AppState: ObservableObject {
     @Published var records: [ClipboardRecord] = []
+    /// 正在从其他设备接收、还没传完的内容，在历史里先占着位置。
+    @Published var incomingItems: [IncomingHistoryItem] = []
     @Published var todos: [TodoItem] = []
     @Published var qrCodes: [QRCodeRecord] = []
     /// 全部收藏夹的摘要，按最近更新倒序。数量不大，常驻内存。
@@ -133,8 +135,8 @@ final class AppState: ObservableObject {
         historyNextCursor = historyHasMore ? snapshot.records.last.map {
             HistoryCursor(createdAt: $0.createdAt, recordID: $0.id, matchedOffset: snapshot.records.count)
         } : nil
-        todos = snapshot.todos.sorted { $0.createdAt > $1.createdAt }
-        qrCodes = snapshot.qrCodes.sorted { $0.createdAt > $1.createdAt }
+        todos = snapshot.todos.stableSorted { $0.createdAt > $1.createdAt }
+        qrCodes = snapshot.qrCodes.stableSorted { $0.createdAt > $1.createdAt }
         settings = snapshot.settings
         let previousGuidance = settings.settingsGuidance
         settings.settingsGuidance.reconcileOnLaunch(
@@ -233,8 +235,9 @@ final class AppState: ObservableObject {
     }
 
     /// 写入记录并返回去重后实际落库的规范记录（失败或同事务被预算淘汰时返回 nil）。
+    /// - Parameter item: 这条记录在历史里占着位置的卡片，列表刷新时换成它。
     @discardableResult
-    func upsertRecordReturningPersisted(_ record: ClipboardRecord) async -> ClipboardRecord? {
+    func upsertRecordReturningPersisted(_ record: ClipboardRecord, replacing item: IncomingHistoryItem? = nil) async -> ClipboardRecord? {
         guard persistenceWritesAllowed else { return nil }
         if settingsSaveTask != nil {
             needsSettingsSaveAfterRecordInsert = true
@@ -255,6 +258,7 @@ final class AppState: ObservableObject {
             finishRecordInsert()
             return nil
         }
+        if let index = incomingItems.firstIndex(where: { $0.id == item?.id }) { incomingItems[index].recordID = upsertResult.persistedRecord?.id }
         await refreshHistoryPage()
         historyRevision &+= 1
         if record.imagePath != nil || upsertResult.cleanup.recordCount > 0 {
@@ -311,6 +315,18 @@ final class AppState: ObservableObject {
         databasePersistence.fetchRecord(id: id)
     }
 
+    /// 收藏的记录引用的全部文件。读不出来时返回 nil。
+    func favoriteFiles() async -> [URL]? {
+        var files: [URL] = []
+        var query = HistoryQuery(kind: .file, favoritesOnly: true, limit: 600)
+        while true {
+            guard let page = try? await databasePersistence.fetchHistoryPage(query) else { return nil }
+            files += page.records.flatMap(\.filePaths).map { URL(fileURLWithPath: $0) }
+            guard page.hasMore, let next = page.nextCursor else { return files }
+            query.cursor = next
+        }
+    }
+
     /// 供生产级 Agent CLI / MCP 检索完整 SQLite 历史（含图片 OCR 文本）。
     func queryHistoryRecords(_ query: HistoryQuery) async throws -> HistoryPage {
         try await databasePersistence.fetchHistoryPage(query)
@@ -319,8 +335,8 @@ final class AppState: ObservableObject {
     @discardableResult
     func insertClipboardPayload(
         _ payload: ClipboardPayload,
-        sourceApplicationName: String? = nil,
-        sourceApplicationBundleIdentifier: String? = nil
+        source: ClipboardSource = ClipboardSource(),
+        replacing item: IncomingHistoryItem? = nil
     ) async -> ClipboardRecord? {
         guard persistenceWritesAllowed else { return nil }
         let limits = settings.historyLimits
@@ -335,8 +351,9 @@ final class AppState: ObservableObject {
                         }
                     }
                     var record = try ClipboardRecordFactory.record(from: payload, limits: limits)
-                    record.sourceApplicationName = sourceApplicationName
-                    record.sourceApplicationBundleIdentifier = sourceApplicationBundleIdentifier
+                    record.source = source
+                    // 留在原来的位置上，不因为传得久就跑到后来的复制前面。
+                    if let item { (record.id, record.createdAt) = (item.id, item.startedAt) }
                     if case let .image(data, _, pasteboardData) = payload {
                         let candidateURL = AppPaths.imagesDirectory.appendingPathComponent(
                             URL(fileURLWithPath: record.contentHash).lastPathComponent
@@ -376,7 +393,7 @@ final class AppState: ObservableObject {
                 work.cancel()
             }
             let record = prepared.record
-            let persisted = await upsertRecordReturningPersisted(record)
+            let persisted = await upsertRecordReturningPersisted(record, replacing: item)
             if persisted == nil, let path = prepared.newlyWrittenImagePath {
                 // The SQLite/JSON transaction rolled back.  Check once more before deleting in
                 // case a concurrent duplicate upsert committed the same content meanwhile.
@@ -420,17 +437,27 @@ final class AppState: ObservableObject {
         guard persistenceWritesAllowed else { return }
         let date = Date()
         let recordID = record.id
+        let preserveOrder = settings.keepHistoryOrderAfterPaste
         if let index = records.firstIndex(where: { $0.id == recordID }) {
-            var updated = records.remove(at: index)
-            updated.createdAt = date
-            updated.lastUsedAt = date
-            records.insert(updated, at: activeHistoryQuery.favoritesOnly ? index : 0)
+            if preserveOrder {
+                // 保持列表原位：只记下最近使用时间，不动创建时间和顺序。
+                records[index].lastUsedAt = date
+            } else {
+                var updated = records.remove(at: index)
+                updated.createdAt = date
+                updated.lastUsedAt = date
+                records.insert(updated, at: activeHistoryQuery.favoritesOnly ? index : 0)
+            }
         }
         historyRevision &+= 1
         Task { @MainActor [weak self] in
             guard let self else { return }
             do {
-                try await self.databasePersistence.updateLastUsedAsync(id: recordID, date: date)
+                try await self.databasePersistence.updateLastUsedAsync(
+                    id: recordID,
+                    date: date,
+                    preserveOrder: preserveOrder
+                )
             } catch {
                 self.persistenceMessage = L("使用记录更新时间保存失败：\(error.localizedDescription)", "Failed to update last-used time: \(error.localizedDescription)")
             }
@@ -645,19 +672,6 @@ final class AppState: ObservableObject {
         return true
     }
 
-    func updateTodoTitle(_ todo: TodoItem, title: String) {
-        guard let index = todos.firstIndex(where: { $0.id == todo.id }) else {
-            return
-        }
-        let previous = todos
-        guard todos[index].rename(to: title) else {
-            return
-        }
-        if !persistTodo(todos[index]) {
-            todos = previous
-        }
-    }
-
     func toggleTodo(_ todo: TodoItem) {
         guard let index = todos.firstIndex(where: { $0.id == todo.id }) else {
             return
@@ -752,7 +766,8 @@ final class AppState: ObservableObject {
         return true
     }
 
-    func updateSettings(_ update: (inout AppSettings) -> Void) {
+    /// `dynamic`：不加的话，编译器会为一百多个调用处的闭包各克隆一份本函数，合计约 160 KB。
+    dynamic func updateSettings(_ update: (inout AppSettings) -> Void) {
         guard persistenceWritesAllowed else {
             persistenceMessage = L("数据库处于损坏保护状态，本次设置未写入磁盘。", "Database is in corruption protection mode; this setting was not written to disk.")
             return
@@ -768,6 +783,7 @@ final class AppState: ObservableObject {
         next.historyLimits = validatedLimits
         next.soundFeedback = next.soundFeedback.clamped()
         next.normalizeHistoryTabs()
+        next.normalizeMenuBarIcon()
         if let currentLastTab = lastHistoryTab, !next.historyTabs.isVisible(currentLastTab) {
             let clamped = next.historyTabs.resolvedTab(for: currentLastTab)
             lastHistoryTab = clamped
@@ -906,6 +922,7 @@ final class AppState: ObservableObject {
         settings.pinClickThroughToggleHotKey = set.pinClickThroughToggle
         settings.pasteQueueNextHotKey = set.pasteQueueNext
         settings.pastePlainTextHotKey = set.pastePlainText
+        settings.openSettingsHotKey = set.openSettings
     }
 
     /// 快捷键及规则整体应用，注册或保存失败都恢复原配置。
@@ -1341,12 +1358,6 @@ final class AppState: ObservableObject {
 
     private func finalizePendingTodoDeletion() {
         pendingTodoDeletion = nil
-    }
-
-    private func finalizePendingQRCodeDeletion() {
-        guard let pending = pendingQRCodeDeletion else { return }
-        pendingQRCodeDeletion = nil
-        removeManagedFile(path: pending.item.imagePath, under: AppPaths.qrCodesDirectory)
     }
 
     private func persistTodo(_ todo: TodoItem) -> Bool {

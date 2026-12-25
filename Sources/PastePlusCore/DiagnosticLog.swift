@@ -21,6 +21,8 @@ public enum DiagnosticLogCategory: String, Sendable {
     case update
     /// 上次异常退出、系统崩溃报告与内存回收记录。
     case crash
+    /// 跨设备同步的连接与收发。不写内容、设备名和密钥。
+    case sync
 }
 
 public enum DiagnosticLogPolicy {

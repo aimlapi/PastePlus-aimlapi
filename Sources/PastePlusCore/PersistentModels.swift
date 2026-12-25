@@ -13,6 +13,7 @@ public struct PersistentClipboardRecord: Codable, Equatable, Sendable {
     public var imagePath: String?
     public var sourceApplicationName: String?
     public var sourceApplicationBundleIdentifier: String?
+    public var sourceDevice: ClipboardSource.Device?
     public var contentHash: String
     public var createdAt: Date
     public var lastUsedAt: Date?
@@ -31,6 +32,7 @@ public struct PersistentClipboardRecord: Codable, Equatable, Sendable {
         imagePath = record.imagePath
         sourceApplicationName = record.sourceApplicationName
         sourceApplicationBundleIdentifier = record.sourceApplicationBundleIdentifier
+        sourceDevice = record.sourceDevice
         contentHash = record.contentHash
         createdAt = record.createdAt
         lastUsedAt = record.lastUsedAt
@@ -50,6 +52,7 @@ public struct PersistentClipboardRecord: Codable, Equatable, Sendable {
             imagePath: imagePath,
             sourceApplicationName: sourceApplicationName,
             sourceApplicationBundleIdentifier: sourceApplicationBundleIdentifier,
+            sourceDevice: sourceDevice,
             contentHash: contentHash,
             createdAt: createdAt,
             lastUsedAt: lastUsedAt,
@@ -138,6 +141,8 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
     public var retentionDays: Int
     public var isMonitoringPaused: Bool
     public var autoHidePanels: Bool
+    /// 在菜单栏显示 PastePlus 图标；旧版本配置缺失时默认开启。
+    public var showMenuBarIcon: Bool
     public var maxImageBytes: Int
     public var historyHotKey: HotKey
     /// 新版统一规则；旧直贴字段仅供回退版本读取。
@@ -208,8 +213,12 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
     public var panelBackdrop: PanelBackdropSettings
     /// 操作音效反馈配置；旧版本缺失时默认关闭。
     public var soundFeedback: SoundFeedbackSettings
+    /// 跨设备同步的开关；旧版本缺失时用默认值（没有加入同步空间时不起作用）。
+    public var sync: SyncSettings
     /// 历史面板自定义标签页配置；旧版本缺失时回落到默认全部显示。
     public var historyTabs: HistoryTabSettings
+    /// 粘贴历史记录后保持列表原位；旧版本缺失时默认关闭（粘贴后移到首位）。
+    public var keepHistoryOrderAfterPaste: Bool
     /// 待办快捷键在历史面板内打开待办标签页；旧版本缺失时默认关闭。
     public var openTodoInHistoryPanel: Bool
     /// 上次历史面板停留的标签页；旧版本缺失或未知值时为 nil。
@@ -224,6 +233,8 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
     public var pasteQueueNextHotKey: HotKey
     /// 将当前剪贴板去除格式后直接粘贴为纯文本的全局快捷键；旧版本缺失时默认未分配。
     public var pastePlainTextHotKey: HotKey
+    /// 打开设置窗口的全局快捷键；旧版本缺失时默认未分配。
+    public var openSettingsHotKey: HotKey
     /// 自定义 AI Agent 列表；旧版本缺失时为空。
     public var customAgentDescriptors: [AgentDescriptor]
     /// 默认外发目标 Agent ID；旧版本缺失时默认为 `claude-desktop`。
@@ -253,6 +264,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         case retentionDays
         case isMonitoringPaused
         case autoHidePanels
+        case showMenuBarIcon
         case maxImageBytes
         case historyHotKey
         case quickActions
@@ -304,13 +316,16 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         case clotheslineRailSoftness
         case panelBackdrop
         case soundFeedback
+        case sync
         case historyTabs
+        case keepHistoryOrderAfterPaste
         case openTodoInHistoryPanel
         case lastHistoryTab
         case settingsGuidance
         case indexClipboardImagesWithOCR
         case pasteQueueNextHotKey
         case pastePlainTextHotKey
+        case openSettingsHotKey
         case customAgentDescriptors
         case preferredOutboundAgentID
         case agentImageMaxPixelEdge
@@ -330,6 +345,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         retentionDays = settings.retentionDays
         isMonitoringPaused = settings.isMonitoringPaused
         autoHidePanels = settings.autoHidePanels
+        showMenuBarIcon = settings.showMenuBarIcon
         maxImageBytes = settings.maxImageBytes
         historyHotKey = settings.historyHotKey
         quickActions = settings.quickActions
@@ -405,8 +421,10 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         clotheslineRailSoftness = settings.clotheslineRailSoftness.map { ClotheslineRailSoftness.clamped($0) }
         panelBackdrop = settings.panelBackdrop.clamped()
         soundFeedback = settings.soundFeedback.clamped()
+        sync = settings.sync
         let normalizedHistoryTabs = settings.historyTabs.normalized()
         historyTabs = normalizedHistoryTabs
+        keepHistoryOrderAfterPaste = settings.keepHistoryOrderAfterPaste
         openTodoInHistoryPanel = normalizedHistoryTabs.containsTodos ? settings.openTodoInHistoryPanel : false
         lastHistoryTab = settings.lastHistoryTab
         settingsGuidance = settings.settingsGuidance
@@ -414,6 +432,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         indexClipboardImagesWithOCR = settings.indexClipboardImagesWithOCR
         pasteQueueNextHotKey = settings.pasteQueueNextHotKey
         pastePlainTextHotKey = settings.pastePlainTextHotKey
+        openSettingsHotKey = settings.openSettingsHotKey
         customAgentDescriptors = settings.customAgentDescriptors
         preferredOutboundAgentID = settings.preferredOutboundAgentID
         agentImageMaxPixelEdge = settings.agentImageMaxPixelEdge
@@ -436,6 +455,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         let legacyRetentionDays = try container.decodeIfPresent(Int.self, forKey: .retentionDays) ?? 30
         isMonitoringPaused = try container.decodeIfPresent(Bool.self, forKey: .isMonitoringPaused) ?? false
         autoHidePanels = try container.decodeIfPresent(Bool.self, forKey: .autoHidePanels) ?? true
+        showMenuBarIcon = (try? container.decodeIfPresent(Bool.self, forKey: .showMenuBarIcon)) ?? true
         let legacyMaxImageBytes = try container.decodeIfPresent(Int.self, forKey: .maxImageBytes) ?? 10 * 1024 * 1024
         let legacyLimits = ClipboardHistoryLimits.legacy(
             retentionDays: legacyRetentionDays,
@@ -592,7 +612,9 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
             .map { ClotheslineRailSoftness.clamped($0) }
         panelBackdrop = (try? container.decodeIfPresent(PanelBackdropSettings.self, forKey: .panelBackdrop))?.clamped() ?? .default
         soundFeedback = (try? container.decodeIfPresent(SoundFeedbackSettings.self, forKey: .soundFeedback))?.clamped() ?? .default
+        sync = (try? container.decodeIfPresent(SyncSettings.self, forKey: .sync)) ?? .default
         historyTabs = (try? container.decodeIfPresent(HistoryTabSettings.self, forKey: .historyTabs))?.normalized() ?? .default
+        keepHistoryOrderAfterPaste = (try? container.decodeIfPresent(Bool.self, forKey: .keepHistoryOrderAfterPaste)) ?? false
         let decodedOpenTodoInHistoryPanel = (try? container.decodeIfPresent(Bool.self, forKey: .openTodoInHistoryPanel)) ?? false
         openTodoInHistoryPanel = historyTabs.containsTodos ? decodedOpenTodoInHistoryPanel : false
         let rawLastHistoryTab = try? container.decodeIfPresent(String.self, forKey: .lastHistoryTab)
@@ -607,6 +629,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
         indexClipboardImagesWithOCR = (try? container.decodeIfPresent(Bool.self, forKey: .indexClipboardImagesWithOCR)) ?? false
         pasteQueueNextHotKey = (try? container.decodeIfPresent(HotKey.self, forKey: .pasteQueueNextHotKey)) ?? .unset
         pastePlainTextHotKey = (try? container.decodeIfPresent(HotKey.self, forKey: .pastePlainTextHotKey)) ?? .unset
+        openSettingsHotKey = (try? container.decodeIfPresent(HotKey.self, forKey: .openSettingsHotKey)) ?? .unset
         customAgentDescriptors = container.decodeLossyArrayIfPresent(
             AgentDescriptor.self,
             forKey: .customAgentDescriptors
@@ -662,6 +685,7 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
             retentionDays: historyLimits.retentionDays,
             isMonitoringPaused: isMonitoringPaused,
             autoHidePanels: autoHidePanels,
+            showMenuBarIcon: showMenuBarIcon,
             maxImageBytes: Int(min(historyLimits.maximumImageBytes, Int64(Int.max))),
             historyLimits: historyLimits,
             historyHotKey: historyHotKey,
@@ -712,13 +736,16 @@ public struct PersistentSettings: Codable, Equatable, Sendable {
             todoPanelPlacement: todoPanelPlacement,
             panelBackdrop: panelBackdrop,
             soundFeedback: soundFeedback.clamped(),
+            sync: sync,
             historyTabs: historyTabs,
+            keepHistoryOrderAfterPaste: keepHistoryOrderAfterPaste,
             openTodoInHistoryPanel: openTodoInHistoryPanel,
             lastHistoryTab: lastHistoryTab,
             settingsGuidance: settingsGuidance,
             indexClipboardImagesWithOCR: indexClipboardImagesWithOCR,
             pasteQueueNextHotKey: pasteQueueNextHotKey,
             pastePlainTextHotKey: pastePlainTextHotKey,
+            openSettingsHotKey: openSettingsHotKey,
             customAgentDescriptors: customAgentDescriptors,
             preferredOutboundAgentID: preferredOutboundAgentID,
             agentImageMaxPixelEdge: agentImageMaxPixelEdge,

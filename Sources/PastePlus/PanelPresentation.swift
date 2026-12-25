@@ -7,7 +7,6 @@ enum PanelUI {
     /// 待办面板顶栏高度；历史面板的顶栏更紧凑，见 `HistoryPanelLayout.headerHeight`。
     static let headerHeight: CGFloat = 55
     static let contentPadding: CGFloat = 14
-    static let listSpacing: CGFloat = 10
 }
 
 extension ClipboardKind {
@@ -36,10 +35,6 @@ extension ClipboardKind {
         case .image: PanelDesign.kindImage
         case .file: PanelDesign.accentSecondary
         }
-    }
-
-    var panelHeaderTint: Color {
-        panelTint
     }
 }
 

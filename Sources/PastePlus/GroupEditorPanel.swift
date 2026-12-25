@@ -69,7 +69,7 @@ struct GroupEditorForm: View {
 
             HStack(spacing: 8) {
                 ForEach(0..<ClipboardGroupPalette.count, id: \.self) { index in
-                    colorSwatch(index)
+                    PaletteSwatch(index: index, isSelected: ClipboardGroupPalette.normalized(colorIndex) == index) { colorIndex = index }
                 }
                 Spacer(minLength: 0)
             }
@@ -98,26 +98,6 @@ struct GroupEditorForm: View {
     private func confirm() {
         guard canConfirm else { return }
         onConfirm()
-    }
-
-    private func colorSwatch(_ index: Int) -> some View {
-        let isSelected = ClipboardGroupPalette.normalized(colorIndex) == index
-        return Button {
-            colorIndex = index
-        } label: {
-            Circle()
-                .fill(ClipboardGroupColors.color(index))
-                .frame(width: 18, height: 18)
-                .overlay(
-                    Circle()
-                        .stroke(PanelDesign.textPrimary.opacity(isSelected ? 0.9 : 0), lineWidth: 2)
-                        .padding(-3)
-                )
-        }
-        .buttonStyle(.plain)
-        .help(L("\(ClipboardGroupColors.names[index])色", ClipboardGroupColors.names[index]))
-        .accessibilityLabel(L("\(ClipboardGroupColors.names[index])色", ClipboardGroupColors.names[index]))
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

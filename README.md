@@ -3,7 +3,7 @@
   <h1>PastePlus</h1>
   <p>
     <strong>Native clipboard history, screenshot &amp; scrolling capture, auto-zoom screen recording, pin-to-screen, collage, and local Todo/QR workbench.</strong><br />
-    Built in native <strong>Swift 6</strong> (macOS) and native <strong>C# / WinUI 3 Native AOT</strong> (Windows). Zero Electron. 100% local.
+    Built in native <strong>Swift 6</strong> (macOS) and native <strong>C# / WinUI 3 Native AOT</strong> (Windows). Zero Electron. Stored only on your own devices.
   </p>
   <p>
     <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a>
@@ -52,8 +52,8 @@
 
 | Platform | Latest | Direct Download | Package Manager |
 | --- | --- | --- | --- |
-| **macOS** (14+ Apple Silicon) | `v0.27.2` | [GitHub Releases (.dmg / .tar.xz)](https://github.com/k7airos/PastePlus/releases/latest) · [Website](https://pasteplus.akang.store/en) | `brew tap k7airos/tap && brew trust k7airos/tap && brew install --cask pasteplus` |
-| **Windows** (10/11 x64) | `v0.22.0` | [GitHub Releases (Setup.exe / Portable.zip)](https://github.com/k7airos/PastePlus/releases) · [Website](https://pasteplus.akang.store/en) | `winget install k7airos.PastePlus` *(PR [#498429](https://github.com/microsoft/winget-pkgs/pull/498429) awaiting review)* |
+| **macOS** (14+ Apple Silicon) | `v0.28.0` | [GitHub Releases (.dmg / .tar.xz)](https://github.com/k7airos/PastePlus/releases/latest) · [Website](https://pasteplus.akang.store/en) | `brew tap k7airos/tap && brew trust k7airos/tap && brew install --cask pasteplus` |
+| **Windows** (10/11 x64) | `v0.23.0` | [GitHub Releases (Setup.exe / Portable.zip)](https://github.com/k7airos/PastePlus/releases) · [Website](https://pasteplus.akang.store/en) | `winget install k7airos.PastePlus` *(PR [#498429](https://github.com/microsoft/winget-pkgs/pull/498429) awaiting review)* |
 
 - **macOS:** Signed with Developer ID and notarized by Apple. On first launch, grant **Accessibility** (direct paste & key overlay) and **Screen Recording** (screenshot, scrolling capture & recording).
 - **Windows:** Self-contained WinUI 3 Native AOT build (no .NET runtime or Electron required). Supports custom program/data directories and portable mode.
@@ -65,20 +65,21 @@ Most desktop workflows piece together 3–4 separate paid apps—a clipboard man
 | Capability | PastePlus | Typical Paid / Electron Suites |
 | --- | --- | --- |
 | **Runtime** | Pure Swift 6 (macOS) + C# / WinUI 3 Native AOT (Windows) | Electron / WebView or single-platform only |
-| **Privacy & Storage** | 100% local SQLite, zero account, password managers excluded | Cloud accounts or subscription telemetry |
+| **Privacy & Storage** | Local SQLite, zero account, password managers excluded; optional sync (Beta) goes directly between your own computers, end-to-end encrypted | Cloud accounts or subscription telemetry |
 | **All-in-One Workflow** | Clipboard + Screenshot + Long Stitch + Auto-Zoom Recorder + Pin + Collage + Todo/QR | 3–4 separate subscriptions |
 | **Cross-Platform Parity** | Identical 7-table SQLite schema & keyboard workflow on macOS & Windows | Usually macOS-only or Windows-only |
 | **License & Price** | Free & Open Source (**GPLv3**) + Commercial Dual License | \$15–\$99+/yr per tool |
 
 ## Features
 
-| Area | Highlights | macOS (`v0.27.2`) | Windows (`v0.22.0`) |
+| Area | Highlights | macOS (`v0.28.0`) | Windows (`v0.23.0`) |
 | --- | --- | :---: | :---: |
 | **Clipboard History** | Text, links, colors, images, files (path-only, never loads files into RAM), fuzzy content & source-app search, offline search inside images, paste as plain text | ✅ | ✅ |
 | **3 Panel Modes** | Transparent **Clothesline** (drag-and-drop), bottom/top **Cards**, and **Follow Cursor** (multi-tab quick switcher) | ✅ | ✅ |
 | **Favorite Folders** | Color-coded folders, **Collecting Mode** (auto-file new copies), multi-select batch actions | ✅ | ✅ |
 | **Screenshot & Annotate** | Multi-monitor cross-screen snap, **occluded lower-window snap with live x-ray preview**, HDR tone mapping, direct post-selection presets, step stamps, ellipse, highlighter, eraser, curved arrows, mosaic, corner/padding/shadow, **Long Scrolling Capture** | ✅ | ✅ |
 | **OCR & Translation** | Native on-device OCR (plus optional offline PP-OCRv6 on Windows x64) + system/OpenAI-compatible HTTPS translation (dedicated toolbar button `T` / `Ctrl+T`) | ✅ | ✅ |
+| **Sync Across Devices (Beta)** | Copy on one computer, paste on another, or **drag any card from history onto a device** to send it there. Text, rich text, images, files & folders go directly between your Macs and Windows PCs over the local network or Tailscale, end-to-end encrypted, no PastePlus server or account | ✅ Beta | ✅ Beta |
 | **Region Recording** | MP4 & GIF, system audio + microphone mixed track, cursor/click/key overlays, **Auto-Zoom** with adjustable zoom & trigger sensitivity | ✅ | ✅ |
 | **Pin-to-Screen & Collage** | Float pins with scroll-zoom, opacity, click-through (`⇧⌥⌘P` / `Ctrl+Alt+Shift+P`), editable annotations & launch restore; 10-layout collage builder (1x–3x export) with **smart long-image paging** | ✅ | ✅ |
 | **Local Todo & QR** | Local task categories, priorities, due dates, QR generator & decoder | ✅ | ✅ |
@@ -140,6 +141,13 @@ macOS TCC ties permissions to the binary's code signature:
 - **macOS**: `~/Library/Application Support/PastePlus/` (automatically migrates data from legacy `~/Library/Application Support/ClipboardTodoMac/`).
 - **Windows**: `%LOCALAPPDATA%\PastePlusData\` by default, or the custom path selected in the installer or **Settings → History & Storage**.
 - **Backup & Migration**: Quit PastePlus and copy the entire data directory (SQLite database, images, QR codes, and capture snapshots; both platforms share the same 7-table SQLite schema).
+
+**5. How does cross-device sync (Beta) work, and does anything go through a server?**
+- **Still in testing**: both computers need a version with sync (macOS `0.28.0` or Windows `0.23.0` and later). Phones, iCloud and server relays are not supported yet.
+- **Off by default, no PastePlus server**: nothing is sent until you add a device in **Settings → Sync**. After that, new copies go directly between your computers over the local network, or over Tailscale and similar tools when they are in different places (those may relay the traffic through their own servers, which see only ciphertext). Existing history isn't transferred. Everything is end-to-end encrypted, and no account is needed.
+- **Sending older items**: lift a card in the history panel and your devices appear above it; drop the card on one to send it. You can also right-click and choose **Send to Device**, or bind a shortcut.
+- **What is never sent automatically**: content marked confidential (such as from password managers) and anything copied while clipboard monitoring is paused. You can turn off sending and receiving separately.
+- **Can't connect?** Allow **Local Network** access on macOS and the **firewall** prompt on Windows. Guest and office Wi-Fi often block devices from reaching each other; use Tailscale there.
 
 ## Build from Source
 

@@ -80,7 +80,7 @@ public enum StructuredOCRFormatter {
         }
         guard !nonEmpty.isEmpty else { return [] }
 
-        let sorted = nonEmpty.sorted { lhs, rhs in
+        let sorted = nonEmpty.stableSorted { lhs, rhs in
             if lhs.midY != rhs.midY {
                 return lhs.midY < rhs.midY
             }
@@ -110,7 +110,7 @@ public enum StructuredOCRFormatter {
                 rowBottom = max(rowBottom, block.maxY)
                 rowMinHeight = minHeight
             } else {
-                rows.append(currentRow.sorted { lhs, rhs in
+                rows.append(currentRow.stableSorted { lhs, rhs in
                     lhs.x != rhs.x ? lhs.x < rhs.x : lhs.y < rhs.y
                 })
                 currentRow = [block]
@@ -121,7 +121,7 @@ public enum StructuredOCRFormatter {
             }
         }
 
-        rows.append(currentRow.sorted { lhs, rhs in
+        rows.append(currentRow.stableSorted { lhs, rhs in
             lhs.x != rhs.x ? lhs.x < rhs.x : lhs.y < rhs.y
         })
         return rows
@@ -522,7 +522,7 @@ public enum StructuredOCRFormatter {
         var nextAnchorID = 0
         var assignments: [[(anchorID: Int, text: String)]] = Array(repeating: [], count: rows.count)
 
-        let processingOrder = rows.indices.sorted { lhs, rhs in
+        let processingOrder = rows.indices.stableSorted { lhs, rhs in
             if rows[lhs].count != rows[rhs].count {
                 return rows[lhs].count > rows[rhs].count
             }
@@ -530,7 +530,7 @@ public enum StructuredOCRFormatter {
         }
 
         for rowIndex in processingOrder {
-            let sortedCells = rows[rowIndex].sorted { $0.minX < $1.minX }
+            let sortedCells = rows[rowIndex].stableSorted { $0.minX < $1.minX }
             var minAllowedAnchorPos = 0
 
             for cell in sortedCells {
@@ -592,7 +592,7 @@ public enum StructuredOCRFormatter {
                     )
                     nextAnchorID += 1
                     anchors.append(newAnchor)
-                    anchors.sort { lhs, rhs in
+                    anchors = anchors.stableSorted { lhs, rhs in
                         lhs.avgMidX != rhs.avgMidX ? lhs.avgMidX < rhs.avgMidX : lhs.avgMinX < rhs.avgMinX
                     }
                     let insertedPos = anchors.firstIndex { $0.id == newAnchor.id } ?? (anchors.count - 1)
@@ -602,7 +602,7 @@ public enum StructuredOCRFormatter {
             }
         }
 
-        let orderedAnchors = anchors.sorted { lhs, rhs in
+        let orderedAnchors = anchors.stableSorted { lhs, rhs in
             lhs.avgMidX != rhs.avgMidX ? lhs.avgMidX < rhs.avgMidX : lhs.avgMinX < rhs.avgMinX
         }
         var idToColumnIndex: [Int: Int] = [:]

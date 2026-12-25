@@ -2,7 +2,7 @@ import PastePlusCore
 import SwiftUI
 
 extension SettingsPanelView {
-    var recordingSettings: some View {
+    dynamic var recordingSettings: ViewPart<some View> { ViewPart {
         let recordSettings = appState.settings.screenRecordSettings
         let unlimitedBadge = isFeatureNew(FeatureBadgeCatalog.recordingUnlimitedMP4)
 
@@ -195,7 +195,7 @@ extension SettingsPanelView {
                 }
             }
         }
-    }
+    } }
 
     private var recordQualityEstimateDetail: String {
         let estimate = ScreenRecordStorageEstimate.estimate(

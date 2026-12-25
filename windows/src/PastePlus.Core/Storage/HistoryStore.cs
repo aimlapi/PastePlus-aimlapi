@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using PastePlus.Core.Diagnostics;
 using PastePlus.Core.Models;
+using PastePlus.Core.Records;
 using PastePlus.Core.Search;
 using PastePlus.Core.Settings;
 
@@ -28,7 +29,8 @@ public sealed partial class HistoryStore : IDisposable
 
     private const string RecordColumns =
         "id, kind, preview, text, url_string, image_path, source_name, source_bundle, " +
-        "content_hash, created_at, last_used_at, favorited_at, ocr_text, ocr_indexed_at, has_rich_text";
+        "content_hash, created_at, last_used_at, favorited_at, ocr_text, ocr_indexed_at, has_rich_text, " +
+        "source_device_id, source_device_name";
 
     private const string NotGroupedCondition =
         "NOT EXISTS (SELECT 1 FROM clipboard_group_members m WHERE m.record_id = clipboard_records.id)";
@@ -136,6 +138,8 @@ public sealed partial class HistoryStore : IDisposable
             EnsureRecordColumn("ocr_text", "TEXT");
             EnsureRecordColumn("ocr_indexed_at", "REAL");
             EnsureRecordColumn("has_rich_text", "INTEGER");
+            EnsureRecordColumn("source_device_id", "TEXT");
+            EnsureRecordColumn("source_device_name", "TEXT");
             Execute("CREATE INDEX IF NOT EXISTS clipboard_unindexed_images_idx ON clipboard_records(created_at DESC, id DESC) WHERE kind = 'image' AND ocr_indexed_at IS NULL AND image_path IS NOT NULL");
             Execute($"PRAGMA user_version = {SchemaVersion}");
             Execute("INSERT OR IGNORE INTO metadata(key, value) VALUES('platform', 'windows')");
@@ -150,7 +154,7 @@ public sealed partial class HistoryStore : IDisposable
     {
         Execute("CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
         Execute("CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id = 1), payload BLOB NOT NULL, updated_at REAL NOT NULL)");
-        Execute("CREATE TABLE IF NOT EXISTS clipboard_records (id TEXT PRIMARY KEY, kind TEXT NOT NULL, preview TEXT NOT NULL, text TEXT, url_string TEXT, image_path TEXT, source_name TEXT, source_bundle TEXT, content_hash TEXT NOT NULL, created_at REAL NOT NULL, last_used_at REAL, text_bytes INTEGER NOT NULL DEFAULT 0, image_bytes INTEGER NOT NULL DEFAULT 0, search_text TEXT NOT NULL DEFAULT '', favorited_at REAL, ocr_text TEXT, ocr_indexed_at REAL, has_rich_text INTEGER)");
+        Execute("CREATE TABLE IF NOT EXISTS clipboard_records (id TEXT PRIMARY KEY, kind TEXT NOT NULL, preview TEXT NOT NULL, text TEXT, url_string TEXT, image_path TEXT, source_name TEXT, source_bundle TEXT, content_hash TEXT NOT NULL, created_at REAL NOT NULL, last_used_at REAL, text_bytes INTEGER NOT NULL DEFAULT 0, image_bytes INTEGER NOT NULL DEFAULT 0, search_text TEXT NOT NULL DEFAULT '', favorited_at REAL, ocr_text TEXT, ocr_indexed_at REAL, has_rich_text INTEGER, source_device_id TEXT, source_device_name TEXT)");
         Execute("CREATE INDEX IF NOT EXISTS clipboard_favorite_idx ON clipboard_records(favorited_at DESC, id DESC) WHERE favorited_at IS NOT NULL");
         Execute("CREATE INDEX IF NOT EXISTS clipboard_created_idx ON clipboard_records(created_at DESC, id DESC)");
         Execute("CREATE INDEX IF NOT EXISTS clipboard_kind_created_idx ON clipboard_records(kind, created_at DESC, id DESC)");
@@ -225,7 +229,14 @@ public sealed partial class HistoryStore : IDisposable
                 FavoritedAt = existing?.FavoritedAt ?? record.FavoritedAt,
                 OcrText = record.OcrText ?? existing?.OcrText,
                 OcrIndexedAt = record.OcrIndexedAt ?? existing?.OcrIndexedAt,
+                // 从其他设备收到的内容按复制的时间入库，传完时可能已经有更近的一次复制。
+                CreatedAt = existing?.CreatedAt > record.CreatedAt ? existing.CreatedAt : record.CreatedAt,
             };
+            // 这次看不出来源，就还记着上次的。
+            if (existing is not null && incoming is { SourceName: null, SourceBundle: null, SourceDevice: null })
+            {
+                incoming = incoming with { Source = existing.Source };
+            }
             var textBytes = Encoding.UTF8.GetByteCount(incoming.Text ?? "");
             if (textBytes > limits.MaximumTextItemBytes) throw new ArgumentException("文本超过单条上限");
             var snapshot = rawSnapshot is { Length: > 0 } ? rawSnapshot : null;
@@ -291,6 +302,41 @@ public sealed partial class HistoryStore : IDisposable
             {
                 Execute("UPDATE clipboard_records SET created_at = $at, last_used_at = $at WHERE id = $id",
                     ("$at", UnixTime.ToSeconds(at)), ("$id", Key(id)));
+                RecordChange();
+            });
+            AfterWrite(null);
+        }
+    }
+
+    /// <summary>收藏的记录引用的全部文件。一次读完，不分页：清理文件时漏掉一个就会误删。</summary>
+    public IReadOnlyList<string> FetchFavoriteFiles()
+    {
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            return ReadRecords($"SELECT {RecordColumns} FROM clipboard_records WHERE kind = 'file' AND favorited_at IS NOT NULL", [])
+                .SelectMany(record => record.FilePaths)
+                .ToList();
+        }
+    }
+
+    /// <summary>数据换了位置，从其他设备收到的文件也跟着搬走了，把历史里记的路径一起改过来。</summary>
+    public void RelocateFiles(string from, string to)
+    {
+        var old = Path.TrimEndingDirectorySeparator(Path.GetFullPath(from)) + Path.DirectorySeparatorChar;
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            InTransaction(() =>
+            {
+                foreach (var record in ReadRecords($"SELECT {RecordColumns} FROM clipboard_records WHERE kind = 'file'", []))
+                {
+                    var text = string.Join('\n', record.FilePaths.Select(path =>
+                        path.StartsWith(old, StringComparison.OrdinalIgnoreCase) ? Path.Combine(to, path[old.Length..]) : path));
+                    if (text == record.Text) continue;
+                    var bytes = Encoding.UTF8.GetBytes(text);
+                    InsertOrReplace(record with { Text = text, ContentHash = ContentHasher.Hash(ClipboardKind.File, bytes) }, bytes.Length, imageBytes: 0);
+                }
                 RecordChange();
             });
             AfterWrite(null);
@@ -508,7 +554,7 @@ public sealed partial class HistoryStore : IDisposable
         // 来源应用名重复得很多（同一个浏览器、聊天软件），归一化结果按名字缓存。
         var sources = new Dictionary<string, bool>(StringComparer.Ordinal);
         using (var command = Command(
-            $"SELECT id, search_text, source_name FROM clipboard_records WHERE {where} ORDER BY {sortColumn} DESC, id DESC",
+            $"SELECT id, search_text, NULLIF(COALESCE(source_device_name || ' · ', '') || COALESCE(source_name, ''), '') FROM clipboard_records WHERE {where} ORDER BY {sortColumn} DESC, id DESC",
             [.. parameters]))
         using (var reader = command.ExecuteReader())
         {
@@ -769,15 +815,17 @@ public sealed partial class HistoryStore : IDisposable
     {
         Execute(
             "INSERT INTO clipboard_records(id, kind, preview, text, url_string, image_path, source_name, source_bundle, " +
-            "content_hash, created_at, last_used_at, text_bytes, image_bytes, search_text, favorited_at, ocr_text, ocr_indexed_at, has_rich_text) " +
+            "content_hash, created_at, last_used_at, text_bytes, image_bytes, search_text, favorited_at, ocr_text, ocr_indexed_at, has_rich_text, " +
+            "source_device_id, source_device_name) " +
             "VALUES($id, $kind, $preview, $text, $url, $image, $sourceName, $sourceBundle, " +
-            "$hash, $created, $lastUsed, $textBytes, $imageBytes, $search, $favorited, $ocrText, $ocrIndexedAt, $hasRichText) " +
+            "$hash, $created, $lastUsed, $textBytes, $imageBytes, $search, $favorited, $ocrText, $ocrIndexedAt, $hasRichText, $deviceId, $deviceName) " +
             "ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, preview = excluded.preview, text = excluded.text, " +
             "url_string = excluded.url_string, image_path = excluded.image_path, source_name = excluded.source_name, " +
             "source_bundle = excluded.source_bundle, content_hash = excluded.content_hash, created_at = excluded.created_at, " +
             "last_used_at = excluded.last_used_at, text_bytes = excluded.text_bytes, image_bytes = excluded.image_bytes, " +
             "search_text = excluded.search_text, favorited_at = excluded.favorited_at, " +
-            "ocr_text = excluded.ocr_text, ocr_indexed_at = excluded.ocr_indexed_at, has_rich_text = excluded.has_rich_text",
+            "ocr_text = excluded.ocr_text, ocr_indexed_at = excluded.ocr_indexed_at, has_rich_text = excluded.has_rich_text, " +
+            "source_device_id = excluded.source_device_id, source_device_name = excluded.source_device_name",
             ("$id", Key(record.Id)),
             ("$kind", record.Kind.ToStorage()),
             ("$preview", record.Preview),
@@ -795,7 +843,9 @@ public sealed partial class HistoryStore : IDisposable
             ("$favorited", record.FavoritedAt is { } fav ? UnixTime.ToSeconds(fav) : null),
             ("$ocrText", record.OcrText),
             ("$ocrIndexedAt", record.OcrIndexedAt is { } indexed ? UnixTime.ToSeconds(indexed) : null),
-            ("$hasRichText", record.HasRichText ? 1 : 0));
+            ("$hasRichText", record.HasRichText ? 1 : 0),
+            ("$deviceId", record.SourceDevice?.Id),
+            ("$deviceName", record.SourceDevice?.Name));
     }
 
     private ClipboardRecord? FindByIdUnlocked(Guid id) =>
@@ -838,6 +888,7 @@ public sealed partial class HistoryStore : IDisposable
             OcrText = Text(12),
             OcrIndexedAt = Time(13),
             HasRichText = !reader.IsDBNull(offset + 14) && reader.GetInt64(offset + 14) != 0,
+            SourceDevice = Text(15) is { } device && Text(16) is { } name ? new SourceDevice(device, name) : null,
         };
     }
 

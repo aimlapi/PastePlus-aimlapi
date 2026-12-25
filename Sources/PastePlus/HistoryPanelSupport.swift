@@ -104,14 +104,16 @@ enum HistoryFeedback: Equatable {
     case dragPastedToTarget
     /// 找不到可用目标，内容只留在了剪贴板里。
     case dragCopiedToClipboardOnly
-    /// 拖拽被取消，没有写入剪贴板也没有粘贴。
-    case dragCancelled
     /// 降级粘贴需要辅助功能权限。
     case dragNeedsPermission
+    /// 几条一起拖给了不接收拖放的应用。
+    case dragSeveralNotAccepted
     case copiedImageOCRText
     case textTransformed(String)
     case pasteQueueStarted(count: Int, order: PasteQueueOrder)
     case agentDeliveryMessage(String)
+    /// 点了一张还没传完的卡片。
+    case stillReceiving(String)
 
     var message: String {
         switch self {
@@ -145,13 +147,14 @@ enum HistoryFeedback: Equatable {
         case .dragAcceptedNatively: L("已拖放到目标应用", "Dropped into target app")
         case .dragPastedToTarget: L("已粘贴到目标应用", "Pasted into target app")
         case .dragCopiedToClipboardOnly: L("已复制到剪贴板", "Copied to clipboard")
-        case .dragCancelled: L("已取消拖放", "Drag cancelled")
         case .dragNeedsPermission: L("需要辅助功能权限才能粘贴到其他应用", "Accessibility permission is required to paste into other apps")
+        case .dragSeveralNotAccepted: L("这个应用不能一次接收几条内容，请逐条拖过去", "This app can't take several items at once. Drag them one by one.")
         case .copiedImageOCRText: L("已复制图中文字", "Copied text from image")
         case .textTransformed(let summary): summary
         case .pasteQueueStarted(let count, let order):
             L("已加入\(order.shortLabel)顺序粘贴队列（\(count) 条）", "Started \(order.shortLabel) paste queue (\(count) items)")
         case .agentDeliveryMessage(let text): text
+        case .stillReceiving(let title): L("「\(title)」还没传完，传完后就能粘贴", "\"\(title)\" is still arriving. You can paste it once it's done.")
         }
     }
 
@@ -169,12 +172,13 @@ enum HistoryFeedback: Equatable {
         case .pinFailed, .recordDownloadFailed, .persistenceFailed, .groupExportFailed: "exclamationmark.triangle.fill"
         case .dragAcceptedNatively, .dragPastedToTarget: "arrow.down.doc.fill"
         case .dragCopiedToClipboardOnly: "doc.on.clipboard"
-        case .dragCancelled: "xmark.circle"
         case .dragNeedsPermission: "lock.shield"
+        case .dragSeveralNotAccepted: "square.stack"
         case .copiedImageOCRText: "text.viewfinder"
         case .textTransformed: "wand.and.stars"
         case .pasteQueueStarted: "list.number"
         case .agentDeliveryMessage: "sparkles"
+        case .stillReceiving: "lock.fill"
         }
     }
 
@@ -186,8 +190,8 @@ enum HistoryFeedback: Equatable {
         case .removedFromGroup, .groupCollectingStopped, .groupDeleted, .groupExportEmpty: PanelDesign.textMuted
         case .favoritedRecords, .unfavoritedRecords: PanelDesign.warning
         case .dragAcceptedNatively, .dragPastedToTarget: PanelDesign.accent
-        case .dragCopiedToClipboardOnly, .dragCancelled: PanelDesign.textMuted
-        case .dragNeedsPermission: PanelDesign.warning
+        case .dragCopiedToClipboardOnly, .stillReceiving: PanelDesign.textMuted
+        case .dragNeedsPermission, .dragSeveralNotAccepted: PanelDesign.warning
         case .copiedImageOCRText, .textTransformed: PanelDesign.success
         case .pasteQueueStarted, .agentDeliveryMessage: PanelDesign.accent
         }
@@ -267,9 +271,10 @@ actor SourceApplicationIconCache {
     }
 }
 
-/// 记录来源应用徽标，两种形态共用。
+/// 内容的来源，两种形态共用：在哪个应用里复制的；来自其他设备时，前面有那台设备颜色的圆点。
 struct SourceApplicationBadge: View {
-    var record: ClipboardRecord
+    var source: ClipboardSource
+    @ObservedObject private var directory = SyncDeviceDirectory.shared
     @Environment(\.isPanelVisible) private var isPanelVisible
     /// 异步加载来源图标，绘制时只读取已完成的结果。
     @State private var icon: NSImage?
@@ -278,32 +283,44 @@ struct SourceApplicationBadge: View {
 
     /// 异步结果，或者内存缓存里已有的图标。
     private var resolvedIcon: NSImage? {
-        guard let bundleIdentifier = record.sourceApplicationBundleIdentifier else { return nil }
+        guard let bundleIdentifier = source.applicationBundleIdentifier else { return nil }
         if loadedBundleIdentifier == bundleIdentifier, let icon { return icon }
         return SourceApplicationIconCache.cachedIcon(for: bundleIdentifier)
     }
 
+    /// 应用的名字。那台设备没说是哪个应用时，写设备的名字。
+    private var name: String {
+        source.applicationName ?? source.device.map(directory.name(of:)) ?? L("未知来源", "Unknown")
+    }
+
     var body: some View {
+        let label = directory.label(for: source)
         HStack(spacing: 4) {
+            if let device = source.device {
+                SyncDeviceDot(color: directory.color(of: device))
+            }
             if isPanelVisible, let icon = resolvedIcon {
                 Image(nsImage: icon)
                     .resizable()
                     .frame(width: 13, height: 13)
-            } else {
+            } else if source.device == nil {
+                // 另一台设备上的应用这里可能没装，拿不到图标，那就只写名字。
                 Image(appSymbol: "app")
                     .frame(width: 13, height: 13)
             }
-            Text(record.sourceApplicationName ?? L("未知来源", "Unknown"))
+            Text(name)
                 .lineLimit(1)
         }
-        .help(record.sourceApplicationName ?? L("未记录来源应用", "Source app not recorded"))
-        .task(id: isPanelVisible ? record.sourceApplicationBundleIdentifier : nil) {
+        .help(label.isEmpty ? L("未记录来源应用", "Source app not recorded") : label)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label.isEmpty ? name : label)
+        .task(id: isPanelVisible ? source.applicationBundleIdentifier : nil) {
             guard !Task.isCancelled else { return }
             if icon != nil {
                 icon = nil
                 loadedBundleIdentifier = nil
             }
-            guard isPanelVisible, let bundleIdentifier = record.sourceApplicationBundleIdentifier else { return }
+            guard isPanelVisible, let bundleIdentifier = source.applicationBundleIdentifier else { return }
             // 内存里已有就不必再走一趟 actor。
             guard SourceApplicationIconCache.cachedIcon(for: bundleIdentifier) == nil else { return }
             let image = await SourceApplicationIconCache.shared.icon(for: bundleIdentifier)
@@ -317,5 +334,12 @@ struct SourceApplicationBadge: View {
                 loadedBundleIdentifier = nil
             }
         }
+    }
+}
+
+extension ClipboardSource {
+    /// 截图、取色这类由 PastePlus 自己产生的内容。
+    static var pastePlus: ClipboardSource {
+        ClipboardSource(applicationName: "PastePlus", applicationBundleIdentifier: Bundle.main.bundleIdentifier)
     }
 }

@@ -9,6 +9,7 @@ public enum SettingsGuidanceSection: String, Codable, CaseIterable, Hashable, Se
     case history
     case screenshot
     case recording
+    case sync
     case agents
     case permissions
     case support
@@ -41,6 +42,7 @@ public enum FeatureBadgeCatalog {
     public static let screenshotPanelShortcuts = "screenshot_panel_shortcuts"
     public static let imageExportFormat = "image_export_format"
     public static let recordingUnlimitedMP4 = "recording_unlimited_mp4"
+    public static let deviceSync = "device_sync"
 
     public static let all: [FeatureBadgeDescriptor] = [
         FeatureBadgeDescriptor(
@@ -72,6 +74,12 @@ public enum FeatureBadgeCatalog {
             section: .recording,
             isAdvanced: false,
             introducedVersion: "0.21.1"
+        ),
+        FeatureBadgeDescriptor(
+            id: deviceSync,
+            section: .sync,
+            isAdvanced: false,
+            introducedVersion: "0.28.0"
         )
     ]
 

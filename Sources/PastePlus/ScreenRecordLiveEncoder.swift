@@ -95,10 +95,6 @@ final class ScreenRecordLiveEncoder: @unchecked Sendable {
     private var framesWritten = 0
     private let appendGate = BoundedWorkGate(capacity: 2)
 
-    var writtenFrameCount: Int {
-        queue.sync { framesWritten }
-    }
-
     func start(
         width: Int,
         height: Int,

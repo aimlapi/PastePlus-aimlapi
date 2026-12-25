@@ -547,6 +547,8 @@ public sealed record AppSettings
     public Presentation.ClotheslineRailSoftnessMap ClotheslineRailSoftness { get; init; } = Presentation.ClotheslineRailSoftnessMap.Empty;
     /// <summary>操作音效反馈配置（默认关闭，与 macOS soundFeedback JSON 对齐）。</summary>
     public SoundFeedbackSettings SoundFeedback { get; init; } = SoundFeedbackSettings.Default;
+    /// <summary>跨设备同步的开关（与 macOS sync JSON 对齐）；没有加入同步空间时不起作用。</summary>
+    public SyncSettings Sync { get; init; } = SyncSettings.Default;
 
     /// <summary>当前主题形态下的配色选择。</summary>
     public ThemeColorSelection ThemeColorSelection => (ThemePalettes ?? ThemePaletteMap.Empty).Get(ThemeStyle);

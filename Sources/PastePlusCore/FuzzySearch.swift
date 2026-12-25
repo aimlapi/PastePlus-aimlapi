@@ -59,12 +59,12 @@ public enum FuzzySearch {
         let matchedIDs = Set(matchedRecords.map(\.id))
         let sourceMatches = records.filter { record in
             !matchedIDs.contains(record.id)
-                && matchesSourceApplication(normalizedQuery, name: record.sourceApplicationName)
+                && matchesSourceApplication(normalizedQuery, name: record.source.label)
         }
         return rankedRecords.flatMap { $0 } + sourceMatches
     }
 
-    /// 来源应用名是否包含关键词；`normalizedQuery` 需先经过 `normalize`。
+    /// 来源（应用名，或者「设备名 · 应用名」）是否包含关键词；`normalizedQuery` 需先经过 `normalize`。
     /// 应用名用连续包含匹配，避免子序列匹配把无关应用的记录全部带出来。
     public static func matchesSourceApplication(_ normalizedQuery: String, name: String?) -> Bool {
         guard !normalizedQuery.isEmpty, let name, !name.isEmpty else { return false }

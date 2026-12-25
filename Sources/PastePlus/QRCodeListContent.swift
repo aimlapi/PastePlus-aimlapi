@@ -97,7 +97,7 @@ struct QRCodeListContent: View {
                 showFeedback(.fileMissing)
                 return
             }
-            if ClipboardCoordinator.shared.writePNG(data, policy: .ignore) {
+            if ClipboardCoordinator.shared.writePNG(data, policy: .share) {
                 showFeedback(.qrCopied)
             } else {
                 showFeedback(.persistenceFailed)

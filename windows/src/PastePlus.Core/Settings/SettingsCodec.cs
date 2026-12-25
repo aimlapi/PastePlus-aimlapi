@@ -145,6 +145,7 @@ public static class SettingsCodec
             PanelBackdrop = Presentation.PanelBackdropCodec.Decode(root[Presentation.PanelBackdropCodec.JsonKey]),
             ClotheslineRailSoftness = Presentation.ClotheslineRailSoftnessCodec.DecodeFrom(root),
             SoundFeedback = SoundFeedbackCodec.Decode(root[SoundFeedbackCodec.JsonKey]),
+            Sync = DecodeSync(root["sync"] as JsonObject),
             Language = Localization.AppLocalization.Decode(ReadString(root, "language")),
             HistoryPanelStyle = DecodePanelStyle(ReadString(root, "historyPanelStyle")) ?? defaults.HistoryPanelStyle,
             HistoryPanelPlacement = ReadString(root, "historyPanelPlacement") == "top" ? HistoryPanelPlacement.Top : HistoryPanelPlacement.Bottom,
@@ -261,6 +262,7 @@ public static class SettingsCodec
         root[Presentation.PanelBackdropCodec.JsonKey] = Presentation.PanelBackdropCodec.Encode(settings.PanelBackdrop);
         Presentation.ClotheslineRailSoftnessCodec.WriteTo(root, settings.ClotheslineRailSoftness);
         root[SoundFeedbackCodec.JsonKey] = SoundFeedbackCodec.Encode(settings.SoundFeedback, root[SoundFeedbackCodec.JsonKey] as JsonObject);
+        EncodeSync(root, settings.Sync);
         root["language"] = Localization.AppLocalization.Encode(settings.Language);
         root["historyPanelStyle"] = settings.HistoryPanelStyle switch
         {
@@ -290,20 +292,28 @@ public static class SettingsCodec
         root["hasAcceptedRemoteAgentPrivacyNotice"] = settings.HasAcceptedRemoteAgentPrivacyNotice;
         root["todoPanelPlacement"] = settings.TodoPanelOnLeft ? "left" : "right";
         root.Remove("showHistoryInspector");
-        root["quickActions"] = new JsonArray(settings.QuickActions.Select(binding => (JsonNode)new JsonObject
+        root["quickActions"] = new JsonArray(settings.QuickActions.Select(binding => (JsonNode)EncodeQuickAction(binding)).ToArray());
+        EncodeGuidance(root, settings.Guidance);
+        return JsonSerializer.SerializeToUtf8Bytes(root, SettingsJsonContext.Default.JsonObject);
+    }
+
+    private static JsonObject EncodeQuickAction(QuickActionBinding binding)
+    {
+        var node = new JsonObject
         {
             ["id"] = binding.Id.ToString("D").ToUpperInvariant(),
             ["action"] = binding.Action switch
             {
                 QuickAction.SendToPreferredAgent => "sendToPreferredAgent",
+                QuickAction.SendToDevice => "sendToDevice",
                 _ => binding.Action.ToString().ToLowerInvariant(),
             },
             ["source"] = binding.Source.ToString().ToLowerInvariant(),
             ["position"] = Math.Clamp(binding.Position, 1, 5),
             ["hotKey"] = EncodeHotKey(binding.HotKey),
-        }).ToArray());
-        EncodeGuidance(root, settings.Guidance);
-        return JsonSerializer.SerializeToUtf8Bytes(root, SettingsJsonContext.Default.JsonObject);
+        };
+        if (binding.DeviceId is { } device) node["deviceID"] = device;
+        return node;
     }
 
     private static SettingsGuidance DecodeGuidance(JsonObject? node)
@@ -349,7 +359,7 @@ public static class SettingsCodec
             var position = ReadInt(node, "position");
             var action = ReadString(node, "action");
             var source = ReadString(node, "source");
-            if (position is not (>= 1 and <= 5) || action is not ("paste" or "download" or "pin" or "sendToPreferredAgent" or "sendtopreferredagent") ||
+            if (position is not (>= 1 and <= 5) || action is not ("paste" or "download" or "pin" or "sendToPreferredAgent" or "sendtopreferredagent" or "sendToDevice") ||
                 source is not ("all" or "text" or "image" or "favorites")) continue;
             bindings.Add(new QuickActionBinding
             {
@@ -360,6 +370,7 @@ public static class SettingsCodec
                     "download" => QuickAction.Download,
                     "pin" => QuickAction.Pin,
                     "sendToPreferredAgent" or "sendtopreferredagent" => QuickAction.SendToPreferredAgent,
+                    "sendToDevice" => QuickAction.SendToDevice,
                     _ => QuickAction.Paste,
                 },
                 Source = source switch
@@ -370,6 +381,7 @@ public static class SettingsCodec
                     _ => QuickActionSource.All,
                 },
                 HotKey = DecodeHotKey(node["hotKey"] as JsonObject) ?? HotKey.Unset,
+                DeviceId = ReadString(node, "deviceID"),
             });
         }
         return bindings.Count == 0 ? Array.Empty<QuickActionBinding>() : bindings;
@@ -826,6 +838,28 @@ public static class SettingsCodec
         node["order"] = new JsonArray(tabs.Order.Select(tab => (JsonNode)JsonValue.Create(tab.RawValue())!).ToArray());
         node["hidden"] = new JsonArray(tabs.Hidden.Select(tab => (JsonNode)JsonValue.Create(tab.RawValue())!).ToArray());
         if (root["historyTabs"] is not JsonObject) root["historyTabs"] = node;
+    }
+
+    private static SyncSettings DecodeSync(JsonObject? node)
+    {
+        var defaults = SyncSettings.Default;
+        return node is null ? defaults : new SyncSettings
+        {
+            IsEnabled = ReadBool(node, "isEnabled") ?? defaults.IsEnabled,
+            SendsClipboard = ReadBool(node, "sendsClipboard") ?? defaults.SendsClipboard,
+            ReceivesClipboard = ReadBool(node, "receivesClipboard") ?? defaults.ReceivesClipboard,
+            AutomaticLimitMB = SyncSettings.ClampLimit(ReadInt(node, "automaticLimitMB") ?? defaults.AutomaticLimitMB),
+        };
+    }
+
+    private static void EncodeSync(JsonObject root, SyncSettings sync)
+    {
+        var node = root["sync"] as JsonObject ?? new JsonObject();
+        node["isEnabled"] = sync.IsEnabled;
+        node["sendsClipboard"] = sync.SendsClipboard;
+        node["receivesClipboard"] = sync.ReceivesClipboard;
+        node["automaticLimitMB"] = SyncSettings.ClampLimit(sync.AutomaticLimitMB);
+        if (root["sync"] is not JsonObject) root["sync"] = node;
     }
 
     private static bool? ReadBool(JsonObject node, string key) =>

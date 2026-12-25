@@ -65,6 +65,7 @@ public sealed partial class HistoryWindow : Window
     private readonly Action<IReadOnlyList<ClipboardRecord>, PasteQueueOrder>? _enqueuePasteQueue;
     private readonly Func<Task>? _pasteNextFromQueue;
     private readonly Func<bool>? _hasActivePasteQueue;
+    private readonly SyncController? _sync;
     private readonly EventHandler _foregroundChanged;
     private bool _trackingTarget;
     private readonly Grid _root = new();
@@ -76,9 +77,11 @@ public sealed partial class HistoryWindow : Window
     private readonly Dictionary<Guid, HistoryCard> _cardCache = [];
     private int _loadedRecordCount;
     private long _cardStamp;
-    /// <summary>当前卡片对应的查询和历史版本；两者都没变时重开面板不必重新查询、重建卡片。</summary>
+    /// <summary>当前卡片对应的查询和数据版本；两者都没变时重开面板不必重新查询、重建卡片。</summary>
     private HistoryQuery? _renderedQuery;
-    private long _renderedVersion = -1;
+    private (long History, long Incoming)? _renderedVersion;
+    /// <summary>把正在接收的内容插进一页页读出来的记录里。</summary>
+    private HistoryTimeline _timeline = null!;
     private MenuFlyout? _activeContextMenu;
     private bool _contextMenuOpen;
     private bool _pendingReload;
@@ -113,8 +116,10 @@ public sealed partial class HistoryWindow : Window
     private bool _idleReclaimed;
     private bool _destroying;
     private readonly EventHandler _historyChanged;
+    private readonly EventHandler _incomingProgressed;
+    private readonly EventHandler _devicesChanged;
 
-    public HistoryWindow(
+    internal HistoryWindow(
         HistoryService history,
         SettingsService settings,
         IPasteTarget pasteTarget,
@@ -128,7 +133,9 @@ public sealed partial class HistoryWindow : Window
         WindowsClipboard? clipboard = null,
         Action<IReadOnlyList<ClipboardRecord>, PasteQueueOrder>? enqueuePasteQueue = null,
         Func<Task>? pasteNextFromQueue = null,
-        Func<bool>? hasActivePasteQueue = null)
+        Func<bool>? hasActivePasteQueue = null,
+        SyncController? sync = null,
+        DeviceBar? deviceBar = null)
     {
         _history = history;
         _settings = settings;
@@ -143,6 +150,9 @@ public sealed partial class HistoryWindow : Window
         _enqueuePasteQueue = enqueuePasteQueue;
         _pasteNextFromQueue = pasteNextFromQueue;
         _hasActivePasteQueue = hasActivePasteQueue;
+        _sync = sync;
+        _deviceBar = deviceBar;
+        _drag = new RecordDrag(history, deviceBar, this);
         Style = style;
         _clothesline = style == HistoryPanelStyle.Clothesline;
         _selectedTab = _settings.Current.HistoryTabs.ResolveTab(_lastHistoryTab?.Invoke());
@@ -157,6 +167,7 @@ public sealed partial class HistoryWindow : Window
 
         // PreviewKeyDown 先于输入框处理按键，这样焦点在搜索框里时方向键、回车也能操作卡片。
         _root.PreviewKeyDown += OnPreviewKeyDown;
+        RecordDragSource.Calm(_root, () => _drag.IsActive);
         Content = _root;
         BuildChrome();
 
@@ -165,6 +176,23 @@ public sealed partial class HistoryWindow : Window
             if (!_destroying && AppWindow.IsVisible && !_hiding) Reload(keepSelection: true, preserveScroll: _clothesline);
         });
         _history.Changed += _historyChanged;
+        _incomingProgressed = (_, _) =>
+        {
+            if (!IsPanelVisible) return;
+            foreach (var card in _items.OfType<IncomingCard>()) card.Refresh();
+        };
+        _devicesChanged = (_, _) =>
+        {
+            if (!IsPanelVisible) return;
+            foreach (var item in _items) item.RefreshTime(DateTimeOffset.Now);
+        };
+        if (_sync is not null)
+        {
+            _sync.IncomingChanged += _historyChanged;
+            _sync.IncomingProgressed += _incomingProgressed;
+            _sync.DevicesChanged += _devicesChanged;
+            _sync.Outgoing.Changed += OnDeliveryChanged;
+        }
 
         ConfigureWindow();
     }
@@ -223,6 +251,13 @@ public sealed partial class HistoryWindow : Window
     {
         _destroying = true;
         _history.Changed -= _historyChanged;
+        if (_sync is not null)
+        {
+            _sync.IncomingChanged -= _historyChanged;
+            _sync.IncomingProgressed -= _incomingProgressed;
+            _sync.DevicesChanged -= _devicesChanged;
+            _sync.Outgoing.Changed -= OnDeliveryChanged;
+        }
         if (_closing is not null) AppWindow.Closing -= _closing;
         if (_activated is not null) Activated -= _activated;
         CloseActiveMenus();
@@ -295,9 +330,10 @@ public sealed partial class HistoryWindow : Window
         {
             // 用户点穿面板进了下层应用：它就是之后的粘贴目标。焦点切换完成后再读前台窗口。
             DispatcherQueue.TryEnqueue(RememberExternalTarget);
-            // 拖拽中、或点在面板范围内（透明区域点穿）都不收起，与 mac 版一致。
-            if (IsDragging || CursorInsideFrame()) return;
+            // 点在面板范围内（透明区域点穿）不收起，与 mac 版一致。
+            if (CursorInsideFrame()) return;
         }
+        if (IsDragging || Environment.TickCount64 < _holdOpenUntil) return;
         if (_settings.Current.AutoHidePanels) Hide();
     }
 
@@ -328,7 +364,7 @@ public sealed partial class HistoryWindow : Window
         if (AppWindow.IsVisible) _idleReclaimed = false;
         _folderGrid?.ClosePopup(refocusParent: false);
         ClearCardCache();
-        _renderedVersion = -1;
+        _renderedVersion = null;
         BuildChrome();
         if (AppWindow.IsVisible)
         {
@@ -401,13 +437,17 @@ public sealed partial class HistoryWindow : Window
         if (!wasVisible)
         {
             _slide.Run(HiddenPosition, new PointInt32(_frame.X, _frame.Y), SlideIn);
+            if (_deviceBar is not null) DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, _deviceBar.Prepare);
         }
         if (started.ElapsedMilliseconds > 100) Log.Info($"历史面板呼出耗时 {started.ElapsedMilliseconds} ms");
     }
 
-    /// <summary>显示的卡片正是这个查询在当前历史版本下的结果（加载更多的页也算在内）。</summary>
+    /// <summary>复制记录和正在接收的内容，任何一样变了都要重新列。</summary>
+    private (long History, long Incoming) DataVersion => (_history.Version, _sync?.IncomingVersion ?? 0);
+
+    /// <summary>显示的卡片正是这个查询在当前数据版本下的结果（加载更多的页也算在内）。</summary>
     private bool IsRendered(HistoryQuery query) =>
-        _renderedQuery is { } rendered && _renderedVersion == _history.Version
+        _renderedQuery is { } rendered && _renderedVersion == DataVersion
         && _renderedCollectingGroupId == _history.CollectingGroupId
         && rendered.Text == query.Text && rendered.Filter == query.Filter
         && rendered.FavoritesOnly == query.FavoritesOnly && rendered.ExcludingFolderMembers == query.ExcludingFolderMembers;
@@ -516,7 +556,7 @@ public sealed partial class HistoryWindow : Window
         _groupColorById.Clear();
         _membership = [];
         ClearCardCache();
-        _renderedVersion = -1;
+        _renderedVersion = null;
         _renderedCollectingGroupId = null;
         _scroller.ChangeView(0, null, null, disableAnimation: true);
 
@@ -533,6 +573,7 @@ public sealed partial class HistoryWindow : Window
         _pendingReload = false;
         _pendingKeepSelection = false;
         _pendingPreserveScroll = false;
+        _deviceBar?.HostDidHide(this);
         ResetDragState();
         EndIntro();
         _searchDelay.Stop();
@@ -548,7 +589,7 @@ public sealed partial class HistoryWindow : Window
             AppWindow.Hide();
             if (!_destroying && !AppWindow.IsVisible)
             {
-                if (_clothesline && _renderedVersion != _history.Version)
+                if (_clothesline && _renderedVersion != DataVersion)
                 {
                     RefreshClotheslineAfterDismiss();
                 }
@@ -563,6 +604,7 @@ public sealed partial class HistoryWindow : Window
         _pendingReload = false;
         _pendingKeepSelection = false;
         _pendingPreserveScroll = false;
+        _deviceBar?.HostDidHide(this);
         ResetDragState();
         EndIntro();
         _searchDelay.Stop();
@@ -623,6 +665,7 @@ public sealed partial class HistoryWindow : Window
     private void BuildChrome()
     {
         var text = _root.Children.Count > 0 ? _search.Text : ""; // 第一次构建时还没有搜索框
+        _deviceBar?.HostDidHide(this);
         ResetDragState();
         ++_reloadGeneration;
         _pendingScrollOffset = null;
@@ -719,8 +762,8 @@ public sealed partial class HistoryWindow : Window
 
         _multiSelectHeader = BuildMultiSelectHeader(compact: false);
         _multiSelectHeader.Visibility = Visibility.Collapsed;
-        host.Children.Add(_standardHeader);
-        host.Children.Add(_multiSelectHeader);
+        _toolbarContent = new Grid { Children = { _standardHeader, _multiSelectHeader } };
+        host.Children.Add(_toolbarContent);
         return host;
     }
 
@@ -806,6 +849,7 @@ public sealed partial class HistoryWindow : Window
         _search = new TextBox
         {
             PlaceholderText = L("搜索全部复制记录", "Search clipboard history"),
+            AllowDrop = false, // 拖着自己的卡片经过时不要当成输入
             FontSize = 13,
             BorderThickness = new Thickness(0),
             Padding = new Thickness(0, 4, 0, 4),
@@ -1145,7 +1189,7 @@ public sealed partial class HistoryWindow : Window
         var cancellation = _query = new CancellationTokenSource();
         var token = cancellation.Token;
         // 先读版本再查询：查询期间又有变化时，版本对不上，下次还会重新查。
-        var version = _history.Version;
+        var version = DataVersion;
         try
         {
             var data = await Task.Run(() => (
@@ -1173,7 +1217,7 @@ public sealed partial class HistoryWindow : Window
             var currentOffset = _pendingScrollOffset ?? _scroller.HorizontalOffset;
             var savedOffset = preserveScroll ? currentOffset : 0;
             var effectiveKeepSelection = keepSelection
-                && (!_clothesline || ClotheslineReopenPolicy.ShouldKeepSelection(_selected, currentOffset));
+                && (!_clothesline || ClotheslineReopenPolicy.ShouldKeepSelection(SelectedRank, currentOffset));
             var previous = effectiveKeepSelection ? SelectedItem?.Id : null;
             var gen = ++_reloadGeneration;
             if (_selected >= 0 && _selected < _items.Count) SetCardSelected(_selected, false);
@@ -1189,7 +1233,8 @@ public sealed partial class HistoryWindow : Window
             {
                 AppendGroups(FavoriteFolderPresentation.FilterGroups(_groups, query.Text));
             }
-            AppendCards(page.Records);
+            _timeline = new HistoryTimeline(query, _sync?.Incoming.Select(transfer => transfer.Item) ?? []);
+            AppendCards(_timeline.Append(page));
             TrimCardCache();
             _renderedQuery = query;
             _renderedVersion = version;
@@ -1286,7 +1331,7 @@ public sealed partial class HistoryWindow : Window
             var currentOffset = _pendingScrollOffset ?? _scroller.HorizontalOffset;
             var savedOffset = preserveScroll ? currentOffset : 0;
             var effectiveKeepSelection = keepSelection
-                && (!_clothesline || ClotheslineReopenPolicy.ShouldKeepSelection(_selected, currentOffset));
+                && (!_clothesline || ClotheslineReopenPolicy.ShouldKeepSelection(SelectedRank, currentOffset));
             var previous = effectiveKeepSelection ? SelectedItem?.Id : null;
             var gen = ++_reloadGeneration;
             if (_selected >= 0 && _selected < _items.Count) SetCardSelected(_selected, false);
@@ -1410,7 +1455,7 @@ public sealed partial class HistoryWindow : Window
             var query = CurrentQuery(offset: _loadedRecordCount);
             var page = await Task.Run(() => _history.Query(query));
             if (_destroying || _idleReclaimed || !AppWindow.IsVisible || _hiding || query != CurrentQuery(offset: _loadedRecordCount)) return;
-            AppendCards(page.Records);
+            AppendCards(_timeline.Append(page));
             _hasMore = page.HasMore;
             UpdateToolbarActionStates();
         }
@@ -1452,11 +1497,17 @@ public sealed partial class HistoryWindow : Window
         }
     }
 
-    private void AppendCards(IEnumerable<ClipboardRecord> records)
+    private void AppendCards(IEnumerable<HistoryEntry> entries)
     {
         var now = DateTimeOffset.Now;
-        foreach (var record in records)
+        foreach (var entry in entries)
         {
+            if (entry.Record is not { } record)
+            {
+                // 找不到时是刚好传完，马上会再列一遍。
+                if (_sync?.Incoming.FirstOrDefault(transfer => transfer.Item == entry.Incoming) is { } transfer) AppendIncoming(transfer, now);
+                continue;
+            }
             _loadedRecordCount++;
             var card = CardFor(record, now);
             card.SetGroupColors(ColorIndexesFor(record.Id));
@@ -1475,6 +1526,21 @@ public sealed partial class HistoryWindow : Window
         }
     }
 
+    private void AppendIncoming(IncomingTransfer transfer, DateTimeOffset now)
+    {
+        var card = new IncomingCard(transfer, now, _palette, _sync, hanging: _clothesline);
+        card.Element.Tapped += (_, e) =>
+        {
+            e.Handled = true;
+            EndIntro();
+            var title = transfer.Item.Title;
+            ShowBanner(L($"「{title}」还没传完，传完后就能粘贴", $"\"{title}\" is still arriving. You can paste it once it's done."), Icons.Lock, _palette.TextMuted);
+        };
+        card.Element.ContextRequested += (_, args) => ShowCardContextMenu(card.Element, card, args);
+        _items.Add(card);
+        _list.Children.Add(_clothesline ? SlotFor(card).Element : card.Element);
+    }
+
     /// <summary>同一条记录（内容、收藏、时间都没变）复用已有卡片，只刷新相对时间；否则新建。</summary>
     private HistoryCard CardFor(ClipboardRecord record, DateTimeOffset now)
     {
@@ -1485,7 +1551,7 @@ public sealed partial class HistoryWindow : Window
         else
         {
             if (card is not null && _slotCache.Remove(record.Id, out var oldSlot)) oldSlot.Dispose();
-            card = new HistoryCard(record, _history.ImageFilePath(record), now, _palette, hanging: _clothesline, scale: _scale);
+            card = new HistoryCard(record, _history.ImageFilePath(record), now, _palette, _sync, hanging: _clothesline, scale: _scale);
             var created = card;
             card.Element.Tapped += (_, e) =>
             {
@@ -1500,6 +1566,7 @@ public sealed partial class HistoryWindow : Window
                 if (!_isMultiSelecting) await PasteSelectedAsync(stripFormatting: shift);
             };
             card.Element.ContextRequested += (_, args) => ShowCardContextMenu(created.Element, created, args);
+            AttachDrag(card);
             _cardCache[record.Id] = card;
         }
         card.LastUsed = ++_cardStamp;
@@ -1554,17 +1621,20 @@ public sealed partial class HistoryWindow : Window
     private void ShowCardContextMenu(FrameworkElement element, IPanelCard card, ContextRequestedEventArgs args)
     {
         args.Handled = true;
-        if (_destroying || _isMultiSelecting) return;
+        if (_destroying) return;
         var index = _items.IndexOf(card);
         if (index < 0) return;
-        Select(index);
+        // 多选时，在勾选的卡片上点右键可以把它们一起发走。
+        var sending = _isMultiSelecting && card is HistoryCard && _multiSelectedRecords.ContainsKey(card.Id) ? DeviceMenu.Entries(_deviceBar, MultiSelectedInOrder, this, () => ExitMultiSelect()) : [];
+        if (_isMultiSelecting && sending.Count == 0) return;
+        if (!_isMultiSelecting && card is not IncomingCard) Select(index);
 
         _activeContextMenu?.Hide();
         // 晾衣架窗口只有横杆区接收鼠标、也只绘制这一块，菜单要用独立的弹出窗口，才不会被裁掉。
         var menu = new MenuFlyout { ShouldConstrainToRootBounds = false };
         if (card is HistoryCard hc)
         {
-            foreach (var item in ContextMenuItems(hc)) menu.Items.Add(item);
+            foreach (var item in _isMultiSelecting ? sending : ContextMenuItems(hc)) menu.Items.Add(item);
         }
         else if (card is GroupCard gc)
         {
@@ -1614,6 +1684,10 @@ public sealed partial class HistoryWindow : Window
             var delete = MenuItem(L("删除", "Delete"), Icons.Delete, () => DeleteQrAsync(qc));
             delete.Foreground = Palette.Brush(_palette.Danger);
             menu.Items.Add(delete);
+        }
+        else if (card is IncomingCard incoming)
+        {
+            menu.Items.Add(MenuItem(L("取消接收", "Stop Receiving"), Icons.Close, () => _sync?.CancelTransfer(incoming.Transfer)));
         }
         menu.Opening += (_, _) =>
         {
@@ -1741,6 +1815,7 @@ public sealed partial class HistoryWindow : Window
                 items.Add(sendAiSub);
             }
         }
+        foreach (var item in DeviceMenu.Entries(_deviceBar, [record], this)) items.Add(item);
         if (record.Kind == ClipboardKind.Link && Uri.TryCreate(record.UrlString, UriKind.Absolute, out var link) && link.Scheme is "http" or "https")
             items.Add(MenuItem(L("打开链接", "Open Link"), Icons.Globe, async () => await Windows.System.Launcher.LaunchUriAsync(link)));
         items.Add(new MenuFlyoutSeparator());
@@ -1771,16 +1846,30 @@ public sealed partial class HistoryWindow : Window
         return item;
     }
 
+    /// <summary>选中的是第几张能用的卡片。还没传完的选不中，不算在内。</summary>
+    private int SelectedRank => _selected - _items.Take(_selected).Count(card => card is IncomingCard);
+
+    /// <summary>离 <paramref name="index"/> 最近的一张能用的卡片，先顺着移动的方向找；一张也没有时返回 -1。</summary>
+    private int Selectable(int index)
+    {
+        if (_items.Count == 0) return -1;
+        index = Math.Clamp(index, 0, _items.Count - 1);
+        var step = index < _selected ? -1 : 1;
+        for (var next = index; next >= 0 && next < _items.Count; next += step) if (_items[next] is not IncomingCard) return next;
+        for (var next = index; next >= 0 && next < _items.Count; next -= step) if (_items[next] is not IncomingCard) return next;
+        return -1;
+    }
+
     private void Select(int index, bool animate = true, bool bringIntoView = true)
     {
-        if (_items.Count == 0)
+        index = Selectable(index);
+        if (_selected >= 0 && _selected < _items.Count) SetCardSelected(_selected, false);
+        _selected = index;
+        if (index < 0)
         {
-            _selected = -1;
             UpdateToolbarActionStates();
             return;
         }
-        if (_selected >= 0 && _selected < _items.Count) SetCardSelected(_selected, false);
-        _selected = Math.Clamp(index, 0, _items.Count - 1);
         SetCardSelected(_selected, true);
         if (bringIntoView)
         {
@@ -1862,7 +1951,7 @@ public sealed partial class HistoryWindow : Window
                 }
                 return;
             case VirtualKey.Escape:
-                if (IsDragging) break;
+                if (IsDragging || DragStarter.TakesEscape) break;
                 if (_folderGrid?.IsOpen == true) _folderGrid.ClosePopup();
                 else if (_isMultiSelecting) ExitMultiSelect();
                 else if (_search.Text.Length > 0)

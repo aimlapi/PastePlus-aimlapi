@@ -7,7 +7,7 @@ using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
 
 // 在 Windows runner 上用与产品相同的 Native 层和 Native AOT 跑一遍系统编解码：二维码、文件钉图、
-// 录屏引擎（Media Foundation 写入 / 读取、自动运镜重新渲染、GIF 导出、真实抓屏 2 秒）。不以假实现代替系统组件。
+// 录屏引擎（Media Foundation 写入 / 读取、自动运镜重新渲染、GIF 导出、真实抓屏 2 秒），以及跨设备同步用到的系统接口。不以假实现代替系统组件。
 var directory = Path.Combine(Path.GetTempPath(), "PastePlus-MediaChecks-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(directory);
 Log.Initialize(Path.Combine(directory, "Logs"));
@@ -72,6 +72,8 @@ try
     var icon = await PastePlus.Native.Shell.FileThumbnails.GetAsync(textPath, 96);
     Require(icon is { Width: > 0, Height: > 0 }, $"Shell icon for a text file ({icon?.Width}x{icon?.Height})");
     Require(await PastePlus.Native.Shell.FileThumbnails.GetAsync(Path.Combine(directory, "missing.png"), 96) is null, "No thumbnail for a missing file");
+
+    await SyncChecks.RunAsync(directory, Require);
 
     // ── 录屏：Media Foundation 写入器（H.264 + AAC），上半红、下半蓝，检查没有上下颠倒 ──
     const int width = 320, height = 240, fps = 30;
@@ -170,7 +172,7 @@ try
     await RecordingExporter.ExportAsync(gifCaptured, liveGifPath, null, CancellationToken.None);
     Require(new FileInfo(liveGifPath).Length > 100, $"Live GIF export ({gifCaptured.FrameCount} frames, {new FileInfo(liveGifPath).Length} bytes)");
 
-    Console.WriteLine("MediaChecks passed: Native AOT QR, file pins, Media Foundation MP4 writer/reader, auto zoom render, GIF export and live screen recording.");
+    Console.WriteLine("MediaChecks passed: Native AOT QR, file pins, sync keys and discovery, Media Foundation MP4 writer/reader, auto zoom render, GIF export and live screen recording.");
 }
 catch (Exception error)
 {

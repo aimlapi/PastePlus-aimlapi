@@ -20,6 +20,7 @@ public static class FeatureBadgeCatalog
     public const string ScreenshotPanelShortcutsId = "screenshot_panel_shortcuts";
 
     public const string AiAssistantId = "ai_assistant";
+    public const string DeviceSyncId = "device_sync";
 
     public static readonly IReadOnlyList<FeatureBadgeInfo> All =
     [
@@ -29,6 +30,7 @@ public static class FeatureBadgeCatalog
         new(RecordingUnlimitedMp4Id, "recording", IsAdvanced: false, "0.15.1"),
         new(ScreenshotPanelShortcutsId, "shortcuts", IsAdvanced: true, "0.18.1"),
         new(AiAssistantId, "agents", IsAdvanced: false, "0.22.0"),
+        new(DeviceSyncId, "sync", IsAdvanced: false, "0.23.0"),
     ];
 
     public static readonly IReadOnlyList<string> AllIds =

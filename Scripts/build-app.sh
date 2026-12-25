@@ -59,17 +59,27 @@ if [[ "$ADHOC" == 1 && -n "$SELF_SIGNED_IDENTITY" ]]; then
 fi
 
 PRODUCT_NAME="PastePlus"
+# 体积优先的编译参数，只影响打包，不影响日常 `swift build`；主程序约小三成：
+# - `-Osize`：少展开、多复用。实测会变慢的逐像素函数在源码里用 `@_optimize(speed)` 单独保持速度优先。
+# - `-enable-single-module-llvm-emission`：整个模块合成一份机器码（默认每个源文件一份），
+#   重复片段才能跨文件合并。
+# - `-internalize-at-link`：PastePlusCore 的 public 符号只给本应用用，没用到的由链接器剔除。
+SWIFT_SIZE_ARGS=(
+    -Xswiftc -Osize
+    -Xswiftc -Xfrontend -Xswiftc -enable-single-module-llvm-emission
+    -Xswiftc -Xfrontend -Xswiftc -internalize-at-link
+)
 if [[ "$DEBUG_TOOLS" == 1 ]]; then
     APP_NAME="PastePlus Debug"
     BUNDLE_IDENTIFIER="local.pasteplus.debug"
     SCRATCH_DIR="$ROOT_DIR/.build/debug-tools"
-    SWIFT_BUILD_ARGS=(-c release --scratch-path "$SCRATCH_DIR" -Xswiftc -DPASTEPLUS_DEBUG_TOOLS)
+    SWIFT_BUILD_ARGS=(-c release --scratch-path "$SCRATCH_DIR" "${SWIFT_SIZE_ARGS[@]}" -Xswiftc -DPASTEPLUS_DEBUG_TOOLS)
 else
     APP_NAME="PastePlus"
     BUNDLE_IDENTIFIER="local.pasteplus"
     SCRATCH_DIR="$ROOT_DIR/.build"
     # 独立 App 无需向外导出 PastePlusCore 等静态库符号，收敛导出表（约省 252 KB 未压缩 / 116 KB 压缩）。
-    SWIFT_BUILD_ARGS=(-c release -Xlinker -exported_symbol -Xlinker _main)
+    SWIFT_BUILD_ARGS=(-c release "${SWIFT_SIZE_ARGS[@]}" -Xlinker -exported_symbol -Xlinker _main)
 fi
 # 透传额外的 SwiftPM 参数，用于构建 universal 包
 # （`.github/workflows/macos-universal.yml` 传 `--arch arm64 --arch x86_64`）。
@@ -304,6 +314,12 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
     <string>PastePlus needs Screen Recording permission to capture your screen for screenshots, annotations, and screen recording.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>PastePlus needs Microphone permission to record your voice alongside screen recordings.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>PastePlus uses the local network to find your other devices and sync the clipboard directly with them.</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_pasteplus-sync._tcp</string>
+    </array>
 $UPDATE_PLIST_KEYS
 </dict>
 </plist>

@@ -98,7 +98,7 @@ private struct AgentSettingsSectionView: View {
 
     /// 将本机已安装的 AI 目标排在前面，方便用户直接选择。
     private var orderedAgents: [AgentDescriptor] {
-        mergedAgents.sorted { lhs, rhs in
+        mergedAgents.stableSorted { lhs, rhs in
             let lInstalled = installedAgentIDs.contains(lhs.id)
             let rInstalled = installedAgentIDs.contains(rhs.id)
             if lInstalled != rInstalled {
@@ -158,7 +158,7 @@ private struct AgentSettingsSectionView: View {
 
     // MARK: - Beta Notice
 
-    private var betaNoticeBanner: some View {
+    private dynamic var betaNoticeBanner: ViewPart<some View> { ViewPart {
         HStack(alignment: .top, spacing: 10) {
             Image(appSymbol: "sparkles", pointSize: 13)
                 .foregroundStyle(PanelDesign.accent)
@@ -185,11 +185,11 @@ private struct AgentSettingsSectionView: View {
                 calibrationColor: PanelDesign.accentSecondary
             )
         )
-    }
+    } }
 
     // MARK: - 0. Unified Local AI Engine
 
-    private var unifiedEngineGroup: some View {
+    private dynamic var unifiedEngineGroup: ViewPart<some View> { ViewPart {
         SettingsGroup(
             title: L("AI 引擎", "AI Engine"),
             help: L(
@@ -297,7 +297,7 @@ private struct AgentSettingsSectionView: View {
                 ))
             }
         }
-    }
+    } }
 
     private func cliModelRow(descriptor: AgentDescriptor, preference: LocalAgentCLIPreference) -> some View {
         SettingsRow(
@@ -366,7 +366,7 @@ private struct AgentSettingsSectionView: View {
 
     // MARK: - 1. Outbound Delivery Group
 
-    private var outboundGroup: some View {
+    private dynamic var outboundGroup: ViewPart<some View> { ViewPart {
         SettingsGroup(
             title: L("外发到 AI 应用", "Send to AI Apps"),
             help: L("从历史卡片、贴图或快捷规则一键发送到桌面 AI 应用或 CLI。", "Send items from history, pins, or quick actions to desktop AI apps or CLIs.")
@@ -406,11 +406,11 @@ private struct AgentSettingsSectionView: View {
                 .settingsMenuPicker(width: 120)
             }
         }
-    }
+    } }
 
     // MARK: - 2. Local Model Services Group
 
-    private var endpointsGroup: some View {
+    private dynamic var endpointsGroup: ViewPart<some View> { ViewPart {
         SettingsGroup(
             title: L("本地大模型服务", "Local Model Services"),
             help: L("连接本机 Ollama / LM Studio 或兼容 API，供截图 AI 与翻译使用。API Key 保存在钥匙串。", "Connect local Ollama / LM Studio or compatible APIs for AI Assistant and translation. API keys stay in Keychain.")
@@ -655,11 +655,11 @@ private struct AgentSettingsSectionView: View {
                 .padding(.vertical, 12)
             }
         }
-    }
+    } }
 
     // MARK: - 3. Advanced: Custom Agents Group
 
-    private var customAgentsGroup: some View {
+    private dynamic var customAgentsGroup: ViewPart<some View> { ViewPart {
         SettingsGroup(
             title: L("自定义目标", "Custom Targets"),
             help: L("添加内置列表以外的桌面 AI 应用或 CLI。", "Add desktop AI apps or CLIs not in the built-in list.")
@@ -759,11 +759,11 @@ private struct AgentSettingsSectionView: View {
                 }
             }
         }
-    }
+    } }
 
     // MARK: - 4. Advanced: CLI & MCP Group
 
-    private var cliMCPGroup: some View {
+    private dynamic var cliMCPGroup: ViewPart<some View> { ViewPart {
         SettingsGroup(
             title: L("本机 CLI 与 MCP", "Local CLI & MCP"),
             help: L("默认关闭。开启后本机编码 Agent 可经授权搜索历史或调用截图。", "Off by default. Lets local coding agents search history or capture screenshots with approval.")
@@ -860,7 +860,7 @@ private struct AgentSettingsSectionView: View {
                 }
             }
         }
-    }
+    } }
 
     @ViewBuilder
     private var cliInstallStatusBadge: some View {

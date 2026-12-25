@@ -220,6 +220,10 @@ final class DebugToolsSession {
 
     var isIsolated: Bool { DebugDataDirectory.isIsolated }
 
+    /// 代替系统剪贴板的独立剪贴板，见 `LaunchOptions.pasteboardName`。
+    static var pasteboardName: String? { DebugDataDirectory.isIsolated ? LaunchOptions.parse().pasteboardName : nil }
+    static var syncLoopbackOnly: Bool { LaunchOptions.parse().syncLoopbackOnly }
+
     var systemIntegrations: SystemIntegrations {
         SystemIntegrations(
             updates: !options.disableUpdates,

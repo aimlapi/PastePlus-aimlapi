@@ -68,6 +68,16 @@ public static class ClotheslineDropPolicy
     /// <summary>落点与起点距离小于此值视为原地松手，属于取消。</summary>
     public const double CancelDistance = 6;
 
+    /// <summary>
+    /// 这个窗口能不能粘贴进内容。桌面、任务栏和资源管理器只收文件，它们自己没收下，再粘贴也没有用，松在上面等于放弃。
+    /// </summary>
+    /// <param name="windowClass">顶层窗口的类名。</param>
+    public static bool TakesPaste(string windowClass) => !IsShell(windowClass) && windowClass is not ("CabinetWClass" or "ExploreWClass");
+
+    /// <summary>桌面、任务栏和托盘弹出层，不是用户正在用的应用。</summary>
+    public static bool IsShell(string windowClass) => windowClass is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "NotifyIconOverflowWindow"
+        or "TopLevelWindowForOverflowXamlIsland" or "Progman" or "WorkerW";
+
     /// <param name="accepted">系统给出的拖放结果非空，表示目标已原生接收。</param>
     /// <param name="dropDistance">落点与拖拽起点的距离。</param>
     /// <param name="cancelledByUser">用户按 Esc 取消：明确放弃，不应把内容塞进别的应用。</param>

@@ -4,7 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension SettingsPanelView {
-    var appearanceSettings: some View {
+    dynamic var appearanceSettings: ViewPart<some View> { ViewPart {
         let palettesCount = appState.settings.themeStyle.availablePalettes.count
 
         return VStack(alignment: .leading, spacing: 20) {
@@ -75,7 +75,7 @@ extension SettingsPanelView {
             panelBackdropSettingsGroup
                 .id("panel_backdrop")
         }
-    }
+    } }
 
     private var panelBackdropSettingsGroup: some View {
         let backdrop = appState.settings.panelBackdrop

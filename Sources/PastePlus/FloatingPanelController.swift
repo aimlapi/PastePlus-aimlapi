@@ -70,6 +70,11 @@ final class FloatingPanelController: NSObject {
         panel.isVisible && !isAnimatingHide
     }
 
+    /// 用户正在这个窗口里操作；被别的窗口挡住，或上面开着弹窗时为 false。
+    var isKeyWindow: Bool {
+        panel.isKeyWindow
+    }
+
     var currentFrame: NSRect {
         panel.frame
     }

@@ -8,6 +8,7 @@ enum AppPaths {
     static var qrCodesDirectory: URL { supportDirectory.appendingPathComponent("QRCodes", isDirectory: true) }
     static var screenshotSnapshotsDirectory: URL { supportDirectory.appendingPathComponent("ScreenshotSnapshots", isDirectory: true) }
     static var customBackdropDirectory: URL { supportDirectory.appendingPathComponent("custom-backdrop", isDirectory: true) }
+    static var pinsDirectory: URL { supportDirectory.appendingPathComponent("Pins", isDirectory: true) }
 }
 
 @main

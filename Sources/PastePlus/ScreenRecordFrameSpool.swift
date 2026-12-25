@@ -479,6 +479,8 @@ enum ScreenRecordGIFPixels {
     /// Builds one adaptive palette for the complete recording. Identical RGB input therefore
     /// always maps to the same index, regardless of motion elsewhere in a frame. This removes
     /// the frame-relative error diffusion that looks like moving water stains in screen GIFs.
+    /// Per-pixel hot path: bundles are built for size, so this one function stays optimized for speed.
+    @_optimize(speed)
     static func makeStablePalette(
         for frames: [ScreenRecordFrameFile],
         onProgress: @escaping @Sendable (Double) -> Void = { _ in }

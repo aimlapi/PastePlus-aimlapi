@@ -24,6 +24,17 @@ struct PastePlusCoreBehaviorTests {
             print("Clipboard source data checks passed")
             return
         }
+        if let index = CommandLine.arguments.firstIndex(of: "--write-sync-vectors"), CommandLine.arguments.count > index + 2 {
+            try SyncVectors.write(noisePath: CommandLine.arguments[index + 1], to: CommandLine.arguments[index + 2])
+            return
+        }
+        if let index = CommandLine.arguments.firstIndex(of: "--sync-interop"), CommandLine.arguments.count > index + 1 {
+            try await SyncInteropTests.runAll(program: CommandLine.arguments[index + 1])
+            return
+        }
+        if CommandLine.arguments.contains("--sync-discovery") { return try await SyncEngineTests.devicesFindEachOtherOnTheLocalNetwork() }
+        try await SyncBehaviorTests.runAll()
+        if CommandLine.arguments.contains("--sync") { return }
         try urlTextIsClassifiedAsLink()
         try plainTextIsClassifiedAsText()
         try filePathsAreStoredAsFileRecords()
@@ -50,8 +61,12 @@ struct PastePlusCoreBehaviorTests {
         try historyBudgetInputValidationIsStrict()
         try sqliteIncrementalCRUDAndMigrationRollback()
         try sqliteUpdateLastUsedPromotesRecordToFront()
+        try sqliteUpdateLastUsedPreservesOrderWhenRequested()
+        try menuBarIconSettingDefaultsAndPersists()
         try historyPanelItemsMergeGroupsIntoTimeline()
         try historyPanelItemsListTodosQRCodesAndExpandedMembers()
+        historyPanelItemsHoldPlacesForUnfinishedContent()
+        try sqliteDuplicatesKeepKnownSourceAndLatestTime()
         try clipboardGroupPaletteRotatesAndNamesGroups()
         try sqliteGroupsStoreMembersAndCascade()
         try sqliteGroupedRecordsAreProtectedFromCleanup()
@@ -125,6 +140,8 @@ struct PastePlusCoreBehaviorTests {
         panelPresentationFramesFollowConfiguredEdge()
         historyFilterMapsToQueryRules()
         clotheslineDropPolicyDecidesOutcome()
+        deviceBarFitsItsPanel()
+        deviceBarFindsTheDeviceUnderThePointer()
         clotheslineDragSessionTrackerValidatesActiveSession()
         clotheslineDoubleClickIgnoresMissingClickCount()
         clotheslineRodAnchorsAlignWithCells()
@@ -212,6 +229,7 @@ struct PastePlusCoreBehaviorTests {
         localizedCoreStringsFollowResolvedLanguage()
         try soundFeedbackSettingsDefaultsCodableAndPersistence()
         soundFeedbackFallbackResolutionCooldownAndChangeDetection()
+        try syncSettingsPersistence()
         try historyTabSettingsNormalizeReorderAndNavigate()
         try historyTabSettingsPersistenceAndTodoShortcutRouting()
         try combinedSoundFeedbackAndHistoryTabsPersistence()
@@ -235,6 +253,7 @@ struct PastePlusCoreBehaviorTests {
         wave1TextTransformsAndPasteQueue()
         try ocrColumnsKeepSchemaVersionReadableByOlderBuilds()
         try plainTextPasteAndStripFormatting()
+        try openSettingsShortcutDefaultsPersistsAndResolvesConflicts()
         try await wave2AgentEcosystemAndWireProtocol()
         try wave3BackdropPrivacyStructuredOcrAndTranslation()
         wave4LongImagePagePlanner()
@@ -250,6 +269,7 @@ struct PastePlusCoreBehaviorTests {
         liveTextLinesFollowSystemTranscript()
         liveTextTilesCoverOversizedImages()
         localAgentTimingRecognitionPhase()
+        stableSortedMatchesStandardSort()
         #if PASTEPLUS_DEBUG_TOOLS
         launchOptionsParsingAndSafetyGuards()
         debugDataDirectoryPolicyProtectsProductionData()
@@ -380,6 +400,19 @@ struct PastePlusCoreBehaviorTests {
         expectTrue(try ClipboardPasteboardSnapshot.restore(snapshot, preview: png, to: pasteboard))
         expectEqual(pasteboard.data(forType: .png), png)
         expectEqual(pasteboard.data(forType: nativeType), nativeData)
+
+        // 发给另一台电脑之前把预览图放回快照，那边不需要预览也能还原。
+        let standalone = try ClipboardPasteboardSnapshot.embeddingPreview(png, in: snapshot)
+        pasteboard.clearContents()
+        expectTrue(try ClipboardPasteboardSnapshot.restore(standalone, to: pasteboard))
+        expectEqual(pasteboard.data(forType: .png), png)
+        expectEqual(pasteboard.data(forType: nativeType), nativeData)
+        // 只取其中一种格式，其余的不计入大小。
+        let nativeOnly = try ClipboardPasteboardSnapshot.capture(from: pasteboard, only: [nativeType], maximumBytes: Int64(png.count) - 1)
+        pasteboard.clearContents()
+        expectTrue(try ClipboardPasteboardSnapshot.restore(nativeOnly, to: pasteboard))
+        expectEqual(pasteboard.data(forType: nativeType), nativeData)
+        expectNil(pasteboard.data(forType: .png))
 
         let record = try ClipboardRecordFactory.record(
             from: .image(data: png, fileExtension: "png", pasteboardData: snapshot)
@@ -678,6 +711,7 @@ struct PastePlusCoreBehaviorTests {
         let snapshotURL = ClipboardImageStorage.pasteboardURL(for: imageURL)
         try snapshot.write(to: snapshotURL)
         record.imagePath = imageURL.path
+        record.createdAt = Date().addingTimeInterval(-10 * 86_400)
         let size = Int64(png.count + snapshot.count)
         expectEqual(ClipboardImageStorage.size(at: imageURL), size, "源数据文件大小统计错误")
         let limits = ClipboardHistoryLimits(retentionDays: 0)
@@ -693,14 +727,12 @@ struct PastePlusCoreBehaviorTests {
             to: pasteboard
         ))
         expectEqual(pasteboard.data(forType: NSPasteboard.PasteboardType("com.adobe.illustrator.aicb")), Data("editable layers".utf8))
-        var expired = record
-        expired.createdAt = Date().addingTimeInterval(-10 * 86_400)
         let preview = ClipboardHistoryBudget.cleanupPreview(
             records: [record],
             limits: ClipboardHistoryLimits(retentionDays: 0, maximumImageDiskBytes: size - 1)
         )
         expectEqual(preview.imageBytes, size, "JSON 清理预览未统计源数据容量")
-        _ = try store.upsertRecord(expired, limits: ClipboardHistoryLimits(retentionDays: 1))
+        _ = try store.upsertRecord(record, limits: ClipboardHistoryLimits(retentionDays: 1))
         expectFalse(FileManager.default.fileExists(atPath: imageURL.path))
         expectFalse(FileManager.default.fileExists(atPath: snapshotURL.path))
 
@@ -1081,6 +1113,42 @@ struct PastePlusCoreBehaviorTests {
         }
     }
 
+    /// 菜单栏图标开关：默认开启，关闭后能随设置持久化往返；旧配置缺字段时也默认开启。
+    private static func menuBarIconSettingDefaultsAndPersists() throws {
+        expectTrue(AppSettings().showMenuBarIcon, "menu bar icon shows by default")
+        var settings = AppSettings()
+        settings.openSettingsHotKey = HotKey(keyCode: 43, modifierFlags: 0x0018_0000)
+        settings.showMenuBarIcon = false
+        let encoded = try JSONEncoder().encode(PersistentSettings(settings: settings))
+        let decoded = try JSONDecoder().decode(PersistentSettings.self, from: encoded).domainSettings
+        expectFalse(decoded.showMenuBarIcon, "hidden menu bar icon setting round-trips")
+        let legacy = try JSONDecoder().decode(PersistentSettings.self, from: Data(#"{"schemaVersion":1}"#.utf8)).domainSettings
+        expectTrue(legacy.showMenuBarIcon, "legacy settings default to visible icon")
+        expectTrue(
+            AppSettingsChange(previous: AppSettings(), next: settings).menuBarIconChanged,
+            "toggling menu bar icon is reported as a settings change"
+        )
+        expectFalse(
+            AppSettingsChange(previous: AppSettings(), next: AppSettings()).menuBarIconChanged,
+            "unchanged menu bar icon setting reports no change"
+        )
+
+        // 没有「打开设置」快捷键时图标始终显示：读到这样的配置、快捷键被清空或被占用都会恢复。
+        let unreachable = try JSONDecoder().decode(
+            PersistentSettings.self,
+            from: Data(#"{"schemaVersion":1,"showMenuBarIcon":false}"#.utf8)
+        ).domainSettings
+        expectTrue(unreachable.showMenuBarIcon, "icon cannot stay hidden without an open-settings shortcut")
+        settings.normalizeMenuBarIcon()
+        expectFalse(settings.showMenuBarIcon, "icon stays hidden while the shortcut is assigned")
+        settings.openSettingsHotKey = .unset
+        settings.normalizeMenuBarIcon()
+        expectTrue(settings.showMenuBarIcon, "clearing the shortcut brings the icon back")
+        settings.openSettingsHotKey = HotKey(keyCode: 43, modifierFlags: 0x0018_0000)
+        settings.normalizeMenuBarIcon()
+        expectTrue(settings.showMenuBarIcon, "assigning a shortcut again does not hide the icon by itself")
+    }
+
     private static func sqliteUpdateLastUsedPromotesRecordToFront() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("PastePlus-sqlite-promote-\(UUID().uuidString)", isDirectory: true)
@@ -1117,6 +1185,53 @@ struct PastePlusCoreBehaviorTests {
         expectEqual(after.records.first?.createdAt, reusedAt, "reuse bumps createdAt")
         expectEqual(after.records.first?.lastUsedAt, reusedAt, "reuse stamps lastUsedAt")
         expectEqual(after.totalCount, 2, "reuse does not duplicate the record")
+    }
+
+    /// 开启「粘贴后保持原位」时只更新最近使用时间，不改创建时间也不挪动历史顺序。
+    private static func sqliteUpdateLastUsedPreservesOrderWhenRequested() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PastePlus-sqlite-preserve-order-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = SQLiteDatabaseStore(databaseURL: directory.appendingPathComponent("database.sqlite3"))
+        try store.open()
+        defer { store.close() }
+
+        let older = ClipboardRecord.fixture(
+            kind: .text,
+            preview: "older",
+            text: "older",
+            createdAt: .constant
+        )
+        let newer = ClipboardRecord.fixture(
+            kind: .text,
+            preview: "newer",
+            text: "newer",
+            createdAt: .constant.addingTimeInterval(1)
+        )
+        let limits = ClipboardHistoryLimits(retentionDays: 0)
+        _ = try store.upsertRecord(older, limits: limits)
+        _ = try store.upsertRecord(newer, limits: limits)
+
+        let reusedAt = Date.constant.addingTimeInterval(2)
+        try store.updateLastUsed(id: older.id, date: reusedAt, preserveOrder: true)
+
+        let page = try store.fetchHistoryPage(HistoryQuery(limit: 10))
+        expectEqual(page.records.map(\.id), [newer.id, older.id], "preserveOrder keeps original history order")
+        expectEqual(page.totalCount, 2, "preserveOrder does not duplicate the record")
+        let preserved = try store.fetchRecord(id: older.id)
+        expectEqual(preserved?.createdAt, older.createdAt, "preserveOrder keeps createdAt")
+        expectEqual(preserved?.lastUsedAt, reusedAt, "preserveOrder still stamps lastUsedAt")
+
+        // 设置默认关闭（旧行为），显式开启后能随设置持久化往返；旧配置缺少该字段时为 false。
+        expectFalse(AppSettings().keepHistoryOrderAfterPaste)
+        var settings = AppSettings()
+        settings.keepHistoryOrderAfterPaste = true
+        let encoded = try JSONEncoder().encode(PersistentSettings(settings: settings))
+        let decoded = try JSONDecoder().decode(PersistentSettings.self, from: encoded).domainSettings
+        expectTrue(decoded.keepHistoryOrderAfterPaste)
+        let legacy = try JSONDecoder().decode(PersistentSettings.self, from: Data(#"{"schemaVersion":1}"#.utf8)).domainSettings
+        expectFalse(legacy.keepHistoryOrderAfterPaste)
     }
 
     private static func sqliteIncrementalCRUDAndMigrationRollback() throws {
@@ -1639,7 +1754,8 @@ struct PastePlusCoreBehaviorTests {
         let unbound = QuickActionBinding(source: .favorites, position: 3)
         let active = QuickActionBinding(source: .favorites, position: 3, hotKey: key)
         let download = QuickActionBinding(action: .download, source: .text, position: 5)
-        let custom = AppSettings(quickActions: [unbound, active, download])
+        let send = QuickActionBinding(action: .sendToDevice, source: .image, position: 2, deviceID: "0123456789abcdef")
+        let custom = AppSettings(quickActions: [unbound, active, download, send])
         let encoded = try JSONEncoder().encode(PersistentSettings(settings: custom))
         let restored = try JSONDecoder().decode(PersistentSettings.self, from: encoded)
         expectEqual(restored.domainSettings.quickActions, custom.quickActions)
@@ -3480,6 +3596,65 @@ struct PastePlusCoreBehaviorTests {
             ),
             .cancelled
         )
+
+        // 标准面板不透明：在面板里松手是放弃，不能粘贴到被它盖住的应用里。
+        expectEqual(
+            ClotheslineDropPolicy.outcome(operationAccepted: false, dropDistance: 500, isInsidePanel: true),
+            .cancelled,
+            "在面板里松手不应粘贴到下面的应用"
+        )
+
+        // 拖放期间收不到 Esc，靠鼠标键还按着认出来。
+        expectEqual(ClotheslineDropPolicy.endReason(sawEscape: false, isButtonDown: true), .cancelledByUser, "没松手就结束了，只能是按了 Esc")
+        expectEqual(ClotheslineDropPolicy.endReason(sawEscape: true, isButtonDown: false), .cancelledByUser)
+        expectEqual(ClotheslineDropPolicy.endReason(sawEscape: false, isButtonDown: false), .rejectedByTarget)
+
+        // 桌面和程序坞粘贴不了内容。
+        expectFalse(ClotheslineDropPolicy.takesPaste(bundleIdentifier: "com.apple.finder"), "松在桌面上等于放弃")
+        expectFalse(ClotheslineDropPolicy.takesPaste(bundleIdentifier: "com.apple.dock"))
+        expectTrue(ClotheslineDropPolicy.takesPaste(bundleIdentifier: "com.apple.TextEdit"))
+        expectTrue(ClotheslineDropPolicy.takesPaste(bundleIdentifier: nil))
+        expectEqual(
+            ClotheslineDropPolicy.outcome(operationAccepted: true, dropDistance: 500, isInsidePanel: true),
+            .acceptedNatively
+        )
+    }
+
+    private static func deviceBarFitsItsPanel() {
+        let two = DeviceBarLayout.strip(ideals: [90, 160], available: 1200, chipHeight: 36)
+        expectEqual(two.chips.map(\.width), [DeviceBarLayout.minimumChipWidth, 160], "名字短的不小于最小宽度")
+        expectEqual(two.chips[1].x, two.chips[0].maxX + DeviceBarLayout.spacing)
+        expectEqual(two.width, two.chips[1].maxX + DeviceBarLayout.bleed)
+        expectEqual(two.height, 36 + 2 * DeviceBarLayout.bleed)
+
+        // 放不下时先收窄长名字，再省去排在后面的设备，不会伸到面板外面。
+        let narrow = DeviceBarLayout.strip(ideals: [120, 210, 210], available: 460, chipHeight: 36)
+        expectEqual(narrow.chips.count, 3)
+        expectEqual(narrow.chips[0].width, 120, "短名字不受影响")
+        expectTrue(narrow.width - 2 * DeviceBarLayout.bleed <= 460)
+        let crowded = DeviceBarLayout.strip(ideals: Array(repeating: 200, count: 12), available: 700, chipHeight: 36)
+        expectEqual(crowded.chips.count, 5)
+        expectTrue(crowded.width - 2 * DeviceBarLayout.bleed <= 700)
+
+        for count in 1...6 {
+            let small = DeviceBarLayout.shared(count: count, width: 320, height: 74)
+            expectEqual(small.chips.count, min(count, DeviceBarLayout.maximumSharedChips))
+            expectEqual(small.style, count > 2 ? .tiles : .shared)
+            expectTrue(abs((small.chips.last?.maxX ?? 0) - (DeviceBarLayout.bleed + 320 - DeviceBarLayout.spacing)) < 0.01, "平分整个宽度")
+            expectTrue(small.chips.allSatisfy { $0.y >= DeviceBarLayout.bleed && $0.maxY <= DeviceBarLayout.bleed + 74 })
+        }
+    }
+
+    private static func deviceBarFindsTheDeviceUnderThePointer() {
+        let layout = DeviceBarLayout.strip(ideals: [120, 120], available: 1200, chipHeight: 36)
+        let (first, second) = (layout.chips[0], layout.chips[1])
+        let middle = first.y + first.height / 2
+        expectEqual(layout.chip(at: PanelPoint(x: first.x + 4, y: middle)), 0)
+        expectEqual(layout.chip(at: PanelPoint(x: first.maxX + 1, y: middle)), 0, "两台设备之间归更近的一台")
+        expectEqual(layout.chip(at: PanelPoint(x: second.x - 1, y: middle)), 1)
+        expectEqual(layout.chip(at: PanelPoint(x: first.x + 4, y: first.maxY + DeviceBarLayout.reach - 1)), 0, "稍微偏出一点也算")
+        expectEqual(layout.chip(at: PanelPoint(x: first.x + 4, y: first.maxY + DeviceBarLayout.reach + 1)), nil)
+        expectEqual(DeviceBarLayout.shared(count: 0, width: 320, height: 74).chip(at: PanelPoint(x: 0, y: 0)), nil)
     }
 
     private static func clotheslineDragSessionTrackerValidatesActiveSession() {
@@ -7112,6 +7287,11 @@ struct PastePlusCoreBehaviorTests {
     private static func shortcutToggleHidesVisiblePanelAndShowsHiddenPanel() {
         expectEqual(PanelShortcutTogglePolicy.action(isVisible: false), .show)
         expectEqual(PanelShortcutTogglePolicy.action(isVisible: true), .hide)
+
+        // 设置窗口：没打开或被挡住时打开并带到最前，正在使用时才收起。
+        expectEqual(PanelShortcutTogglePolicy.action(isVisible: false, isInUse: false), .show)
+        expectEqual(PanelShortcutTogglePolicy.action(isVisible: true, isInUse: false), .show)
+        expectEqual(PanelShortcutTogglePolicy.action(isVisible: true, isInUse: true), .hide)
     }
 
     private static func clipboardCardsUseUniformMetrics() {
@@ -7469,28 +7649,33 @@ private extension Date {
     static let constant = Date(timeIntervalSince1970: 1_700_000_000)
 }
 
-private func expectTrue(_ value: Bool, _ message: String = "") {
+func expectTrue(_ value: Bool, _ message: String = "", file: StaticString = #fileID, line: UInt = #line) {
     guard value else {
-        fatalError(message.isEmpty ? "Expected true" : message)
+        fail(message.isEmpty ? "Expected true" : message, file: file, line: line)
     }
 }
 
-private func expectFalse(_ value: Bool, _ message: String = "") {
+func expectFalse(_ value: Bool, _ message: String = "", file: StaticString = #fileID, line: UInt = #line) {
     guard !value else {
-        fatalError(message.isEmpty ? "Expected false" : message)
+        fail(message.isEmpty ? "Expected false" : message, file: file, line: line)
     }
 }
 
-private func expectNil(_ value: Any?, _ message: String = "") {
+func expectNil(_ value: Any?, _ message: String = "", file: StaticString = #fileID, line: UInt = #line) {
     guard value == nil else {
-        fatalError(message.isEmpty ? "Expected nil, got \(String(describing: value))" : message)
+        fail(message.isEmpty ? "Expected nil, got \(String(describing: value))" : message, file: file, line: line)
     }
 }
 
-private func expectEqual<T: Equatable>(_ lhs: T, _ rhs: T, _ message: String = "") {
+func expectEqual<T: Equatable>(_ lhs: T, _ rhs: T, _ message: String = "", file: StaticString = #fileID, line: UInt = #line) {
     guard lhs == rhs else {
-        fatalError(message.isEmpty ? "Expected \(lhs) to equal \(rhs)" : message)
+        fail(message.isEmpty ? "Expected \(lhs) to equal \(rhs)" : message, file: file, line: line)
     }
+}
+
+private func fail(_ message: String, file: StaticString, line: UInt) -> Never {
+    SyncTestLog.current.dump()
+    fatalError(message, file: file, line: line)
 }
 
 // MARK: - 历史分组、待办、二维码
@@ -7564,6 +7749,85 @@ extension PastePlusCoreBehaviorTests {
         expectFalse(HistoryFilter.todos.allowsRecordSelection)
         expectTrue(HistoryFilter.favorites.showsGroupCards)
         expectFalse(HistoryFilter.all.showsGroupCards)
+    }
+
+    static func historyPanelItemsHoldPlacesForUnfinishedContent() {
+        let newest = ClipboardRecord.fixture(kind: .text, preview: "newest", createdAt: .constant.addingTimeInterval(30))
+        let oldest = ClipboardRecord.fixture(kind: .text, preview: "oldest", createdAt: .constant.addingTimeInterval(10))
+        func incoming(_ title: String, _ kind: ClipboardKind, at offset: TimeInterval) -> IncomingHistoryItem {
+            IncomingHistoryItem(
+                kind: kind, title: title, source: ClipboardSource(applicationName: "访达", device: .init(id: "a1", name: "MacBook Air")),
+                startedAt: .constant.addingTimeInterval(offset)
+            )
+        }
+        var movie = incoming("演示.mp4", .file, at: 20)
+        let picture = incoming("一张图片", .image, at: 40)
+        func ids(_ records: [ClipboardRecord], _ filter: HistoryFilter = .all, query: String = "") -> [HistoryPanelItemID] {
+            HistoryPanelItems.items(.init(filter: filter, records: records, incoming: [movie, picture], query: query)).map(\.id)
+        }
+        expectEqual(
+            ids([newest, oldest]),
+            [.incoming(picture.id), .record(newest.id), .incoming(movie.id), .record(oldest.id)],
+            "unfinished content sits where it was copied"
+        )
+        expectEqual(ids([]), [.incoming(picture.id), .incoming(movie.id)])
+        expectEqual(ids([], .image), [.incoming(picture.id)])
+        for filter in [HistoryFilter.favorites, .text, .link, .todos, .qrCodes] { expectEqual(ids([], filter), []) }
+        expectEqual(ids([oldest], query: "演示"), [.incoming(movie.id), .record(oldest.id)], "matches lead search results")
+        expectEqual(ids([], query: "air"), [.incoming(picture.id), .incoming(movie.id)], "the other device's name is searchable")
+
+        let item = HistoryPanelItem.incoming(movie)
+        expectTrue(item.isLocked)
+        expectNil(item.record)
+        expectNil(item.pasteRecord, "nothing can be pasted before it has arrived")
+
+        // 传完：记录列出来之前卡片一直占着位置，列出来之后立刻让开。
+        let finished = ClipboardRecord.fixture(id: movie.id, kind: .file, preview: "演示.mp4", createdAt: movie.startedAt)
+        movie.recordID = finished.id
+        expectEqual(ids([newest, oldest])[2], .incoming(movie.id))
+        expectEqual(ids([newest, finished, oldest]), [.incoming(picture.id), .record(newest.id), .record(finished.id), .record(oldest.id)])
+    }
+
+    private static func sqliteDuplicatesKeepKnownSourceAndLatestTime() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PastePlus-duplicate-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = SQLiteDatabaseStore(databaseURL: directory.appendingPathComponent("database.sqlite3"))
+        try store.open()
+        defer { store.close() }
+        let limits = ClipboardHistoryLimits(retentionDays: 0)
+        let air = ClipboardSource.Device(id: "a1", name: "MacBook Air")
+        func copy(source: String?, bundle: String? = nil, device: ClipboardSource.Device? = nil, after offset: TimeInterval) throws -> ClipboardRecord? {
+            var record = ClipboardRecord.fixture(kind: .text, preview: "同一份", text: "同一份", contentHash: "same", createdAt: .constant.addingTimeInterval(offset))
+            record.source = ClipboardSource(applicationName: source, applicationBundleIdentifier: bundle, device: device)
+            _ = try store.upsertRecord(record, limits: limits)
+            return try store.fetchHistoryPage(HistoryQuery(limit: 10)).records.first
+        }
+        let wechat = ClipboardSource(applicationName: "微信", applicationBundleIdentifier: "com.tencent.xinWeChat", device: air)
+        expectEqual(try copy(source: "微信", bundle: "com.tencent.xinWeChat", device: air, after: 10)?.source, wechat)
+        // 同一份内容又被别的工具写进剪贴板一次，这时在用的是 PastePlus 自己，看不出来源。
+        let unknown = try copy(source: nil, after: 20)
+        expectEqual(unknown?.source, wechat, "an unknown source must not erase a known one")
+        expectEqual(unknown?.createdAt, .constant.addingTimeInterval(20))
+        // 传完的内容按复制的时间入库。这期间又复制过同一份的话，不能把它往回挪。
+        let late = try copy(source: "备忘录", bundle: "com.apple.Notes", after: 5)
+        expectEqual(late?.createdAt, .constant.addingTimeInterval(20), "a late arrival must not move a newer copy back")
+        expectEqual(late?.source, ClipboardSource(applicationName: "备忘录", applicationBundleIdentifier: "com.apple.Notes"))
+        // 那台设备没说是哪个应用，也不能留着上一次的应用。
+        expectEqual(try copy(source: nil, device: air, after: 30)?.source, ClipboardSource(device: air), "a known source replaces the old one entirely")
+
+        func search(_ query: String) throws -> Int { try store.fetchHistoryPage(HistoryQuery(query: query, limit: 10)).records.count }
+        expectEqual(try search("macbook"), 1, "records can be found by the device they came from")
+        _ = try copy(source: "微信", device: air, after: 40)
+        expectEqual(try search("微信"), 1)
+        expectEqual(try search("macbook"), 1)
+        expectEqual(try search("air · 微"), 1, "the label shown in the tooltip is searchable")
+        let record = try store.fetchHistoryPage(HistoryQuery(limit: 1)).records[0]
+        expectEqual(FuzzySearch.filter([record], query: "macbook").count, 1)
+        let group = ClipboardGroup(name: "组", colorIndex: 0, createdAt: .constant)
+        try store.createGroup(group, recordIDs: [record.id])
+        expectEqual(try store.fetchGroups().first?.previewRecords.first?.source, record.source)
     }
 
     static func clipboardGroupPaletteRotatesAndNamesGroups() throws {
@@ -7877,6 +8141,17 @@ extension PastePlusCoreBehaviorTests {
         expectEqual(parsed.demoSeedProfile, "showcase")
         expectTrue(parsed.resetSeed)
         expectTrue(parsed.requiresIsolatedDataDirectory)
+        expectNil(parsed.pasteboardName)
+        expectFalse(parsed.syncLoopbackOnly)
+
+        let sync = LaunchOptions.parse(arguments: ["PastePlus", "--pasteboard", "test-a", "--sync-loopback"], environment: [:])
+        expectEqual(sync.pasteboardName, "test-a")
+        expectTrue(sync.syncLoopbackOnly)
+        let syncEnvironment = LaunchOptions.parse(
+            arguments: ["PastePlus", "--pasteboard=test-b"], environment: ["PASTEPLUS_PASTEBOARD": "test-a", "PASTEPLUS_SYNC_LOOPBACK": "1"]
+        )
+        expectEqual(syncEnvironment.pasteboardName, "test-b")
+        expectTrue(syncEnvironment.syncLoopbackOnly)
 
         let plain = LaunchOptions.parse(arguments: ["PastePlus", "--no-hotkeys"], environment: [:])
         expectEqual(plain.dataDirectoryOverride, nil)
@@ -9153,6 +9428,31 @@ extension PastePlusCoreBehaviorTests {
         let persistedData = try encoder.encode(PersistentSettings(settings: appSettings))
         let decodedPersisted = try decoder.decode(PersistentSettings.self, from: persistedData)
         expectEqual(decodedPersisted.domainSettings.soundFeedback, custom)
+    }
+
+    private static func syncSettingsPersistence() throws {
+        var settings = AppSettings()
+        expectEqual(settings.sync, SyncSettings(isEnabled: true, sendsClipboard: true, receivesClipboard: true, automaticLimitMB: 50))
+        let previous = settings
+        settings.sync = SyncSettings(isEnabled: false, sendsClipboard: false, receivesClipboard: true, automaticLimitMB: 200)
+        expectTrue(AppSettingsChange(previous: previous, next: settings).syncChanged)
+        expectFalse(AppSettingsChange(previous: settings, next: settings).syncChanged)
+
+        let data = try JSONEncoder().encode(PersistentSettings(settings: settings))
+        expectEqual(try JSONDecoder().decode(PersistentSettings.self, from: data).domainSettings.sync, settings.sync)
+
+        // 旧版本没有这一项；个别字段缺失、写坏时只影响它自己。
+        var stored = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        for (value, expected) in [
+            (nil, SyncSettings.default),
+            ("坏的", .default),
+            (["sendsClipboard": false], SyncSettings(sendsClipboard: false)),
+            (["isEnabled": "也许", "automaticLimitMB": -5], SyncSettings(automaticLimitMB: 1)),
+        ] as [(Any?, SyncSettings)] {
+            stored["sync"] = value
+            let decoded = try JSONDecoder().decode(PersistentSettings.self, from: JSONSerialization.data(withJSONObject: stored))
+            expectEqual(decoded.domainSettings.sync, expected)
+        }
     }
 
     private static func soundFeedbackFallbackResolutionCooldownAndChangeDetection() {
@@ -11622,6 +11922,44 @@ extension PastePlusCoreBehaviorTests {
         expectTrue(stolen.cleared.contains(.pastePlainText))
     }
 
+    private static func openSettingsShortcutDefaultsPersistsAndResolvesConflicts() throws {
+        // 默认未分配；旧配置缺少该字段，或内容损坏时同样回到未分配。
+        expectEqual(AppSettings().openSettingsHotKey, .unset)
+        for json in [#"{"schemaVersion":1}"#, #"{"schemaVersion":1,"openSettingsHotKey":"broken"}"#] {
+            let loaded = try JSONDecoder().decode(PersistentSettings.self, from: Data(json.utf8)).domainSettings
+            expectEqual(loaded.openSettingsHotKey, .unset)
+        }
+
+        // 设置后随配置保存，并触发重新注册。
+        let shortcut = HotKey(keyCode: 43, modifierFlags: 0x0018_0000)
+        var settings = AppSettings()
+        settings.openSettingsHotKey = shortcut
+        let encoded = try JSONEncoder().encode(PersistentSettings(settings: settings))
+        let decoded = try JSONDecoder().decode(PersistentSettings.self, from: encoded).domainSettings
+        expectEqual(decoded.openSettingsHotKey, shortcut)
+        expectTrue(AppSettingsChange(previous: AppSettings(), next: settings).hotKeysChanged)
+        expectEqual(HotKeyAssignmentSet.from(settings: settings).openSettings, shortcut)
+        expectEqual(HotKeySlot.openSettings.scope, .global)
+
+        // 冲突规则与其他快捷键一致：后设置的生效，截图快捷键不会被替换。
+        let defaults = HotKeyAssignmentSet.from(settings: AppSettings())
+        let taken = HotKeyAssignmentPolicy.assign(defaults.todo, to: .openSettings, in: defaults)
+        expectEqual(taken.set.openSettings, defaults.todo)
+        expectEqual(taken.set.todo, .unset)
+        expectEqual(taken.cleared, [.todo])
+        let blocked = HotKeyAssignmentPolicy.assign(defaults.screenshot, to: .openSettings, in: defaults)
+        expectTrue(blocked.rejected)
+        expectEqual(blocked.set.openSettings, .unset)
+
+        // 配置里出现重复组合时，保留原有功能的快捷键。
+        var duplicated = defaults
+        duplicated.openSettings = defaults.history
+        let sanitized = HotKeyAssignmentPolicy.sanitizeLoaded(duplicated)
+        expectEqual(sanitized.set.history, defaults.history)
+        expectEqual(sanitized.set.openSettings, .unset)
+        expectEqual(sanitized.cleared, [.openSettings])
+    }
+
     private static func wave1TextTransformsAndPasteQueue() {
         let dirtyURL = "https://example.com/post?id=42&utm_source=x&fbclid=abc123&spm=1.2#sec"
         let cleaned = ClipboardTextTransforms.apply(.cleanTrackingURL, to: dirtyURL)
@@ -13033,5 +13371,47 @@ extension PastePlusCoreBehaviorTests {
         expectEqual(clamped.recognitionSeconds, 2)
         expectEqual(clamped.invocationSeconds, 0)
         expectEqual(clamped.thinkingSeconds, 0)
+    }
+}
+
+// MARK: - 共用排序
+
+extension PastePlusCoreBehaviorTests {
+    /// 全工程共用的 `stableSorted` 必须和标准库的 `sorted(by:)` 逐项一致，包括相等元素的先后。
+    private static func stableSortedMatchesStandardSort() {
+        struct Row: Equatable {
+            let key: Int
+            let tag: Int
+        }
+
+        for count in [0, 1, 2, 3, 31, 32, 33, 64, 65, 500] {
+            let scattered = (0..<count).map { Row(key: ($0 * 7_919) % 23, tag: $0) }
+            let inputs = [
+                scattered,
+                scattered.sorted { $0.key < $1.key },
+                scattered.sorted { $0.key > $1.key },
+                (0..<count).map { Row(key: 0, tag: $0) },
+            ]
+            for input in inputs {
+                expectEqual(
+                    input.stableSorted { $0.key < $1.key },
+                    input.sorted { $0.key < $1.key },
+                    "升序结果应与标准排序一致（\(count) 项）"
+                )
+                expectEqual(
+                    input.stableSorted { $0.key > $1.key },
+                    input.sorted { $0.key > $1.key },
+                    "降序结果应与标准排序一致（\(count) 项）"
+                )
+            }
+        }
+
+        let ties = [Row(key: 2, tag: 0), Row(key: 1, tag: 1), Row(key: 2, tag: 2), Row(key: 1, tag: 3)]
+        expectEqual(ties.stableSorted { $0.key < $1.key }.map(\.tag), [1, 3, 0, 2], "相等元素应保持原来的先后")
+
+        // 字典、集合切片等非数组来源也要可用。
+        let counts = ["b": 2, "a": 2, "c": 5]
+        let ranked = counts.stableSorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+        expectEqual(ranked.map(\.key), ["c", "a", "b"], "字典条目应按给定规则排序")
     }
 }

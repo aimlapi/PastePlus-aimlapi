@@ -59,6 +59,9 @@ final class HistoryPanelViewModel: ObservableObject {
     @Published var groupDraftCollects = false
     var groupDraftRecordIDs: [UUID] = []
 
+    /// 设备栏出现在哪个面板上。
+    let deviceBarHost: DeviceBar.Host
+
     // MARK: Multi-selection state
 
     /// 是否处于多选模式。
@@ -99,9 +102,11 @@ final class HistoryPanelViewModel: ObservableObject {
         onPasteDerived: ((ClipboardRecord) -> Void)? = nil,
         onViewTodos: @escaping () -> Void = {},
         onClose: @escaping () -> Void = {},
-        onAutoHideSuspensionChange: @escaping (Bool) -> Void = { _ in }
+        onAutoHideSuspensionChange: @escaping (Bool) -> Void = { _ in },
+        deviceBarHost: DeviceBar.Host = .cards
     ) {
         self.appState = appState
+        self.deviceBarHost = deviceBarHost
         let initialTab = appState.consumePendingHistoryTab() ?? appState.lastHistoryTab
         let initialFilter = appState.settings.historyTabs.resolvedTab(for: initialTab)
         self.selectedFilter = initialFilter
@@ -225,6 +230,7 @@ final class HistoryPanelViewModel: ObservableObject {
         let nextItems = HistoryPanelItems.items(HistoryPanelItems.Input(
             filter: selectedFilter,
             records: appState.records,
+            incoming: appState.incomingItems,
             groups: appState.groups,
             todos: appState.todos,
             qrCodes: appState.qrCodes,
@@ -293,7 +299,7 @@ final class HistoryPanelViewModel: ObservableObject {
     }
 
     func selectFirstRecord() {
-        let first = displayedItems.first?.id
+        let first = displayedItems.first { !$0.isLocked }?.id
         if selectedItemID != first {
             selectedItemID = first
         }
@@ -309,7 +315,7 @@ final class HistoryPanelViewModel: ObservableObject {
     }
 
     func moveSelection(by offset: Int) {
-        let items = displayedItems
+        let items = displayedItems.filter { !$0.isLocked }
         guard !items.isEmpty else { return }
         let currentIndex = selectedItemID.flatMap { id in
             items.firstIndex(where: { $0.id == id })
@@ -318,6 +324,12 @@ final class HistoryPanelViewModel: ObservableObject {
         let nextID = items[nextIndex].id
         guard nextID != selectedItemID else { return }
         selectedItemID = nextID
+    }
+
+    /// 复制记录、收藏夹或正在接收的内容变了。
+    func historyDataChanged(isPanelVisible: Bool) {
+        rebuildDisplayedRecords(isPanelVisible: isPanelVisible)
+        if isPanelVisible { ensureValidSelection() }
     }
 
     /// 待办、二维码、收藏夹这些内存里的数据变了，正在看它们时刷新列表。
@@ -483,7 +495,7 @@ final class HistoryPanelViewModel: ObservableObject {
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: qrCode.imagePath)) else {
             return false
         }
-        return ClipboardCoordinator.shared.writePNG(data, policy: .ignore)
+        return ClipboardCoordinator.shared.writePNG(data, policy: .share)
     }
 
     // MARK: - Image OCR & Text Transforms
@@ -493,7 +505,7 @@ final class HistoryPanelViewModel: ObservableObject {
               !text.isEmpty else {
             return
         }
-        if ClipboardCoordinator.shared.writeString(text, policy: .ignore) {
+        if ClipboardCoordinator.shared.writeString(text, policy: .share) {
             showFeedback(.copiedImageOCRText)
         }
     }
@@ -518,7 +530,7 @@ final class HistoryPanelViewModel: ObservableObject {
             )
             isDismissingAfterPaste = true
             onPasteDerived(synthetic)
-        } else if ClipboardCoordinator.shared.writeString(result.output, policy: .ignore) {
+        } else if ClipboardCoordinator.shared.writeString(result.output, policy: .share) {
             showFeedback(.textTransformed(result.summary))
         }
     }
@@ -629,6 +641,8 @@ final class HistoryPanelViewModel: ObservableObject {
         switch item {
         case .group(let summary):
             openFolder(summary.id)
+        case .incoming:
+            break
         case .record, .member, .todo, .qrCode:
             guard let record = item.pasteRecord else { return }
             isDismissingAfterPaste = true
@@ -687,7 +701,7 @@ final class HistoryPanelViewModel: ObservableObject {
             deleteTodo(todo)
         case .qrCode(let qrCode):
             deleteQRCode(qrCode)
-        case .group, nil:
+        case .group, .incoming, nil:
             return false
         }
         return true

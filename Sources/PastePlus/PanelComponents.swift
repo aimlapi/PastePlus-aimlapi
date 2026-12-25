@@ -545,7 +545,7 @@ private struct ThemeStyleOptionButton: View {
     }
 
     /// 微缩展示每种形态独特的横杆 + 悬挂方式与卡片轮廓特征。
-    private var styleHardwareGlyph: some View {
+    private dynamic var styleHardwareGlyph: ViewPart<some View> { ViewPart {
         ZStack(alignment: .top) {
             // 微缩横杆
             Rectangle()
@@ -617,7 +617,7 @@ private struct ThemeStyleOptionButton: View {
                 }
             }
         }
-    }
+    } }
 
     private var optionTitleFont: Font {
         if definition.recipe.typography == .brutal {
@@ -682,23 +682,6 @@ struct SettingsThemePaletteInlineGrid: View {
                     onSelect(.palette(paletteDef.id))
                 }
             }
-        }
-    }
-}
-
-struct SettingsThemePalettePicker: View {
-    let style: ThemeStyle
-    let selection: ThemeColorSelection
-    let onSelect: (ThemeColorSelection) -> Void
-
-    var body: some View {
-        SettingsGroup(title: L("配色方案", "Color Scheme")) {
-            SettingsThemePaletteInlineGrid(
-                style: style,
-                selection: selection,
-                onSelect: onSelect
-            )
-            .padding(12)
         }
     }
 }
@@ -768,7 +751,7 @@ private struct ThemePaletteOptionChip: View {
     }
 
     @ViewBuilder
-    private var swatchView: some View {
+    private dynamic var swatchView: ViewPart<some View> { ViewPart {
         let shape = PanelChromeShape(role: .control, corner: 5)
         switch swatch {
         case .solid(let bg, let accent, let secondary):
@@ -796,7 +779,7 @@ private struct ThemePaletteOptionChip: View {
             .clipShape(shape)
             .overlay(shape.stroke(PanelDesign.border.opacity(0.65), lineWidth: 0.7))
         }
-    }
+    } }
 }
 
 /// 轻量问号帮助图标：点击弹出紧凑说明气泡，避免设置页正文堆砌长段解释。

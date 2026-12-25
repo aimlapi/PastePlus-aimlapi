@@ -418,10 +418,6 @@ public struct ScreenshotBackdropGradientStops: Equatable, Sendable {
         self.endG = end.1
         self.endB = end.2
     }
-
-    public var tupleStops: (start: (Double, Double, Double), end: (Double, Double, Double)) {
-        ((startR, startG, startB), (endR, endG, endB))
-    }
 }
 
 /// 截图包装背景预设：用于导出的美化衬底与自动取色渐变（默认 `.none`）。
@@ -3023,14 +3019,6 @@ public enum ScreenshotExportLayout {
         return blur * 1.75 + 10
     }
 
-    /// Total inset from canvas edge to content = user content padding only.
-    public static func totalPaddingPixels(
-        style: ScreenshotStyle,
-        pointsToPixels: Double
-    ) -> Double {
-        contentPaddingPixels(style: style, pointsToPixels: pointsToPixels)
-    }
-
     /// Pixel canvas size: content + transparent spacing from `style.contentPadding`.
     /// Shadow is drawn into that margin (may soft-clip if padding is smaller than blur).
     public static func canvasSize(
@@ -3146,8 +3134,6 @@ public enum ScreenshotExportLayout {
         public var topExtensionFromContent: Double { chromeHeight + paddingY }
         /// 选区内容下方需要向外留出的总高度。
         public var bottomExtensionFromContent: Double { paddingY }
-        /// 选区内容左右需要向外留出的宽度。
-        public var horizontalExtensionFromContent: Double { paddingX }
         /// 最终画布尺寸是否大于原始内容尺寸（用于决定角标是否展示导出尺寸）。
         public var expandsCanvas: Bool {
             chromeHeight > 0.5 || paddingX > 0.5 || paddingY > 0.5

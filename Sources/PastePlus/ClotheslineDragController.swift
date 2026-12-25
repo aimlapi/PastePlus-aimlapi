@@ -87,6 +87,7 @@ enum ClotheslineDropResolver {
     private static func applicationFromAccessibility(atQuartzPoint point: CGPoint) -> NSRunningApplication? {
         guard AXIsProcessTrusted() else { return nil }
         let systemWide = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(systemWide, 0.25)
         var hitElement: AXUIElement?
         let result = AXUIElementCopyElementAtPosition(
             systemWide,

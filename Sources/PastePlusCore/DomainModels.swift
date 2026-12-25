@@ -40,6 +40,35 @@ public enum ClipboardPayload: Equatable, Sendable {
     case files([String])
 }
 
+/// 一份内容是在哪里复制的。
+public struct ClipboardSource: Equatable, Sendable {
+    /// 从其他设备同步过来的，是在哪台设备上复制的。
+    public struct Device: Codable, Equatable, Sendable {
+        public var id: String
+        /// 收到内容时那台设备的名字。它以后改了名、或者被移除了，也还认得出来。
+        public var name: String
+
+        public init(id: String, name: String) {
+            self.id = id
+            self.name = name
+        }
+    }
+
+    public var applicationName: String?
+    public var applicationBundleIdentifier: String?
+    /// 在本机复制的是 nil。
+    public var device: Device?
+
+    public init(applicationName: String? = nil, applicationBundleIdentifier: String? = nil, device: Device? = nil) {
+        self.applicationName = applicationName
+        self.applicationBundleIdentifier = applicationBundleIdentifier
+        self.device = device
+    }
+
+    /// 「设备名 · 应用名」，用在说明文字和搜索里。
+    public var label: String { [device?.name, applicationName].compactMap(\.self).joined(separator: " · ") }
+}
+
 public struct ClipboardRecord: Identifiable, Equatable, Sendable {
     public var id: UUID
     public var kind: ClipboardKind
@@ -49,6 +78,7 @@ public struct ClipboardRecord: Identifiable, Equatable, Sendable {
     public var imagePath: String?
     public var sourceApplicationName: String?
     public var sourceApplicationBundleIdentifier: String?
+    public var sourceDevice: ClipboardSource.Device?
     public var contentHash: String
     public var createdAt: Date
     public var lastUsedAt: Date?
@@ -63,6 +93,19 @@ public struct ClipboardRecord: Identifiable, Equatable, Sendable {
 
     public var isFavorite: Bool { favoritedAt != nil }
 
+    public var source: ClipboardSource {
+        get {
+            ClipboardSource(
+                applicationName: sourceApplicationName, applicationBundleIdentifier: sourceApplicationBundleIdentifier, device: sourceDevice
+            )
+        }
+        set {
+            sourceApplicationName = newValue.applicationName
+            sourceApplicationBundleIdentifier = newValue.applicationBundleIdentifier
+            sourceDevice = newValue.device
+        }
+    }
+
     public init(
         id: UUID = UUID(),
         kind: ClipboardKind,
@@ -72,6 +115,7 @@ public struct ClipboardRecord: Identifiable, Equatable, Sendable {
         imagePath: String? = nil,
         sourceApplicationName: String? = nil,
         sourceApplicationBundleIdentifier: String? = nil,
+        sourceDevice: ClipboardSource.Device? = nil,
         contentHash: String,
         createdAt: Date,
         lastUsedAt: Date? = nil,
@@ -88,6 +132,7 @@ public struct ClipboardRecord: Identifiable, Equatable, Sendable {
         self.imagePath = imagePath
         self.sourceApplicationName = sourceApplicationName
         self.sourceApplicationBundleIdentifier = sourceApplicationBundleIdentifier
+        self.sourceDevice = sourceDevice
         self.contentHash = contentHash
         self.createdAt = createdAt
         self.lastUsedAt = lastUsedAt
@@ -106,6 +151,7 @@ public struct ClipboardRecord: Identifiable, Equatable, Sendable {
         imagePath: String? = nil,
         sourceApplicationName: String? = nil,
         sourceApplicationBundleIdentifier: String? = nil,
+        sourceDevice: ClipboardSource.Device? = nil,
         contentHash: String? = nil,
         createdAt: Date,
         lastUsedAt: Date? = nil,
@@ -123,6 +169,7 @@ public struct ClipboardRecord: Identifiable, Equatable, Sendable {
             imagePath: imagePath,
             sourceApplicationName: sourceApplicationName,
             sourceApplicationBundleIdentifier: sourceApplicationBundleIdentifier,
+            sourceDevice: sourceDevice,
             contentHash: contentHash ?? "\(kind.rawValue):\(preview):\(text ?? ""):\(urlString ?? ""):\(imagePath ?? "")",
             createdAt: createdAt,
             lastUsedAt: lastUsedAt,
@@ -215,7 +262,7 @@ public enum TodoListPresentation {
                     return item.isCompleted
                 }
             }
-            .sorted { lhs, rhs in
+            .stableSorted { lhs, rhs in
                 if lhs.isCompleted != rhs.isCompleted {
                     return !lhs.isCompleted
                 }
@@ -492,6 +539,8 @@ public struct AppSettings: Equatable, Sendable {
     public var historyLimits: ClipboardHistoryLimits
     public var isMonitoringPaused: Bool
     public var autoHidePanels: Bool
+    /// 在菜单栏（状态栏）显示 PastePlus 图标；设置了「打开设置」快捷键才能关闭，见 `normalizeMenuBarIcon()`。
+    public var showMenuBarIcon: Bool = true
     /// Compatibility accessors retained for existing UI integrations.
     public var retentionDays: Int {
         get { historyLimits.retentionDays }
@@ -590,8 +639,12 @@ public struct AppSettings: Equatable, Sendable {
     public var panelBackdrop: PanelBackdropSettings = .default
     /// 操作音效反馈配置（默认关闭）。
     public var soundFeedback: SoundFeedbackSettings = .default
+    /// 跨设备同步的开关。
+    public var sync: SyncSettings = .default
     /// 历史面板自定义标签页顺序与显隐配置。
     public var historyTabs: HistoryTabSettings = .default
+    /// 粘贴历史记录后保持列表原位（默认关闭：粘贴后仍把该记录移到首位）。
+    public var keepHistoryOrderAfterPaste: Bool = false
     /// 待办快捷键是否在历史面板内直接打开待办标签页（仅当待办标签页可见时生效）。
     public var openTodoInHistoryPanel: Bool = false
     /// 上一次打开历史面板时所在的标签页。
@@ -604,6 +657,8 @@ public struct AppSettings: Equatable, Sendable {
     public var pasteQueueNextHotKey: HotKey = .unset
     /// 将当前剪贴板去除格式后直接粘贴为纯文本的全局快捷键（默认未分配）。
     public var pastePlainTextHotKey: HotKey = .unset
+    /// 打开设置窗口的全局快捷键（默认未分配）。
+    public var openSettingsHotKey: HotKey = .unset
     /// 自定义 AI Agent 注册条目（可扩展桌面端 AI 或 CLI 工具）。
     public var customAgentDescriptors: [AgentDescriptor] = []
     /// 默认外发目标 AI Agent ID（对应 AgentRegistry 条目 ID）。
@@ -765,6 +820,7 @@ public struct AppSettings: Equatable, Sendable {
         retentionDays: Int = 30,
         isMonitoringPaused: Bool = false,
         autoHidePanels: Bool = true,
+        showMenuBarIcon: Bool = true,
         maxImageBytes: Int = 10 * 1024 * 1024,
         historyLimits: ClipboardHistoryLimits? = nil,
         historyHotKey: HotKey = .historyDefault,
@@ -815,13 +871,16 @@ public struct AppSettings: Equatable, Sendable {
         todoPanelPlacement: TodoPanelPlacement = .right,
         panelBackdrop: PanelBackdropSettings = .default,
         soundFeedback: SoundFeedbackSettings = .default,
+        sync: SyncSettings = .default,
         historyTabs: HistoryTabSettings = .default,
+        keepHistoryOrderAfterPaste: Bool = false,
         openTodoInHistoryPanel: Bool = false,
         lastHistoryTab: HistoryFilter? = nil,
         settingsGuidance: SettingsGuidance = SettingsGuidance(),
         indexClipboardImagesWithOCR: Bool = false,
         pasteQueueNextHotKey: HotKey = .unset,
         pastePlainTextHotKey: HotKey = .unset,
+        openSettingsHotKey: HotKey = .unset,
         customAgentDescriptors: [AgentDescriptor] = [],
         preferredOutboundAgentID: String = "claude-desktop",
         agentImageMaxPixelEdge: Int = 1600,
@@ -840,6 +899,7 @@ public struct AppSettings: Equatable, Sendable {
         )
         self.isMonitoringPaused = isMonitoringPaused
         self.autoHidePanels = autoHidePanels
+        self.showMenuBarIcon = showMenuBarIcon
         self.historyHotKey = historyHotKey
         self.quickActions = quickActions
         self.favoriteHotKey = favoriteHotKey
@@ -924,13 +984,16 @@ public struct AppSettings: Equatable, Sendable {
         self.todoPanelPlacement = todoPanelPlacement
         self.panelBackdrop = panelBackdrop.clamped()
         self.soundFeedback = soundFeedback.clamped()
+        self.sync = sync
         self.historyTabs = historyTabs
+        self.keepHistoryOrderAfterPaste = keepHistoryOrderAfterPaste
         self.openTodoInHistoryPanel = openTodoInHistoryPanel
         self.lastHistoryTab = lastHistoryTab
         self.settingsGuidance = settingsGuidance
         self.indexClipboardImagesWithOCR = indexClipboardImagesWithOCR
         self.pasteQueueNextHotKey = pasteQueueNextHotKey
         self.pastePlainTextHotKey = pastePlainTextHotKey
+        self.openSettingsHotKey = openSettingsHotKey
         self.customAgentDescriptors = customAgentDescriptors
         let trimmedAgentID = preferredOutboundAgentID.trimmingCharacters(in: .whitespacesAndNewlines)
         self.preferredOutboundAgentID = trimmedAgentID.isEmpty ? "claude-desktop" : trimmedAgentID
@@ -943,6 +1006,15 @@ public struct AppSettings: Equatable, Sendable {
         self.hasAcceptedRemoteAgentPrivacyNotice = hasAcceptedRemoteAgentPrivacyNotice
         self.screenshotTranslationProviderID = screenshotTranslationProviderID.trimmingCharacters(in: .whitespacesAndNewlines)
         normalizeHistoryTabs()
+        normalizeMenuBarIcon()
+    }
+
+    /// 图标是进入设置的主要入口：没有「打开设置」快捷键时始终显示，避免隐藏后找不到设置。
+    /// 快捷键被清空、恢复默认或被其他功能占用时，图标也随之恢复。
+    public mutating func normalizeMenuBarIcon() {
+        if !openSettingsHotKey.isAssigned {
+            showMenuBarIcon = true
+        }
     }
 
     public mutating func normalizeHistoryTabs() {
@@ -967,8 +1039,12 @@ public struct AppSettingsChange: Equatable, Sendable {
     public var panelBackdropChanged = false
     /// 操作音效配置变化时需要同步到 SoundFeedbackManager。
     public var soundFeedbackChanged = false
+    /// 同步开关或收发偏好变化时需要通知同步引擎。
+    public var syncChanged = false
     /// 历史面板标签页顺序、显隐或待办快捷键路由配置变化。
     public var historyTabsChanged = false
+    /// 菜单栏图标显隐变化时需要创建或移除状态栏图标。
+    public var menuBarIconChanged = false
     public var appearanceChanged: Bool {
         get { themeChanged }
         set { themeChanged = newValue }
@@ -1013,6 +1089,7 @@ public struct AppSettingsChange: Equatable, Sendable {
             || previous.pinClickThroughToggleHotKey != next.pinClickThroughToggleHotKey
             || previous.pasteQueueNextHotKey != next.pasteQueueNextHotKey
             || previous.pastePlainTextHotKey != next.pastePlainTextHotKey
+            || previous.openSettingsHotKey != next.openSettingsHotKey
             || previous.pinHotKey != next.pinHotKey
             || previous.copyHotKey != next.copyHotKey
             || previous.screenshotSaveHotKey != next.screenshotSaveHotKey
@@ -1024,6 +1101,7 @@ public struct AppSettingsChange: Equatable, Sendable {
             || previous.previousScreenshotRegionHotKey != next.previousScreenshotRegionHotKey
             || previous.nextScreenshotRegionHotKey != next.nextScreenshotRegionHotKey
         autoHideChanged = previous.autoHidePanels != next.autoHidePanels
+        menuBarIconChanged = previous.showMenuBarIcon != next.showMenuBarIcon
         themeChanged = previous.themeStyle != next.themeStyle
             || previous.themeColorSelection != next.themeColorSelection
             || previous.surfaceSolidity != next.surfaceSolidity
@@ -1038,6 +1116,7 @@ public struct AppSettingsChange: Equatable, Sendable {
         languageChanged = previous.language != next.language
         panelBackdropChanged = previous.panelBackdrop != next.panelBackdrop
         soundFeedbackChanged = previous.soundFeedback != next.soundFeedback
+        syncChanged = previous.sync != next.sync
         historyTabsChanged =
             previous.historyTabs != next.historyTabs
             || previous.openTodoInHistoryPanel != next.openTodoInHistoryPanel
@@ -1206,6 +1285,11 @@ public enum PanelShortcutToggleAction: Equatable, Sendable {
 public enum PanelShortcutTogglePolicy {
     public static func action(isVisible: Bool) -> PanelShortcutToggleAction {
         isVisible ? .hide : .show
+    }
+
+    /// 设置这类普通层级的窗口可能被别的窗口挡住：只有正在使用时才收起，否则带到最前。
+    public static func action(isVisible: Bool, isInUse: Bool) -> PanelShortcutToggleAction {
+        action(isVisible: isVisible && isInUse)
     }
 }
 
@@ -1834,6 +1918,21 @@ public enum ClotheslineDropPolicy {
         case rejectedByTarget
     }
 
+    /// 拖放期间按键由系统接管，应用多半收不到那一下 Esc。
+    /// 松手才会结束的拖放，结束时鼠标键却还按着，只能是被 Esc 取消的。
+    public static func endReason(sawEscape: Bool, isButtonDown: Bool) -> EndReason {
+        sawEscape || isButtonDown ? .cancelledByUser : .rejectedByTarget
+    }
+
+    /// 落点下面的应用能不能粘贴。桌面、程序坞这些地方粘贴不了内容，松在上面等于放弃。
+    public static func takesPaste(bundleIdentifier: String?) -> Bool {
+        guard let bundleIdentifier else { return true }
+        return ![
+            "com.apple.finder", "com.apple.dock", "com.apple.WindowManager", "com.apple.controlcenter",
+            "com.apple.notificationcenterui", "com.apple.systemuiserver", "com.apple.wallpaper.agent"
+        ].contains(bundleIdentifier)
+    }
+
     /// 跟踪当前有效拖放会话的标识。
     ///
     /// 源视图可能因收藏夹气泡关闭或列表回收而提前离开窗口，但只要面板本身未隐藏、
@@ -1868,10 +1967,12 @@ public enum ClotheslineDropPolicy {
     ///   - dropDistance: 落点与拖拽起点的距离。
     ///   - reason: 拖放结束的原因。系统取消与目标拒收必须区分：
     ///     用户按 Esc 明确表示放弃，此时不应该把内容塞进别的应用。
+    ///   - isInsidePanel: 在历史面板里松手，下面的应用也没有接收：是放回去，用户没有把内容拖给谁。
     public static func outcome(
         operationAccepted: Bool,
         dropDistance: Double,
-        reason: EndReason = .rejectedByTarget
+        reason: EndReason = .rejectedByTarget,
+        isInsidePanel: Bool = false
     ) -> Outcome {
         // 目标已原生接收，不需要也不应该再粘贴一次。
         if operationAccepted {
@@ -1882,7 +1983,7 @@ public enum ClotheslineDropPolicy {
             return .cancelled
         }
         // 落点几乎与起点重合，说明是原地松手，属于取消。
-        if dropDistance < cancelDistance {
+        if dropDistance < cancelDistance || isInsidePanel {
             return .cancelled
         }
         return .needsSynthesizedPaste
@@ -2118,6 +2219,7 @@ public enum HotKeySlot: Equatable, Sendable {
     case pinClickThroughToggle
     case pasteQueueNext
     case pastePlainText
+    case openSettings
 
     /// Screenshot is never stolen by another slot.
     public var isProtected: Bool { self == .screenshot }
@@ -2126,7 +2228,8 @@ public enum HotKeySlot: Equatable, Sendable {
         switch self {
         case .history, .todo, .collage, .screenshot, .ocrScreenshot,
              .translateScreenshot, .recordScreenshot,
-             .quickAction, .screenshotQuickPreset, .pinClickThroughToggle, .pasteQueueNext, .pastePlainText:
+             .quickAction, .screenshotQuickPreset, .pinClickThroughToggle, .pasteQueueNext, .pastePlainText,
+             .openSettings:
             .global
         case .pin, .favorite:
             .inPanel
@@ -2162,6 +2265,7 @@ public enum HotKeySlot: Equatable, Sendable {
         case .pinClickThroughToggle: L("切换贴图穿透", "Toggle Pin Click-Through")
         case .pasteQueueNext: L("顺序粘贴下一条", "Paste Next in Queue")
         case .pastePlainText: L("粘贴为纯文本", "Paste as Plain Text")
+        case .openSettings: L("打开设置", "Open Settings")
         }
     }
 }
@@ -2192,6 +2296,7 @@ public struct HotKeyAssignmentSet: Equatable, Sendable {
     public var pinClickThroughToggle: HotKey
     public var pasteQueueNext: HotKey
     public var pastePlainText: HotKey
+    public var openSettings: HotKey
 
     public init(
         history: HotKey,
@@ -2216,7 +2321,8 @@ public struct HotKeyAssignmentSet: Equatable, Sendable {
         screenshotColorPicker: HotKey = .screenshotColorPickerDefault,
         pinClickThroughToggle: HotKey = .pinClickThroughToggleDefault,
         pasteQueueNext: HotKey = .unset,
-        pastePlainText: HotKey = .unset
+        pastePlainText: HotKey = .unset,
+        openSettings: HotKey = .unset
     ) {
         self.history = history
         self.todo = todo
@@ -2241,6 +2347,7 @@ public struct HotKeyAssignmentSet: Equatable, Sendable {
         self.pinClickThroughToggle = pinClickThroughToggle
         self.pasteQueueNext = pasteQueueNext
         self.pastePlainText = pastePlainText
+        self.openSettings = openSettings
     }
 
     public static func from(settings: AppSettings) -> HotKeyAssignmentSet {
@@ -2267,7 +2374,8 @@ public struct HotKeyAssignmentSet: Equatable, Sendable {
             screenshotColorPicker: settings.screenshotColorPickerHotKey,
             pinClickThroughToggle: settings.pinClickThroughToggleHotKey,
             pasteQueueNext: settings.pasteQueueNextHotKey,
-            pastePlainText: settings.pastePlainTextHotKey
+            pastePlainText: settings.pastePlainTextHotKey,
+            openSettings: settings.openSettingsHotKey
         )
     }
 
@@ -2284,6 +2392,7 @@ public struct HotKeyAssignmentSet: Equatable, Sendable {
             .pinClickThroughToggle,
             .pasteQueueNext,
             .pastePlainText,
+            .openSettings,
             .screenshotTranslate
         ]
     }
@@ -2315,6 +2424,7 @@ public struct HotKeyAssignmentSet: Equatable, Sendable {
         case .pinClickThroughToggle: return pinClickThroughToggle
         case .pasteQueueNext: return pasteQueueNext
         case .pastePlainText: return pastePlainText
+        case .openSettings: return openSettings
         }
     }
 
@@ -2349,6 +2459,7 @@ public struct HotKeyAssignmentSet: Equatable, Sendable {
         case .pinClickThroughToggle: pinClickThroughToggle = hotKey
         case .pasteQueueNext: pasteQueueNext = hotKey
         case .pastePlainText: pastePlainText = hotKey
+        case .openSettings: openSettings = hotKey
         }
     }
 

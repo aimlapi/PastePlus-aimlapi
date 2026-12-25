@@ -73,6 +73,34 @@ public sealed class HistoryStoreTests : IDisposable
     }
 
     [Fact]
+    public void DuplicateContentKeepsAKnownSourceAndTheLatestTime()
+    {
+        var received = new SourceApp("微信", "com.tencent.xinWeChat", new SourceDevice("a1b2", "MacBook Air"));
+        Assert.Equal(received, Copy(10, received).Source);
+        Assert.Equal("MacBook Air · 微信", received.Label);
+        // 设备名和应用名都能搜到。
+        foreach (var text in new[] { "macbook", "微信" }) Assert.Single(_store.Query(new HistoryQuery(Text: text)).Records);
+        Assert.Empty(_store.Query(new HistoryQuery(Text: "别的电脑")).Records);
+        // 同一份内容又被别的工具写进剪贴板一次，这时在用的是 PastePlus 自己，看不出来源。
+        var unknown = Copy(20, new SourceApp(null, null));
+        Assert.Equal((received, Time(20)), (unknown.Source, unknown.CreatedAt));
+        // 传完的内容按复制的时间入库。这期间又复制过同一份的话，不能把它往回挪。
+        var notepad = new SourceApp("记事本", @"C:\Windows\notepad.exe");
+        var late = Copy(5, notepad);
+        Assert.Equal((notepad, Time(20)), (late.Source, late.CreatedAt));
+        // 知道来源时整个换掉，不能留着上一个应用或上一台设备。
+        var unnamed = new SourceApp(null, null, new SourceDevice("c3d4", "书房 PC"));
+        Assert.Equal(unnamed, Copy(30, unnamed).Source);
+
+        DateTimeOffset Time(int seconds) => _clock.Now.AddSeconds(seconds);
+        ClipboardRecord Copy(int seconds, SourceApp source)
+        {
+            _store.Upsert(Text("同一份") with { Source = source, CreatedAt = Time(seconds) }, ClipboardHistoryLimits.Default);
+            return Assert.Single(_store.Query(new HistoryQuery()).Records);
+        }
+    }
+
+    [Fact]
     public void UpsertReturnsCanonicalRecordAndFindByIdTracksLifecycle()
     {
         var first = Text("pin-dedup");

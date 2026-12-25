@@ -70,6 +70,16 @@ internal static class PanelControls
         public const string Ocr = "\uE7C3";
         public const string Export = "\uE72D";
         public const string Help = "\uE897";        // mac questionmark.circle（帮助与说明）
+        public const string Sync = "\uE895";        // mac arrow.triangle.2.circlepath（同步）
+        public const string Laptop = "\uE7F8";      // mac laptopcomputer（Mac 设备）
+        public const string Desktop = "\uE977";     // mac desktopcomputer（Windows 设备）
+        public const string Document = "\uE8A5";    // mac doc（收到的文件）
+        public const string Completed = "\uE930";   // mac checkmark.circle
+        public const string Pause = "\uE769";       // mac pause.circle
+        public const string Send = "\uE724";        // mac paperplane.fill（发送到设备）
+        public const string Lock = "\uE72E";        // mac lock.fill（还没传完的内容）
+        public const string Wifi = "\uE701";        // mac wifi（局域网）
+        public const string Network = "\uE968";     // mac point.3.connected.trianglepath.dotted（组网工具）
     }
 
     /// <summary>
@@ -267,6 +277,18 @@ internal static class PanelControls
     {
         if (button.Content is TextBlock label) label.Text = text;
         else button.Content = SingleLineContent(text);
+    }
+
+    /// <summary>没有底色和边框的按钮：看起来就是内容本身，仍然支持 Tab、空格和屏幕阅读器。</summary>
+    public static Button PlainButton(Palette palette, FrameworkElement content)
+    {
+        var button = new Button
+        {
+            Content = content, Padding = new Thickness(0), BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(palette.ControlCorner),
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+        };
+        foreach (var state in new[] { "", "PointerOver", "Pressed", "Disabled" }) button.Resources["ButtonBackground" + state] = Palette.Brush(Color.FromArgb(0, 0, 0, 0));
+        return button;
     }
 
     /// <summary>截图工具按钮支持 Tab、空格与屏幕阅读器，沿用面板颜色和尺寸。</summary>

@@ -73,7 +73,7 @@ extension ScreenshotCaptureController {
         controller.annotationToolbarFrame = .zero
 
         // 验证 SwiftUI 实际布局会回传工具栏区域，而不只是手工指定矩形。
-        overlay.setContent(ScreenshotOverlayView(controller: controller, previewImage: NSImage(size: overlay.frame.size)))
+        overlay.setContent(ScreenshotOverlayView(controller: controller, displayID: CGMainDisplayID(), displayFrame: overlay.frame, previewImage: NSImage(size: overlay.frame.size)))
         overlay.contentView?.layoutSubtreeIfNeeded()
         try? await Task.sleep(for: .milliseconds(200))
         let toolbarFrame = controller.annotationToolbarFrame
@@ -124,17 +124,18 @@ extension ScreenshotCaptureController {
         overlay.makeFirstResponder(nil)
         editor.removeFromSuperview()
 
-        // 单击任意类型的旧标注后，删除只能作用于该项，且可以撤销。
-        for kind in ScreenshotAnnotationKind.allCases {
+        // 单击任意类型的旧标注后，删除只能作用于该项，且可以撤销。橡皮擦不是标注，不在此列。
+        for kind in ScreenshotAnnotationKind.allCases where kind != .eraser {
             let selected = ScreenshotAnnotation(
                 kind: kind, startX: 0.1, startY: 0.1, endX: 0.3, endY: 0.3,
                 text: kind == .text ? "选中文字" : "",
-                points: kind == .pen ? [ScreenshotPoint(x: 0.1, y: 0.1), ScreenshotPoint(x: 0.3, y: 0.3)] : []
+                points: [.pen, .highlighter].contains(kind) ? [ScreenshotPoint(x: 0.1, y: 0.1), ScreenshotPoint(x: 0.3, y: 0.3)] : []
             )
             let other = ScreenshotAnnotation(kind: .rectangle, startX: 0.6, startY: 0.6, endX: 0.8, endY: 0.8)
             controller.annotations = [selected, other]
             let selection = controller.selection!
-            let point = NSPoint(x: selection.minX + selection.width * 0.1, y: selection.maxY - selection.height * 0.1)
+            // 椭圆只有线条附近可点，取最左端；其余类型取起点。
+            let point = NSPoint(x: selection.minX + selection.width * 0.1, y: selection.maxY - selection.height * (kind == .ellipse ? 0.2 : 0.1))
             controller.pointerDown(at: point)
             controller.pointerUp(at: point)
             controller.pointerMoved(to: NSPoint(x: overlay.frame.minX, y: overlay.frame.minY))
@@ -154,7 +155,7 @@ extension ScreenshotCaptureController {
         controller.redoStack = []
 
         // 拖动新建图形仅选中，不触发呼吸，并保留直接删除能力。
-        for kind in ScreenshotAnnotationKind.allCases where kind != .text {
+        for kind in ScreenshotAnnotationKind.allCases where kind != .text && kind != .eraser {
             controller.annotationTool = kind
             let crop = controller.selection!
             let start = NSPoint(x: crop.minX + crop.width * 0.2, y: crop.maxY - crop.height * 0.2)
@@ -241,7 +242,7 @@ extension ScreenshotCaptureController {
         controller.beginTextEdit(wrapped)
 
         // 实际多行编辑器应获得可用宽度，输入框完整位于截图内。
-        overlay.setContent(ScreenshotOverlayView(controller: controller, previewImage: NSImage(size: overlay.frame.size)))
+        overlay.setContent(ScreenshotOverlayView(controller: controller, displayID: CGMainDisplayID(), displayFrame: overlay.frame, previewImage: NSImage(size: overlay.frame.size)))
         overlay.contentView?.layoutSubtreeIfNeeded()
         try? await Task.sleep(for: .milliseconds(200))
         guard let nativeEditor = overlay.firstResponder as? NSTextView,
@@ -312,13 +313,11 @@ extension ScreenshotCaptureController {
         precondition(controller.handleKey(key(53, window: child)), "录屏设置 Esc 未处理：key=\(child.isKeyWindow) visible=\(child.isVisible) accepts=\(PanelEventRouting.accepts(key(53, window: child), in: child)) marked=\(PanelEventRouting.hasMarkedText(in: child))")
         precondition(!controller.showRecordPopover && controller.phase == .annotating)
 
-        // 录制、倒计时和长截图只让 HUD 接管按键，隐藏的画布不响应。
+        // 长截图只让 HUD 接管按键，隐藏的画布不响应。
         controller.recordHUDPanel = child
-        for phase in [Phase.countdown, .recording, .scrollingCapture] {
-            controller.phase = phase
-            precondition(controller.keyboardEventWindow === child)
-            precondition(!controller.handleKey(key(53, window: overlay)))
-        }
+        controller.phase = .scrollingCapture
+        precondition(controller.keyboardEventWindow === child)
+        precondition(!controller.handleKey(key(53, window: overlay)))
         controller.recordHUDPanel = nil
         controller.phase = .annotating
 

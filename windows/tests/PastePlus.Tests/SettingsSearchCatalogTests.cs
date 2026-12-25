@@ -12,6 +12,7 @@ public class SettingsSearchCatalogTests
         "hotkeys",
         "panels",
         "storage",
+        "sync",
         "screenshot",
         "recording",
         "agents",
@@ -88,6 +89,11 @@ public class SettingsSearchCatalogTests
     [InlineData("自動運鏡", "recording")]
     [InlineData("翻譯 金鑰", "screenshot")]
     [InlineData("markdown export", "general")]
+    [InlineData("同步 剪贴板", "sync")]
+    [InlineData("tailscale", "sync")]
+    [InlineData("局域网", "sync")]
+    [InlineData("恢复码", "sync")]
+    [InlineData("pair device", "sync")]
     public void SearchMatchesMultiTokenCaseInsensitiveAcrossLanguages(string query, string expectedSectionId)
     {
         using (AppLocalization.WithResolvedLanguage(ResolvedAppLanguage.ZhHans))

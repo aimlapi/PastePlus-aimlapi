@@ -7,6 +7,7 @@ This is a dual-platform native desktop repository for **PastePlus**:
 - **macOS (Swift 6, macOS 14+):**
   - `Sources/PastePlus/` — AppKit/SwiftUI menu bar app: panels, hotkeys, clipboard monitoring, paste, screenshots, collage, pin-to-screen, recording, login items.
   - `Sources/PastePlusCore/` — Domain models, persistence, search, presentation policies (no app UI).
+  - `Sources/PastePlusSync/` — Cross-device sync engine: pairing, encryption, connections, transfers, loop prevention (no app UI).
   - `Sources/PastePlusCoreBehaviorTests/main.swift` — Behavior checks for core logic.
   - `Sources/PastePlusCLI/` — Debug-only local control-plane CLI (`#if PASTEPLUS_DEBUG_TOOLS`).
   - `Resources/` — App icon and menu bar icon sources bundled by the app builder.
@@ -14,6 +15,7 @@ This is a dual-platform native desktop repository for **PastePlus**:
   - `docs/` — User guide (`docs/user-guide/`), release notes (`docs/release-notes/`), and architecture specs (`docs/superpowers/specs/`).
 - **Windows (C# / .NET 10 / WinUI 3 Native AOT, code-only UI, no XAML):**
   - `windows/src/PastePlus.Core/` — Portable logic + SQLite (identical 7-table schema as macOS).
+  - `windows/src/PastePlus.Sync/` — Cross-device sync engine, wire-compatible with `PastePlusSync`.
   - `windows/src/PastePlus.Updates/` — Velopack + Ed25519 feed signature verification.
   - `windows/src/PastePlus.Native/` — Win32 interop via CsWin32.
   - `windows/src/PastePlus.App/` — WinUI 3 interface.
@@ -39,6 +41,11 @@ This is a dual-platform native desktop repository for **PastePlus**:
 - `dotnet run --project windows/src/PastePlus.App`: run the WinUI 3 app on Windows.
 - `bash windows/scripts/check-on-mac.sh`: run Windows unit tests and compile-check the entire Windows solution on macOS (runtime verification still requires Windows).
 
+### Cross-device sync
+
+- `Scripts/test-sync-interop.sh`: build both sync engines and connect them to each other on this Mac (needs the .NET SDK). Run it after changing the protocol on either side; both sides must change together.
+- Design, rules, and wire format: `docs/superpowers/specs/2026-12-23-cross-device-sync-design.md`.
+
 ### Self-debug tools (debug builds only)
 
 The local control plane (`--control-plane`), demo data (`--demo-seed`), self-capture (`capture.self`), and `pasteplus-cli` are compiled only when `PASTEPLUS_DEBUG_TOOLS` is defined. Release builds never define it, and `Scripts/build-app.sh` refuses to package a release binary that contains debug markers.
@@ -48,6 +55,15 @@ The local control plane (`--control-plane`), demo data (`--demo-seed`), self-cap
 - **Swift:** 4-space indentation, `UpperCamelCase` types, `lowerCamelCase` methods/properties, `View` suffix for SwiftUI screens, `Manager`/`Controller` for system integrations, `@MainActor` for UI mutations, reusable logic in `PastePlusCore`.
 - **C#:** 4-space indentation, code-only WinUI 3 (no XAML), 100% Native AOT friendly (no reflection).
 - **Bilingual UI:** All user-facing strings must be localized in both Simplified Chinese (`zh-Hans`) and English (`en`) via `L(zh, en)`.
+
+### Keeping the macOS bundle small
+
+`Scripts/build-app.sh` compiles bundles for size; plain `swift build` keeps the default flags. Four habits keep the size down without changing behavior:
+
+- **Large view sections:** write `private dynamic var header: ViewPart<some View> { ViewPart { … } }` (see `Sources/PastePlus/ViewPart.swift`). Never write `dynamic … -> some View`: the compiler silently wraps the result in `AnyView`. Small sections stay plain `some View`.
+- **Closure-taking helpers with dozens of call sites** (such as `AppState.updateSettings`): mark them `dynamic`, otherwise the compiler clones the whole function per call site.
+- **Sorting with a closure:** use `stableSorted(by:)`, which shares one copy of the algorithm. Keep the standard `sorted(by:)` in per-frame, per-pixel, and pointer-tracking code.
+- **Hot loops:** if a per-pixel or per-frame function gets measurably slower, mark that one function `@_optimize(speed)` instead of changing the global flags.
 
 ## Testing & Commit Guidelines
 

@@ -142,7 +142,7 @@ final class DatabasePersistenceCoordinator: @unchecked Sendable {
                         case .file: kind == .file
                         case .textAndLink: kind == .text || kind == .link
                         }
-                    }.sorted {
+                    }.stableSorted {
                         let left = query.favoritesOnly ? ($0.favoritedAt ?? .distantPast) : $0.createdAt
                         let right = query.favoritesOnly ? ($1.favoritedAt ?? .distantPast) : $1.createdAt
                         if left != right { return left > right }
@@ -315,18 +315,23 @@ final class DatabasePersistenceCoordinator: @unchecked Sendable {
         }
     }
 
-    func updateLastUsedAsync(id: UUID, date: Date) async throws {
+    func updateLastUsedAsync(id: UUID, date: Date, preserveOrder: Bool = false) async throws {
         try await onQueue { [self] in
             guard let backend else { throw SQLiteDatabaseError.openFailed(L("持久化尚未初始化", "Persistence is not initialized")) }
             switch backend {
-            case let .sqlite(store): try store.updateLastUsed(id: id, date: date)
+            case let .sqlite(store): try store.updateLastUsed(id: id, date: date, preserveOrder: preserveOrder)
             case let .json(store):
                 var database = try currentJSON(store)
                 if let index = database.records.firstIndex(where: { $0.id == id }) {
-                    var record = database.records.remove(at: index)
-                    record.createdAt = date
-                    record.lastUsedAt = date
-                    database.records.insert(record, at: 0)
+                    if preserveOrder {
+                        // 保持列表位置与原始创建时间，只记下最近使用时间。
+                        database.records[index].lastUsedAt = date
+                    } else {
+                        var record = database.records.remove(at: index)
+                        record.createdAt = date
+                        record.lastUsedAt = date
+                        database.records.insert(record, at: 0)
+                    }
                     try store.save(database)
                     jsonDatabaseCache = database
                     jsonRevision &+= 1
@@ -350,7 +355,7 @@ final class DatabasePersistenceCoordinator: @unchecked Sendable {
                     }
                     return domain
                 }
-                let sorted = candidates.sorted { $0.createdAt > $1.createdAt }
+                let sorted = candidates.stableSorted { $0.createdAt > $1.createdAt }
                 return sorted.prefix(max(1, limit)).map { record in
                     var resolved = record
                     if let path = record.imagePath {
@@ -645,7 +650,7 @@ final class DatabasePersistenceCoordinator: @unchecked Sendable {
                         record.imagePath = resolveStoredPath(path, under: AppPaths.imagesDirectory)
                     }
                     return record
-                }.sorted {
+                }.stableSorted {
                     if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
                     return $0.id.uuidString < $1.id.uuidString
                 }
@@ -912,7 +917,7 @@ final class DatabasePersistenceCoordinator: @unchecked Sendable {
                 record.imagePath = resolveStoredPath(path, under: AppPaths.imagesDirectory)
             }
             return record
-        }.sorted { $0.createdAt > $1.createdAt }
+        }.stableSorted { $0.createdAt > $1.createdAt }
         let qrCodes = database.qrCodes.map { persistent in
             var qr = persistent.domainRecord
             qr.imagePath = resolveStoredPath(persistent.imagePath, under: AppPaths.qrCodesDirectory)

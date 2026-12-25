@@ -28,7 +28,15 @@ internal static class TestData
 
         public void Dispose()
         {
-            try { Directory.Delete(Path, recursive: true); } catch (IOException) { }
+            for (var attempt = 0; ; attempt++)
+            {
+                try { Directory.Delete(Path, recursive: true); return; }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    if (attempt >= 3) return;
+                    Thread.Sleep(25);
+                }
+            }
         }
     }
 }

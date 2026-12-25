@@ -84,7 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.applyThemeSetting()
         }
         applyThemeSetting()
-        if integrations.statusItem {
+        if integrations.statusItem && appState.settings.showMenuBarIcon {
             configureStatusItem()
         }
         applyLanguageSetting()
@@ -125,6 +125,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if integrations.clipboardMonitor {
             clipboardCoordinator.start()
         }
+        SyncController.shared.configure(appState: appState)
+        SyncController.shared.hud.onOpenSettings = { [weak self] in self?.openSettings(at: .sync) }
 
         screenRecordController.configure(appState: appState)
         screenshotController.configure(
@@ -150,7 +152,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 onScreenshotPreset: { [weak self] preset in self?.startScreenshot(preset: preset) },
                 onPinClickThroughToggle: { ScreenshotPinBoard.shared.toggleAllClickThrough() },
                 onPasteQueueNext: { PasteQueueController.shared.pasteNext() },
-                onPastePlainText: { [weak self] in self?.performPastePlainTextHotKey() }
+                onPastePlainText: { [weak self] in self?.performPastePlainTextHotKey() },
+                onOpenSettings: { [weak self] in self?.toggleSettingsPanel() }
             )
             hotKeyManager?.onRegistrationFailure = { [weak self] message in
                 self?.appState.hotKeyMessage = message
@@ -168,6 +171,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if change.autoHideChanged {
                 self?.applyAutoHideSetting()
             }
+            if change.syncChanged {
+                SyncController.shared.settingsDidChange()
+            }
             if change.themeChanged {
                 self?.applyThemeSetting()
             }
@@ -181,6 +187,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if change.panelPlacementChanged {
                 self?.applyPanelPlacementSettings()
+            }
+            if change.menuBarIconChanged {
+                self?.applyMenuBarIconSetting()
             }
         }
         appState.onReclaimIdleMemory = { [weak self] in
@@ -199,6 +208,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
         screenRecordController.cancelForTermination()
         clipboardCoordinator.stop()
+        SyncController.shared.shutDown()
         PinPersistenceStore.shared.flush()
         appState.flushPendingSave()
         appState.cancelActiveExports()
@@ -462,6 +472,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// 按设置创建或移除菜单栏图标。调试版禁用状态栏集成时不动真实图标。
+    private func applyMenuBarIconSetting() {
+        guard systemIntegrations.statusItem else { return }
+        if appState.settings.showMenuBarIcon {
+            guard statusItem == nil else { return }
+            configureStatusItem()
+        } else {
+            removeStatusItem()
+        }
+    }
+
+    private func removeStatusItem() {
+        menuBarDropdown?.hide()
+        if let item = statusItem {
+            NSStatusBar.system.removeStatusItem(item)
+        }
+        statusItem = nil
+        statusItemRightClickMenu = nil
+    }
+
     private func logStatusItemPlacement() {
         guard let item = statusItem else { return }
         let name = item.autosaveName ?? "nil"
@@ -627,6 +657,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                     self.menuBarDropdown?.hide()
                     self.historyPanel?.hide(reason: "quickAction")
+                case .sendToDevice:
+                    // 面板开着就在面板上演示送过去，不收起。
+                    DeviceBar.shared.sendFromShortcut(record, to: binding.deviceID)
                 case .sendToPreferredAgent:
                     self.menuBarDropdown?.hide()
                     self.historyPanel?.hide(reason: "quickAction")
@@ -984,9 +1017,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     onOpenSettings: onOpenSettings,
                     onClose: onClose,
                     onAutoHideSuspensionChange: onAutoHideSuspensionChange,
-                    onResolveFallbackPasteTarget: { [weak self] in
-                        self?.resolvedPasteTarget
-                    },
                     onDragWindowStateChange: { [weak self] isDragging in
                         self?.historyPanel?.setMouseEventsEnabled(!isDragging)
                     },
@@ -1014,8 +1044,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showSettingsPanel()
     }
 
+    /// 打开设置并切到指定页；设置已经开着时也会切过去。
+    private func openSettings(at section: SettingsSection) {
+        SettingsPanelNavigation.pendingSection = section
+        NotificationCenter.default.post(name: SettingsPanelNavigation.sectionRequested, object: nil)
+        showSettingsPanel()
+    }
+
     private func showSettingsPanel() {
         ensureSettingsPanel().show()
+    }
+
+    /// 「打开设置」快捷键：没打开时打开，被挡住时带到最前，正在使用时再按一次收起。
+    private func toggleSettingsPanel() {
+        guard !screenshotController.blocksGlobalPanelActions else {
+            appState.permissionMessage = L("录制或导出中，请先结束当前任务。", "Recording or exporting in progress. Finish the current task first.")
+            return
+        }
+        menuBarDropdown?.hide()
+        guard PanelShortcutTogglePolicy.action(
+            isVisible: settingsPanel?.isVisible == true,
+            isInUse: settingsPanel?.isKeyWindow == true
+        ) == .show else {
+            settingsPanel?.hide()
+            return
+        }
+        historyPanel?.hide(reason: "settings")
+        showSettingsPanel()
     }
 
     /// 启动或切换形态后，等主线程空下来再把历史面板预先布局一遍，第一次打开就不卡。
@@ -1335,6 +1390,9 @@ extension AppDelegate {
         }
         if let p = menuBarDropdown {
             result.append(DebugWindowSnapshot(key: "dropdown", windowNumber: p.windowNumber, isVisible: p.isVisible, level: p.windowLevel, frame: p.windowFrame))
+        }
+        if let hud = SyncController.shared.hud.debugPanel {
+            result.append(DebugWindowSnapshot(key: "syncHUD", windowNumber: hud.windowNumber, isVisible: hud.isVisible, level: hud.level.rawValue, frame: hud.frame))
         }
         for (idx, pin) in ScreenshotPinBoard.shared.windowFrames.enumerated() {
             result.append(DebugWindowSnapshot(key: "pin-\(idx)", windowNumber: pin.windowNumber, isVisible: true, level: pin.level, frame: pin.frame))

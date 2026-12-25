@@ -14,6 +14,11 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\PastePlus.Core\PastePlus.Core.csproj" />
+    <ProjectReference Include="..\..\src\PastePlus.Sync\PastePlus.Sync.csproj" />
     <ProjectReference Include="..\..\src\PastePlus.Updates\PastePlus.Updates.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 跨设备同步的对照数据，与 macOS 版的测试读同一份文件。 -->
+    <None Include="..\..\..\Sources\PastePlusCoreBehaviorTests\Fixtures\sync-vectors-v1.json" Link="Fixtures\sync-vectors-v1.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -100,6 +100,27 @@ public class RecordFactoryTests
     }
 
     [Theory]
+    [InlineData(true)] // 系统从 CF_BITMAP 自动转出来的 CF_DIBV5：头里有掩码，后面还有一份
+    [InlineData(false)] // 程序自己放的 CF_DIBV5：像素紧跟在头后面
+    public void DibSkipsMasksRepeatedAfterTheHeader(bool repeats)
+    {
+        byte[] masks = [0, 0, 0xFF, 0, 0, 0xFF, 0, 0, 0xFF, 0, 0, 0];
+        byte[] pixels = [1, 2, 3, 0xFF, 4, 5, 6, 0xFF];
+        var header = new byte[124];
+        BitConverter.GetBytes(124).CopyTo(header, 0);
+        BitConverter.GetBytes(2).CopyTo(header, 4);
+        BitConverter.GetBytes(1).CopyTo(header, 8);
+        BitConverter.GetBytes((short)1).CopyTo(header, 12);
+        BitConverter.GetBytes((short)32).CopyTo(header, 14);
+        BitConverter.GetBytes(3).CopyTo(header, 16);
+        masks.CopyTo(header, 40);
+
+        var bmp = DibConverter.ToBmpFile([.. header, .. repeats ? masks : [], .. pixels, 0, 0, 0, 0])!;
+
+        Assert.Equal(pixels, bmp.AsSpan(BitConverter.ToInt32(bmp, 10), pixels.Length));
+    }
+
+    [Theory]
     [InlineData(0, 0, 0xFF, 0xFF)] // 声明了透明通道却全是 0：按不透明处理，否则存下来的图完全看不见
     [InlineData(0, 0x80, 0, 0x80)] // 真的有半透明像素：保持原样
     public void DibWithUnusedAlphaChannelBecomesOpaque(byte first, byte second, byte expectedFirst, byte expectedSecond)

@@ -94,7 +94,7 @@ struct HistoryCardContent: View {
         return ClipboardTextFormattingState.state(for: record)
     }
 
-    private var header: some View {
+    private dynamic var header: ViewPart<some View> { ViewPart {
         // File headers carry a specific type plus a size, so they use smaller type and tighter
         // spacing, and never truncate with "…" on the narrow clothesline cards.
         HStack(alignment: .center, spacing: isFile ? 5 : 6) {
@@ -154,7 +154,7 @@ struct HistoryCardContent: View {
                 )
             }
         }
-    }
+    } }
 
     @ViewBuilder
     private var preview: some View {
@@ -202,7 +202,7 @@ struct HistoryCardContent: View {
 
     private var footer: some View {
         HStack(spacing: 6) {
-            SourceApplicationBadge(record: record)
+            SourceApplicationBadge(source: record.source)
             Spacer(minLength: 4)
             Text(record.panelCharacterCountText)
                 .lineLimit(1)

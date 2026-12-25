@@ -1131,9 +1131,9 @@ struct ClotheslineSlotActions {
     var closeFolder: () -> Void
     /// 网格气泡弹出的方向：面板贴在底部时向上，贴在顶部时向下。
     var folderArrowEdge: Edge
-    var dragBegan: (HistoryPanelItem, UUID) -> Void
-    var dragEnded: (HistoryPanelItem, UUID, NSPoint, NSDragOperation, ClotheslineDropPolicy.EndReason) -> Void
-    var dragFailed: () -> Void
+    /// 拎起这张卡片时带走哪些记录。
+    var dragRecords: (HistoryPanelItem) -> [ClipboardRecord]
+    var drag: RecordDragHandlers
     var contextMenuItems: (HistoryPanelItem) -> [NSMenuItem]
     /// 靠近列表末尾时请求下一页。
     var loadMore: () -> Void
@@ -1153,7 +1153,6 @@ struct ClotheslineSlotView: View, Equatable {
     /// 网格气泡是否挂在这张卡片上。
     let isFolderAnchor: Bool
     let isLifted: Bool
-    let liftRotation: Double
     let isNearEnd: Bool
     let themeRevision: UInt
     let backdrop: PanelBackdropSnapshot
@@ -1174,7 +1173,6 @@ struct ClotheslineSlotView: View, Equatable {
         isFolderOpen: Bool = false,
         isFolderAnchor: Bool = false,
         isLifted: Bool,
-        liftRotation: Double,
         isNearEnd: Bool,
         themeRevision: UInt = 0,
         backdrop: PanelBackdropSnapshot = .inactive,
@@ -1190,7 +1188,6 @@ struct ClotheslineSlotView: View, Equatable {
         self.isFolderOpen = isFolderOpen
         self.isFolderAnchor = isFolderAnchor
         self.isLifted = isLifted
-        self.liftRotation = liftRotation
         self.isNearEnd = isNearEnd
         self.themeRevision = themeRevision
         self.backdrop = backdrop
@@ -1224,7 +1221,8 @@ struct ClotheslineSlotView: View, Equatable {
 
     /// 悬停和选中时卡片摆正，其余时候保持各自的随性角度，并叠加滚动中的倾斜与停下时的惯性摆动。
     private var angle: Double {
-        if isLifted { return liftRotation }
+        // 被拎走的那张留在原处的淡影，被带得歪一点。
+        if isLifted { return -4 }
         let baseAngle = (isHovering || isSelected) ? restingAngle * 0.15 : restingAngle
         let kickVariance = 0.88 + Double(seed % 7) * 0.04
         return baseAngle + scrollMotion.angle * kickVariance
@@ -1254,6 +1252,9 @@ struct ClotheslineSlotView: View, Equatable {
             ) {
                 HistoryItemCardContent(item: item, colorInfo: info)
                     .environment(\.historyGroupExpanded, isFolderOpen)
+                    .overlay(alignment: .bottomTrailing) {
+                        if let record = item.record { OutgoingBadge(recordID: record.id).padding(6) }
+                    }
             }
             // 组的原点是横杆中线，夹子和卡片绕它摆动，再通过 GPU visualEffect 沿视口悬链下垂。
             .padding(.top, CGFloat(ClotheslineLayout.rodInset + ClotheslineLayout.rodThickness / 2))
@@ -1262,19 +1263,18 @@ struct ClotheslineSlotView: View, Equatable {
             // 拖拽源高度覆盖悬链下垂区间，内部通过 hitTest 精确对齐视觉卡片矩形。
             let hangDrop = PanelDesign.Clothesline.hangDropOffset
             ClotheslineDragSourceView(
-                // 多选模式下卡片只能勾选，不能拖出。
-                record: checkState == nil ? item.pasteRecord : nil,
+                records: { actions.dragRecords(item) },
                 clickID: item.stableUUID,
+                selectsOnRelease: checkState != nil,
+                corner: PanelDesign.Clothesline.cardCorner,
                 onSelect: { modifiers in actions.select(item, modifiers) },
                 onDoubleTap: { modifiers in actions.activate(item, modifiers) },
-                onDragBegan: { sessionID in actions.dragBegan(item, sessionID) },
-                onDragEnded: { sessionID, point, operation, reason in
-                    actions.dragEnded(item, sessionID, point, operation, reason)
-                },
+                onDragBegan: { lift in actions.drag.began(item, lift) },
+                onDragEnded: { end in actions.drag.ended(item, end) },
                 contextMenuItems: { actions.contextMenuItems(item) },
                 onHoverChange: { hovering in setHovering(hovering) },
                 onPressChange: { pressed in setPressed(pressed) },
-                onDragFailed: { actions.dragFailed() },
+                onDragFailed: { actions.drag.failed() },
                 viewportSag: viewportSag,
                 viewportWidth: viewportWidth,
                 hangDropOffset: hangDrop
@@ -1344,7 +1344,6 @@ struct ClotheslineSlotView: View, Equatable {
             && lhs.isFolderOpen == rhs.isFolderOpen
             && lhs.isFolderAnchor == rhs.isFolderAnchor
             && lhs.isLifted == rhs.isLifted
-            && lhs.liftRotation == rhs.liftRotation
             && lhs.isNearEnd == rhs.isNearEnd
             && lhs.themeRevision == rhs.themeRevision
             && lhs.backdrop == rhs.backdrop
@@ -1363,6 +1362,8 @@ final class ClotheslineScrollMotion: ObservableObject {
 @MainActor
 final class ClotheslinePointerSelection {
     var itemID: HistoryPanelItemID?
+    /// 稍后把只露出一半的卡片挪进来。
+    var reveal: Task<Void, Never>?
 }
 
 // MARK: - 空状态
@@ -1423,8 +1424,7 @@ struct ClotheslineRailView: View, Equatable {
     /// 网格打开的收藏夹，和气泡挂在哪张卡片上。
     let openFolderID: UUID?
     let folderAnchorID: HistoryPanelItemID?
-    let liftedItemID: HistoryPanelItemID?
-    let liftedRotation: Double
+    let lifted: RecordDragState.Lifted?
     /// 结果换代序号，变化时列表回到起点。
     let resultsRevision: Int
     let emptySymbol: String
@@ -1447,8 +1447,7 @@ struct ClotheslineRailView: View, Equatable {
             && lhs.checkedRecordIDs == rhs.checkedRecordIDs
             && lhs.openFolderID == rhs.openFolderID
             && lhs.folderAnchorID == rhs.folderAnchorID
-            && lhs.liftedItemID == rhs.liftedItemID
-            && lhs.liftedRotation == rhs.liftedRotation
+            && lhs.lifted == rhs.lifted
             && lhs.resultsRevision == rhs.resultsRevision
             && lhs.emptySymbol == rhs.emptySymbol
             && lhs.emptyTitle == rhs.emptyTitle
@@ -1467,7 +1466,7 @@ struct ClotheslineRailView: View, Equatable {
         let _ = themeRevision
         return CGFloat(ClotheslineRailSoftness.viewportSag(
             softness: PanelDesign.Clothesline.railSoftness,
-            isAnyCardLifted: liftedItemID != nil
+            isAnyCardLifted: lifted != nil
         ))
     }
 
@@ -1524,7 +1523,7 @@ struct ClotheslineRailView: View, Equatable {
         return checkedRecordIDs.contains(record.id)
     }
 
-    private func scrollingRail(sag: CGFloat, viewportWidth: CGFloat) -> some View {
+    private dynamic func scrollingRail(sag: CGFloat, viewportWidth: CGFloat) -> ViewPart<some View> { ViewPart {
         // 只有末尾几张卡片出现时才请求下一页，避免每张卡片出现都去问一次。
         let tail = Set(items.suffix(8).map(\.id))
         let slotActions = pointerTrackingActions
@@ -1541,8 +1540,7 @@ struct ClotheslineRailView: View, Equatable {
                             checkState: checkState(for: item),
                             isFolderOpen: openFolderID != nil && item.groupSummary?.id == openFolderID,
                             isFolderAnchor: openFolderID != nil && folderAnchorID == item.id,
-                            isLifted: liftedItemID == item.id,
-                            liftRotation: liftedRotation,
+                            isLifted: lifted?.contains(item) == true,
                             isNearEnd: tail.contains(item.id),
                             themeRevision: themeRevision,
                             backdrop: backdrop,
@@ -1573,8 +1571,8 @@ struct ClotheslineRailView: View, Equatable {
                 scrollSwingTask = nil
                 scrollMotion.angle = 0
             }
-            .onChange(of: liftedItemID) {
-                guard liftedItemID != nil else { return }
+            .onChange(of: lifted) {
+                guard lifted != nil else { return }
                 scrollSwingTask?.cancel()
                 scrollSwingTask = nil
                 if scrollMotion.angle != 0 {
@@ -1606,7 +1604,7 @@ struct ClotheslineRailView: View, Equatable {
                 }
             }
         }
-    }
+    } }
 
     private func handleScrollStart() {
         scrollSwingTask?.cancel()
@@ -1617,7 +1615,7 @@ struct ClotheslineRailView: View, Equatable {
     }
 
     private func handleScrollVelocity(_ velocity: Double) {
-        guard !reduceMotion, !items.isEmpty, liftedItemID == nil else {
+        guard !reduceMotion, !items.isEmpty, lifted == nil else {
             if scrollMotion.angle != 0 {
                 scrollMotion.angle = 0
             }
@@ -1640,7 +1638,7 @@ struct ClotheslineRailView: View, Equatable {
     private func handleScrollStop(peakVelocity: Double, totalTravel: Double) {
         scrollSwingTask?.cancel()
         scrollSwingTask = nil
-        guard !reduceMotion, !items.isEmpty, liftedItemID == nil else {
+        guard !reduceMotion, !items.isEmpty, lifted == nil else {
             if scrollMotion.angle != 0 {
                 scrollMotion.angle = 0
             }

@@ -4,9 +4,13 @@
 # 进程退出时输出系统事件日志里的崩溃记录（异常代码、出错模块）和应用日志，便于定位。
 param(
     [Parameter(Mandatory)] [string] $Exe,
-    [Parameter(Mandatory)] [string] $Data
+    [Parameter(Mandatory)] [string] $Data,
+    # 失败时的截图放在这里
+    [string] $Out
 )
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/crash-dumps.ps1"
+Enable-CrashDumps
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
 Add-Type @'
 using System;
@@ -43,8 +47,30 @@ function Show-Diagnostics {
     Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $started } -ErrorAction SilentlyContinue |
         Where-Object { $_.ProviderName -in 'Application Error', 'Application Hang', 'Windows Error Reporting', '.NET Runtime' } |
         ForEach-Object { "---- $($_.ProviderName) #$($_.Id) $($_.TimeCreated)"; $_.Message }
+    Show-CrashDumps $Out
     Write-Host '==== 应用日志 ===='
     Get-ChildItem (Join-Path $Data 'Logs') -Filter 'pasteplus-*.log' -ErrorAction SilentlyContinue | Get-Content -Raw
+}
+
+# 失败时屏幕上是什么样、界面自动化里看得到什么。
+function Show-Screen {
+    if ($null -eq $script:app -or $script:app.HasExited) { return }
+    if ($Out) {
+        New-Item -ItemType Directory -Force $Out | Out-Null
+        $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+        $bitmap = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+        $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+        $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+        $graphics.Dispose()
+        $bitmap.Save((Join-Path $Out '98-favorites-failed.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+        $bitmap.Dispose()
+    }
+    $byProcess = New-Object System.Windows.Automation.PropertyCondition($UIA::ProcessIdProperty, $script:app.Id)
+    foreach ($window in $UIA::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $byProcess)) {
+        Write-Host "窗口「$($window.Current.Name)」$($window.Current.BoundingRectangle)"
+        $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | Select-Object -First 60 |
+            ForEach-Object { try { Write-Host "  $($_.Current.ControlType.ProgrammaticName) 「$($_.Current.Name)」 $($_.Current.BoundingRectangle)" } catch { } }
+    }
 }
 
 function Assert-Alive {
@@ -253,6 +279,16 @@ function Test-MultiSelectAddToFolder([string] $style) {
     }
     Start-Sleep -Milliseconds 400
     Assert-Alive
+    # 还在多选时右键卡片不会弹出收藏菜单，先确认真的退出了。
+    $doneBtn = Find-Element '^完成$|^Done$' -TimeoutMs 300 -MinWidth 30 -Quiet
+    if ($null -ne $doneBtn) {
+        Write-Host '::warning::点了「完成」还在多选里，再点一次'
+        if ($Out) { Show-Screen }
+        $dx, $dy = Center $doneBtn
+        [FavInput]::Click($dx, $dy, $false)
+        Start-Sleep -Milliseconds 400
+        if ($null -ne (Find-Element '^完成$|^Done$' -TimeoutMs 300 -MinWidth 30 -Quiet)) { throw '点「完成」没有退出多选' }
+    }
     Assert-NoGroupEditor "$style 多选收藏到"
 }
 
@@ -388,6 +424,11 @@ try {
     $logs = Get-ChildItem (Join-Path $Data 'Logs') -Filter 'pasteplus-*.log' | Get-Content -Raw
     if ($logs -match '\[ERROR\]') { Show-Diagnostics; throw '收藏回归期间出现错误' }
     Write-Host '收藏回归通过：三种历史面板里快捷键 / 右键菜单 / 收藏夹收藏与取消收藏后进程仍在运行'
+}
+catch {
+    Write-Host "==== 「$($script:step)」失败：$_ ===="
+    Show-Screen
+    throw
 }
 finally {
     if ($null -ne $script:app -and -not $script:app.HasExited) { Stop-Process -Id $script:app.Id -Force }

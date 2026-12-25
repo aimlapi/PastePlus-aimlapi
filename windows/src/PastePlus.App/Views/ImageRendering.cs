@@ -98,7 +98,8 @@ internal static class ImageRendering
     {
         using var writer = new DataWriter();
         writer.WriteBytes(pixels);
-        using var bitmap = SoftwareBitmap.CreateCopyFromBuffer(writer.DetachBuffer(), BitmapPixelFormat.Bgra8, width, height,
+        // 不能在这里释放：SetBitmapAsync 返回以后，界面第一次显示它时才在后台读像素，那时已经释放的话整个应用会直接退出。
+        var bitmap = SoftwareBitmap.CreateCopyFromBuffer(writer.DetachBuffer(), BitmapPixelFormat.Bgra8, width, height,
             premultipliedAlpha ? BitmapAlphaMode.Premultiplied : BitmapAlphaMode.Ignore);
         var source = new SoftwareBitmapSource();
         await source.SetBitmapAsync(bitmap);

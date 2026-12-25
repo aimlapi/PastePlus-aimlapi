@@ -1,8 +1,9 @@
 import PastePlusCore
+import PastePlusSync
 import SwiftUI
 
 extension SettingsPanelView {
-    var shortcutSettings: some View {
+    dynamic var shortcutSettings: ViewPart<some View> { ViewPart {
         let guidance = appState.settings.settingsGuidance
 
         return VStack(alignment: .leading, spacing: 20) {
@@ -79,7 +80,7 @@ extension SettingsPanelView {
             }
 
             SettingsGroup(
-                title: L("全局 · 待办与拼图", "Global · Todos & Collage"),
+                title: L("全局 · 待办、拼图与设置", "Global · Todos, Collage & Settings"),
                 footer: L("F1–F20 支持单键绑定，按 Delete 清空。", "F1–F20 work solo; press Delete to clear.")
             ) {
                 SettingsRow(title: L("待办面板", "Todos")) {
@@ -93,6 +94,18 @@ extension SettingsPanelView {
                     ShortcutRecorderView(hotKey: assignmentBinding(for: .collage))
                         .frame(width: 170, height: 28)
                 }
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title: L("打开设置", "Open Settings"),
+                    detail: L("在任何应用里打开这个窗口，再按一次收起", "Opens this window from any app; press again to close it"),
+                    isHighlighted: highlightedTargetID == "open_settings_shortcut"
+                ) {
+                    ShortcutRecorderView(hotKey: assignmentBinding(for: .openSettings))
+                        .frame(width: 170, height: 28)
+                }
+                .id("open_settings_shortcut")
             }
 
             SettingsAdvancedSection(
@@ -128,7 +141,7 @@ extension SettingsPanelView {
                 }
             }
         }
-    }
+    } }
 
     private var inPanelShortcutsGroup: some View {
         SettingsGroup(
@@ -281,6 +294,7 @@ extension SettingsPanelView {
                 }
             }
         }
+        .id("quick_actions")
     }
 
     private var historyPanelFixedKeysCard: some View {
@@ -365,7 +379,7 @@ extension SettingsPanelView {
         }
     }
 
-    func shortcutFeedbackBanner(_ hotKeyMessage: String) -> some View {
+    dynamic func shortcutFeedbackBanner(_ hotKeyMessage: String) -> ViewPart<some View> { ViewPart {
         let isSuccess = hotKeyMessage.hasPrefix(L("快捷键已应用", "Shortcuts applied"))
             || hotKeyMessage.hasPrefix("快捷键已应用")
             || hotKeyMessage.hasPrefix("Shortcuts applied")
@@ -414,7 +428,7 @@ extension SettingsPanelView {
                 calibrationColor: PanelDesign.accentSecondary
             )
         )
-    }
+    } }
 
     private var shortcutsAdvancedCustomizedCount: Int {
         let s = appState.settings
@@ -459,8 +473,10 @@ extension SettingsPanelView {
         HStack(spacing: 8) {
             SettingsMenuChip(segments: [
                 quickActionSegment(
+                    // 没有加入同步时不列「发送到设备」，除非已经选了它。
                     binding, label: L("动作", "Action"), keyPath: \.action,
-                    values: QuickAction.allCases, title: \.title
+                    values: QuickAction.allCases.filter { $0 != .sendToDevice || !quickActionDevices.isEmpty || binding.action == $0 },
+                    title: \.title
                 ),
                 quickActionSegment(
                     binding, label: L("来源", "Source"), keyPath: \.source,
@@ -470,7 +486,7 @@ extension SettingsPanelView {
                     binding, label: L("序号", "Position"), keyPath: \.position,
                     values: Array(1...5), title: { L("第 \($0) 项", "#\($0)") }
                 )
-            ])
+            ] + (binding.action == .sendToDevice ? [quickActionDeviceSegment(binding)] : []))
             .frame(maxWidth: .infinity)
 
             ShortcutRecorderView(hotKey: assignmentBinding(for: .quickAction(binding.id)))
@@ -489,6 +505,25 @@ extension SettingsPanelView {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 7)
+    }
+
+    private var quickActionDevices: [SyncDeviceStatus] { SyncController.shared.status.devices }
+
+    private func quickActionDeviceSegment(_ binding: QuickActionBinding) -> SettingsMenuChip.Segment {
+        let selection = quickActionBinding(for: binding.id, keyPath: \.deviceID, fallback: binding.deviceID)
+        let devices = quickActionDevices
+        let current = selection.wrappedValue ?? devices.first?.id
+        return SettingsMenuChip.Segment(
+            id: "device",
+            label: L("设备", "Device"),
+            title: devices.contains { $0.id == current } ? SyncDeviceDirectory.shared.name(ofDevice: current ?? "") : L("请选择设备", "Choose a device"),
+            options: devices.map { device in
+                SettingsMenuChip.Option(
+                    id: device.id, title: SyncDeviceDirectory.shared.name(ofDevice: device.id), isSelected: device.id == current,
+                    select: { selection.wrappedValue = device.id }
+                )
+            }
+        )
     }
 
     private func quickActionSegment<Value: Hashable>(
@@ -535,32 +570,6 @@ extension SettingsPanelView {
         applyDraftAssignment(HotKeyAssignmentSet.from(settings: appState.settings))
     }
 
-    private var hotKeysHaveChanges: Bool {
-        historyHotKey != appState.settings.historyHotKey
-            || quickActions != appState.settings.quickActions
-            || screenshotQuickPresets != appState.settings.screenshotQuickPresets
-            || favoriteHotKey != appState.settings.favoriteHotKey
-            || todoHotKey != appState.settings.todoHotKey
-            || collageHotKey != appState.settings.collageHotKey
-            || screenshotHotKey != appState.settings.screenshotHotKey
-            || ocrScreenshotHotKey != appState.settings.ocrScreenshotHotKey
-            || translateScreenshotHotKey != appState.settings.translateScreenshotHotKey
-            || recordScreenshotHotKey != appState.settings.recordScreenshotHotKey
-            || pinHotKey != appState.settings.pinHotKey
-            || copyHotKey != appState.settings.copyHotKey
-            || screenshotSaveHotKey != appState.settings.screenshotSaveHotKey
-            || screenshotLongCaptureHotKey != appState.settings.screenshotLongCaptureHotKey
-            || screenshotOCRHotKey != appState.settings.screenshotOCRHotKey
-            || screenshotTranslateHotKey != appState.settings.screenshotTranslateHotKey
-            || screenshotRecordHotKey != appState.settings.screenshotRecordHotKey
-            || screenshotColorPickerHotKey != appState.settings.screenshotColorPickerHotKey
-            || previousScreenshotRegionHotKey != appState.settings.previousScreenshotRegionHotKey
-            || nextScreenshotRegionHotKey != appState.settings.nextScreenshotRegionHotKey
-            || pinClickThroughToggleHotKey != appState.settings.pinClickThroughToggleHotKey
-            || pasteQueueNextHotKey != appState.settings.pasteQueueNextHotKey
-            || pastePlainTextHotKey != appState.settings.pastePlainTextHotKey
-    }
-
     var draftAssignmentSet: HotKeyAssignmentSet {
         HotKeyAssignmentSet(
             history: historyHotKey,
@@ -585,7 +594,8 @@ extension SettingsPanelView {
             screenshotColorPicker: screenshotColorPickerHotKey,
             pinClickThroughToggle: pinClickThroughToggleHotKey,
             pasteQueueNext: pasteQueueNextHotKey,
-            pastePlainText: pastePlainTextHotKey
+            pastePlainText: pastePlainTextHotKey,
+            openSettings: openSettingsHotKey
         )
     }
 
@@ -653,5 +663,6 @@ extension SettingsPanelView {
         pinClickThroughToggleHotKey = set.pinClickThroughToggle
         pasteQueueNextHotKey = set.pasteQueueNext
         pastePlainTextHotKey = set.pastePlainText
+        openSettingsHotKey = set.openSettings
     }
 }

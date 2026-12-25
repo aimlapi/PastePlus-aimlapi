@@ -495,7 +495,7 @@ final class SoundFeedbackManager: ObservableObject {
                 names.append(baseName)
             }
         }
-        return names.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        return names.stableSorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 
     nonisolated private static func scanUserSounds(fileManager: FileManager) -> [String] {
@@ -532,6 +532,6 @@ final class SoundFeedbackManager: ObservableObject {
                 }
             }
         }
-        return files.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        return files.stableSorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 }

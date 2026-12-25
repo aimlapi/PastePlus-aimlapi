@@ -10,7 +10,7 @@ import PastePlusCore
 @MainActor
 final class ControlPlaneRouter {
     private unowned let appDelegate: AppDelegate
-    private let appState: AppState
+    let appState: AppState
     private let launchOptions: LaunchOptions
     private let captureEngine = SelfCaptureEngine()
 
@@ -146,6 +146,12 @@ final class ControlPlaneRouter {
             return .success(id: request.id, result: .object([
                 "lines": .array(tail.map { .string($0) })
             ]))
+
+        case "pasteboard.write", "pasteboard.read":
+            return handlePasteboard(request)
+
+        case let method where method.hasPrefix("sync."):
+            return handleSync(request)
 
         case "app.quit":
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
@@ -544,7 +550,7 @@ final class ControlPlaneRouter {
                     guard let preview = SecretRedactor.searchResultPreview(
                         fullText: record.text ?? record.urlString ?? record.preview,
                         query: queryText,
-                        sourceApplicationName: record.sourceApplicationName
+                        sourceApplicationName: record.source.label
                     ) else {
                         continue
                     }
@@ -554,6 +560,8 @@ final class ControlPlaneRouter {
                         "preview": .string(preview.text),
                         "redacted": .bool(preview.didRedact),
                         "sourceApp": .string(record.sourceApplicationName ?? ""),
+                        "sourceBundle": .string(record.sourceApplicationBundleIdentifier ?? ""),
+                        "sourceDevice": .string(record.sourceDevice?.name ?? ""),
                         "isFavorite": .bool(record.isFavorite)
                     ]))
                     if items.count >= limit {

@@ -15,6 +15,15 @@
 - 钉图反馈提示：mac 在钉图窗口内显示轻量自动消失 HUD 胶囊，Windows 沿用系统通知（`Notifier`），同时钉图菜单额外保留与 Windows 历史卡片一致的「加入拼图」入口，且新建收藏夹浮层通过临时放开 `SetWindowRgn` 客户区并包一层纯色半透明底板显示（不在 `TransparentBackdrop` 上使用 `RoundedShadow`）。
 - HDR 抓帧判断「画面里有没有 HDR 高光」：mac 以 Display P3 抓浮点帧、按最大分量判断，没有高光就用 Quartz 原始像素；Windows 抓的是 scRGB（sRGB 原色，P3 饱和色单个通道就会超过 SDR 白），按 Rec. 709 亮度判断，没有高光时用拐点 1.0 从 scRGB 原样还原，不回落 GDI（开着 HDR 时 GDI 抓帧的色彩未验证）。阈值与面积门槛两端一致（亮度 > 1.01 倍 SDR 白、至少占整帧 0.1%）。
 - 晾衣架重开与收藏夹拖拽：重新呼出晾衣架且搜索框非空时，Windows 会自动展开悬浮工具条（因 Windows 收起胶囊不含搜索框，与 `CanCollapseToolbar` 一致，区别于 macOS 始终展示 `PanelSearchField`）；从晾衣架收藏夹弹窗（`FolderGridWindow`）拖出卡片时，弹窗通过 `WS_EX_LAYERED | WS_EX_TRANSPARENT`（`LWA_ALPHA = 64`）变淡并点击穿透。
+- 跨设备同步（协议、规则与文案和 mac 相同，见设计文档 `docs/superpowers/specs/2026-12-23-cross-device-sync-design.md`）：
+  - 密钥存成 DPAPI 加密的文件 `Sync/sync-secrets.bin`，不用凭据管理器（一条最多 2560 字节，放不下要保留 30 天的旧钥匙）。
+  - 是不是本人在这台电脑上复制：看写剪贴板的进程是否在前台、有键盘焦点或刚离开前台，以及是否正按着 Ctrl / 鼠标键；远程桌面、虚拟机、共用键鼠、手机互联的程序在后台写入的不算（名单在 `ClipboardActivity`）。
+  - 收到的文件带「来自互联网」标记；Mac 发来的符号链接不还原；发送时跳过 `Thumbs.db` / `desktop.ini`。
+  - 尊重应用写的 `CanUploadToCloudClipboard = 0`，不发送。
+  - 设置页里复制版本号、邮箱、Agent 配置用的是系统剪贴板接口，会和普通复制一样入库并发送；mac 不发送。
+  - 系统只通知局域网里新出现的名字，不通知谁离开了，所以每次停留在寻找界面都会重新核对。
+  - 手动输入地址单独成一张卡片（mac 在设备列表里），设备上下线时不会打断输入。角落卡片没有阴影。
+  - 没传完的内容在托盘列表里是两行字（名称、来源），mac 只有一行名称，来源在提示文字里；和两边各自的普通条目一致。
 
 
 ## 2. 后续计划
@@ -213,6 +222,30 @@
     - **命令行与 MCP**（默认关闭）：`PastePlus.exe cli …` / `PastePlus.exe mcp` 在启动界面之前处理（`AgentConsole`），经仅限当前用户的命名管道交给常驻进程（`AgentInboundHost`）。工具名和参数与 mac 相同，共 9 个；坐标是物理像素。终端里的 `pasteplus` 是放在 `%LOCALAPPDATA%\PastePlusCli` 的批处理：`pasteplus.exe` 与 `PastePlus.exe` 在 Windows 上重名，且 cmd 只在批处理里才会等图形程序结束。
     - **与 mac 的差异**：① 用户已打的马赛克会先画上再识别和发送，mac 发的是原图；② 打码动作同时带文字和矩形时两者都执行，并在有动作没找到位置时提醒用户检查；③ 管道只接受 PastePlus 自己的进程，因此没有 mac 的「允许 / 拒绝调用方」弹窗和授权列表；④ AI 正在打码时不能导出；⑤ 长截图与钉图编辑窗口里不提供 AI 助手。仍未做（非 AI 引擎类）：截屏背景框与窗口顶栏、离线聊天打码、译文覆盖原图。
     - **验证状态**：`PastePlus.Tests` 926/926（新增 58 项）；整个方案编译通过。命令行参数、标准输入和流解析已在 macOS 上用真实的 Claude Code 2.1.355 与 agy 1.6.2 跑通（读图、打码、圈按钮）；Codex 0.178.0 接受了参数，但本机配置的模型地址不通，没有拿到回复；Gemini CLI 未安装、OpenCode 需升级，均未得到回复。CI（Windows Server 2025，run 51096495852）实际运行确认：安装启动、命令行与 MCP 全部工具、中文、自动启动、拒绝其他程序直连；助手从刚加入 PATH 的 npm 外壳找到 CLI，提示词和截图都送到，标注、进度徽章、一次撤销正常；设置页外观正常。安装包比 0.21.0 大约 0.5 MB，连续截图 12 次内存不涨。踩坑：查找引擎期间输入框是收起的，这时取焦点会失败，按键会落到截图快捷键上。未验证：真实账号的 CLI 在 Windows 上登录后的调用、Windows 10、高缩放与多屏、其他主题。
+39. **跨设备同步第一期（Beta 功能，随 0.23.0 发布）**：同一局域网或 Tailscale 等组网里的 Mac 与 Windows 直接互传剪贴板，全程加密，不经过我们的服务器。
+    - **分层**：`PastePlus.Sync`（协议、配对、连接、传输，纯 .NET，与 mac 的 `PastePlusSync` 逐项对应）→ `Core/Services/SyncController`（接剪贴板、历史和设置）与 `SyncHud`（角落卡片显示什么）→ `Native/Sync`（局域网发现、密钥文件、判断是谁写的剪贴板）→ `SettingsWindow.Sync.cs` 与 `SyncHudWindow.cs`。
+    - **没有加入同步的用户**：不创建引擎，不监听端口，不读密钥。
+    - **收到的文件**：放在数据文件夹的 `Sync/Received`，7 天或 2 GB 后清理，收藏了的保留。更改数据位置后由 `HistoryStore.RelocateFiles` 改写历史里的路径。
+    - **防火墙**：首次监听端口时 Windows 会询问；没有允许时这台只能主动连别人，两台都没有允许就连不上。设置页和「添加设备」旁边有说明。
+    - **不打断粘贴**：正从历史粘贴时收到别处的内容，等 1 秒再写进剪贴板（`WindowsClipboard.IsAboutToPaste`）。立刻写的话，粘贴出去的会变成收到的那份。mac 同样处理。
+    - **第二个 Beta 的改动**（起因是用户在两台 Mac 上试用，两端一起改）：
+      - 又复制了新内容时，没传完的大内容不再自动取消，后复制的先传；进度按字节更新，带速度和剩余时间；右上角的卡片可以收起。
+      - 没传完的内容先在历史里占着位置（`IncomingTransfer` → `HistoryTimeline` → `IncomingCard` / `IncomingTrayItem`）。面板记下的版本号因此有两个：历史的和正在接收的，任何一个变了都要重排；进度变化只刷新卡片上的数字，不重排。
+      - 别的工具也在搬运剪贴板时，来源仍写最初复制的设备，也不会把内容当成新复制发回去。`HistoryService.Copied` 的 `LocalCopy.Origin` 由 `SyncController` 填写，入库前最多等 1 秒；`WindowsClipboard.Written` 让同步知道从历史粘贴的内容也已经在剪贴板上。UU 远程的进程加进了 `ClipboardActivity` 的名单。
+    - **第三个 Beta 的改动**（两端一起改）：
+      - 卡片写明在哪个应用里复制的，前面有来源设备颜色的圆点。Mac 上装了同一个应用时还显示它的图标，Windows 的卡片只写名称。
+      - 设备可以改名、换颜色，同组的设备都会更新；颜色没选过时按设备自动分配，互不相同。
+      - 设置页的「我的设备」由 `SyncDeviceMap` 画出连线、状态和连上时的动画；页面底部写明支持的连接方式和安全说明。渐变用绝对坐标，起点是线自己的左上角，不是画布。设备本身就是按钮，点了弹出改名、换颜色和移除的小卡片，右键菜单里也有；点别处收起时改好名字，按 Esc 不改。
+    - **检查方法**：`Scripts/test-sync-interop.sh` 让两端的核心在 Mac 上真实对连；`PastePlus.Tests` 里 `Sync*` 开头的是单元测试。打包工作流里另有两项在真实 Windows 上跑：`tools/PastePlus.MediaChecks/SyncChecks.cs` 查密钥文件、图片指纹和局域网发现，`scripts/ci/sync-regression.ps1` 操作安装好的应用，和一台模拟的电脑（`tools/PastePlus.SyncPeer`）配对、互传并截图。只改了后者的脚本时，用 `windows-ui-snapshots.yml` 加 `sync_only=true` 和已有的打包编号，约 2 分钟就能重跑。脚本里的测试窗口要在用鼠标点 PastePlus 之前先显示一次，否则系统不让它置顶，会被设置窗口压住。
+    - **验证状态**：两端核心对连（配对、互传、断线续传、换钥匙、大文件）与单元测试通过。第二个 Beta 在 CI（Windows Server 2025）上跑通了 `sync-regression.ps1` 的全部步骤，包括第 10 步（线路很慢时，三种历史面板里锁着的卡片和「取消接收」），设置页、角落卡片和截图 `33` 到 `36` 都看过；第三个 Beta 的改名、换颜色、连线状态和卡片来源也在同一套脚本里跑通并看过截图，连上时的动画只在 Mac 上看过。第一个 Beta 在两台真实 Mac 上走 Tailscale 互传通过。未验证：第三个 Beta 在两台真实 Mac 上的复测；用户自己的 Windows 电脑上的防火墙询问、Windows 10、高缩放与深色外观、和 Mac 在同一个 Wi-Fi 里互相找到。
+40. **指定发给一台设备（Beta 功能，随 0.23.0 发布）**：在历史里拎起卡片，工具栏变成一排设备，松手就发；也可以右键「发送到设备」、多选后一起发，或在「快捷键 › 快捷操作」里给常用的设备绑一个。规则和协议见设计文档「指定发给一台设备」。
+    - **分层**：`OutgoingDeliveries`（一次发送从开始到送达的状态）→ `SyncController.Send` → `DeviceBar`（三种面板共用的流程，只在界面线程用）→ `DeviceBarWindow` 与 `DeviceChip`（盖在工具栏上的透明小窗和里面的设备）。`DeviceMenu` 是右键和多选入口，`OutgoingBadge` 是原卡片上的进度，`SyncHud` 负责快捷键发送和收到时的角落提示。位置计算在 `DeviceBarLayout`，拎起来的图在 `CardPicture.cs` 里合成，都有单元测试。
+    - **拖拽合成一份**：`RecordDrag` 管从拎起到落地，晾衣架原来那套也换成了它；面板只需实现 `IDeviceBarHost`。结束回调不一定送达，所以每次拖拽有会话编号，面板隐藏、换形态时直接复位。
+    - **松在别处**：目标应用自己收下最优先；没收下时，落在面板范围内（晾衣架也算）、桌面、任务栏或资源管理器上等于放回去，其余应用改为粘贴（`ClotheslineDropPolicy.TakesPaste`）。晾衣架粘贴后不收起，和对方自己收下时一样；卡片栏和托盘列表照旧收起。mac 放弃时卡片会从松手的地方飞回原位，Windows 只在原处复原。
+    - **没有加入同步的用户**：不建设备栏的窗口，右键和多选里没有入口。卡片栏和托盘列表仍然多了一项能力：可以直接拖到别的应用里。
+    - **设备栏自己接收拖放**：它是单独的窗口，`DragOver` 决定哪台亮起，只有能收的设备才返回「可以放」。拖动时只有设备这一块接收鼠标，旁边留给下面的面板和应用；松手后整个窗口让鼠标穿过去。
+    - **与 mac 的差异**：① 拎起来的图由系统拖放显示，停到设备上时换成一张小图（`DragUIOverride`），没有缩小的过渡动画；松手后由设备栏画着它飞进图标；② `OutgoingBadge` 没有阴影，用描边和底色区分；③ 鼠标和笔的拖动由 `DragStarter` 自己发起，不用系统的 `CanDrag`，按 Esc 才能马上取消；手指仍走系统的长按拖拽，托盘列表里手指只用来滚动。
+    - **验证状态**：CI 的 Windows Server 2025 上，`sync-regression.ps1` 按住鼠标在三种面板里逐步走过：拎起、靠近、移开、按 Esc 取消、再拖一次松手、进度转到原卡片、送到，另一台收到的内容逐字节一致。单条文字、右键、两条一起拖、对方关了接收、对方离线、拖进别的应用和快捷键也各走一次。卡片栏和晾衣架开着系统动画，托盘列表关着（「减弱动态效果」的样子）。还没有验证：手指拖动、Windows 10、高缩放、深色和其他主题、用户自己的电脑。
 
 界面规格（字号、间距、圆角、配色、动效、交互、文案和取舍原则）整理在 [DESIGN.md](DESIGN.md)，数值来自 mac Swift 源码；
 两者不一致时以 mac 源码为准并修正 DESIGN.md。文末有 Swift ↔ C# 文件对照。
@@ -241,10 +274,15 @@
 | 发布目录 195 MB | 元包 `Microsoft.WindowsAppSDK` 会带进 AI / ML / Search / Widgets。只引用 `Microsoft.WindowsAppSDK.WinUI`；`CopyOutputSymbolsToPublishDirectory=false` 去掉 PDB |
 | macOS 上编译检查报“需要引用 Microsoft.WindowsAppSDK.Runtime” | 非 Windows 上 `WindowsAppSDKSelfContained=false`，csproj 里只在非 Windows 条件下引用 Runtime 包，不影响 Windows 发布 |
 | 透明背景画成黑色、创建系统 Compositor 失败 | WinUI 的队列是 `Microsoft.UI.Dispatching`，还需创建并保留 `Windows.System.DispatcherQueue`；透明画刷配合屏幕外空区域的 DWM blur-behind 才能逐像素合成 |
-| 图片拖放在 `SetStorageItems` 抛 `Failed to create a CCW` | 集合表达式、显式数组和 `List<IStorageItem>` 在当前配置下都无法封送；本阶段直接用 `SetBitmap(RandomAccessStreamReference.CreateFromFile(file))` 提供位图，不附带文件列表 |
+| 图片拖放在 `SetStorageItems` 抛 `Failed to create a CCW` | 应用工程要打开 `AllowUnsafeBlocks`，生成器才会为 `List<IStorageItem>` 写出封送代码。打开后文件和多张图片都用 `SetStorageItems` 带走；单张图片仍用 `SetBitmap` |
+| 拎起卡片时应用直接退出，`0xC000027B`（`-1073741189`），日志里没有任何错误 | 两件事叠在一起。① 有 `RenderTransform` 的元素不能再设 `OpacityTransition`，会抛 `UnauthorizedAccessException`；变淡改用 `Motion.To(元素, "Opacity", …)`。② 异常发生在 `async` 事件处理的 `await` 之后，已经不归界面框架管，会让进程直接退出。这类位置要自己 `try/catch` 并写日志 |
+| 显示图片时应用偶尔直接退出，`0xC000027B`，堆栈里有 `AsyncCopyToSurfaceTask::CopyOperation` | `SoftwareBitmapSource.SetBitmapAsync` 返回时像素还没有上传，界面第一次显示它时才在后台读。`SoftwareBitmap` 交出去以后不能 `Dispose`，留给回收（`ImageRendering.FromPixelsAsync`） |
+| CI 的截图里没有任何动画 | GitHub 的 Windows 默认关着系统动画，`Motion.IsEnabled` 为假，动画那部分代码一行都没有跑。脚本启动应用前用 `SPI_SETCLIENTAREAANIMATION` 打开 |
+| CI 里应用崩溃，只有退出码，看不出在哪 | `scripts/ci/crash-dumps.ps1`：`Enable-CrashDumps` 打开系统的本地转储，失败时 `Show-CrashDumps` 用调试器打印堆栈，没有调试器就把转储放进截图产物里 |
 | `DisplayArea.FindAll().Select(...)` 枚举抛 `InvalidCastException` | 当前 WinRT 集合枚举投影不可用，用 `Count` 和索引读取显示器，不经 LINQ 枚举原生集合 |
 | `FileSavePicker.FileTypeChoices.Add` 在 AOT 下无法为 `List<string>` 创建 CCW | 截图第一阶段直接写系统下载目录，文件名包含时间和 UUID，并用 `CreateNew` 防止覆盖 |
 | 从隐藏托盘打开后粘贴目标变成系统托盘 | Windows 11 隐藏图标窗口类名为 `TopLevelWindowForOverflowXamlIsland`，与旧 `NotifyIconOverflowWindow` 一起排除，沿用之前激活的外部应用 |
+| 拖动时按 Esc，面板关了或者没有任何反应，松手后文件落到了下面的桌面上 | 鼠标不动时系统的拖动不会因为 Esc 结束，`CanDrag` 开始的拖动又没有办法取消。改由 `DragStarter` 调用 `StartDragAsync`，钩子看到 Esc 就取消这次操作；被取消时没有 `DropCompleted`，要自己收尾。同一次按键随后还会送到面板，`TakesEscape` 让面板不要跟着关掉 |
 | 按 Esc 取消拖放后反而模拟粘贴 | 系统拖放循环会消费 `GetAsyncKeyState` 的低位；只在拖拽期间装低级键盘钩子记录 Esc，结束即卸载；面板的 Esc 快捷键在拖拽期间也不执行关闭 |
 | 0.9.2 双击即弹「启动失败：Index was outside the bounds of the array」 | 筛选列表加了一项，平行的颜色数组没跟着加（`HistoryWindow.BuildFilters`）。这类只在界面创建时才会触发的错误，macOS 上编译和单元测试都发现不了；x64 workflow 的冒烟测试会安装并启动一次，看 20 秒后进程是否还在、日志有无 `[ERROR]` |
 | Velopack `Setup.exe --installto` 指向非空目录时，把整个目录改名后替换 | 安装程序只交出空目录、不存在的目录或已有的 PastePlus 安装目录；选中整个盘或有其他文件的文件夹时在里面建 `PastePlus` 子文件夹（`FolderLocations.Resolve`） |
@@ -280,6 +318,7 @@
 | 录屏声音比画面早 / 晚几百毫秒 | 音频时间轴的起点要和画面时钟同一刻定下：打开声卡、编码器都要时间，起点早于画面时钟就会整段错位。`_audioOrigin` 在画面时钟启动时才设，之前到达的音频包丢掉 |
 | 低级键盘 / 鼠标钩子线程偶发 `ObjectDisposedException` | 钩子线程启动慢时会晚于 `Dispose` 才 `Set` 就绪信号。`ManualResetEventSlim` 不释放（`InputMonitor`、`AudioCapture`） |
 | 读 GIF 像素颜色通道错位 | `BitmapDecoder.GetPixelDataAsync()` 不指定格式时 GIF 返回 RGBA。读像素时显式要 `BitmapPixelFormat.Bgra8`（MediaChecks） |
+| 从历史复制后，记录的来源变成了前台应用；收到其他设备的图片会多记一条 | 写完后 `CloseClipboard` 会补上别的格式（`CF_LOCALE`、`CF_TEXT`、`CF_BITMAP` 等），序号随之又变大，关闭之前记下的已经过时，自己写的内容就被当成新的复制再读一遍。`WindowsClipboard.CloseWritten` 在关闭之后、剪贴板仍归自己所有时再记一次；MediaChecks 有检查 |
 
 ### 离线 OCR（lw.PPOCR.C）
 

@@ -84,7 +84,7 @@ public enum CrashReportScanPolicy {
     ) -> [String] {
         let recent = candidates
             .filter { $0.modifiedAt > since }
-            .sorted { $0.modifiedAt < $1.modifiedAt }
+            .stableSorted { $0.modifiedAt < $1.modifiedAt }
         return recent.suffix(max(0, limit)).map(\.name)
     }
 }

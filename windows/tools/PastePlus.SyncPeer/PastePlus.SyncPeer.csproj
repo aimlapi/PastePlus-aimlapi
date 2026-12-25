@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- 让 macOS 版的测试程序与 Windows 版的同步核心真实对连，运行方法见 Scripts/test-sync-interop.sh。 -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- 与正式应用相同的回收方式，量出来的内存才有参考价值。 -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
+  </PropertyGroup>
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/PastePlus.Sync/PastePlus.Sync.csproj" />
+    <!-- 单元测试里用的那条可以变慢、断开的线路。 -->
+    <Compile Include="../../tests/PastePlus.Tests/SyncTestCable.cs" Link="SyncTestCable.cs" />
+  </ItemGroup>
+</Project>

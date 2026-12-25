@@ -69,12 +69,12 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
     private static let recordColumns =
         "id, kind, preview, text, url_string, image_path, source_name, source_bundle, "
         + "content_hash, created_at, last_used_at, text_bytes, image_bytes, search_text, "
-        + "favorited_at, ocr_text, ocr_indexed_at, has_rich_text"
+        + "favorited_at, ocr_text, ocr_indexed_at, has_rich_text, source_device_id, source_device_name"
 
     private static let joinedRecordColumns =
         "r.id, r.kind, r.preview, r.text, r.url_string, r.image_path, r.source_name, r.source_bundle, "
         + "r.content_hash, r.created_at, r.last_used_at, r.text_bytes, r.image_bytes, r.search_text, "
-        + "r.favorited_at, r.ocr_text, r.ocr_indexed_at, r.has_rich_text"
+        + "r.favorited_at, r.ocr_text, r.ocr_indexed_at, r.has_rich_text, r.source_device_id, r.source_device_name"
 
     public let databaseURL: URL
     private let imageDirectory: URL?
@@ -147,6 +147,8 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
                 try ensureRecordColumn(named: "ocr_text", definition: "TEXT")
                 try ensureRecordColumn(named: "ocr_indexed_at", definition: "REAL")
                 try ensureRecordColumn(named: "has_rich_text", definition: "INTEGER")
+                try ensureRecordColumn(named: "source_device_id", definition: "TEXT")
+                try ensureRecordColumn(named: "source_device_name", definition: "TEXT")
                 try execute("PRAGMA user_version = \(Self.schemaVersion)")
             }
             try secureDatabaseArtifacts()
@@ -291,7 +293,7 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
         var sourceNameMatches: [String: Bool] = [:]
         // 分页前优先完整和连续命中，同级沿用历史或收藏时间顺序。
         try forEachRow(
-            "SELECT id, search_text, source_name FROM clipboard_records WHERE \(whereClause) "
+            "SELECT id, search_text, NULLIF(COALESCE(source_device_name || ' · ', '') || COALESCE(source_name, ''), '') FROM clipboard_records WHERE \(whereClause) "
                 + "ORDER BY CASE WHEN search_text = ? THEN 0 "
                 + "WHEN instr(search_text, ?) > 0 THEN 1 ELSE 2 END, \(sortColumn) DESC, id DESC",
             bindings: bindings + [.text(needle), .text(needle)]
@@ -349,10 +351,6 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
             query: query,
             nextCursor: nextCursor
         )
-    }
-
-    public func fetchRecentRecords(kind: HistoryQuery.Kind, limit: Int) throws -> [ClipboardRecord] {
-        try fetchHistoryPage(HistoryQuery(kind: kind, limit: min(max(limit, 1), 600))).records
     }
 
     public func fetchUsage() throws -> HistoryUsage {
@@ -426,7 +424,13 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
         incoming.id = id
         if incoming.imagePath == nil { incoming.imagePath = existing?.imagePath }
         if incoming.lastUsedAt == nil { incoming.lastUsedAt = existing?.lastUsedAt }
-        if let existing { incoming.favoritedAt = existing.favoritedAt }
+        if let existing {
+            incoming.favoritedAt = existing.favoritedAt
+            // 从其他设备收到的内容按复制的时间入库，传完时可能已经有更近的一次复制。
+            incoming.createdAt = max(incoming.createdAt, existing.createdAt)
+            // 这次看不出来源，就还记着上次的。
+            if incoming.source == ClipboardSource() { incoming.source = existing.source }
+        }
         if incoming.ocrText == nil { incoming.ocrText = existing?.ocrText }
         if incoming.ocrIndexedAt == nil { incoming.ocrIndexedAt = existing?.ocrIndexedAt }
         try validateIncomingRecord(incoming, limits: limits)
@@ -502,17 +506,30 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
         try maybeBackup()
     }
 
-    public func updateLastUsed(id: UUID, date: Date) throws {
+    /// 更新最近使用时间。
+    /// 默认同时把 `created_at` 改成同一时间，使记录在按创建时间倒序的历史里回到首位；
+    /// `preserveOrder` 为真时只更新 `last_used_at`，保留原创建时间与列表位置。
+    public func updateLastUsed(id: UUID, date: Date, preserveOrder: Bool = false) throws {
         try requireOpen()
         try transaction {
-            try execute(
-                "UPDATE clipboard_records SET created_at = ?, last_used_at = ? WHERE id = ?",
-                bindings: [
-                    .double(date.timeIntervalSince1970),
-                    .double(date.timeIntervalSince1970),
-                    .text(id.uuidString)
-                ]
-            )
+            if preserveOrder {
+                try execute(
+                    "UPDATE clipboard_records SET last_used_at = ? WHERE id = ?",
+                    bindings: [
+                        .double(date.timeIntervalSince1970),
+                        .text(id.uuidString)
+                    ]
+                )
+            } else {
+                try execute(
+                    "UPDATE clipboard_records SET created_at = ?, last_used_at = ? WHERE id = ?",
+                    bindings: [
+                        .double(date.timeIntervalSince1970),
+                        .double(date.timeIntervalSince1970),
+                        .text(id.uuidString)
+                    ]
+                )
+            }
             try recordChange()
         }
         try maybeBackup()
@@ -631,7 +648,7 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
         var previewsByGroupID: [UUID: [ClipboardRecord]] = [:]
         try forEachRow(
             "SELECT m.group_id, r.id, r.kind, r.preview, r.text, r.url_string, r.image_path, r.source_name, r.source_bundle, "
-                + "r.content_hash, r.created_at, r.last_used_at, r.favorited_at, r.ocr_text, r.ocr_indexed_at, r.has_rich_text "
+                + "r.content_hash, r.created_at, r.last_used_at, r.favorited_at, r.ocr_text, r.ocr_indexed_at, r.has_rich_text, r.source_device_id, r.source_device_name "
                 + "FROM (SELECT group_id, record_id, added_at, "
                 + "ROW_NUMBER() OVER (PARTITION BY group_id ORDER BY added_at DESC, record_id DESC) AS rn "
                 + "FROM clipboard_group_members) m "
@@ -653,6 +670,7 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
                 imagePath: row.optionalText(at: 6),
                 sourceApplicationName: row.optionalText(at: 7),
                 sourceApplicationBundleIdentifier: row.optionalText(at: 8),
+                sourceDevice: Self.sourceDevice(row, at: 16),
                 contentHash: row.text(at: 9),
                 createdAt: row.date(at: 10),
                 lastUsedAt: row.optionalDate(at: 11),
@@ -1115,7 +1133,7 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
     private func createSchema() throws {
         try execute("CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         try execute("CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id = 1), payload BLOB NOT NULL, updated_at REAL NOT NULL)")
-        try execute("CREATE TABLE IF NOT EXISTS clipboard_records (id TEXT PRIMARY KEY, kind TEXT NOT NULL, preview TEXT NOT NULL, text TEXT, url_string TEXT, image_path TEXT, source_name TEXT, source_bundle TEXT, content_hash TEXT NOT NULL, created_at REAL NOT NULL, last_used_at REAL, text_bytes INTEGER NOT NULL DEFAULT 0, image_bytes INTEGER NOT NULL DEFAULT 0, search_text TEXT NOT NULL DEFAULT '', favorited_at REAL, ocr_text TEXT, ocr_indexed_at REAL, has_rich_text INTEGER)")
+        try execute("CREATE TABLE IF NOT EXISTS clipboard_records (id TEXT PRIMARY KEY, kind TEXT NOT NULL, preview TEXT NOT NULL, text TEXT, url_string TEXT, image_path TEXT, source_name TEXT, source_bundle TEXT, content_hash TEXT NOT NULL, created_at REAL NOT NULL, last_used_at REAL, text_bytes INTEGER NOT NULL DEFAULT 0, image_bytes INTEGER NOT NULL DEFAULT 0, search_text TEXT NOT NULL DEFAULT '', favorited_at REAL, ocr_text TEXT, ocr_indexed_at REAL, has_rich_text INTEGER, source_device_id TEXT, source_device_name TEXT)")
         try execute("CREATE INDEX IF NOT EXISTS clipboard_favorite_idx ON clipboard_records(favorited_at DESC, id DESC) WHERE favorited_at IS NOT NULL")
         try execute("CREATE INDEX IF NOT EXISTS clipboard_created_idx ON clipboard_records(created_at DESC, id DESC)")
         try execute("CREATE INDEX IF NOT EXISTS clipboard_kind_created_idx ON clipboard_records(kind, created_at DESC, id DESC)")
@@ -1156,8 +1174,8 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
         let imageBytes = storedRecord.imagePath.flatMap { fileSize(path: $0, under: imageDirectory) } ?? 0
         let computedSearchText = searchText(for: storedRecord)
         try execute(
-            "INSERT INTO clipboard_records(\(Self.recordColumns)) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
-                + "ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,preview=excluded.preview,text=excluded.text,url_string=excluded.url_string,image_path=excluded.image_path,source_name=excluded.source_name,source_bundle=excluded.source_bundle,content_hash=excluded.content_hash,created_at=excluded.created_at,last_used_at=excluded.last_used_at,text_bytes=excluded.text_bytes,image_bytes=excluded.image_bytes,search_text=excluded.search_text,favorited_at=excluded.favorited_at,ocr_text=excluded.ocr_text,ocr_indexed_at=excluded.ocr_indexed_at,has_rich_text=excluded.has_rich_text",
+            "INSERT INTO clipboard_records(\(Self.recordColumns)) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                + "ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,preview=excluded.preview,text=excluded.text,url_string=excluded.url_string,image_path=excluded.image_path,source_name=excluded.source_name,source_bundle=excluded.source_bundle,content_hash=excluded.content_hash,created_at=excluded.created_at,last_used_at=excluded.last_used_at,text_bytes=excluded.text_bytes,image_bytes=excluded.image_bytes,search_text=excluded.search_text,favorited_at=excluded.favorited_at,ocr_text=excluded.ocr_text,ocr_indexed_at=excluded.ocr_indexed_at,has_rich_text=excluded.has_rich_text,source_device_id=excluded.source_device_id,source_device_name=excluded.source_device_name",
             bindings: recordBindings(storedRecord, textBytes: textBytes, imageBytes: imageBytes, searchText: computedSearchText)
         )
     }
@@ -1276,9 +1294,9 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
         settings: PersistentSettings
     ) throws -> String {
         let canonical = MigrationCanonical(
-            records: records.sorted { $0.id.uuidString < $1.id.uuidString },
-            todos: todos.sorted { $0.id.uuidString < $1.id.uuidString },
-            qrCodes: qrCodes.sorted { $0.id.uuidString < $1.id.uuidString },
+            records: records.stableSorted { $0.id.uuidString < $1.id.uuidString },
+            todos: todos.stableSorted { $0.id.uuidString < $1.id.uuidString },
+            qrCodes: qrCodes.stableSorted { $0.id.uuidString < $1.id.uuidString },
             // Legacy JSON may carry stale compatibility fields while representing the same
             // domain settings. Canonicalize them before comparing source and SQLite payloads.
             settings: PersistentSettings(settings: settings.domainSettings)
@@ -1321,10 +1339,15 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
         let searchText: String
     }
 
+    private static func sourceDevice(_ row: SQLiteRow, at index: Int32) -> ClipboardSource.Device? {
+        guard let id = row.optionalText(at: index), let name = row.optionalText(at: index + 1) else { return nil }
+        return ClipboardSource.Device(id: id, name: name)
+    }
+
     private func fetchRecordRows(_ sql: String, bindings: [SQLiteBinding]) throws -> [RecordRow] {
         try queryRows(sql, bindings: bindings) { row in
             guard let id = UUID(uuidString: row.text(at: 0)), let kind = ClipboardKind(rawValue: row.text(at: 1)) else { throw SQLiteDatabaseError.invalidRow("record") }
-            let record = ClipboardRecord(id: id, kind: kind, preview: row.text(at: 2), text: row.optionalText(at: 3), urlString: row.optionalText(at: 4), imagePath: row.optionalText(at: 5), sourceApplicationName: row.optionalText(at: 6), sourceApplicationBundleIdentifier: row.optionalText(at: 7), contentHash: row.text(at: 8), createdAt: row.date(at: 9), lastUsedAt: row.optionalDate(at: 10), favoritedAt: row.optionalDate(at: 14), ocrText: row.optionalText(at: 15), ocrIndexedAt: row.optionalDate(at: 16), hasRichText: row.int64(at: 17) != 0)
+            let record = ClipboardRecord(id: id, kind: kind, preview: row.text(at: 2), text: row.optionalText(at: 3), urlString: row.optionalText(at: 4), imagePath: row.optionalText(at: 5), sourceApplicationName: row.optionalText(at: 6), sourceApplicationBundleIdentifier: row.optionalText(at: 7), sourceDevice: Self.sourceDevice(row, at: 18), contentHash: row.text(at: 8), createdAt: row.date(at: 9), lastUsedAt: row.optionalDate(at: 10), favoritedAt: row.optionalDate(at: 14), ocrText: row.optionalText(at: 15), ocrIndexedAt: row.optionalDate(at: 16), hasRichText: row.int64(at: 17) != 0)
             return RecordRow(record: record, searchText: row.text(at: 13))
         }
     }
@@ -1439,11 +1462,11 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
             guard let path = candidate.imagePath else { return nil }
             return (path, candidate)
         }, by: \.0)
-            .map { (path: $0.key, candidates: $0.value.map(\.1).sorted {
+            .map { (path: $0.key, candidates: $0.value.map(\.1).stableSorted {
                 if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
                 return $0.id < $1.id
             }) }
-            .sorted {
+            .stableSorted {
                 guard let left = $0.candidates.first, let right = $1.candidates.first else { return false }
                 if left.createdAt != right.createdAt { return left.createdAt < right.createdAt }
                 return left.id < right.id
@@ -1526,7 +1549,7 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
     }
 
     private func recordBindings(_ record: ClipboardRecord, textBytes: Int64, imageBytes: Int64, searchText: String) -> [SQLiteBinding] {
-        [.text(record.id.uuidString), .text(record.kind.rawValue), .text(record.preview), .optionalText(record.text), .optionalText(record.urlString), .optionalText(record.imagePath), .optionalText(record.sourceApplicationName), .optionalText(record.sourceApplicationBundleIdentifier), .text(record.contentHash), .double(record.createdAt.timeIntervalSince1970), .optionalDouble(record.lastUsedAt?.timeIntervalSince1970), .int64(textBytes), .int64(imageBytes), .text(searchText), .optionalDouble(record.favoritedAt?.timeIntervalSince1970), .optionalText(record.ocrText), .optionalDouble(record.ocrIndexedAt?.timeIntervalSince1970), .int(record.hasRichText ? 1 : 0)]
+        [.text(record.id.uuidString), .text(record.kind.rawValue), .text(record.preview), .optionalText(record.text), .optionalText(record.urlString), .optionalText(record.imagePath), .optionalText(record.sourceApplicationName), .optionalText(record.sourceApplicationBundleIdentifier), .text(record.contentHash), .double(record.createdAt.timeIntervalSince1970), .optionalDouble(record.lastUsedAt?.timeIntervalSince1970), .int64(textBytes), .int64(imageBytes), .text(searchText), .optionalDouble(record.favoritedAt?.timeIntervalSince1970), .optionalText(record.ocrText), .optionalDouble(record.ocrIndexedAt?.timeIntervalSince1970), .int(record.hasRichText ? 1 : 0), .optionalText(record.sourceDevice?.id), .optionalText(record.sourceDevice?.name)]
     }
 
     private func fileSize(path: String, under root: URL? = nil) -> Int64 {
@@ -1749,8 +1772,6 @@ public final class SQLiteDatabaseStore: @unchecked Sendable {
 
 private enum PastePlusCoreSQLiteKind: String { case text, link, image, file }
 private typealias ClipboardHistoryLimitsKind = PastePlusCoreSQLiteKind
-
-private struct SQLiteRollbackMarker: Error { }
 
 private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 

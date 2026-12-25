@@ -769,8 +769,6 @@ final class PinnedScreenshotWindow: NSPanel {
     private let minOpacity: CGFloat = 0.2
     private let maxOpacity: CGFloat = 1.0
 
-    var isEditableImagePin: Bool { isImageContent && editablePayload != nil }
-
     var imageScreenFrame: NSRect {
         let content = imageContentFrame
         return NSRect(
@@ -1138,6 +1136,8 @@ final class PinnedScreenshotWindow: NSPanel {
                     "已开启鼠标穿透（按 \(toggleKey.displayString) 或 ⌥⌘+点击 恢复）",
                     "Click-Through On (Press \(toggleKey.displayString) or ⌥⌘+Click to restore)"
                 )
+            } else if appState?.settings.showMenuBarIcon == false {
+                L("已开启鼠标穿透（⌥⌘+点击 恢复）", "Click-Through On (⌥⌘+Click to restore)")
             } else {
                 L(
                     "已开启鼠标穿透（⌥⌘+点击 或从菜单栏恢复）",
@@ -1902,17 +1902,17 @@ final class PinnedScreenshotWindow: NSPanel {
 
     private func performCopy(liveRecord: ClipboardRecord?) {
         if let record = liveRecord,
-           ClipboardCoordinator.shared.writeRecord(record, policy: .ignore) {
+           ClipboardCoordinator.shared.writeRecord(record, policy: .share) {
             showHUD(L("已复制", "Copied"))
             return
         }
         if let data = fallbackPNGData,
-           ClipboardCoordinator.shared.writePNG(data, policy: .ignore) {
+           ClipboardCoordinator.shared.writePNG(data, policy: .share) {
             showHUD(L("已复制", "Copied"))
             return
         }
         if let image = imageView.image,
-           ClipboardCoordinator.shared.writeImage(image, policy: .ignore) {
+           ClipboardCoordinator.shared.writeImage(image, policy: .share) {
             showHUD(L("已复制", "Copied"))
             return
         }

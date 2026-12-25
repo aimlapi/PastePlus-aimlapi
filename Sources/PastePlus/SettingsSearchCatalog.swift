@@ -63,6 +63,15 @@ enum SettingsSearchCatalog {
                 keywords: "login startup autostart 自启 开机"
             ),
             SettingsSearchEntry(
+                id: "gen.menu_bar_icon",
+                section: .general,
+                groupTitle: L("基本", "General"),
+                title: L("在菜单栏显示图标", "Show Icon in Menu Bar"),
+                summary: L("给「打开设置」设好快捷键后，可以隐藏菜单栏图标", "Hide the menu bar icon once Open Settings has a shortcut"),
+                keywords: "menu bar icon status tray hide show quit exit 菜单栏 图标 隐藏 显示 状态栏 退出",
+                targetID: "show_menu_bar_icon"
+            ),
+            SettingsSearchEntry(
                 id: "gen.sound",
                 section: .general,
                 groupTitle: L("操作音效", "Sound Feedback"),
@@ -185,6 +194,15 @@ enum SettingsSearchCatalog {
                 keywords: "plain text unformatted strip paste 纯文本 无格式 去除格式 样式 粘贴"
             ),
             SettingsSearchEntry(
+                id: "key.open_settings",
+                section: .shortcuts,
+                groupTitle: L("全局 · 待办、拼图与设置", "Global · Todos, Collage & Settings"),
+                title: L("打开设置快捷键", "Open Settings Shortcut"),
+                summary: L("在任何应用里打开设置窗口，再按一次收起", "Open the Settings window from any app; press again to close it"),
+                keywords: "open settings preferences window 打开 设置 偏好设置 窗口",
+                targetID: "open_settings_shortcut"
+            ),
+            SettingsSearchEntry(
                 id: "key.in_panel",
                 section: .shortcuts,
                 groupTitle: L("高级设置", "Advanced"),
@@ -199,8 +217,9 @@ enum SettingsSearchCatalog {
                 groupTitle: L("高级设置", "Advanced"),
                 title: L("快速操作规则（直接粘贴/贴图/下载第 1–5 项）", "Quick Action Rules (#1–#5 Paste / Pin / Download)"),
                 summary: L("绑定全局快捷键直接处理指定分类的前 5 条记录", "Bind hotkeys to paste, pin, or download items #1–#5"),
-                keywords: "quick action paste第1项 快速操作 直接粘贴",
-                expandAdvanced: true
+                keywords: "quick action paste第1项 快速操作 直接粘贴 发送到设备 send to device",
+                expandAdvanced: true,
+                targetID: "quick_actions"
             ),
 
             // MARK: - Panels
@@ -262,6 +281,15 @@ enum SettingsSearchCatalog {
                 targetID: "pause_monitoring"
             ),
             SettingsSearchEntry(
+                id: "his.keep_order_after_paste",
+                section: .history,
+                groupTitle: L("记录", "Capture"),
+                title: L("粘贴后保持原位", "Keep Position After Paste"),
+                summary: L("粘贴历史记录后不再把它移到首位，保持当前列表顺序", "Pasted history items stay in place instead of moving to the top"),
+                keywords: "order position top paste move 顺序 原位 首位 置顶 粘贴 排序",
+                targetID: "history_keep_order_on_paste"
+            ),
+            SettingsSearchEntry(
                 id: "his.image_ocr_index",
                 section: .history,
                 groupTitle: L("记录", "Capture"),
@@ -295,6 +323,71 @@ enum SettingsSearchCatalog {
                 keywords: "disk budget mib gib memory 磁盘 配额 内存 预算 图片大小",
                 expandAdvanced: true,
                 targetID: "history_disk_budget"
+            ),
+
+            // MARK: - Sync
+            SettingsSearchEntry(
+                id: "sync.enabled",
+                section: .sync,
+                groupTitle: L("同步", "Sync"),
+                title: L("在电脑之间同步剪贴板", "Sync Clipboard Between Computers"),
+                summary: L("一台电脑上复制，另一台马上能粘贴，支持 Mac 和 Windows", "Copy on one computer and paste on another, Mac or Windows"),
+                keywords: "sync 同步 跨设备 多端 实时 剪贴板 局域网 lan wifi tailscale zerotier 端到端 加密 windows",
+                targetID: "sync_enabled"
+            ),
+            SettingsSearchEntry(
+                id: "sync.devices",
+                section: .sync,
+                groupTitle: L("我的设备", "My Devices"),
+                title: L("添加、改名或移除设备，设置颜色", "Add, Rename, Color or Remove Devices"),
+                summary: L("查看哪些设备在线，核对数字后添加新电脑", "See which devices are online and add new computers"),
+                keywords: "device pair color 设备 配对 添加 移除 改名 颜色 ip 地址 连接",
+                targetID: "sync_devices"
+            ),
+            SettingsSearchEntry(
+                id: "sync.send",
+                section: .sync,
+                groupTitle: L("实时剪贴板", "Realtime Clipboard"),
+                title: L("发送与接收剪贴板", "Send & Receive Clipboard"),
+                summary: L("分别开关发送和接收", "Turn sending and receiving on or off separately"),
+                keywords: "send receive 发送 接收 单向",
+                targetID: "sync_send"
+            ),
+            SettingsSearchEntry(
+                id: "sync.limit",
+                section: .sync,
+                groupTitle: L("实时剪贴板", "Realtime Clipboard"),
+                title: L("自动接收的大小上限", "Receive Automatically Up To"),
+                summary: L("更大的文件和图片会先询问", "You'll be asked before receiving anything larger"),
+                keywords: "size limit 大文件 上限 大小 询问 下载 收到的文件",
+                targetID: "sync_limit"
+            ),
+            SettingsSearchEntry(
+                id: "sync.recovery",
+                section: .sync,
+                groupTitle: L("恢复码", "Recovery Code"),
+                title: L("查看恢复码与退出同步", "Recovery Code & Leaving Sync"),
+                summary: L("在新电脑上用恢复码直接加入", "Join from a new computer with the recovery code"),
+                keywords: "recovery code leave 恢复码 密钥 退出",
+                targetID: "sync_recovery"
+            ),
+            SettingsSearchEntry(
+                id: "sync.network",
+                section: .sync,
+                groupTitle: L("支持的连接方式", "Supported Connections"),
+                title: L("可以用哪些网络同步", "Networks You Can Sync Over"),
+                summary: L("同一个局域网，或 Tailscale、ZeroTier 等组网工具", "The same local network, or Tailscale, ZeroTier and similar"),
+                keywords: "network vpn wireguard 局域网 wifi tailscale zerotier 组网 异地 icloud 网盘 手机",
+                targetID: "sync_network"
+            ),
+            SettingsSearchEntry(
+                id: "sync.security",
+                section: .sync,
+                groupTitle: L("安全与隐私", "Security & Privacy"),
+                title: L("同步的内容会经过哪里", "Where Synced Content Goes"),
+                summary: L("电脑之间直接传送，端到端加密，不经过我们的服务器", "Directly between your computers, end-to-end encrypted"),
+                keywords: "security privacy encryption server 安全 隐私 加密 服务器 中转 账号",
+                targetID: "sync_security"
             ),
 
             // MARK: - Screenshot

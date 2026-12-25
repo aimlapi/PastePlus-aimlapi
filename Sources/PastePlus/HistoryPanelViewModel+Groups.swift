@@ -350,6 +350,7 @@ extension HistoryPanelViewModel {
 
     /// 单击卡片。⌘ / ⇧ 点击记录卡片直接进入多选。
     func handleClick(_ item: HistoryPanelItem, modifiers: NSEvent.ModifierFlags) {
+        if case let .incoming(incoming) = item { return showFeedback(.stillReceiving(incoming.title)) }
         let wasMultiSelecting = isMultiSelecting
         let wantsMulti = !modifiers.intersection([.command, .shift]).isEmpty
         if !isMultiSelecting, wantsMulti, item.record != nil, canMultiSelect {

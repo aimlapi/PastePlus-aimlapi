@@ -30,6 +30,7 @@ struct MenuBarDropdownView: View {
     /// 右上角删除按钮的二次确认；打开期间按键交给确认框。
     @State private var deleteConfirmation: HistoryDeleteConfirmation?
     /// 收藏夹网格：和另外两种形态同一个气泡，从面板右侧弹出。
+    @StateObject private var dragState = RecordDragState(host: .dropdown)
     @StateObject private var folderGrid: FolderGridState
     /// 新建 / 编辑收藏夹的表单，打开期间按键交给表单。
     @State private var folderEditor: FolderEditorDraft?
@@ -126,8 +127,11 @@ struct MenuBarDropdownView: View {
     var body: some View {
         let _ = theme.revision
         VStack(spacing: 0) {
-            header
-            searchRow
+            VStack(spacing: 0) {
+                header
+                searchRow
+            }
+            .deviceBarAnchor(.dropdown)
             if let collecting = appState.collectingGroupID.flatMap(appState.group(id:)) {
                 GroupCollectingChip(group: collecting) { appState.stopCollecting() }
                     .padding(.horizontal, 8)
@@ -232,6 +236,8 @@ struct MenuBarDropdownView: View {
                 idleReclaimTask?.cancel()
                 idleReclaimTask = nil
             } else {
+                session.isDragging = false
+                dragState.reset()
                 folderGrid.close()
                 idleReclaimTask?.cancel()
                 idleReclaimTask = Task { @MainActor in
@@ -297,7 +303,7 @@ struct MenuBarDropdownView: View {
     }
 
     /// 搜索框与删除、设置同一行，标签栏独占整行宽度。
-    private var searchRow: some View {
+    private dynamic var searchRow: ViewPart<some View> { ViewPart {
         HStack(spacing: 4) {
             searchField
             // 待办和二维码有各自的删除方式，这里只批量删除剪贴板记录。
@@ -329,9 +335,9 @@ struct MenuBarDropdownView: View {
         }
         .padding(.horizontal, 8)
         .padding(.bottom, 8)
-    }
+    } }
 
-    private var searchField: some View {
+    private dynamic var searchField: ViewPart<some View> { ViewPart {
         HStack(spacing: 6) {
             Image(appSymbol: "magnifyingglass", pointSize: 11)
                 .foregroundStyle(focusedField == .search ? PanelDesign.accent : PanelDesign.textMuted)
@@ -371,7 +377,7 @@ struct MenuBarDropdownView: View {
             )
         )
         .animation(reduceMotion ? nil : PanelDesign.quickAnimation, value: focusedField)
-    }
+    } }
 
     // MARK: - Keyboard
 
@@ -409,7 +415,8 @@ struct MenuBarDropdownView: View {
             }
             return true
         case 53:
-            guard modifiers.isEmpty else { return false }
+            // 拖拽途中的 Esc 是放弃这次拖拽，不是收起面板。
+            guard modifiers.isEmpty, !dragState.takesEscape else { return false }
             if folderGrid.openFolderID != nil {
                 folderGrid.close()
             } else if !searchText.isEmpty {
@@ -560,7 +567,7 @@ struct MenuBarDropdownView: View {
 
     private var hasSearch: Bool { !appliedQuery.isEmpty }
 
-    private var pinControlsBar: some View {
+    private dynamic var pinControlsBar: ViewPart<some View> { ViewPart {
         HStack(spacing: 6) {
             if pinBoard.hasClickThroughPins {
                 Button {
@@ -607,9 +614,9 @@ struct MenuBarDropdownView: View {
         }
         .padding(.horizontal, 8)
         .padding(.bottom, 6)
-    }
+    } }
 
-    private var header: some View {
+    private dynamic var header: ViewPart<some View> { ViewPart {
         HStack(spacing: 4) {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -657,10 +664,10 @@ struct MenuBarDropdownView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 7)
-    }
+    } }
 
     @ViewBuilder
-    private var tabContent: some View {
+    private dynamic var tabContent: ViewPart<some View> { ViewPart {
         switch selectedTab {
         case .all:
             allList
@@ -677,41 +684,56 @@ struct MenuBarDropdownView: View {
         case .qrCodes:
             qrGrid
         }
-    }
+    } }
 
     // MARK: - 全部
 
+    /// 一页记录，加上正在接收、还没传完的内容。后者只能看，键盘选择会跳过它们。
+    private func listItems(_ filter: HistoryFilter, _ records: [ClipboardRecord]) -> [HistoryPanelItem] {
+        HistoryPanelItems.items(.init(filter: filter, records: records, incoming: appState.incomingItems, query: appliedQuery))
+    }
+
+    @ViewBuilder
+    private func incomingRow(_ item: IncomingHistoryItem) -> some View {
+        if let transfer = SyncController.shared.transfer(of: item) { IncomingHistoryRow(transfer: transfer) }
+    }
+
     private var allRecords: [ClipboardRecord] { pages[.all]?.records ?? [] }
 
-    private var allList: some View {
-        let records = allRecords
+    private dynamic var allList: ViewPart<some View> { ViewPart {
+        let items = listItems(.all, allRecords)
         let selected = selectedItemID
         return Group {
-            if records.isEmpty {
+            if items.isEmpty {
                 pagedEmptyState(.all, icon: "doc.on.clipboard", empty: L("暂无剪贴板记录", "No clipboard items"), noMatch: L("没有匹配的记录", "No matching items"))
             } else {
                 selectionScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(records) { record in
-                            Button {
-                                pasteRecordFromPointer(record)
-                            } label: {
-                                allRow(record, isSelected: selected == record.id)
+                        ForEach(items) { item in
+                            if case let .incoming(incoming) = item {
+                                incomingRow(incoming)
+                            } else if let record = item.record {
+                                Button {
+                                    pasteRecordFromPointer(record)
+                                } label: {
+                                    allRow(record, isSelected: selected == record.id)
+                                }
+                                .buttonStyle(.plain)
+                                .modifier(dragSource(record))
+                                .id(record.id)
+                                .folderFlyout(grid: folderGrid, appState: appState, anchor: record.id, drag: dragHandlers(closesFolder: true))
+                                .contextMenu { recordMenu(record) }
                             }
-                            .buttonStyle(.plain)
-                            .id(record.id)
-                            .folderFlyout(grid: folderGrid, appState: appState, anchor: record.id)
-                            .contextMenu { recordMenu(record) }
                         }
                         pagingFooter(.all)
                     }
                 }
             }
         }
-    }
+    } }
 
     @ViewBuilder
-    private func allRow(_ record: ClipboardRecord, isSelected: Bool) -> some View {
+    private dynamic func allRow(_ record: ClipboardRecord, isSelected: Bool) -> ViewPart<some View> { ViewPart {
         if record.kind == .image {
             HStack(spacing: 8) {
                 ZStack {
@@ -756,7 +778,7 @@ struct MenuBarDropdownView: View {
         } else {
             textRow(record, isSelected: isSelected)
         }
-    }
+    } }
 
     // MARK: - 收藏
 
@@ -789,7 +811,7 @@ struct MenuBarDropdownView: View {
         return appState.groups.filter { FuzzySearch.matches(query, in: FuzzySearch.normalize($0.group.name)) }
     }
 
-    private var favoriteGrid: some View {
+    private dynamic var favoriteGrid: ViewPart<some View> { ViewPart {
         let records = favoriteRecords
         let folders = visibleFolders
         let selected = selectedItemID
@@ -822,7 +844,7 @@ struct MenuBarDropdownView: View {
                                     }
                                     .buttonStyle(.plain)
                                     .id(folder.id)
-                                    .folderFlyout(grid: folderGrid, appState: appState, anchor: folder.id)
+                                    .folderFlyout(grid: folderGrid, appState: appState, anchor: folder.id, drag: dragHandlers(closesFolder: true))
                                     .contextMenu { HistoryMenuContent(entries: folderMenuEntries(folder.group)) }
                                 }
                             }
@@ -842,7 +864,7 @@ struct MenuBarDropdownView: View {
                 }
             }
         }
-    }
+    } }
 
     private func sectionTitle(_ title: String, count: Int?) -> some View {
         HStack(spacing: 4) {
@@ -854,7 +876,7 @@ struct MenuBarDropdownView: View {
         .padding(.leading, 2)
     }
 
-    private func favoriteCard(_ record: ClipboardRecord, position: Int, isSelected: Bool) -> some View {
+    private dynamic func favoriteCard(_ record: ClipboardRecord, position: Int, isSelected: Bool) -> ViewPart<some View> { ViewPart {
         Button { pasteRecordFromPointer(record) } label: {
             FavoriteHistoryCard(
                 record: record,
@@ -867,13 +889,14 @@ struct MenuBarDropdownView: View {
             )
         }
         .buttonStyle(.plain)
+        .modifier(dragSource(record))
         .id(record.id)
-        .folderFlyout(grid: folderGrid, appState: appState, anchor: record.id)
+        .folderFlyout(grid: folderGrid, appState: appState, anchor: record.id, drag: dragHandlers(closesFolder: true))
         .contextMenu { recordMenu(record) }
-    }
+    } }
 
     /// 收藏夹小卡片：左侧色条、文件夹图标、名称和条数。
-    private func folderTile(_ folder: ClipboardGroupSummary, isSelected: Bool) -> some View {
+    private dynamic func folderTile(_ folder: ClipboardGroupSummary, isSelected: Bool) -> ViewPart<some View> { ViewPart {
         let tint = ClipboardGroupColors.color(folder.group.colorIndex)
         let isOpen = folderGrid.openFolderID == folder.id
         let isCollecting = appState.collectingGroupID == folder.id
@@ -914,6 +937,54 @@ struct MenuBarDropdownView: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(L("收藏夹，\(folder.group.name)，\(folder.memberCount) 条", "Collection, \(folder.group.name), \(folder.memberCount) items"))
         .accessibilityHint(L("点击或回车打开", "Click or press Return to open"))
+    } }
+
+    // MARK: - 拖拽
+
+    /// 一行或一格：按下移开是拖走，原地松开就粘贴。
+    private func dragSource(_ record: ClipboardRecord, stripsWithShift: Bool = true) -> RecordDragSourceModifier {
+        let item = HistoryPanelItem.record(record)
+        return RecordDragSourceModifier(
+            item: item, corner: 8, isLifted: dragState.lifted?.contains(item) == true, selectsOnRelease: true,
+            isCompact: true, records: { [record] }, handlers: dragHandlers(closesFolder: false),
+            onClick: { modifiers in pasteRecord(record, stripFormatting: stripsWithShift && modifiers.contains(.shift)) }
+        )
+    }
+
+    /// - Parameter closesFolder: 从收藏夹的网格气泡里拖出来的，松手后气泡一起收起。
+    private func dragHandlers(closesFolder: Bool) -> RecordDragHandlers {
+        RecordDragHandlers(
+            began: { item, lift in
+                // 拖到别的应用上时面板会失去焦点，这时不能收起。
+                session.isDragging = true
+                dragState.begin(item, lift, isFromPopover: closesFolder)
+            },
+            ended: { _, end in
+                session.isDragging = false
+                guard let landing = dragState.end(end) else { return }
+                if closesFolder, !landing.isReturned { folderGrid.close() }
+                finishDrag(landing)
+            },
+            failed: {
+                SyncController.shared.hud.show(
+                    L("拖不起来", "Can't drag this"), detail: L("原来的文件已经不在了", "The original file is gone"), symbol: "exclamationmark.triangle"
+                )
+            }
+        )
+    }
+
+    private func finishDrag(_ landing: RecordDragState.Landing) {
+        switch landing {
+        case .sent, .refused, .cancelled: break
+        // 内容已经放到别的应用里，列表的任务完成了。
+        case .accepted: onClose()
+        case .severalNotAccepted: break // 小面板一次只能拖一条。
+        case let .paste(record, target):
+            RecordDrop.paste(record, into: target, source: "menu-drop") { feedback, isPasted in
+                if isPasted { return onClose() }
+                SyncController.shared.hud.show(feedback.message, symbol: feedback.systemImage)
+            }
+        }
     }
 
     // MARK: - 收藏夹
@@ -985,6 +1056,7 @@ struct MenuBarDropdownView: View {
                 if HistoryPinSupport.pin(record) { onClose() }
             }
         ])
+        entries += DeviceMenu.entries(for: [record], from: .dropdown) { folderGrid.close() }
         entries.append(.separator)
         entries.append(.action(L("删除", "Delete"), symbol: "trash", isDestructive: true) {
             appState.deleteRecord(record)
@@ -1138,7 +1210,7 @@ struct MenuBarDropdownView: View {
 
     /// 列表底部：还有下一页时放一个加载触发器，出现在视野里就加载；出错时提供重试。
     @ViewBuilder
-    private func pagingFooter(_ tab: PagedTab, message: String? = nil) -> some View {
+    private dynamic func pagingFooter(_ tab: PagedTab, message: String? = nil) -> ViewPart<some View> { ViewPart {
         let state = pages[tab] ?? PagedRecords()
         if let message = message ?? state.errorMessage {
             VStack(spacing: 4) {
@@ -1170,38 +1242,43 @@ struct MenuBarDropdownView: View {
                 .frame(maxWidth: .infinity)
                 .padding(8)
         }
-    }
+    } }
 
     // MARK: - Text (text + link clipboard)
 
     private var textRecords: [ClipboardRecord] { pages[.text]?.records ?? [] }
 
-    private var textList: some View {
-        let records = textRecords
+    private dynamic var textList: ViewPart<some View> { ViewPart {
+        let items = listItems(.text, textRecords)
         let selected = selectedItemID
         return Group {
-            if records.isEmpty {
+            if items.isEmpty {
                 pagedEmptyState(.text, icon: "text.alignleft", empty: L("暂无文本记录", "No text items"), noMatch: L("没有匹配的文本", "No matching text"))
             } else {
                 selectionScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(records) { record in
-                            Button {
-                                pasteRecordFromPointer(record)
-                            } label: {
-                                textRow(record, isSelected: selected == record.id)
+                        ForEach(items) { item in
+                            if case let .incoming(incoming) = item {
+                                incomingRow(incoming)
+                            } else if let record = item.record {
+                                Button {
+                                    pasteRecordFromPointer(record)
+                                } label: {
+                                    textRow(record, isSelected: selected == record.id)
+                                }
+                                .buttonStyle(.plain)
+                                .modifier(dragSource(record))
+                                .id(record.id)
+                                .folderFlyout(grid: folderGrid, appState: appState, anchor: record.id, drag: dragHandlers(closesFolder: true))
+                                .contextMenu { recordMenu(record) }
                             }
-                            .buttonStyle(.plain)
-                            .id(record.id)
-                            .folderFlyout(grid: folderGrid, appState: appState, anchor: record.id)
-                            .contextMenu { recordMenu(record) }
                         }
                         pagingFooter(.text)
                     }
                 }
             }
         }
-    }
+    } }
 
     /// 第一页加载中显示进度，失败显示重试，否则显示空状态。
     @ViewBuilder
@@ -1215,7 +1292,7 @@ struct MenuBarDropdownView: View {
         }
     }
 
-    private func textRow(_ record: ClipboardRecord, isSelected: Bool) -> some View {
+    private dynamic func textRow(_ record: ClipboardRecord, isSelected: Bool) -> ViewPart<some View> { ViewPart {
         HStack(spacing: 8) {
             AppIcon(
                 systemName: record.kind.panelFooterIcon,
@@ -1254,74 +1331,84 @@ struct MenuBarDropdownView: View {
         .overlay(alignment: .bottom) {
             Rectangle().fill(PanelDesign.hairline.opacity(0.6)).frame(height: 1)
         }
-    }
+    } }
 
     // MARK: - Links
 
     private var linkRecords: [ClipboardRecord] { pages[.link]?.records ?? [] }
 
-    private var linkList: some View {
-        let records = linkRecords
+    private dynamic var linkList: ViewPart<some View> { ViewPart {
+        let items = listItems(.link, linkRecords)
         let selected = selectedItemID
         return Group {
-            if records.isEmpty {
+            if items.isEmpty {
                 pagedEmptyState(.link, icon: "link", empty: L("暂无链接记录", "No link items"), noMatch: L("没有匹配的链接", "No matching links"))
             } else {
                 selectionScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(records) { record in
-                            Button {
-                                pasteRecordFromPointer(record)
-                            } label: {
-                                textRow(record, isSelected: selected == record.id)
+                        ForEach(items) { item in
+                            if case let .incoming(incoming) = item {
+                                incomingRow(incoming)
+                            } else if let record = item.record {
+                                Button {
+                                    pasteRecordFromPointer(record)
+                                } label: {
+                                    textRow(record, isSelected: selected == record.id)
+                                }
+                                .buttonStyle(.plain)
+                                .modifier(dragSource(record))
+                                .id(record.id)
+                                .folderFlyout(grid: folderGrid, appState: appState, anchor: record.id, drag: dragHandlers(closesFolder: true))
+                                .contextMenu { recordMenu(record) }
                             }
-                            .buttonStyle(.plain)
-                            .id(record.id)
-                            .folderFlyout(grid: folderGrid, appState: appState, anchor: record.id)
-                            .contextMenu { recordMenu(record) }
                         }
                         pagingFooter(.link)
                     }
                 }
             }
         }
-    }
+    } }
 
     // MARK: - Images
 
     private var imageRecords: [ClipboardRecord] { pages[.image]?.records ?? [] }
 
-    private var imageGrid: some View {
-        let records = imageRecords
+    private dynamic var imageGrid: ViewPart<some View> { ViewPart {
+        let items = listItems(.image, imageRecords)
         let selected = selectedItemID
         return Group {
-            if records.isEmpty {
+            if items.isEmpty {
                 pagedEmptyState(.image, icon: "photo", empty: L("暂无图片记录", "No image items"), noMatch: L("没有匹配的图片", "No matching images"))
             } else {
                 selectionScrollView {
                     LazyVStack(spacing: 0) {
                         LazyVGrid(columns: mediaColumns, spacing: mediaSpacing) {
-                            ForEach(records) { record in
-                                Button {
-                                    onPaste(record)
-                                } label: {
-                                    // Variable aspect ratios: fixed square cell + fit (letterbox).
-                                    mediaTile(
-                                        path: record.imagePath,
-                                        missingIcon: "photo",
-                                        fit: .contain,
-                                        isSelected: selected == record.id
-                                    )
-                                    .overlay(alignment: .topTrailing) {
-                                        FolderDots(colorIndexes: appState.groupColorIndexes(for: record.id))
-                                            .padding(6)
+                            ForEach(items) { item in
+                                if case let .incoming(incoming) = item {
+                                    if let transfer = SyncController.shared.transfer(of: incoming) { IncomingHistoryTile(transfer: transfer) }
+                                } else if let record = item.record {
+                                    Button {
+                                        onPaste(record)
+                                    } label: {
+                                        // Variable aspect ratios: fixed square cell + fit (letterbox).
+                                        mediaTile(
+                                            path: record.imagePath,
+                                            missingIcon: "photo",
+                                            fit: .contain,
+                                            isSelected: selected == record.id
+                                        )
+                                        .overlay(alignment: .topTrailing) {
+                                            FolderDots(colorIndexes: appState.groupColorIndexes(for: record.id))
+                                                .padding(6)
+                                        }
                                     }
+                                    .buttonStyle(.plain)
+                                    .modifier(dragSource(record, stripsWithShift: false))
+                                    .id(record.id)
+                                    .folderFlyout(grid: folderGrid, appState: appState, anchor: record.id, drag: dragHandlers(closesFolder: true))
+                                    .contextMenu { recordMenu(record) }
+                                    .accessibilityLabel(L("粘贴图片", "Paste image"))
                                 }
-                                .buttonStyle(.plain)
-                                .id(record.id)
-                                .folderFlyout(grid: folderGrid, appState: appState, anchor: record.id)
-                                .contextMenu { recordMenu(record) }
-                                .accessibilityLabel(L("粘贴图片", "Paste image"))
                             }
                         }
                         .padding(mediaPadding)
@@ -1330,7 +1417,7 @@ struct MenuBarDropdownView: View {
                 }
             }
         }
-    }
+    } }
 
     // MARK: - Todos
 
@@ -1351,7 +1438,7 @@ struct MenuBarDropdownView: View {
         return codes
     }
 
-    private var todoList: some View {
+    private dynamic var todoList: ViewPart<some View> { ViewPart {
         let items = filteredTodos
         let selected = selectedItemID
         return VStack(spacing: 0) {
@@ -1396,7 +1483,7 @@ struct MenuBarDropdownView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-    }
+    } }
 
     private var quickTodoInput: some View {
         HStack(spacing: 8) {
@@ -1453,7 +1540,7 @@ struct MenuBarDropdownView: View {
         }
     }
 
-    private func todoRow(_ todo: TodoItem, isSelected: Bool) -> some View {
+    private dynamic func todoRow(_ todo: TodoItem, isSelected: Bool) -> ViewPart<some View> { ViewPart {
         HStack(spacing: 8) {
             Image(appSymbol: todo.isCompleted ? "checkmark.circle.fill" : "circle", pointSize: 13)
                 .foregroundStyle(todo.isCompleted ? PanelDesign.success : PanelDesign.textMuted)
@@ -1477,11 +1564,11 @@ struct MenuBarDropdownView: View {
         .background(isSelected ? PanelDesign.selectedFill : Color.clear)
         .compactHover(cornerRadius: 7)
         .contentShape(Rectangle())
-    }
+    } }
 
     // MARK: - QR
 
-    private var qrGrid: some View {
+    private dynamic var qrGrid: ViewPart<some View> { ViewPart {
         let items = filteredQRCodes
         let selected = selectedItemID
         return Group {
@@ -1534,13 +1621,13 @@ struct MenuBarDropdownView: View {
                 }
             }
         }
-    }
+    } }
 
     // MARK: - Context menu
 
     /// 剪贴板记录的右键菜单，与卡片栏、晾衣架保持同一组常用操作。
     @ViewBuilder
-    private func recordMenu(_ record: ClipboardRecord) -> some View {
+    private dynamic func recordMenu(_ record: ClipboardRecord) -> ViewPart<some View> { ViewPart {
         let folders = (appState.groupMembership[record.id] ?? []).compactMap(appState.group(id:))
         let availableTransforms = ClipboardTextTransforms.availableTransforms(for: record)
         Button {
@@ -1671,13 +1758,14 @@ struct MenuBarDropdownView: View {
                 Label(L("文本处理", "Text Actions"), appSymbol: "wand.and.stars")
             }
         }
+        HistoryMenu { DeviceMenu.entries(for: [record], from: .dropdown) }
         Divider()
         Button(role: .destructive) {
             appState.deleteRecord(record)
         } label: {
             Label(L("删除", "Delete"), appSymbol: "trash")
         }
-    }
+    } }
 
     private func applyTextTransform(
         _ kind: ClipboardTextTransformKind,
@@ -1698,7 +1786,7 @@ struct MenuBarDropdownView: View {
                 createdAt: Date()
             )
             onPaste(synthetic)
-        } else if ClipboardCoordinator.shared.writeString(result.output, policy: .ignore) {
+        } else if ClipboardCoordinator.shared.writeString(result.output, policy: .share) {
             appState.showClipboardFeedback(result.summary)
         }
     }
@@ -1820,13 +1908,13 @@ struct MenuBarDropdownView: View {
     }
 
     /// Always lays out as a 1:1 cell so mixed image sizes cannot break the grid.
-    private func mediaTile(
+    private dynamic func mediaTile(
         path: String?,
         missingIcon: String,
         fit: MediaTileFit,
         background: Color = PanelDesign.bgHighlight,
         isSelected: Bool = false
-    ) -> some View {
+    ) -> ViewPart<some View> { ViewPart {
         ZStack {
             background
             AsyncImagePreview(path: path, maxPixelSize: 256) { image, didLoadPreview in
@@ -1865,7 +1953,7 @@ struct MenuBarDropdownView: View {
         }
         .compactHover(cornerRadius: 8)
         .contentShape(PanelChromeShape(role: .card, corner: 8))
-    }
+    } }
 
     private func emptyState(icon: String, text: String) -> some View {
         VStack(spacing: 8) {
@@ -1894,7 +1982,7 @@ struct MenuBarDropdownView: View {
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: qr.imagePath)) else {
             return
         }
-        guard ClipboardCoordinator.shared.writePNG(data, policy: .ignore) else {
+        guard ClipboardCoordinator.shared.writePNG(data, policy: .share) else {
             return
         }
         onClose()
@@ -2066,7 +2154,7 @@ private extension View {
     }
 
     /// 收藏夹网格气泡从这一项的右侧弹出（屏幕右边放不下时系统会换到左侧）。
-    func folderFlyout(grid: FolderGridState, appState: AppState, anchor id: UUID) -> some View {
+    func folderFlyout(grid: FolderGridState, appState: AppState, anchor id: UUID, drag: RecordDragHandlers) -> some View {
         background {
             if grid.isAnchor(AnyHashable(id)), let summary = grid.summary {
                 Color.clear.popover(
@@ -2076,7 +2164,7 @@ private extension View {
                     ),
                     arrowEdge: .trailing
                 ) {
-                    FolderGridPopover(grid: grid, appState: appState, summary: summary)
+                    FolderGridPopover(grid: grid, appState: appState, summary: summary, drag: drag)
                 }
             }
         }
