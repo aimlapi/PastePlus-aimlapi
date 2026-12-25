@@ -12,8 +12,13 @@ struct SyncPulse {
 struct SyncDeviceMap: View {
     @ObservedObject var sync: SyncController
     let isEnabled: Bool
+    /// 正在改名字、换颜色的那台。
     let editedDevice: String?
+    @Binding var draftName: String
     let onEdit: (_ id: String, _ name: String) -> Void
+    /// 收起编辑的小卡片，名字随之改好。
+    let onDone: () -> Void
+    let onCancel: () -> Void
     let onRemove: (SyncDeviceStatus) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -33,8 +38,8 @@ struct SyncDeviceMap: View {
     private var status: SyncStatus { sync.status }
 
     var body: some View {
-        HStack(spacing: 84) {
-            own.frame(width: 118)
+        HStack(spacing: 72) {
+            own.frame(width: 134)
             VStack(alignment: .leading, spacing: 16) {
                 ForEach(status.devices) { device in
                     other(device).transition(.opacity)
@@ -43,9 +48,9 @@ struct SyncDeviceMap: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.leading, 12)
+        .padding(.leading, 8)
         .padding(.trailing, 16)
-        .padding(.vertical, 18)
+        .padding(.vertical, 20)
         .backgroundPreferenceValue(SyncTileBounds.self) { tiles in
             GeometryReader { proxy in
                 if let own = tiles[status.deviceID].map({ proxy[$0] }) {
@@ -97,64 +102,88 @@ struct SyncDeviceMap: View {
     }
 
     private var own: some View {
-        VStack(spacing: 7) {
-            SyncDeviceTile(
-                platform: .mac, color: color(status.deviceColor), light: isEnabled ? .on : .off,
-                size: 44, arrivals: arrivals[status.deviceID] ?? 0
-            )
-            .anchorPreference(key: SyncTileBounds.self, value: .bounds) { [status.deviceID: $0] }
-            VStack(spacing: 1) {
-                Text(status.deviceName)
-                    .font(PanelDesign.bodyFont.weight(.medium))
-                    .foregroundStyle(PanelDesign.textPrimary)
-                    .truncationMode(.middle)
-                    .help(status.deviceName)
-                Text(L("这台电脑", "This computer"))
-                    .font(PanelDesign.captionFont)
-                    .foregroundStyle(PanelDesign.textMuted)
+        device(status.deviceID, name: status.deviceName, color: status.deviceColor, onRemove: nil) { isLit in
+            VStack(spacing: 8) {
+                SyncDeviceTile(
+                    platform: .mac, color: color(status.deviceColor), light: isEnabled ? .on : .off,
+                    size: 44, arrivals: arrivals[status.deviceID] ?? 0
+                )
+                .scaleEffect(isLit && !reduceMotion ? 1.06 : 1)
+                .anchorPreference(key: SyncTileBounds.self, value: .bounds) { [status.deviceID: $0] }
+                VStack(spacing: 1) {
+                    // 箭头不占位置，名字才能对准图标的正中。
+                    nameText(status.deviceName)
+                        .truncationMode(.middle)
+                        .overlay(alignment: .trailing) { chevron(isLit).offset(x: 13) }
+                        .padding(.horizontal, 13)
+                    Text(L("这台电脑", "This computer"))
+                        .font(PanelDesign.captionFont)
+                        .foregroundStyle(PanelDesign.textMuted)
+                        .lineLimit(1)
+                }
             }
-            .lineLimit(1)
-            editButton(status.deviceID, name: status.deviceName)
         }
     }
 
     private func other(_ device: SyncDeviceStatus) -> some View {
-        HStack(spacing: 12) {
-            SyncDeviceTile(
-                platform: device.platform, color: color(device.color), light: .init(device.connection),
-                size: 38, arrivals: arrivals[device.id] ?? 0
-            )
-            .anchorPreference(key: SyncTileBounds.self, value: .bounds) { [device.id: $0] }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(device.name)
-                    .font(PanelDesign.bodyFont.weight(.medium))
-                    .foregroundStyle(PanelDesign.textPrimary)
-                    .lineLimit(1)
-                    .help(device.name)
-                // 「刚刚还连着」「5 分钟前」会随时间变化。
-                TimelineView(.periodic(from: .now, by: 30)) { context in
-                    Text(isEnabled ? Self.describe(device, now: context.date) : L("没有连接", "Not connected"))
-                        .contentTransition(.opacity)
+        self.device(device.id, name: device.name, color: device.color, onRemove: isEnabled ? { onRemove(device) } : nil) { isLit in
+            HStack(spacing: 12) {
+                SyncDeviceTile(
+                    platform: device.platform, color: color(device.color), light: .init(device.connection),
+                    size: 38, arrivals: arrivals[device.id] ?? 0
+                )
+                .scaleEffect(isLit && !reduceMotion ? 1.06 : 1)
+                .anchorPreference(key: SyncTileBounds.self, value: .bounds) { [device.id: $0] }
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        nameText(device.name)
+                        chevron(isLit)
+                    }
+                    // 「刚刚还连着」「5 分钟前」会随时间变化。
+                    TimelineView(.periodic(from: .now, by: 30)) { context in
+                        Text(isEnabled ? Self.describe(device, now: context.date) : L("没有连接", "Not connected"))
+                            .contentTransition(.opacity)
+                    }
+                    .font(PanelDesign.captionFont)
+                    .foregroundStyle(PanelDesign.textMuted)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
-                .font(PanelDesign.captionFont)
-                .foregroundStyle(PanelDesign.textMuted)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 4)
-            HStack(spacing: 2) {
-                editButton(device.id, name: device.name)
-                PanelToolbarIconButton(systemName: "trash", helpText: L("移除", "Remove")) { onRemove(device) }
-                    .disabled(!isEnabled)
             }
         }
         .frame(minHeight: 44)
     }
 
-    private func editButton(_ id: String, name: String) -> some View {
-        PanelToolbarIconButton(
-            systemName: "pencil", helpText: L("改名、换颜色", "Rename or Change Color"),
-            foreground: editedDevice == id ? PanelDesign.accent : nil
-        ) { onEdit(id, name) }
+    private func nameText(_ name: String) -> some View {
+        Text(name)
+            .font(PanelDesign.bodyFont.weight(.medium))
+            .foregroundStyle(PanelDesign.textPrimary)
+            .lineLimit(1)
+    }
+
+    /// 跟在名字后面，表示点了会展开。
+    private func chevron(_ isLit: Bool) -> some View {
+        Image(systemName: "chevron.down")
+            .font(.system(size: 8, weight: .bold))
+            .foregroundStyle(isLit ? PanelDesign.textPrimary : PanelDesign.textDim)
+            .accessibilityHidden(true)
+    }
+
+    /// 设备本身就是按钮：点它，旁边弹出改名、换颜色和移除的小卡片。
+    private func device(
+        _ id: String, name: String, color: Int, onRemove: (() -> Void)?, @ViewBuilder label: @escaping (_ isLit: Bool) -> some View
+    ) -> some View {
+        SyncDeviceButton(isOpen: editedDevice == id, help: L("改名、换颜色", "Rename or Change Color"), action: { onEdit(id, name) }, label: label)
+            .contextMenu {
+                Button(L("改名、换颜色…", "Rename or Change Color…")) { onEdit(id, name) }
+                if let onRemove { Button(L("移除…", "Remove…"), role: .destructive, action: onRemove) }
+            }
+            .popover(isPresented: Binding { editedDevice == id } set: { if !$0, editedDevice == id { onDone() } }, arrowEdge: .bottom) {
+                SyncDeviceEditor(
+                    name: $draftName, color: color, onColor: { sync.setColor($0, of: id) }, onDone: onDone, onCancel: onCancel,
+                    onRemove: onRemove.map { remove in { onCancel(); remove() } }
+                )
+            }
     }
 
     private var vacancy: some View {
@@ -398,35 +427,77 @@ private struct SyncPulseDot: View {
     }
 }
 
-/// 改名字、换颜色的一条，出现在设备图下面。颜色点了就生效，名字按「完成」才改。
+/// 图里的一台设备。平时只是图标和名字，光标移上去图标微微放大、箭头变亮。
+private struct SyncDeviceButton<Label: View>: View {
+    let isOpen: Bool
+    let help: String
+    let action: () -> Void
+    @ViewBuilder let label: (_ isLit: Bool) -> Label
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            label(isHovering || isOpen).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .animation(reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.3), value: isHovering || isOpen)
+        .help(help)
+        .accessibilityHint(help)
+    }
+}
+
+/// 点设备后弹出的小卡片。颜色点了就生效，名字在收起时改好，按 Esc 不改。
 struct SyncDeviceEditor: View {
     @Binding var name: String
     let color: Int
     let onColor: (Int) -> Void
     let onDone: () -> Void
     let onCancel: () -> Void
+    /// 这台电脑自己不能移除。
+    let onRemove: (() -> Void)?
 
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        HStack(spacing: 14) {
+        VStack(alignment: .leading, spacing: 13) {
             TextField(L("设备名称", "Device Name"), text: $name)
                 .textFieldStyle(.roundedBorder)
                 .focused($isFocused)
                 .onSubmit(onDone)
                 .onExitCommand(perform: onCancel)
-                .frame(minWidth: 110, maxWidth: 210)
-            HStack(spacing: 9) {
+            HStack(spacing: 0) {
                 ForEach(0..<SyncDeviceColor.count, id: \.self) { index in
+                    if index > 0 { Spacer(minLength: 0) }
                     PaletteSwatch(index: index, isSelected: index == color) { onColor(index) }
                 }
             }
-            Spacer(minLength: 0)
-            Button(L("完成", "Done"), action: onDone)
-                .buttonStyle(CapsuleActionButtonStyle(isProminent: true))
+            .padding(.horizontal, 3)
+            HStack {
+                if let onRemove {
+                    Button(L("移除这台设备", "Remove Device"), action: onRemove)
+                        .buttonStyle(.plain)
+                        .font(PanelDesign.labelFont)
+                        .foregroundStyle(PanelDesign.danger)
+                }
+                Spacer(minLength: 8)
+                Button(L("完成", "Done"), action: onDone)
+                    .buttonStyle(CapsuleActionButtonStyle(isProminent: true))
+            }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 11)
+        .padding(14)
+        .frame(width: 244)
+        // 往外多铺一圈，箭头也是同样的底色。深色主题里阴影看不清，底色提亮一级，和后面的卡片分开。
+        .background {
+            ZStack {
+                PanelDesign.bgElevated
+                if PanelDesign.isDark { PanelDesign.bgHighlight }
+            }
+            .padding(-40)
+        }
+        .appColorScheme()
         .onAppear { isFocused = true }
     }
 }

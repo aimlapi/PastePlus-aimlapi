@@ -72,7 +72,7 @@ struct SyncSettingsView: View {
         case .finished: 4
         case .failed: 5
         }
-        return [stage, sync.status.isConfigured, isJoining, editedDevice, showsRecoveryCode, sync.status.devices.map(\.id)]
+        return [stage, sync.status.isConfigured, isJoining, showsRecoveryCode, sync.status.devices.map(\.id)]
     }
 
     /// 离开这一页就不再寻找附近的设备。等待配对的窗口留着：用户多半是走到另一台电脑前去了。
@@ -80,7 +80,7 @@ struct SyncSettingsView: View {
         sync.browseForNearbyDevices(false)
         isJoining = false
         showsRecoveryCode = false
-        editedDevice = nil
+        finishEditing()
         sync.watchConnections(false)
         if case .finished = sync.pairing { sync.cancelPairing() }
     }
@@ -463,20 +463,14 @@ struct SyncSettingsView: View {
             }
             SettingsGroup {
                 SyncDeviceMap(
-                    sync: sync, isEnabled: isEnabled, editedDevice: editedDevice,
-                    onEdit: { id, name in (draftName, editedDevice) = (name, editedDevice == id ? nil : id) },
+                    sync: sync, isEnabled: isEnabled, editedDevice: editedDevice, draftName: $draftName,
+                    onEdit: { id, name in
+                        finishEditing()
+                        (draftName, editedDevice) = (name, id)
+                    },
+                    onDone: finishEditing, onCancel: { editedDevice = nil },
                     onRemove: { confirmRemoval(id: $0.id, name: $0.name) }
                 )
-                if let editedDevice {
-                    SettingsDivider()
-                    SyncDeviceEditor(
-                        name: $draftName, color: color(of: editedDevice),
-                        onColor: { sync.setColor($0, of: editedDevice) }, onDone: finishEditing,
-                        onCancel: { self.editedDevice = nil }
-                    )
-                    .id(editedDevice)
-                    .transition(.opacity)
-                }
                 if isEnabled, sync.status.isLookingForDevices || sync.status.devices.contains(where: { $0.connection == .offline }) {
                     SettingsDivider()
                     inputRow(
@@ -494,13 +488,12 @@ struct SyncSettingsView: View {
         .id("sync_devices")
     }
 
-    private func color(of id: String) -> Int {
-        id == sync.status.deviceID ? sync.status.deviceColor : sync.status.devices.first { $0.id == id }?.color ?? 0
-    }
-
     private func finishEditing() {
-        if let editedDevice { sync.rename(device: editedDevice, to: draftName) }
+        guard let id = editedDevice else { return }
         editedDevice = nil
+        let name = id == sync.status.deviceID ? sync.status.deviceName : sync.status.devices.first { $0.id == id }?.name
+        // 点别处也会走到这里，没有改过就不必通知其他设备。
+        if let name, name != draftName { sync.rename(device: id, to: draftName) }
     }
 
     private func confirmRemoval(id: String, name: String) {
