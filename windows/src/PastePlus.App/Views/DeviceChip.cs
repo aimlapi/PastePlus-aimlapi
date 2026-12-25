@@ -101,7 +101,7 @@ internal sealed class DeviceChip
         var surface = new Border { CornerRadius = radius, Background = Palette.Brush(Palette.OpaqueComposite(palette.BgElevated, palette.BgBase)) };
         _body = new Grid
         {
-            RenderTransform = _zoom, RenderTransformOrigin = new Point(0.5, 0.5), OpacityTransition = Fade(0.18),
+            RenderTransform = _zoom, RenderTransformOrigin = new Point(0.5, 0.5),
             Children = { surface, _mutedFill, _tintFill, _line, _tintLine, content },
         };
         Element = new Grid { Width = frame.Width, Height = frame.Height, RenderTransform = _move, Opacity = 0, Children = { _body } };
@@ -196,7 +196,8 @@ internal sealed class DeviceChip
     {
         if (delivery.DeviceId != DeviceId)
         {
-            _body.Opacity = 0.35;
+            // 有变形的元素不能再设 OpacityTransition，系统会报「拒绝访问」。
+            Motion.To(_body, "Opacity", 0.35, 0.18);
             return;
         }
         _delivery = delivery;
