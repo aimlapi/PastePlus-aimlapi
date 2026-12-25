@@ -42,6 +42,9 @@ enum RecordDragImage {
             context.setShadow(offset: CGSize(width: 0, height: -7), blur: 14, color: NSColor.black.withAlphaComponent(0.3).cgColor)
             context.beginTransparencyLayer(auxiliaryInfo: nil)
             shape.addClip()
+            // 选中的卡片、流光玻璃主题的卡片是半透明的，不垫底色的话，下面卡片的文字会透上来。
+            NSColor(PanelDesign.bgElevated).withAlphaComponent(1).setFill()
+            shape.fill()
             card.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: [.interpolation: NSImageInterpolation.high.rawValue])
             context.endTransparencyLayer()
             context.restoreGState()

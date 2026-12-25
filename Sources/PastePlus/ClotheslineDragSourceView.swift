@@ -433,9 +433,37 @@ final class DragSourceNSView: NSView {
         let area = convert(currentVisualCardRect(), to: root).intersection(root.bounds)
         guard area.width > 1, area.height > 1, let picture = root.bitmapImageRepForCachingDisplay(in: area) else { return nil }
         root.cacheDisplay(in: area, to: picture)
+        if Self.isBlank(picture) { drawPieces(into: picture) }
         let image = NSImage(size: area.size)
         image.addRepresentation(picture)
         return (image, convert(area, from: root))
+    }
+
+    private static func isBlank(_ picture: NSBitmapImageRep) -> Bool {
+        for row in 1..<12 {
+            for column in 1..<12 where (picture.colorAt(x: picture.pixelsWide * column / 12, y: picture.pixelsHigh * row / 12)?.alphaComponent ?? 0) > 0.02 { return false }
+        }
+        return true
+    }
+
+    /// 晾衣架的卡片用上系统的液态玻璃以后，整块画出来是空的，里面的每一层单独画却都有内容。
+    /// 按从后到前的顺序把这张卡片的几层叠起来，顺便摆正。
+    private func drawPieces(into picture: NSBitmapImageRep) {
+        guard let host = superview, let group = host.superview, let context = NSGraphicsContext(bitmapImageRep: picture) else { return }
+        let area = convert(currentVisualCardRect(), to: group)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = context
+        for piece in group.subviews where piece !== host && !piece.isHidden {
+            let frame = piece.convert(piece.bounds, to: group)
+            guard frame.intersects(area), frame.minX > area.minX - 12, frame.maxX < area.maxX + 12 else { continue }
+            let part = piece.convert(area, from: group)
+            guard let layer = piece.bitmapImageRepForCachingDisplay(in: part) else { continue }
+            piece.cacheDisplay(in: part, to: layer)
+            layer.draw(in: NSRect(x: (picture.size.width - part.width) / 2, y: (picture.size.height - part.height) / 2, width: part.width, height: part.height),
+                       from: .zero, operation: .sourceOver, fraction: piece.alphaValue, respectFlipped: false, hints: nil)
+        }
+        context.flushGraphics()
     }
 
     /// 某条记录的卡片在一个窗口里的位置（屏幕坐标）和样子。滚到看不见的地方时没有。
