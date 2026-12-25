@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Shapes;
 using PastePlus.Core.Models;
 using Windows.UI;
+using static PastePlus.App.Views.PanelControls;
 
 namespace PastePlus.App.Views;
 
@@ -26,17 +27,18 @@ internal sealed class PaletteSwatches
                 Width = 24, Height = 24, CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(2),
                 Child = new Ellipse { Width = 18, Height = 18, Fill = Palette.Brush(Palette.GroupColor(index)) },
             };
-            ring.Tapped += (_, e) =>
+            var button = PlainButton(palette, ring);
+            button.CornerRadius = new CornerRadius(12);
+            button.Click += (_, _) =>
             {
-                e.Handled = true;
                 Selected = index;
                 picked?.Invoke(index);
             };
             var name = IsEnglish ? ClipboardGroupPalette.Names[index] : $"{ClipboardGroupPalette.Names[index]}色";
-            ToolTipService.SetToolTip(ring, name);
-            AutomationProperties.SetName(ring, name);
+            ToolTipService.SetToolTip(button, name);
+            AutomationProperties.SetName(button, name);
             _rings.Add(ring);
-            Element.Children.Add(ring);
+            Element.Children.Add(button);
         }
         Selected = selected;
     }

@@ -23,17 +23,20 @@ namespace PastePlus.App.Views;
 /// </summary>
 internal sealed class SyncDeviceMap
 {
-    private const double OwnWidth = 118;
+    private const double OwnWidth = 134;
     private const double Gap = 60;
+    /// <summary>名字后面的箭头占的宽度。</summary>
+    private const double ChevronSpace = 14;
 
     private readonly Palette _palette;
-    private readonly Action<string, string> _edit;
+    private readonly Func<string, Flyout> _editor;
     private readonly Action<SyncDeviceStatus> _remove;
     private readonly bool _animates = new UISettings().AnimationsEnabled;
     private readonly Canvas _lines = new() { IsHitTestVisible = false };
     private readonly StackPanel _others = new() { Spacing = 16, VerticalAlignment = VerticalAlignment.Center };
     private readonly SyncDeviceTile _own;
     private readonly TextBlock _ownName;
+    private readonly Button _ownButton;
     private readonly Dictionary<string, Row> _rows = new(StringComparer.Ordinal);
     private readonly Border _vacantTile;
     private readonly TextBlock _vacantTitle;
@@ -44,28 +47,31 @@ internal sealed class SyncDeviceMap
     private bool _isOn;
 
     /// <summary>右边的一台设备。</summary>
-    private sealed record Row(SyncDeviceTile Tile, TextBlock Name, TextBlock Detail, Button Remove, SyncLinkLine Line, Grid Element)
+    private sealed record Row(SyncDeviceTile Tile, TextBlock Name, TextBlock Detail, SyncLinkLine Line, Button Element)
     {
         public required SyncDeviceStatus Device { get; set; }
     }
 
-    public SyncDeviceMap(Palette palette, Action<string, string> edit, Action<SyncDeviceStatus> remove)
+    /// <param name="editor">改名、换颜色和移除的小卡片，参数是设备的编号。</param>
+    /// <param name="remove">从右键菜单移除。</param>
+    public SyncDeviceMap(Palette palette, Func<string, Flyout> editor, Action<SyncDeviceStatus> remove)
     {
         _palette = palette;
-        _edit = edit;
+        _editor = editor;
         _remove = remove;
         _own = new SyncDeviceTile(palette, SyncPlatform.Windows, 44, _animates);
         _ownName = Name("");
-        _ownName.HorizontalAlignment = HorizontalAlignment.Center;
+        // 两边留一样宽，名字才能对准图标的正中。
+        _ownName.MaxWidth = OwnWidth - ChevronSpace * 2;
+        _ownName.Margin = new Thickness(ChevronSpace, 0, 0, 0);
         var caption = Label(L("这台电脑", "This computer"), 11, palette.TextMuted, FontWeights.Medium);
         caption.HorizontalAlignment = HorizontalAlignment.Center;
-        var rename = EditButton(() => (_status.DeviceId, _status.DeviceName));
-        rename.HorizontalAlignment = HorizontalAlignment.Center;
-        var own = new StackPanel
+        var ownChevron = Chevron();
+        var ownTitle = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Children = { _ownName, ownChevron } };
+        _ownButton = DeviceButton(() => _status.DeviceId, _own, ownChevron, new StackPanel
         {
-            Width = OwnWidth, Spacing = 7, VerticalAlignment = VerticalAlignment.Center,
-            Children = { _own.Element, new StackPanel { Spacing = 1, Children = { _ownName, caption } }, rename },
-        };
+            Width = OwnWidth, Spacing = 8, Children = { _own.Element, new StackPanel { Spacing = 1, Children = { ownTitle, caption } } },
+        }, remove: null);
 
         // 还没有其他设备时，右边留一个空位。
         _vacantTile = new Border
@@ -88,11 +94,11 @@ internal sealed class SyncDeviceMap
         _vacancy = Line(_vacantTile, new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { _vacantTitle, _vacantHint } });
         _vacantLine = new SyncLinkLine(palette, _lines, _animates, () => { });
 
-        var layout = new Grid { ColumnSpacing = Gap, Padding = new Thickness(12, 18, 16, 18) };
+        var layout = new Grid { ColumnSpacing = Gap, Padding = new Thickness(8, 20, 16, 20) };
         layout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         Grid.SetColumn(_others, 1);
-        layout.Children.Add(own);
+        layout.Children.Add(_ownButton);
         layout.Children.Add(_others);
         Element = new Grid { Children = { _lines, layout } };
         // 一行里的说明换行、设备增减都会让位置变，线要跟着走。
@@ -116,7 +122,7 @@ internal sealed class SyncDeviceMap
         var ownColor = Palette.GroupColor(status.DeviceColor);
         _own.Update(ownColor, isOn ? SyncDeviceLight.On : SyncDeviceLight.Off);
         _ownName.Text = status.DeviceName;
-        ToolTipService.SetToolTip(_ownName, status.DeviceName);
+        Describe(_ownButton, status.DeviceName);
 
         if (!_rows.Keys.SequenceEqual(status.Devices.Select(device => device.Id)) || _others.Children.Count == 0) Rebuild(status.Devices);
         foreach (var device in status.Devices)
@@ -126,8 +132,7 @@ internal sealed class SyncDeviceMap
             row.Device = device;
             row.Tile.Update(color, device.IsConnected ? SyncDeviceLight.On : device.Connection == SyncConnection.Connecting ? SyncDeviceLight.Waiting : SyncDeviceLight.Off);
             row.Name.Text = device.Name;
-            ToolTipService.SetToolTip(row.Name, device.Name);
-            row.Remove.IsEnabled = isOn;
+            Describe(row.Element, device.Name);
             row.Line.Update(device.IsConnected, device.Connection == SyncConnection.Connecting, ownColor, color);
         }
         _vacantTitle.Text = isWaiting ? L("正在等另一台电脑", "Waiting for another computer") : L("还没有其他设备", "No other devices yet");
@@ -171,21 +176,83 @@ internal sealed class SyncDeviceMap
     {
         var tile = new SyncDeviceTile(_palette, device.Platform, 38, _animates);
         var (name, detail) = (Name(device.Name), Detail(""));
-        var texts = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { name, detail } };
-        var remove = ToolButton(_palette, Icons.Delete, L("移除", "Remove"), () => _remove(_rows[device.Id].Device));
-        var buttons = new StackPanel
-        {
-            Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center,
-            Children = { EditButton(() => (device.Id, _rows[device.Id].Device.Name)), remove },
-        };
-        return new Row(tile, name, detail, remove, new SyncLinkLine(_palette, _lines, _animates, tile.Ripple), Line(tile.Element, texts, buttons)) { Device = device };
+        var chevron = Chevron();
+        // 名字太长时自己截短，箭头一直跟在后面。
+        var title = new Grid { HorizontalAlignment = HorizontalAlignment.Left };
+        title.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        title.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(chevron, 1);
+        title.Children.Add(name);
+        title.Children.Add(chevron);
+        var texts = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { title, detail } };
+        var button = DeviceButton(() => device.Id, tile, chevron, Line(tile.Element, texts), () => _remove(_rows[device.Id].Device));
+        return new Row(tile, name, detail, new SyncLinkLine(_palette, _lines, _animates, tile.Ripple), button) { Device = device };
     }
 
-    private Button EditButton(Func<(string Id, string Name)> device) => ToolButton(_palette, Icons.Edit, L("改名、换颜色", "Rename or Change Color"), () =>
+    /// <summary>设备本身就是按钮：点它，旁边弹出改名、换颜色和移除的小卡片；右键也有同样的操作。</summary>
+    private Button DeviceButton(Func<string> id, SyncDeviceTile tile, FontIcon chevron, FrameworkElement content, Action? remove)
     {
-        var (id, name) = device();
-        _edit(id, name);
-    });
+        var button = PlainButton(_palette, content);
+        (button.HorizontalAlignment, button.VerticalAlignment) = (HorizontalAlignment.Left, VerticalAlignment.Center);
+        var (isHovered, isOpen) = (false, false);
+        Flyout? shown = null;
+        void Paint()
+        {
+            var isLit = isHovered || isOpen;
+            chevron.Foreground = Palette.Brush(isLit ? _palette.TextPrimary : _palette.TextDim);
+            tile.IsRaised = isLit;
+        }
+        void Open()
+        {
+            if (isOpen || button.XamlRoot is null) return;
+            shown = _editor(id());
+            shown.Closed += (_, _) =>
+            {
+                (isOpen, shown) = (false, null);
+                Paint();
+            };
+            isOpen = true;
+            Paint();
+            shown.ShowAt(button);
+        }
+        button.PointerEntered += (_, _) => { isHovered = true; Paint(); };
+        button.PointerExited += (_, _) => { isHovered = false; Paint(); };
+        button.Click += (_, _) => Open();
+        // 设备在别处被移除，或者离开了这一页。
+        button.Unloaded += (_, _) => shown?.Hide();
+
+        var menu = new MenuFlyout();
+        var edit = new MenuFlyoutItem { Text = L("改名、换颜色…", "Rename or Change Color…") };
+        // 等菜单收起来再弹出小卡片。
+        edit.Click += (_, _) => button.DispatcherQueue.TryEnqueue(Open);
+        menu.Items.Add(edit);
+        if (remove is not null)
+        {
+            var item = new MenuFlyoutItem { Text = L("移除…", "Remove…") };
+            item.Click += (_, _) => button.DispatcherQueue.TryEnqueue(() => remove());
+            menu.Items.Add(item);
+            menu.Opening += (_, _) => item.IsEnabled = _isOn;
+        }
+        button.ContextFlyout = menu;
+        return button;
+    }
+
+    private static void Describe(Button button, string name)
+    {
+        AutomationProperties.SetName(button, name);
+        var action = L("改名、换颜色", "Rename or Change Color");
+        AutomationProperties.SetHelpText(button, action);
+        ToolTipService.SetToolTip(button, $"{name}\n{action}");
+    }
+
+    /// <summary>跟在名字后面，表示点了会展开。</summary>
+    private FontIcon Chevron()
+    {
+        var chevron = Glyph(Icons.ChevronDown, 8, _palette.TextDim);
+        (chevron.Margin, chevron.Width, chevron.VerticalAlignment) = (new Thickness(5, 1, 0, 0), ChevronSpace - 5, VerticalAlignment.Center);
+        AutomationProperties.SetAccessibilityView(chevron, AccessibilityView.Raw);
+        return chevron;
+    }
 
     private void PlaceLines()
     {
@@ -209,20 +276,14 @@ internal sealed class SyncDeviceMap
         return label;
     }
 
-    private static Grid Line(FrameworkElement tile, FrameworkElement texts, FrameworkElement? trailing = null)
+    private static Grid Line(FrameworkElement tile, FrameworkElement texts)
     {
         var line = new Grid { ColumnSpacing = 12, MinHeight = 44 };
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         line.Children.Add(tile);
         Grid.SetColumn(texts, 1);
         line.Children.Add(texts);
-        if (trailing is not null)
-        {
-            Grid.SetColumn(trailing, 2);
-            line.Children.Add(trailing);
-        }
         return line;
     }
 
@@ -265,6 +326,7 @@ internal sealed class SyncDeviceTile
     private readonly Ellipse _lamp;
     private readonly Border _ripple;
     private readonly ScaleTransform _scale = new();
+    private readonly ScaleTransform _raise = new();
     private SyncDeviceLight? _light;
 
     /// <param name="lamp">右下角的灯有多大。</param>
@@ -290,7 +352,8 @@ internal sealed class SyncDeviceTile
         Element = new Grid
         {
             Width = side, Height = side, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-            Children = { _surface, _ripple, _lamp },
+            // 放大的是里面这一层，连线照着外面这层的位置画，不会跟着动。
+            Children = { new Grid { Children = { _surface, _ripple, _lamp }, RenderTransform = _raise, RenderTransformOrigin = new Point(0.5, 0.5) } },
         };
         // 旁边的文字已经说了同样的事。
         AutomationProperties.SetAccessibilityView(Element, AccessibilityView.Raw);
@@ -299,6 +362,17 @@ internal sealed class SyncDeviceTile
     public Grid Element { get; }
 
     public bool ShowsLamp { set => _lamp.Visibility = value ? Visibility.Visible : Visibility.Collapsed; }
+
+    /// <summary>鼠标移到这台设备上，图标稍微放大。</summary>
+    public bool IsRaised
+    {
+        set
+        {
+            if (!_animates) return;
+            Motion.To(_raise, "ScaleX", value ? 1.06 : 1, 0.18);
+            Motion.To(_raise, "ScaleY", value ? 1.06 : 1, 0.18);
+        }
+    }
 
     public static double Corner(Palette palette, double side) => Math.Min(side * 0.29, palette.ControlCorner);
 

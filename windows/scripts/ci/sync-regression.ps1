@@ -204,17 +204,17 @@ function Require-Element([string] $inWindow, [string] $named, [string] $message,
     return $element
 }
 
-# 「改名、换颜色」每台设备一个：最左边的是这台电脑，最右边的是另一台。
+# 设备本身就是按钮，点了弹出改名、换颜色的小卡片：最左边的是这台电脑，最右边的是另一台。
 function Open-DeviceEditor([switch] $Peer) {
-    [void](Require-Element $settings '^(改名、换颜色|Rename or Change Color)$' '设备可以改名、换颜色')
     $byProcess = New-Object System.Windows.Automation.PropertyCondition($UIA::ProcessIdProperty, $script:app.Id)
     $buttons = @($UIA::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $byProcess) | Where-Object { $_.Current.Name -match $settings } | ForEach-Object {
         $_.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-    } | Where-Object { $_.Current.Name -match '^(改名、换颜色|Rename or Change Color)$' -and $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button } |
+    } | Where-Object { $_.Current.HelpText -match '^(改名、换颜色|Rename or Change Color)$' -and $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button } |
         Sort-Object { $_.Current.BoundingRectangle.X })
+    Assert ($buttons.Count -eq 2) '两台设备都可以点开'
     $button = if ($Peer) { $buttons[-1] } else { $buttons[0] }
     $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-    Wait-Briefly 500
+    Wait-Briefly 600
 }
 
 function Press([string] $named) {
@@ -516,16 +516,16 @@ try {
 
     # 改名、换颜色，另一台也跟着变
     Open-DeviceEditor
+    Snap '24-sync-edit-own'
+    Assert ($null -eq (Find-Element $settings '^(移除这台设备|Remove This Device)$' 500)) '这台电脑自己不能移除'
     $name = Require-Element $settings '^(设备名称|Device Name)$' '这台电脑可以改名'
     $name.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('书房的电脑')
     Press '^(完成|Done)$'
     [void](Wait-Until '另一台看到新名字' { $script:peerStatus.devices[0].name -eq '书房的电脑' })
     Assert ($script:peerStatus.color -ne $script:peerStatus.devices[0].color) '两台设备的颜色不一样'
     Open-DeviceEditor -Peer
-    # 7 种颜色在「完成」左边：圆点宽 24，间隔 8，离按钮 14。点第 4 种。
-    $done = (Find-Element $settings '^(完成|Done)$' -Button).Current.BoundingRectangle
-    $scale = [System.Drawing.Graphics]::FromHwnd([IntPtr]::Zero).DpiX / 96
-    [SyncInput]::Click([int]($done.X - (14 + 24 * 7 + 8 * 6 - 32 * 3 - 12) * $scale), [int]($done.Y + $done.Height / 2))
+    Assert ($null -ne (Find-Element $settings '^(移除这台设备|Remove This Device)$')) '另一台可以移除'
+    Press '^(紫色|Purple)$'
     [void](Wait-Until '另一台换了颜色' { $script:peerStatus.color -eq 3 })
     Snap '24-sync-edit'
     Press '^(完成|Done)$'

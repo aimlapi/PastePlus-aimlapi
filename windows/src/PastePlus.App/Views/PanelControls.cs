@@ -279,6 +279,18 @@ internal static class PanelControls
         else button.Content = SingleLineContent(text);
     }
 
+    /// <summary>没有底色和边框的按钮：看起来就是内容本身，仍然支持 Tab、空格和屏幕阅读器。</summary>
+    public static Button PlainButton(Palette palette, FrameworkElement content)
+    {
+        var button = new Button
+        {
+            Content = content, Padding = new Thickness(0), BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(palette.ControlCorner),
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+        };
+        foreach (var state in new[] { "", "PointerOver", "Pressed", "Disabled" }) button.Resources["ButtonBackground" + state] = Palette.Brush(Color.FromArgb(0, 0, 0, 0));
+        return button;
+    }
+
     /// <summary>截图工具按钮支持 Tab、空格与屏幕阅读器，沿用面板颜色和尺寸。</summary>
     public static Button ToolButton(Palette palette, string glyph, string title, Action action)
     {

@@ -3,6 +3,7 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using PastePlus.Core.Diagnostics;
 using PastePlus.Core.Presentation;
@@ -21,8 +22,6 @@ public sealed partial class SettingsWindow
 {
     private bool _syncIsJoining;
     private bool _syncUsesRecoveryCode;
-    /// <summary>正在改名、换颜色的设备。</summary>
-    private string? _syncEditedDevice;
 
     /// <summary>
     /// 页面里的一块。同步状态随时会变，所以只重建内容有变化的那几块，免得输入框丢掉焦点和还没提交的文字，动画也不会断。
@@ -80,7 +79,7 @@ public sealed partial class SettingsWindow
         Add(() => _sync.Pairing is SyncPairingState.Idle ? null : (_sync.Pairing, _sync.Status.DeviceName, SyncAddresses()), _ => BuildSyncPairing());
         Add(() => !_sync.Status.IsConfigured && CanStartPairing ? (_syncIsJoining, _syncUsesRecoveryCode) : null, part => _syncIsJoining ? BuildSyncJoin(part, Render) : BuildSyncIntroduction(Render));
         Add(() => Configured(true), BuildSyncOverview);
-        Add(() => Configured(true), part => BuildSyncDevices(part, Render, out map));
+        Add(() => Configured(true), part => BuildSyncDevices(part, out map));
         Add(() => Configured(IsSyncOn), _ => BuildSyncClipboardOptions());
         // 移除设备会更换恢复码，所以设备有增减时重建这一块，免得还显示着旧的。
         Add(() => Configured(string.Join(",", _sync.Status.Devices.Select(device => device.Id))), _ => BuildSyncRecovery());
@@ -116,7 +115,6 @@ public sealed partial class SettingsWindow
             // 离开这一页就不再寻找附近的设备。等待配对的窗口留着：用户多半是走到另一台电脑前去了。
             _sync.BrowseForNearbyDevices(false);
             _syncIsJoining = _syncUsesRecoveryCode = false;
-            _syncEditedDevice = null;
             if (_sync.Pairing is SyncPairingState.Finished) _sync.CancelPairing();
         };
         Refresh();
@@ -394,18 +392,9 @@ public sealed partial class SettingsWindow
             ? L("正在连接其他设备…", "Connecting to your other devices…") : L("其他设备都不在线", "Other devices are offline");
     }
 
-    private StackPanel BuildSyncDevices(SyncPart part, Action render, out SyncDeviceMap map)
+    private StackPanel BuildSyncDevices(SyncPart part, out SyncDeviceMap map)
     {
-        var devices = new SyncDeviceMap(_palette, edit: (id, _) =>
-        {
-            _syncEditedDevice = _syncEditedDevice == id ? null : id;
-            render();
-        }, remove: device =>
-        {
-            if (MessageBoxes.Confirm(Hwnd, L($"移除「{device.Name}」？", $"Remove “{device.Name}”?"), L(
-                "它会收不到之后的内容，恢复码也会更换。已经同步到它上面的内容收不回来。",
-                "It won't receive anything new, and the recovery code will change. Content already synced to it can't be taken back."))) _sync.Remove(device.Id);
-        });
+        var devices = new SyncDeviceMap(_palette, BuildSyncEditor, ConfirmRemoving);
         map = devices;
         part.OnRefresh(() => devices.Update(_sync.Status, IsSyncOn, isWaiting: _sync.Pairing is SyncPairingState.Hosting || IsSyncOn && _sync.Status.IsLookingForDevices));
         RepeatWhileShown(devices.Element, TimeSpan.FromSeconds(30), devices.RefreshTimes);
@@ -430,7 +419,6 @@ public sealed partial class SettingsWindow
                     Children =
                     {
                         devices.Element,
-                        part.Nested(() => _syncEditedDevice, editor => BuildSyncEditor(editor, render)),
                         part.Nested(() => IsSyncOn && (_sync.Status.IsLookingForDevices || _sync.Status.Devices.Any(device => device.Connection == SyncConnection.Offline)) ? true : null,
                             _ => BuildSyncManualAddress()),
                     },
@@ -441,45 +429,72 @@ public sealed partial class SettingsWindow
         return group;
     }
 
-    /// <summary>改名字、换颜色的一条，出现在设备图下面。颜色点了就生效，名字按「完成」才改。</summary>
-    private StackPanel BuildSyncEditor(SyncPart part, Action render)
+    private void ConfirmRemoving(SyncDeviceStatus device)
     {
-        var id = _syncEditedDevice!;
-        var status = _sync.Status;
-        SyncDeviceStatus? Device() => _sync.Status.Devices.FirstOrDefault(device => device.Id == id);
-        var input = new TextBox { Text = Device()?.Name ?? status.DeviceName, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 210 };
+        if (MessageBoxes.Confirm(Hwnd, L($"移除「{device.Name}」？", $"Remove “{device.Name}”?"), L(
+            "它会收不到之后的内容，恢复码也会更换。已经同步到它上面的内容收不回来。",
+            "It won't receive anything new, and the recovery code will change. Content already synced to it can't be taken back."))) _sync.Remove(device.Id);
+    }
+
+    /// <summary>点设备弹出的小卡片。颜色点了就生效，名字在收起时改好，按 Esc 不改。</summary>
+    private Flyout BuildSyncEditor(string id)
+    {
+        var device = _sync.Status.Devices.FirstOrDefault(device => device.Id == id);
+        var name = device?.Name ?? _sync.Status.DeviceName;
+        var input = new TextBox { Text = name };
         AutomationProperties.SetName(input, L("设备名称", "Device Name"));
-        void Finish(bool isRenaming)
-        {
-            if (isRenaming) _sync.Rename(id, input.Text);
-            _syncEditedDevice = null;
-            render();
-        }
-        OnEnter(input, () => Finish(true));
-        input.KeyDown += (_, args) =>
-        {
-            if (args.Key != VirtualKey.Escape) return;
-            args.Handled = true;
-            Finish(false);
-        };
         input.Loaded += (_, _) =>
         {
             input.Focus(FocusState.Programmatic);
             input.SelectAll();
         };
-        var swatches = new PaletteSwatches(_palette, SyncDeviceColor.Count, Color(), color => _sync.SetColor(id, color));
-        part.OnRefresh(() => swatches.Selected = Color());
-        int Color() => Device()?.Color ?? _sync.Status.DeviceColor;
+        var swatches = new PaletteSwatches(_palette, SyncDeviceColor.Count, device?.Color ?? _sync.Status.DeviceColor, color => _sync.SetColor(id, color));
 
-        var row = new Grid { ColumnSpacing = 14, Padding = new Thickness(16, 11, 16, 11) };
-        FrameworkElement[] cells = [input, swatches.Element, ActionButton(L("完成", "Done"), accent: true, () => Finish(true))];
-        for (var column = 0; column < cells.Length; column++)
+        var presenter = new Style(typeof(FlyoutPresenter));
+        presenter.Setters.Add(new Setter(Control.BackgroundProperty, Palette.Brush(Palette.OpaqueComposite(_palette.BgElevated, _palette.BgBase))));
+        presenter.Setters.Add(new Setter(Control.BorderBrushProperty, Palette.Brush(_palette.Border)));
+        presenter.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(_palette.CardCorner)));
+        presenter.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(14)));
+        var flyout = new Flyout { Placement = FlyoutPlacementMode.Bottom, FlyoutPresenterStyle = presenter };
+        var isCanceled = false;
+        void Cancel()
         {
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = column == 0 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
-            Grid.SetColumn(cells[column], column);
-            row.Children.Add(cells[column]);
+            isCanceled = true;
+            flyout.Hide();
         }
-        return new StackPanel { Children = { SettingsDivider(), row } };
+
+        var buttons = new Grid();
+        if (device is not null && IsSyncOn)
+        {
+            var remove = PlainButton(_palette, Label(L("移除这台设备", "Remove This Device"), 12, _palette.Danger, FontWeights.Medium));
+            remove.VerticalAlignment = VerticalAlignment.Center;
+            remove.Click += (_, _) =>
+            {
+                Cancel();
+                DispatcherQueue.TryEnqueue(() => ConfirmRemoving(device));
+            };
+            buttons.Children.Add(remove);
+        }
+        var done = ActionButton(L("完成", "Done"), accent: true, flyout.Hide);
+        done.HorizontalAlignment = HorizontalAlignment.Right;
+        buttons.Children.Add(done);
+
+        // 7 种颜色正好占满一行。
+        var panel = new StackPanel { Spacing = 12, Width = 216, RequestedTheme = _palette.ElementTheme, Children = { input, swatches.Element, buttons } };
+        ApplySystemControlTheme(panel, _palette);
+        OnEnter(input, flyout.Hide);
+        panel.PreviewKeyDown += (_, args) =>
+        {
+            if (args.Key != VirtualKey.Escape) return;
+            args.Handled = true;
+            Cancel();
+        };
+        flyout.Closed += (_, _) =>
+        {
+            if (!isCanceled && input.Text.Trim() != name) _sync.Rename(id, input.Text);
+        };
+        flyout.Content = panel;
+        return flyout;
     }
 
     private StackPanel BuildSyncManualAddress()
