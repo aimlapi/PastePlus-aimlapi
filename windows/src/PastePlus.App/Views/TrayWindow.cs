@@ -170,6 +170,7 @@ internal sealed partial class TrayWindow : Window, IDeviceBarHost
         _idleReclaimTimer = new UiTimer(DispatcherQueue, IdleReclaimDelay, ReclaimIdleMemoryIfHidden);
         // PreviewKeyDown 先于输入框处理按键，焦点在搜索框里时方向键、Tab、回车也能操作列表。
         _root.PreviewKeyDown += OnPreviewKeyDown;
+        RecordDragSource.Calm(_root, () => _drag.IsActive);
         BuildChrome();
         _changed = (_, _) => DispatcherQueue.TryEnqueue(() => { if (!_destroying && AppWindow.IsVisible) Reload(keepSelection: true); });
         _history.Changed += _changed;

@@ -74,6 +74,33 @@ public sealed class CardPicture
         return result;
     }
 
+    /// <summary>
+    /// 垫上一层不透明的底色，圆角外面仍然是空的。选中的卡片和流光玻璃主题的卡片是半透明的，
+    /// 拎起来以后不垫的话，下面卡片的文字会透上来，混在一起。
+    /// </summary>
+    /// <param name="argb">0xAARRGGBB，不透明的颜色。</param>
+    public CardPicture Backed(uint argb)
+    {
+        // 卡片中间最透明的地方，就是它的底色有多透明。边缘比它还淡的是抗锯齿，按比例垫。
+        var fill = 255;
+        for (var y = Height / 5; y < Height - Height / 5; y++)
+        {
+            for (var x = Width / 5; x < Width - Width / 5; x++) fill = Math.Min(fill, Pixels[(y * Width + x) * 4 + 3]);
+        }
+        if (fill is 255 or < 8) return this;
+        var result = new CardPicture(Width, Height);
+        for (var index = 0; index < Width * Height * 4; index += 4)
+        {
+            var alpha = Pixels[index + 3];
+            var rest = Math.Min(1.0, (double)alpha / fill) * (255 - alpha) / 255;
+            result.Pixels[index] = (byte)Math.Round(Pixels[index] + (argb & 0xFF) * rest);
+            result.Pixels[index + 1] = (byte)Math.Round(Pixels[index + 1] + ((argb >> 8) & 0xFF) * rest);
+            result.Pixels[index + 2] = (byte)Math.Round(Pixels[index + 2] + ((argb >> 16) & 0xFF) * rest);
+            result.Pixels[index + 3] = (byte)Math.Round(alpha + 255 * rest);
+        }
+        return result;
+    }
+
     /// <summary>把另一张图按中心点画上来，顺时针转 <paramref name="degrees"/> 度。</summary>
     public void Draw(CardPicture source, double centerX, double centerY, double degrees = 0)
     {
@@ -167,12 +194,12 @@ public sealed record LiftedCard(CardPicture Picture, CardPicture Held)
     /// <param name="badge">写着条数的小圆牌。</param>
     /// <param name="scale">屏幕缩放。</param>
     /// <param name="isStill">减弱动态效果时不倾斜。</param>
-    /// <param name="surface">叠在后面的卡片的底色，0xAARRGGBB。</param>
+    /// <param name="surface">不透明的底色，垫在卡片下面，也是叠在后面的卡片的颜色，0xAARRGGBB。</param>
     /// <param name="line">叠在后面的卡片的描边。</param>
     public static LiftedCard Compose(CardPicture card, int count, CardPicture? badge, double scale, bool isStill, uint surface, uint line)
     {
         var isRow = card.Width > card.Height * 3;
-        var front = card.Fitted((isRow ? 300 : MaximumEdge) * scale);
+        var front = card.Backed(surface).Fitted((isRow ? 300 : MaximumEdge) * scale);
         // 矮长的一行转太多会显得很斜。
         var tilt = isStill ? 0 : isRow ? -1.2 : -3;
         var margin = Margin * scale;

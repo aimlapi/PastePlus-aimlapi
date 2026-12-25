@@ -167,6 +167,7 @@ public sealed partial class HistoryWindow : Window
 
         // PreviewKeyDown 先于输入框处理按键，这样焦点在搜索框里时方向键、回车也能操作卡片。
         _root.PreviewKeyDown += OnPreviewKeyDown;
+        RecordDragSource.Calm(_root, () => _drag.IsActive);
         Content = _root;
         BuildChrome();
 

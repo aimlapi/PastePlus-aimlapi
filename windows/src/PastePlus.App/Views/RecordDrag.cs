@@ -225,6 +225,22 @@ internal sealed class RecordDrag(HistoryService history, DeviceBar? bar, IDevice
 /// <summary>把一张卡片或一行接成可以拖出去的样子。内容要异步准备，迟到的回调靠会话编号识别。</summary>
 internal static class RecordDragSource
 {
+    /// <summary>在自己的面板上松手只是放弃。系统会在卡片上盖一个「禁止」标志，看起来像出了错，去掉它。</summary>
+    public static void Calm(UIElement panel, Func<bool> isDragging)
+    {
+        panel.AllowDrop = true;
+        panel.DragEnter += Settle;
+        panel.DragOver += Settle;
+
+        void Settle(object sender, DragEventArgs args)
+        {
+            if (!isDragging()) return;
+            args.AcceptedOperation = DataPackageOperation.None;
+            args.Handled = true;
+            if (args.DragUIOverride is { } ui) (ui.IsCaptionVisible, ui.IsGlyphVisible) = (false, false);
+        }
+    }
+
     /// <param name="allowsTouch">手指长按后也能拖。</param>
     /// <param name="prepare">备好内容，不能拖时返回 false。</param>
     /// <param name="activate">已经拎起来了，面板已经不在时返回 false。</param>

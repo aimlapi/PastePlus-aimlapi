@@ -45,6 +45,25 @@ public class LiftedCardTests
     }
 
     [Fact]
+    public void TranslucentCardsHideWhatIsBehind()
+    {
+        // 四分之一不透明的蓝色卡片，左上角是空的圆角，旁边一点是抗锯齿。
+        var card = Solid(40, 40, 0x400000FF);
+        for (var channel = 0; channel < 4; channel++)
+        {
+            card.Pixels[channel] = 0;
+            card.Pixels[4 + channel] /= 2;
+        }
+        var backed = card.Backed(0xFFFFFFFF);
+        Assert.Equal(0xFFBFBFFFu, At(backed, 20, 20));
+        Assert.Equal(0u, At(backed, 0, 0));
+        Assert.InRange(At(backed, 1, 0) >> 24, 120u, 160u);
+        var solid = Solid(40, 40, 0xFF204060);
+        Assert.Same(solid, solid.Backed(0xFFFFFFFF));
+        Assert.Equal(0xFFu, At(LiftedCard.Compose(card, 1, null, 1, isStill: true, 0xFFFFFFFF, 0).Picture, 40, 40) >> 24);
+    }
+
+    [Fact]
     public void SeveralCardsShowMoreThanOne()
     {
         var card = Solid(176, 176, 0xFF204060);
