@@ -202,7 +202,9 @@ struct SettingsPanelView: View {
             guard let command else { return }
             appState.debugUIControl.consumeSettingsSection(command)
             searchQuery = ""
-            switch command.key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            // 「shortcuts:quick_actions」同时展开那一页的高级设置，并滚到这一项
+            let key = command.key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().split(separator: ":")
+            switch key.first {
             case "general", "通用": selectedSection = .general
             case "appearance", "theme", "外观", "主题", "外觀", "主題": selectedSection = .appearance
             case "screenshot", "截图", "截圖": selectedSection = .screenshot
@@ -216,6 +218,7 @@ struct SettingsPanelView: View {
             case "support", "about", "updates", "diagnostics", "关于与支持", "關於與支援", "诊断", "診斷": selectedSection = .support
             default: break
             }
+            if key.count > 1 { navigateTo(section: selectedSection, expandAdvanced: true, highlightID: String(key[1])) }
         }
         .debugAutomationIdentifier(AccessibilityIdentifiers.settingsPanel)
         #endif

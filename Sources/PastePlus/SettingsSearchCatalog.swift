@@ -217,8 +217,9 @@ enum SettingsSearchCatalog {
                 groupTitle: L("高级设置", "Advanced"),
                 title: L("快速操作规则（直接粘贴/贴图/下载第 1–5 项）", "Quick Action Rules (#1–#5 Paste / Pin / Download)"),
                 summary: L("绑定全局快捷键直接处理指定分类的前 5 条记录", "Bind hotkeys to paste, pin, or download items #1–#5"),
-                keywords: "quick action paste第1项 快速操作 直接粘贴",
-                expandAdvanced: true
+                keywords: "quick action paste第1项 快速操作 直接粘贴 发送到设备 send to device",
+                expandAdvanced: true,
+                targetID: "quick_actions"
             ),
 
             // MARK: - Panels

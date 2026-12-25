@@ -294,6 +294,7 @@ extension SettingsPanelView {
                 }
             }
         }
+        .id("quick_actions")
     }
 
     private var historyPanelFixedKeysCard: some View {
