@@ -1,6 +1,7 @@
 ﻿# 在 Windows runner 上检查跨设备同步：安装好的 PastePlus 和一台模拟的「另一台电脑」（tools/PastePlus.SyncPeer）
 # 真实配对，互传文字、富文本、图片和文件，接收要先询问的大文件，重启后自动连上，停手后不再有自动发送。
 # 再把线路变慢，看没传完的内容怎样在三种历史面板里占着位置、传完后换成真正的记录。
+# 在每种面板里按住鼠标把卡片拖到设备上，拎起、靠近、移开、取消、发送和送到都要有回应；右键、多选和快捷键也各发一次。
 # 两边都在这台机器上，走 127.0.0.1：局域网发现、防火墙和睡眠唤醒仍要用两台真机检查。
 # 每个状态截一张图放进 -Out。结束时退出同步并删掉这次的数据，不影响后面的检查。
 param(
@@ -42,6 +43,15 @@ public static class SyncInput {
     }
     public static void Click(int x, int y) { Press(x, y, 2, 4); }
     public static void RightClick(int x, int y) { Press(x, y, 8, 16); }
+    public static void CtrlClick(int x, int y) {
+        keybd_event(0x11, 0, 0, UIntPtr.Zero); Click(x, y); System.Threading.Thread.Sleep(40); keybd_event(0x11, 0, 2, UIntPtr.Zero);
+    }
+    public static void Down() { mouse_event(2, 0, 0, 0, UIntPtr.Zero); }
+    public static void Up() { mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
+    // SetCursorPos 不算真实输入，拖放收不到；按绝对坐标移动。
+    public static void MoveTo(int x, int y, int width, int height) {
+        mouse_event(0x8001, (x * 65536 + 32768) / width, (y * 65536 + 32768) / height, 0, UIntPtr.Zero);
+    }
     static void Press(int x, int y, uint down, uint up) {
         SetCursorPos(x, y); System.Threading.Thread.Sleep(80);
         mouse_event(down, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(40);
@@ -63,6 +73,7 @@ public static class SyncInput {
 $ctrl = 0x11; $keyC = 0x43
 $settings = '^PastePlus (设置|Settings)$'
 $cards = '^PastePlus (同步|Sync)$'
+$bar = '^PastePlus (发送到设备|Send to Device)$'
 $UIA = [System.Windows.Automation.AutomationElement]
 $Clipboard = [System.Windows.Forms.Clipboard]
 $started = Get-Date
@@ -215,6 +226,77 @@ function Click-Element($element, [switch] $Right) {
 
 function Click-Card([string] $named) { Click-Element (Require-Element $cards $named "卡片上有 $named") }
 
+# ───────────── 按住鼠标拖 ─────────────
+
+function Move-Mouse([int] $x, [int] $y, [int] $steps = 14) {
+    $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $from = [System.Windows.Forms.Cursor]::Position
+    for ($step = 1; $step -le $steps; $step++) {
+        [SyncInput]::MoveTo([int]($from.X + ($x - $from.X) * $step / $steps), [int]($from.Y + ($y - $from.Y) * $step / $steps), $bounds.Width, $bounds.Height)
+        Wait-Briefly 15
+    }
+}
+
+function Move-Onto($element) {
+    $area = $element.Current.BoundingRectangle
+    Move-Mouse ([int]($area.X + $area.Width / 2)) ([int]($area.Y + $area.Height / 2))
+}
+
+# 按住一张卡片，移开一小段，直到设备出现。返回那台设备。
+function Lift-Card([string] $panel, [string] $named, [string] $what) {
+    Move-Onto (Require-Element $panel $named "${what}：找到要拖的卡片")
+    Wait-Briefly 150
+    [SyncInput]::Down()
+    Wait-Briefly 60
+    $from = [System.Windows.Forms.Cursor]::Position
+    Move-Mouse ($from.X + 36) ($from.Y - 30) 8
+    $chip = Require-Element $bar '^办公室的电脑' "${what}：拎起后设备出现在工具栏上"
+    Wait-Briefly 350
+    return $chip
+}
+
+function Wait-BarGone([string] $what) { [void](Wait-Until "${what}：工具栏回来" { $null -eq (Find-Element $bar '办公室的电脑' 1) } 8000) }
+
+function Wait-Clips([int] $count, [string] $what) {
+    [void](Wait-Until $what { $script:clips.Count -ge $count } 30000)
+    Assert ($script:clips[$script:clips.Count - 1].isDirect -eq $true) $what
+}
+
+# 每一种面板都走一遍：拎起、靠近、移开、按 Esc，再拖一次松手，进度转到卡片上，送到。
+function Test-Drag([string] $style, [string] $panel, [string] $name, [string] $file) {
+    $before = $script:clips.Count
+    $chip = Lift-Card $panel $name $style
+    Snap "40-send-lift-$style"
+    $away = [System.Windows.Forms.Cursor]::Position
+    Move-Onto $chip
+    [void](Require-Element $bar '^松手发送$' "${style}：停在设备上，写着松手发送")
+    Snap "41-send-over-$style"
+    Move-Mouse $away.X $away.Y
+    [void](Require-Element $bar '^拖到这里发送$' "${style}：移开后变回来")
+    [SyncInput]::Chord(0x1B)
+    Wait-BarGone "${style}：按 Esc"
+    [SyncInput]::Up()
+    Snap "42-send-cancelled-$style"
+    [void](Require-Element $panel $name "${style}：取消后卡片还在，面板没有收起")
+
+    Send-Peer @{ do = 'speed'; rate = 400KB }
+    Move-Onto (Lift-Card $panel $name "${style}：再拖一次")
+    [void](Require-Element $bar '^松手发送$' "${style}：又停在设备上")
+    [SyncInput]::Up()
+    [void](Require-Element $bar '^正在发送' "${style}：松手后设备上写着正在发送" 2000)
+    Snap "43-send-progress-$style"
+    Wait-BarGone "${style}：大文件"
+    [void](Require-Element $panel '\d%$' "${style}：进度转到原来的卡片上")
+    Snap "44-send-card-$style"
+    Send-Peer @{ do = 'speed' }
+    Wait-Clips ($before + 1) "${style}：另一台收到指定发给它的内容"
+    # 列表里的一行位置小，只打勾，不写字。
+    if ($style -ne 'cursor') { [void](Require-Element $panel '^已送到$' "${style}：卡片上写着已送到" 2000) }
+    Snap "45-send-delivered-$style"
+    Assert ($script:clips.Count -eq $before + 1) "${style}：取消的那次没有发出去"
+    Assert ((Get-FileHash -LiteralPath $script:clips[$before].files[0]).Hash -eq (Get-FileHash -LiteralPath $file).Hash) "${style}：发过去的内容一致"
+}
+
 function Scroll-Page([int] $delta) {
     $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
     for ($step = 0; $step -lt 15; $step++) { [SyncInput]::Wheel([int]($bounds.Width * 0.6), [int]($bounds.Height / 2), $delta); Wait-Briefly 40 }
@@ -243,12 +325,13 @@ function Show-SyncPage {
 }
 
 function Set-Setting([string] $name, [string] $value) {
+    # 以 [ 开头的是一份列表，其余的是普通文字。
     python -I -c @"
 import json, sqlite3, sys, time
 db = sqlite3.connect(sys.argv[1])
 row = db.execute('SELECT payload FROM settings WHERE id = 1').fetchone()
 data = json.loads(row[0]) if row else {}
-data[sys.argv[2]] = sys.argv[3]
+data[sys.argv[2]] = json.loads(sys.argv[3]) if sys.argv[3].startswith('[') else sys.argv[3]
 db.execute('INSERT OR REPLACE INTO settings(id, payload, updated_at) VALUES(1, ?, ?)', (json.dumps(data).encode(), time.time()))
 db.commit()
 "@ (Join-Path $Data 'database.sqlite3') $name $value
@@ -595,7 +678,7 @@ try {
         Snap "34-sync-arrived-$style"
         $files = @(Read-Clipboard { $Clipboard::GetFileDropList() })
         Assert ((Get-FileHash -LiteralPath $files[0]).Hash -eq (Get-FileHash -LiteralPath $video).Hash) "${style}：内容一致"
-        Send-Peer @{ do = 'speed' }
+        Test-Drag $style $panel $name $video
     }
     # 右键可以取消，取消后什么也不留下
     Send-Peer @{ do = 'speed'; rate = 150KB }
@@ -613,7 +696,94 @@ try {
     Assert ([SyncInput]::GetClipboardSequenceNumber() -eq $sequence) '取消的内容不进剪贴板'
     Send-Peer @{ do = 'speed' }
 
-    # 11. 历史和日志
+    # 11. 指定发送的其余几种方式，都在卡片栏里看
+    $short = '重启后这台复制的'
+    $sent = $script:clips.Count
+    Move-Onto (Lift-Card $panel $short '一段文字')
+    [SyncInput]::Up()
+    Wait-Clips ($sent + 1) '一段文字：另一台收到'
+    [void](Require-Element $bar '^已送到$' '一段文字：设备上写着已送到' 2000)
+    Snap '46-send-text'
+    Assert-SameText $script:clips[$sent].text $short '一段文字：内容一致'
+    Wait-BarGone '一段文字'
+
+    Click-Element (Require-Element $panel $short '找到要点右键的卡片') -Right
+    $entry = Require-Element '' '^发送到「办公室的电脑」$' '右键菜单里有发送到设备'
+    Snap '47-send-menu'
+    Click-Element $entry
+    Wait-Clips ($sent + 2) '右键：另一台收到'
+    Snap '48-send-menu-sent'
+    Wait-BarGone '右键'
+
+    foreach ($named in $short, '会议录像-cursor') {
+        $area = (Require-Element $panel $named "勾选 $named").Current.BoundingRectangle
+        [SyncInput]::CtrlClick([int]($area.X + $area.Width / 2), [int]($area.Y + $area.Height / 2))
+        Wait-Briefly 300
+    }
+    [void](Require-Element $panel '^发送到「办公室的电脑」$' '多选条上有发送到设备')
+    Snap '49-send-multi'
+    Move-Onto (Lift-Card $panel $short '两条一起拖')
+    [void](Require-Element $bar '^松手发送 2 条$' '两条一起拖：写着一共几条')
+    Snap '50-send-multi-over'
+    [SyncInput]::Up()
+    Wait-Clips ($sent + 4) '两条一起拖：另一台都收到'
+    Wait-BarGone '两条一起拖'
+    [void](Wait-Until '发完后退出多选' { $null -eq (Find-Element $panel '^发送到「办公室的电脑」$' 1) } 3000)
+
+    Send-Peer @{ do = 'receives'; on = $false }
+    Wait-Briefly 800
+    $chip = Lift-Card $panel $short '那边关了接收'
+    [void](Require-Element $bar '^那边关了接收$' '设备上写着收不到的原因')
+    Move-Onto $chip
+    Snap '51-send-refused'
+    [SyncInput]::Up()
+    Wait-BarGone '那边关了接收'
+    Send-Peer @{ do = 'receives'; on = $true }
+    Send-Peer @{ do = 'stop' }
+    [void](Wait-Until '另一台离线' { -not (Test-Connected) })
+    [void](Lift-Card $panel $short '另一台离线')
+    [void](Require-Element $bar '^(离线|那边关了同步)$' '离线的设备写着离线')
+    Snap '52-send-offline'
+    [SyncInput]::Chord(0x1B); [SyncInput]::Up()
+    Wait-BarGone '另一台离线'
+    Send-Peer @{ do = 'start' }
+    [void](Wait-Until '重新连上' { Test-Connected } 30000)
+    Assert ($script:clips.Count -eq $sent + 4) '收不到的时候什么也没发出去'
+
+    # 拖进别的应用，文件就是文件
+    $box.AllowDrop = $true
+    $script:dropped = $null
+    $box.add_DragEnter({ $_.Effect = 'Copy' })
+    $box.add_DragDrop({ $script:dropped = $_.Data })
+    $editor.Show()
+    Start-Process $Exe
+    Wait-Briefly 800
+    [void](Lift-Card $panel '会议录像-cards' '拖进别的应用')
+    Move-Mouse ($editor.Left + 180) ($editor.Top + 90)
+    Snap '53-drag-out'
+    [SyncInput]::Up()
+    [void](Wait-Until '别的应用收到拖放' { $null -ne $script:dropped } 5000)
+    $files = @($script:dropped.GetFileDropList())
+    Assert ($files.Count -eq 1 -and $files[0] -like '*会议录像-cards*.mp4') "拖进别的应用的是文件：$($script:dropped.GetFormats() -join '，')"
+    $editor.Hide()
+
+    # 快捷键：面板没有打开，进度和结果写在屏幕角落
+    Stop-App
+    Set-Setting 'quickActions' '[{"id":"5E0E3C52-6D0B-4E9C-9B55-0C5F3C0B7A11","action":"sendToDevice","source":"text","position":1,"hotKey":{"keyCode":49,"modifierFlags":3}}]'
+    [void](Wait-Until '另一台发现断开' { -not (Test-Connected) })
+    Start-App
+    [void](Wait-Until '重启后连上' { Test-Connected } 30000)
+    Wait-Briefly 500
+    [SyncInput]::Chord($ctrl, 0x12, 0x31)
+    Wait-Clips ($sent + 5) '快捷键：另一台收到'
+    [void](Require-Element $cards '^已送到「办公室的电脑」$' '快捷键：角落里写着已送到' 3000)
+    Snap '54-send-shortcut'
+    Start-Process $Exe -ArgumentList '--settings', 'hotkeys'
+    $advanced = Find-Element $settings '^高级' 5000
+    if ($null -ne $advanced) { Click-Element $advanced; Wait-Briefly 500; Scroll-Page -120 }
+    Snap '55-send-shortcut-settings'
+
+    # 12. 历史和日志
     $rows = @(python -I -X utf8 -c @"
 import sqlite3, sys
 for row in sqlite3.connect(sys.argv[1]).execute('''SELECT source_device_name || ' · ' || source_name, kind, preview FROM clipboard_records WHERE created_at >= ? ORDER BY created_at''', (float(sys.argv[2]),)):
@@ -628,7 +798,7 @@ for row in sqlite3.connect(sys.argv[1]).execute('''SELECT source_device_name || 
     $log -split "`n" | Where-Object { $_ -match '同步' } | Select-Object -Last 60 | Out-Host
     Assert ($log -notmatch '\[ERROR\]') '日志里没有错误'
 
-    # 12. 另一台把这台移出同步
+    # 13. 另一台把这台移出同步
     Show-SyncPage
     Send-Peer @{ do = 'remove'; id = $script:peerStatus.devices[0].id }
     [void](Require-Element $settings '已被其他设备移出同步|was removed from sync' '被移出后有提示')
@@ -639,6 +809,7 @@ catch {
     Write-Host "==== $_ ===="
     Write-Host $_.ScriptStackTrace
     try { Snap '99-sync-failed' } catch { }
+    [SyncInput]::Up() # 可能正拖到一半
     if ($null -ne $script:app -and -not $script:app.HasExited) {
         $byProcess = New-Object System.Windows.Automation.PropertyCondition($UIA::ProcessIdProperty, $script:app.Id)
         foreach ($window in $UIA::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $byProcess)) {
@@ -662,5 +833,5 @@ finally {
     Stop-App
     Remove-Item (Join-Path $Data 'Sync') -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
-    if (Test-Path (Join-Path $Data 'database.sqlite3')) { Set-Setting 'language' 'system' }
+    if (Test-Path (Join-Path $Data 'database.sqlite3')) { Set-Setting 'language' 'system'; Set-Setting 'quickActions' '[]' }
 }
