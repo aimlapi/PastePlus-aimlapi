@@ -281,6 +281,8 @@ function Test-Drag([string] $style, [string] $panel, [string] $name, [string] $f
     [SyncInput]::Up()
     Snap "42-send-cancelled-$style"
     [void](Require-Element $panel $name "${style}：取消后卡片还在，面板没有收起")
+    # 面板没了而拖拽还在继续的话，松手会把文件放到下面的桌面上。
+    Assert (-not (Get-ChildItem ([Environment]::GetFolderPath('Desktop')) -Filter "$name*")) "${style}：取消后没有把文件放到别处"
 
     Send-Peer @{ do = 'speed'; rate = 400KB }
     Move-Onto (Lift-Card $panel $name "${style}：再拖一次")
